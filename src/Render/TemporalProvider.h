@@ -42,8 +42,7 @@ namespace cs::render::temporal
 	{
 		kNone,
 		kRecorded,
-		kSubmitted,
-		kOutputReady
+		kSubmitted
 	};
 
 	struct ProviderResult
@@ -54,16 +53,13 @@ namespace cs::render::temporal
 		std::string message;
 		FailureDomain failureDomain = FailureDomain::kNone;
 		ProviderWorkState workState = ProviderWorkState::kNone;
-		bool outputDependencyEstablished = false;
+		// The D3D11 context must wait on this fence value before reading the output.
+		std::uint64_t outputFence = 0;
 		bool publicationOutputReady = false;
 
-		[[nodiscard]] static ProviderResult Ok(
-			ProviderWorkState a_workState = ProviderWorkState::kNone,
-			bool a_outputDependency = false)
+		[[nodiscard]] static ProviderResult Ok()
 		{
-			return { .code = ProviderResultCode::kSuccess,
-				.workState = a_workState,
-				.outputDependencyEstablished = a_outputDependency };
+			return { .code = ProviderResultCode::kSuccess };
 		}
 
 		[[nodiscard]] static ProviderResult Fail(
@@ -83,8 +79,8 @@ namespace cs::render::temporal
 
 		[[nodiscard]] bool CanPublishOutput() const noexcept
 		{
-			return Succeeded() && workState == ProviderWorkState::kOutputReady &&
-			       outputDependencyEstablished;
+			return Succeeded() && workState == ProviderWorkState::kSubmitted &&
+			       outputFence != 0;
 		}
 	};
 

@@ -2008,6 +2008,17 @@ namespace cs::render
 			*provider, a_request);
 	}
 
+	bool TemporalPipeline::WaitForSuperResolutionOutput(
+		std::uint64_t a_fence) noexcept
+	{
+		if (FAILED(_impl->bridge.D3D11WaitsForQueue(a_fence))) {
+			_impl->bridge.Quarantine(
+				"The D3D11 context could not wait on the super-resolution output.");
+			return false;
+		}
+		return true;
+	}
+
 	temporal::SuperResolutionSizeResult
 	TemporalPipeline::QuerySuperResolutionRenderSize(
 		temporal::SuperResolutionMethod a_method,

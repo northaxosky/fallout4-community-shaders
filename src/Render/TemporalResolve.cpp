@@ -226,12 +226,13 @@ namespace cs::render
 				providerResult.code == render::temporal::ProviderResultCode::kSkipped;
 			_providerPublicationOutputReady =
 				providerResult.publicationOutputReady;
+			_pendingOutputFence = upscaled ? providerResult.outputFence : 0;
 			_superResolutionSubmissionUnsafe =
 				providerResult.failureDomain ==
 					render::temporal::FailureDomain::kTransport ||
 				(providerResult.workState ==
 						render::temporal::ProviderWorkState::kSubmitted &&
-					!providerResult.outputDependencyEstablished);
+					providerResult.outputFence == 0);
 			if (!upscaled &&
 				providerResult.failureDomain ==
 					render::temporal::FailureDomain::kTransport) {
@@ -359,6 +360,7 @@ namespace cs::render
 		_spatialFallbackThisFrame.store(false, std::memory_order_release);
 		_superResolutionSubmissionUnsafe = false;
 		_providerPublicationOutputReady = false;
+		_pendingOutputFence = 0;
 		// Keep the last completed resolve result stable across vfunc queries within
 		// the frame.
 		const auto finish = [this](bool a_resolved,
@@ -427,6 +429,13 @@ namespace cs::render
 			return finish(true, false);
 		}
 
+		// Runs under the D3D12 upscale; nothing here reads the provider output.
+		UpscaleChainInputs();
+		if (!render::TemporalPipeline::Get().WaitForSuperResolutionOutput(
+				std::exchange(_pendingOutputFence, 0))) {
+			return finish(false);
+		}
+
 		const auto method = GetUpscaleMethod();
 		bool published = false;
 		if (method == UpscaleMethod::kFSR3 ||
@@ -445,7 +454,6 @@ namespace cs::render
 		if (published) {
 			render::TemporalPipeline::Get().SuperResolutionPolicy().Succeeded();
 			render::TemporalPipeline::Get().ConsumeSuperResolutionReset(true);
-			UpscaleChainInputs();
 			return finish(true, true);
 		}
 		if (!ApplySpatialFallback(sceneColor.get(), sceneColorDesc, renderWidth,
@@ -460,7 +468,6 @@ namespace cs::render
 		_spatialFallbacks.fetch_add(1, std::memory_order_relaxed);
 		_spatialFallbackThisFrame.store(true, std::memory_order_release);
 		NoteSuperResolutionFailure();
-		UpscaleChainInputs();
 		return finish(true, false);
 	}
 

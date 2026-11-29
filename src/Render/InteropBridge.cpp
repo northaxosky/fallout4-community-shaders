@@ -505,6 +505,8 @@ namespace cs::render
 	{
 		const UINT64 d3d11Ready = _nextFenceValue++;
 		DX::ThrowIfFailed(_context11->Signal(_fence11.get(), d3d11Ready));
+		// An unflushed Signal leaves the queue waiting on commands not yet submitted.
+		_context11->Flush();
 		DX::ThrowIfFailed(_queue->Wait(_fence12.get(), d3d11Ready));
 	}
 
@@ -641,10 +643,8 @@ namespace cs::render
 			const UINT64 d3d12Done = SignalQueue();
 			submission->completionValue = d3d12Done;
 			_gpuTimer.Commit(submission->timing);
-			DX::ThrowIfFailed(D3D11WaitsForQueue(d3d12Done));
-			providerResult.workState =
-				temporal::ProviderWorkState::kOutputReady;
-			providerResult.outputDependencyEstablished = true;
+			providerResult.workState = temporal::ProviderWorkState::kSubmitted;
+			providerResult.outputFence = d3d12Done;
 			return providerResult;
 		} catch (const winrt::hresult_error& e) {
 			const auto error = static_cast<HRESULT>(e.code());

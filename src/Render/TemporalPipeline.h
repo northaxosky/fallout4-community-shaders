@@ -255,6 +255,9 @@ namespace cs::render
 		[[nodiscard]] temporal::ProviderResult
 		EvaluateSuperResolution(temporal::SuperResolutionMethod a_method,
 			const temporal::SuperResolutionRequest& a_request);
+		// Orders D3D11 after the D3D12 upscale; false means quarantined.
+		[[nodiscard]] bool WaitForSuperResolutionOutput(
+			std::uint64_t a_fence) noexcept;
 		[[nodiscard]] temporal::SuperResolutionSizeResult
 		QuerySuperResolutionRenderSize(
 			temporal::SuperResolutionMethod a_method,
