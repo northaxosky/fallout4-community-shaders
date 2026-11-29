@@ -500,8 +500,16 @@ namespace cs::features
 
 	bool ReShadeRuntime::EffectsEnabled() const noexcept
 	{
-		const auto* runtime = _impl ? _impl->Runtime() : nullptr;
-		return runtime && runtime->get_effects_state();
+		auto* runtime = _impl ? _impl->Runtime() : nullptr;
+		if (!runtime || !runtime->get_effects_state()) {
+			return false;
+		}
+		// Rendering with no technique enabled still costs a color copy and a pass.
+		bool anyEnabled = false;
+		runtime->enumerate_techniques(nullptr, [&](effect_runtime* a_runtime, ::reshade::api::effect_technique a_technique) {
+			anyEnabled = anyEnabled || a_runtime->get_technique_state(a_technique);
+		});
+		return anyEnabled;
 	}
 
 	template <class F>
