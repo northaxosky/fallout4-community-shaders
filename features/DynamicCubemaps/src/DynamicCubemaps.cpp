@@ -232,6 +232,10 @@ namespace cs::features
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& registration) {
 				if (registration.targetId == cs::engine::ShaderInjectionTarget::kImageSpace)
 					registration.bind = [this](ID3D11DeviceContext* a_context) { BindImageSpace(a_context); };
+				else if (registration.targetId == cs::engine::ShaderInjectionTarget::kBsWater)
+					registration.bind = [this](ID3D11DeviceContext*) {
+						_waterFrame.store(cs::engine::GetFrameCount(), std::memory_order_relaxed);
+					};
 			})) {
 			FailLoad(
 				"DynamicCubemaps could not register its water, composite, "
@@ -691,11 +695,15 @@ namespace cs::features
 			_resourcesReady.load(std::memory_order_acquire)) {
 			const bool active =
 				_activeReflections.load(std::memory_order_acquire);
+			const auto bc6hValid = [this](std::uint32_t a_index) {
+				return _cubemapValid[a_index].load(std::memory_order_acquire) &&
+				       _bc6hValid[a_index].load(std::memory_order_acquire);
+			};
 			views = {
-				_cubemapValid[active ? 1 : 0].load(std::memory_order_acquire) ?
+				bc6hValid(active ? 1 : 0) ?
 					(active ? _reflectionsBC6H : _environmentBC6H).srv.get() :
 					nullptr,
-				_cubemapValid[0].load(std::memory_order_acquire) ?
+				bc6hValid(0) ?
 					_environmentBC6H.srv.get() :
 					nullptr,
 				cs::engine::GetSkyReflectionCubeSRV()
@@ -747,7 +755,7 @@ namespace cs::features
 		_cubemapValid[1].store(false, std::memory_order_release);
 		_resetCapture[1] = true;
 		// An in-flight capture predates this reset and must not publish as valid.
-		_reflectionsResetCaptured = false;
+		_resetCaptured[1] = false;
 	}
 
 	void DynamicCubemaps::ResolveReflectionMode()
@@ -901,8 +909,8 @@ namespace cs::features
 		// FO4 prepared positions are eye-relative, not relative to the engine's position-adjust anchor.
 		constants.CaptureCameraOrigin = { cameraOrigin.x, cameraOrigin.y, cameraOrigin.z, 0.0f };
 		_previousCaptureTime[index] = now;
-		if (a_reflections && _resetCapture[index])
-			_reflectionsResetCaptured = true;
+		if (_resetCapture[index])
+			_resetCaptured[index] = true;
 		_resetCapture[index] = false;
 		_cameraPreviousPosAdjust[index] = cameraOrigin;
 		DX::ThrowIfFailed(engine::WriteDiscard(context, _updateBuffer.get(), constants));
@@ -1061,19 +1069,29 @@ namespace cs::features
 		UnbindCompute(context);
 	}
 
+	bool DynamicCubemaps::WaterRecentlyDrew() const noexcept
+	{
+		const auto stamp = _waterFrame.load(std::memory_order_relaxed);
+		return stamp != UINT32_MAX && cs::engine::GetFrameCount() - stamp <= kWaterDrawHysteresisFrames;
+	}
+
 	void DynamicCubemaps::CompressToBC6H(bool a_reflections)
 	{
 		auto* context = cs::engine::GetImmediateContext();
 		if (!context) {
 			return;
 		}
-		ID3D11ShaderResourceView* source = _filteredArraySRV.get();
-		context->CSSetShaderResources(0, 1, &source);
-		context->CSSetShader(_bc6hEncodeCS.get(), nullptr, 0);
-		ID3D11Buffer* buffer = _bc6hBuffer.get();
-		context->CSSetConstantBuffers(0, 1, &buffer);
+		const std::uint32_t index = a_reflections ? 1 : 0;
+		const bool reset = std::exchange(_resetCaptured[index], false);
+		// FO4: water alone reads BC6H; skip the encode while none draws.
+		const bool bc6h = WaterRecentlyDrew();
+		if (bc6h) {
+			ID3D11ShaderResourceView* source = _filteredArraySRV.get();
+			context->CSSetShaderResources(0, 1, &source);
+			context->CSSetShader(_bc6hEncodeCS.get(), nullptr, 0);
+			ID3D11Buffer* buffer = _bc6hBuffer.get();
+			context->CSSetConstantBuffers(0, 1, &buffer);
 
-		{
 			// Keep the mip batch in one sample, including frames where this sparse pass is inactive.
 			cs::render::annotation::ScopedEvent timing(a_reflections ?
 														   "DynamicCubemaps::CompressReflections" :
@@ -1101,26 +1119,30 @@ namespace cs::features
 				_compressionDispatchCount.fetch_add(
 					1, std::memory_order_relaxed);
 			}
+			UnbindCompute(context);
 		}
-		UnbindCompute(context);
 
 		auto& compressed =
 			a_reflections ? _reflectionsBC6H : _environmentBC6H;
 		auto& published = a_reflections ? _reflections : _environment;
 		cs::render::annotation::ScopedEvent timing("DynamicCubemaps::Publish");
-		for (std::uint32_t level = 0; level < kBc6hMipLevels; ++level) {
-			for (std::uint32_t face = 0; face < 6; ++face) {
-				const bool tail = level >= kBc6hScratchMipLevels;
-				context->CopySubresourceRegion(
-					compressed.texture.get(),
-					D3D11CalcSubresource(level, face, kBc6hMipLevels),
-					0, 0, 0,
-					tail ? _bc6hTailScratchTexture.get() : _bc6hScratchTexture.get(),
-					tail ? D3D11CalcSubresource(0, (level - kBc6hScratchMipLevels) * 6 + face, 1) :
-						   D3D11CalcSubresource(level, face, kBc6hScratchMipLevels),
-					nullptr);
+		if (bc6h) {
+			for (std::uint32_t level = 0; level < kBc6hMipLevels; ++level) {
+				for (std::uint32_t face = 0; face < 6; ++face) {
+					const bool tail = level >= kBc6hScratchMipLevels;
+					context->CopySubresourceRegion(
+						compressed.texture.get(),
+						D3D11CalcSubresource(level, face, kBc6hMipLevels),
+						0, 0, 0,
+						tail ? _bc6hTailScratchTexture.get() : _bc6hScratchTexture.get(),
+						tail ? D3D11CalcSubresource(0, (level - kBc6hScratchMipLevels) * 6 + face, 1) :
+							   D3D11CalcSubresource(level, face, kBc6hScratchMipLevels),
+						nullptr);
+				}
 			}
 		}
+		if (bc6h || reset)
+			_bc6hValid[index].store(bc6h, std::memory_order_release);
 		context->CopyResource(
 			published.texture.get(),
 			_filtered.texture.get());
@@ -1129,7 +1151,7 @@ namespace cs::features
 			_inferred.texture.get());
 		if (!a_reflections) {
 			_cubemapValid[0].store(true, std::memory_order_release);
-		} else if (std::exchange(_reflectionsResetCaptured, false)) {
+		} else if (reset) {
 			_cubemapValid[1].store(true, std::memory_order_release);
 			_reflectionsGeneration.fetch_add(1, std::memory_order_release);
 		}

@@ -86,6 +86,7 @@ namespace cs::features
 		static constexpr std::uint32_t kBc6hMipLevels = kMipLevels;
 		// Mips down to one block (4x4 texels) encode into the quarter-size scratch.
 		static constexpr std::uint32_t kBc6hScratchMipLevels = 7;
+		static constexpr std::uint32_t kWaterDrawHysteresisFrames = 30;
 		static constexpr std::uint32_t kPreviewWidth = 512;
 		static constexpr std::uint32_t kPreviewHeight = 256;
 		// Water's CubeMapTex and the SSLR water march's SkyReflectionTex.
@@ -176,6 +177,7 @@ namespace cs::features
 			std::uint32_t a_endLevel,
 			bool a_doSetup);
 		void CompressToBC6H(bool a_reflections);
+		bool WaterRecentlyDrew() const noexcept;
 		void RenderCubemapPreview();
 		FeatureDebugTexture GetCubemapDebugTexture() const;
 		bool CreateResources(ID3D11Device* a_device);
@@ -198,6 +200,8 @@ namespace cs::features
 		std::atomic_bool _engineReflectionCube{ false };
 		std::atomic_bool _cameraReadyLastFrame{ false };
 		std::array<std::atomic_bool, 2> _cubemapValid{};
+		std::array<std::atomic_bool, 2> _bc6hValid{};
+		std::atomic_uint32_t _waterFrame{ UINT32_MAX };
 		std::atomic_uint32_t _captureSourceWidth{ 0 };
 		std::atomic_uint32_t _captureSourceHeight{ 0 };
 		std::atomic_uint32_t _captureSourceFormat{ 0 };
@@ -262,8 +266,8 @@ namespace cs::features
 			NextTask::kCaptureInferAndIrradianceA
 		};
 		std::array<bool, 2> _resetCapture{ true, true };
-		// The reflections capture in flight consumed a reset; set at capture, spent at publish.
-		bool _reflectionsResetCaptured = false;
+		// The capture in flight consumed a reset; set at capture, spent at publish.
+		std::array<bool, 2> _resetCaptured{};
 		std::array<DirectX::XMFLOAT3, 2> _cameraPreviousPosAdjust{};
 		std::array<double, 2> _previousCaptureTime{};
 		float _previousHoursPassed = 0.0f;
