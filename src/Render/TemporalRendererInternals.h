@@ -55,6 +55,16 @@ namespace cs::render::renderer_detail
 {
 	using namespace cs::features;
 
+	// One extra texel keeps the bilinear footprint at the render edge in the copy.
+	inline void CopyRenderRegion(ID3D11DeviceContext* a_context, ID3D11Texture2D* a_destination,
+		ID3D11Texture2D* a_source, std::uint32_t a_width, std::uint32_t a_height)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		a_source->GetDesc(&desc);
+		const D3D11_BOX box{ 0, 0, 0, (std::min)(a_width + 1, desc.Width), (std::min)(a_height + 1, desc.Height), 1 };
+		a_context->CopySubresourceRegion(a_destination, 0, 0, 0, 0, a_source, 0, &box);
+	}
+
 	inline auto* L = cs::log::Get("cs.feature.upscaling");
 
 	constexpr const wchar_t* kEncodeTexturesPath = L"Data\\Shaders\\FO4\\Upscaling\\EncodeTexturesCS.hlsl";

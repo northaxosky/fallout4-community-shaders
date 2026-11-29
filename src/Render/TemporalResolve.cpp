@@ -637,9 +637,11 @@ namespace cs::render
 		auto bufferArray = jitterCB->CB();
 		a_context->PSSetConstantBuffers(0, 1, &bufferArray);
 
+		// Depth-stencil copies must cover the whole subresource.
 		a_context->CopyResource(sceneDepthCopy->resource.get(), depthTexture);
 		a_context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
-		a_context->CopyResource(refractionNormalsCopy->resource.get(), refractionNormalsTexture);
+		const auto [renderWidth, renderHeight] = GetRenderSize();
+		CopyRenderRegion(a_context, refractionNormalsCopy->resource.get(), refractionNormalsTexture, renderWidth, renderHeight);
 
 		ID3D11ShaderResourceView* srvs[] = { refractionNormalsCopy->srv.get(),
 			sceneDepthCopy->srv.get() };
@@ -695,8 +697,8 @@ namespace cs::render
 		auto constants = upscalingDataCB->CB();
 		a_context->PSSetConstantBuffers(0, 1, &constants);
 
-		a_context->CopyResource(motionVectorSourceCopy->resource.get(), motionTexture);
-		a_context->CopyResource(pipboyMaskCopy->resource.get(), maskTexture);
+		CopyRenderRegion(a_context, motionVectorSourceCopy->resource.get(), motionTexture, renderWidth, renderHeight);
+		CopyRenderRegion(a_context, pipboyMaskCopy->resource.get(), maskTexture, renderWidth, renderHeight);
 		ID3D11ShaderResourceView* srvs[] = { motionVectorSourceCopy->srv.get(),
 			pipboyMaskCopy->srv.get(), vats ? vatsSourceSRV : pipboyMaskCopy->srv.get() };
 		a_context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
