@@ -82,7 +82,7 @@ namespace cs::render
 		struct JitterCB
 		{
 			float2 jitter;
-			float2 pad0;
+			float2 trueSamplingDim;
 		};
 
 		struct UpscalingDataCB

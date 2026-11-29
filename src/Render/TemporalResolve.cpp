@@ -624,8 +624,10 @@ namespace cs::render
 		ID3D11SamplerState* samplers[] = { cs::render::GetLinearClampSampler() };
 		a_context->PSSetSamplers(0, ARRAYSIZE(samplers), samplers);
 
+		const auto [renderWidth, renderHeight] = GetRenderSize();
 		JitterCB jitterData{};
 		jitterData.jitter = jitter;
+		jitterData.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) };
 		jitterCB->Update(jitterData);
 		auto bufferArray = jitterCB->CB();
 		a_context->PSSetConstantBuffers(0, 1, &bufferArray);
