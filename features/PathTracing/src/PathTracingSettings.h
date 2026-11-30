@@ -7,10 +7,10 @@
 
 namespace cs::features::path_tracing
 {
-	// DLSS Ray Reconstruction needs an NGX evaluation this port does not run yet.
 	inline constexpr std::array kDenoisers{
 		settings::Choice{ "NRD Reblur", cert::Denoiser::kNRDReblur },
 		settings::Choice{ "NRD Relax", cert::Denoiser::kNRDRelax },
+		settings::Choice{ "DLSS Ray Reconstruction", cert::Denoiser::kDLSSRR },
 		settings::Choice{ "Accumulation", cert::Denoiser::kAccumulation },
 		settings::Choice{ "None", cert::Denoiser::kNone }
 	};
@@ -98,7 +98,7 @@ namespace cs::features::path_tracing
 			settings::Field{ "Bounces", "Bounces", &Settings::Bounces, settings::Range{ 1, 8 } }.Help("Maximum indirect bounces per path."),
 			settings::Field{ "SamplesPerPixel", "Samples Per Pixel", &Settings::SamplesPerPixel, settings::Range{ 1, 16 } }.Help("Paths traced per pixel each frame."),
 			settings::ChoiceField{ "RussianRoulette", "Russian Roulette", &Settings::RussianRoulette, kRussianRoulette }.Help("Probabilistic early path termination."),
-			settings::ChoiceField{ "Denoiser", "Denoiser", &Settings::Denoiser, kDenoisers }.Help("Denoiser applied to the path traced signal."),
+			settings::ChoiceField{ "Denoiser", "Denoiser", &Settings::Denoiser, kDenoisers }.Help("Denoiser applied to the path traced signal. DLSS Ray Reconstruction takes over from DLSS in Upscaling and falls back to NRD Reblur when DLSS is not the upscaler."),
 			settings::Field{ "Directional", "Directional Strength", &Settings::Directional, settings::Range{ 0.0f, 20.0f } },
 			settings::Field{ "Point", "Point Strength", &Settings::Point, settings::Range{ 0.0f, 20.0f } },
 			settings::Field{ "Emissive", "Emissive Strength", &Settings::Emissive, settings::Range{ 0.0f, 20.0f } },

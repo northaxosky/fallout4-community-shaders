@@ -414,6 +414,7 @@ namespace cs::features::cert
 		using GetSceneGraphCountersFn = void (*)(std::uint32_t& textures, std::uint32_t& models, std::uint32_t& instances);
 		using ReloadShadersFn = void (*)();
 		using UpdateFeatureDataFn = void (*)(void*, std::uint32_t);
+		using GetRRInputFn = void (*)(void*& diffuseAlbedo, void*& specularAlbedo, void*& specularHitDistance);
 
 		HMODULE module = nullptr;
 		InitializeRendererFn InitializeRenderer = nullptr;
@@ -433,6 +434,7 @@ namespace cs::features::cert
 		GetSceneGraphCountersFn GetSceneGraphCounters = nullptr;
 		ReloadShadersFn ReloadShaders = nullptr;
 		UpdateFeatureDataFn UpdateFeatureData = nullptr;
+		GetRRInputFn GetRRInput = nullptr;
 
 		static constexpr const wchar_t* kModuleName = L"CreationEngineRaytracing.dll";
 
@@ -470,6 +472,7 @@ namespace cs::features::cert
 			load(GetSceneGraphCounters, "GetSceneGraphCounters");
 			load(ReloadShaders, "ReloadShaders");
 			load(UpdateFeatureData, "UpdateFeatureData");
+			load(GetRRInput, "GetRRInput");
 			return true;
 		}
 	};

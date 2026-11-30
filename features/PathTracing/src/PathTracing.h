@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include <winrt/base.h>
 
@@ -57,10 +58,18 @@ namespace cs::features
 
 		bool CreateD3D12Device(IDXGIAdapter* a_adapter, ID3D11Device* a_device);
 		bool SetupResources();
+		[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> TraceExtent(const D3D11_TEXTURE2D_DESC& a_scene) const;
+		// Wraps CERT's shared outputs; they are recreated whenever its resolution changes.
+		void BindOutputs();
+		// Follows the upscaler's render size.
+		void UpdateTraceExtent();
 		// Render thread; true once CERT is initialized with its shared textures.
 		bool EnsureResources();
 		void ApplySettings();
 		[[nodiscard]] cert::Settings BuildSettings() const;
+		// DLSS RR only when DLSS upscales on the device CERT shares with it.
+		[[nodiscard]] bool RayReconstructionActive() const;
+		[[nodiscard]] render::temporal::RayReconstructionInputs RayReconstructionInputs() const;
 		[[nodiscard]] cert::FeatureData BuildFeatureData() const;
 		void PushFeatureData();
 
@@ -106,7 +115,7 @@ namespace cs::features
 		// The composite writes here, then copies over the scene color target.
 		winrt::com_ptr<ID3D11Texture2D> _compositeTexture;
 		winrt::com_ptr<ID3D11UnorderedAccessView> _compositeUAV;
-
+		winrt::com_ptr<ID3D11Buffer> _copyDepthMVCB;
 		winrt::com_ptr<ID3D11ComputeShader> _cubeToHemiCS;
 		winrt::com_ptr<ID3D11ComputeShader> _compositeCS;
 		winrt::com_ptr<ID3D11VertexShader> _fullscreenVS;
@@ -127,6 +136,8 @@ namespace cs::features
 		bool _resourcesReady = false;
 		bool _failed = false;
 		bool _appliedEnabled = false;
+		bool _appliedRayReconstruction = false;
+		bool _sharedDevice = false;
 		bool _worldFrame = false;
 		std::string _status = "Waiting for the D3D11 device.";
 

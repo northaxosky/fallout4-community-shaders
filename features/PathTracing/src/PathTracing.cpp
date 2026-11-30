@@ -7,6 +7,7 @@
 #include <exception>
 #include <format>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #include "Log.h"
@@ -14,9 +15,12 @@
 #include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
+#include "Render/RayReconstruction.h"
 #include "Render/RenderHooks.h"
 #include "Render/ScopedContextState.h"
 #include "Render/SkyReflectionCube.h"
+#include "Render/TemporalPipeline.h"
+#include "Render/TemporalRenderer.h"
 #include "Utils/CSUtil.h"
 
 #include "RE/S/Setting.h"
@@ -79,9 +83,10 @@ namespace cs::features
 
 		struct CopyDepthMVConstants
 		{
-			float invTargetSize[2];
-			float pad[2];
+			std::uint32_t traceExtent[2];
+			std::uint32_t pad[2];
 		};
+
 	}
 
 	PathTracing* PathTracing::GetSingleton()
@@ -118,6 +123,8 @@ namespace cs::features
 		// The sky hemisphere CERT samples on ray misses comes from the engine reflection cube.
 		if (!cs::engine::RegisterSkyReflectionCubeConsumer(*this, "PathTracing", [this] { return IsEnabled() && _resourcesReady; }))
 			L->warn("Sky reflection cube unavailable; the path traced sky stays black.");
+
+		render::temporal::ray_reconstruction::SetSource([this] { return RayReconstructionInputs(); });
 
 		L->info("Creation Engine Raytracing runtime bound");
 	}
@@ -202,9 +209,16 @@ namespace cs::features
 		a_device->GetImmediateContext(context.put());
 		DX::ThrowIfFailed(context->QueryInterface(IID_PPV_ARGS(_context11.put())));
 
-		if (FAILED(D3D12CreateDevice(a_adapter, D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(_device12.put())))) {
+		// Share the Upscaling bridge's native device so DLSS can read CERT's Ray Reconstruction guides.
+		if (auto* shared = render::TemporalPipeline::Get().GetSharedD3D12Device();
+			shared && SUCCEEDED(shared->QueryInterface(IID_PPV_ARGS(_device12.put())))) {
+			_sharedDevice = true;
+			L->info("CERT runs on the Upscaling bridge's D3D12 device");
+		} else if (FAILED(D3D12CreateDevice(a_adapter, D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(_device12.put())))) {
 			Disable("This GPU has no D3D12 feature level 12_1 device.");
 			return false;
+		} else {
+			L->info("CERT runs on a private D3D12 device; DLSS Ray Reconstruction is unavailable");
 		}
 		D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
 		if (FAILED(_device12->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))) ||
@@ -244,10 +258,11 @@ namespace cs::features
 			return false;
 
 		const auto sceneDesc = Describe(sceneColor);
-		auto* state = RE::BSGraphics::State::GetSingleton();
-		_width = state && state->screenWidth ? state->screenWidth : sceneDesc.Width;
-		_height = state && state->screenHeight ? state->screenHeight : sceneDesc.Height;
-		_api.SetResolution(_width, _height);
+		std::tie(_width, _height) = TraceExtent(sceneDesc);
+		// CERT treats SetResolution as its base extent and applies the engine's
+		// dynamic-resolution ratios to dispatches internally. Passing the DLSS
+		// render extent here would apply the scale twice.
+		_api.SetResolution(sceneDesc.Width, sceneDesc.Height);
 
 		auto* device12 = _device12.get();
 		const auto createShared = [&](D3D11_TEXTURE2D_DESC a_desc, std::string_view a_name) {
@@ -298,22 +313,13 @@ namespace cs::features
 		_settingsDirty.store(false, std::memory_order_release);
 		_api.SetSharedTextures(_albedo->resource12.get(), _normalRoughness->resource12.get(), _material->resource12.get());
 
-		cert::SharedTexture depth{}, motionVectors{}, main{};
-		_api.GetSharedTextures(depth, motionVectors, main);
-		if (!depth.shared || !motionVectors.shared || !main.shared)
-			throw std::runtime_error("CERT returned no shared output textures");
-		const auto wrap = [&](Output& a_output, ID3D11Texture2D* a_texture, DXGI_FORMAT a_viewFormat) {
-			a_output.texture.copy_from(a_texture);
-			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-			srvDesc.Format = a_viewFormat == DXGI_FORMAT_UNKNOWN ? Describe(a_texture).Format : a_viewFormat;
-			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-			srvDesc.Texture2D.MipLevels = 1;
-			DX::ThrowIfFailed(_device11->CreateShaderResourceView(a_texture, &srvDesc, a_output.srv.put()));
-		};
-		const auto depthFormat = Describe(depth.shared).Format;
-		wrap(_depth, depth.shared, depthFormat == DXGI_FORMAT_R32_TYPELESS ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN);
-		wrap(_motionVectors, motionVectors.shared, DXGI_FORMAT_UNKNOWN);
-		wrap(_main, main.shared, DXGI_FORMAT_UNKNOWN);
+		BindOutputs();
+
+		D3D11_BUFFER_DESC copyBufferDesc{};
+		copyBufferDesc.ByteWidth = sizeof(CopyDepthMVConstants);
+		copyBufferDesc.Usage = D3D11_USAGE_DEFAULT;
+		copyBufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		DX::ThrowIfFailed(_device11->CreateBuffer(&copyBufferDesc, nullptr, _copyDepthMVCB.put()));
 
 		// Same format as the scene color so the result copies straight back.
 		auto compositeDesc = sceneDesc;
@@ -344,6 +350,8 @@ namespace cs::features
 		settings.enabled = enabled;
 		settings.general.mode = enabled ? cert::Mode::kPathTracing : cert::Mode::kNone;
 		settings.general.denoiser = s.Denoiser;
+		if (s.Denoiser == cert::Denoiser::kDLSSRR && !RayReconstructionActive())
+			settings.general.denoiser = cert::Denoiser::kNRDReblur;
 
 		settings.raytracing.bounces = s.Bounces;
 		settings.raytracing.samplesPerPixel = s.SamplesPerPixel;
@@ -384,6 +392,52 @@ namespace cs::features
 		return settings;
 	}
 
+	std::pair<std::uint32_t, std::uint32_t> PathTracing::TraceExtent(const D3D11_TEXTURE2D_DESC& a_scene) const
+	{
+		// DLSS and FSR render into the top-left of each target at the render size.
+		auto [width, height] = render::TemporalPipeline::Get().Renderer().GetRenderSize();
+		if (!width || !height) {
+			auto* state = RE::BSGraphics::State::GetSingleton();
+			width = state && state->screenWidth ? state->screenWidth : a_scene.Width;
+			height = state && state->screenHeight ? state->screenHeight : a_scene.Height;
+		}
+		return { std::min(width, a_scene.Width), std::min(height, a_scene.Height) };
+	}
+
+	void PathTracing::BindOutputs()
+	{
+		cert::SharedTexture depth{}, motionVectors{}, main{};
+		_api.GetSharedTextures(depth, motionVectors, main);
+		if (!depth.shared || !motionVectors.shared || !main.shared)
+			throw std::runtime_error("CERT returned no shared output textures");
+		const auto wrap = [&](Output& a_output, ID3D11Texture2D* a_texture, DXGI_FORMAT a_viewFormat) {
+			a_output = {};
+			a_output.texture.copy_from(a_texture);
+			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+			srvDesc.Format = a_viewFormat == DXGI_FORMAT_UNKNOWN ? Describe(a_texture).Format : a_viewFormat;
+			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+			srvDesc.Texture2D.MipLevels = 1;
+			DX::ThrowIfFailed(_device11->CreateShaderResourceView(a_texture, &srvDesc, a_output.srv.put()));
+		};
+		const auto depthFormat = Describe(depth.shared).Format;
+		wrap(_depth, depth.shared, depthFormat == DXGI_FORMAT_R32_TYPELESS ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_UNKNOWN);
+		wrap(_motionVectors, motionVectors.shared, DXGI_FORMAT_UNKNOWN);
+		wrap(_main, main.shared, DXGI_FORMAT_UNKNOWN);
+	}
+
+	void PathTracing::UpdateTraceExtent()
+	{
+		auto* sceneColor = TargetTexture(kSceneColor);
+		if (!sceneColor)
+			return;
+		const auto [width, height] = TraceExtent(Describe(sceneColor));
+		if (width == _width && height == _height)
+			return;
+		L->info("trace extent changed from {}x{} to {}x{}; CERT base extent remains native", _width, _height, width, height);
+		_width = width;
+		_height = height;
+	}
+
 	cert::FeatureData PathTracing::BuildFeatureData() const
 	{
 		// Zeroed like CERT's own copy; its Fallout 4 materials read only the hair and skin blocks.
@@ -407,11 +461,39 @@ namespace cs::features
 	void PathTracing::ApplySettings()
 	{
 		const bool enabled = IsEnabled();
-		if (!_settingsDirty.exchange(false, std::memory_order_acq_rel) && enabled == _appliedEnabled)
+		const bool rayReconstruction = RayReconstructionActive();
+		if (!_settingsDirty.exchange(false, std::memory_order_acq_rel) && enabled == _appliedEnabled &&
+			rayReconstruction == _appliedRayReconstruction)
 			return;
 		_api.UpdateSettings(BuildSettings());
 		PushFeatureData();
 		_appliedEnabled = enabled;
+		_appliedRayReconstruction = rayReconstruction;
+	}
+
+	bool PathTracing::RayReconstructionActive() const
+	{
+		if (_settings.Denoiser != cert::Denoiser::kDLSSRR || !_sharedDevice || !_api.GetRRInput ||
+			!render::temporal::ray_reconstruction::IsSupported())
+			return false;
+		const auto effective = render::TemporalPipeline::Get().GetEffectiveConfiguration();
+		return effective.superResolutionEnabled && effective.superResolution == render::temporal::SuperResolutionMethod::kDLSS;
+	}
+
+	render::temporal::RayReconstructionInputs PathTracing::RayReconstructionInputs() const
+	{
+		if (!_resourcesReady || !IsEnabled() || !_appliedRayReconstruction || !_normalRoughness)
+			return {};
+		void* diffuseAlbedo = nullptr;
+		void* specularAlbedo = nullptr;
+		void* specularHitDistance = nullptr;
+		_api.GetRRInput(diffuseAlbedo, specularAlbedo, specularHitDistance);
+		return {
+			.diffuseAlbedo = static_cast<ID3D12Resource*>(diffuseAlbedo),
+			.specularAlbedo = static_cast<ID3D12Resource*>(specularAlbedo),
+			.normalRoughness = _normalRoughness->resource12.get(),
+			.specularHitDistance = static_cast<ID3D12Resource*>(specularHitDistance)
+		};
 	}
 
 	void PathTracing::OnEnabledChanged(bool) noexcept
@@ -435,6 +517,7 @@ namespace cs::features
 		try {
 			if (!EnsureResources())
 				return;
+			UpdateTraceExtent();
 			ApplySettings();
 			if (!IsEnabled())
 				return;
@@ -557,6 +640,11 @@ namespace cs::features
 		}
 
 		cs::render::annotation::ScopedEvent event("PathTracing::Composite");
+		const CopyDepthMVConstants constants{
+			.traceExtent = { _width, _height },
+			.pad = { 0, 0 }
+		};
+		a_context->UpdateSubresource(_copyDepthMVCB.get(), 0, nullptr, &constants, 0, 0);
 		{
 			cs::render::ScopedContextState scope(a_context, _passState.get());
 			ID3D11ShaderResourceView* srvs[] = { _main.srv.get(), sceneSRV };
@@ -566,6 +654,8 @@ namespace cs::features
 			a_context->CSSetShaderResources(0, static_cast<UINT>(std::size(srvs)), srvs);
 			a_context->CSSetSamplers(0, 1, &sampler);
 			a_context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+			auto* buffer = _copyDepthMVCB.get();
+			a_context->CSSetConstantBuffers(0, 1, &buffer);
 			a_context->Dispatch(Groups(compositeDesc.Width), Groups(compositeDesc.Height), 1);
 		}
 		a_context->CopyResource(sceneTexture, _compositeTexture.get());
@@ -579,24 +669,16 @@ namespace cs::features
 		auto* depthDSV = cs::engine::GetDepthStencilDSV(RE::BSGraphics::DepthStencilTargetID::kMain);
 		if (!motionRTV || !motionTexture || !depthDSV)
 			return;
-
-		const auto motionDesc = Describe(motionTexture);
-		const CopyDepthMVConstants constants{ { 1.0f / static_cast<float>(motionDesc.Width), 1.0f / static_cast<float>(motionDesc.Height) }, { 0.0f, 0.0f } };
-		static winrt::com_ptr<ID3D11Buffer> constantBuffer;
-		if (!constantBuffer) {
-			D3D11_BUFFER_DESC bufferDesc{};
-			bufferDesc.ByteWidth = sizeof(CopyDepthMVConstants);
-			bufferDesc.Usage = D3D11_USAGE_DEFAULT;
-			bufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-			DX::ThrowIfFailed(_device11->CreateBuffer(&bufferDesc, nullptr, constantBuffer.put()));
-		}
-		a_context->UpdateSubresource(constantBuffer.get(), 0, nullptr, &constants, 0, 0);
-
 		cs::render::annotation::ScopedEvent event("PathTracing::CopyDepthMotionVectors");
 		cs::render::ScopedContextState scope(a_context, _passState.get());
+		const CopyDepthMVConstants constants{
+			.traceExtent = { _width, _height },
+			.pad = { 0, 0 }
+		};
+		a_context->UpdateSubresource(_copyDepthMVCB.get(), 0, nullptr, &constants, 0, 0);
 		D3D11_VIEWPORT viewport{};
-		viewport.Width = static_cast<float>(motionDesc.Width);
-		viewport.Height = static_cast<float>(motionDesc.Height);
+		viewport.Width = static_cast<float>(_width);
+		viewport.Height = static_cast<float>(_height);
 		viewport.MaxDepth = 1.0f;
 		a_context->RSSetViewports(1, &viewport);
 		a_context->RSSetState(_rasterizerState.get());
@@ -608,7 +690,7 @@ namespace cs::features
 		a_context->PSSetShader(_copyDepthMVPS.get(), nullptr, 0);
 		ID3D11ShaderResourceView* srvs[] = { _depth.srv.get(), _motionVectors.srv.get(), _main.srv.get() };
 		a_context->PSSetShaderResources(0, static_cast<UINT>(std::size(srvs)), srvs);
-		auto* buffer = constantBuffer.get();
+		auto* buffer = _copyDepthMVCB.get();
 		a_context->PSSetConstantBuffers(0, 1, &buffer);
 		a_context->Draw(3, 0);
 	}
@@ -625,6 +707,14 @@ namespace cs::features
 			field(&Settings::SamplesPerPixel);
 			field.Choice(&Settings::RussianRoulette);
 			field.Choice(&Settings::Denoiser);
+			if (_live.Draft().Denoiser == cert::Denoiser::kDLSSRR && _resourcesReady) {
+				const char* reason = !_sharedDevice ? "Ray Reconstruction needs Upscaling's D3D12 device; NRD Reblur is used instead." :
+				                     !render::temporal::ray_reconstruction::IsSupported() ? "DLSS Ray Reconstruction is not available on this GPU or driver; NRD Reblur is used instead." :
+				                     !_appliedRayReconstruction ? "Set the Upscaling method to DLSS to use Ray Reconstruction; NRD Reblur is used until then." :
+				                                                  nullptr;
+				if (reason)
+					dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusWarning), "%s", reason);
+			}
 		}
 		if (const ui::Section section{ "path-tracing-lighting", "Lighting" }; section) {
 			field(&Settings::Directional, { .format = "%.2f" });

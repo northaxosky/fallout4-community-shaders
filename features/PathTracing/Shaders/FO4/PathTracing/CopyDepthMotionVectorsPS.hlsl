@@ -7,7 +7,7 @@ Texture2D<float4> Traced : register(t2);
 
 cbuffer CopyCB : register(b0)
 {
-	float2 InvTargetSize;
+	uint2 TraceExtent;
 	float2 Pad;
 };
 
@@ -19,14 +19,11 @@ struct PSOut
 
 PSOut main(float4 position : SV_Position)
 {
-	uint width, height;
-	TracedDepth.GetDimensions(width, height);
-	const float2 uv = position.xy * InvTargetSize;
-	const int3 pixel = int3(min(uint2(uv * float2(width, height)), uint2(width, height) - 1), 0);
+	const uint2 pixel = min(uint2(position.xy), TraceExtent - 1);
 
 	PSOut o;
-	o.depth = TracedDepth.Load(pixel);
+	o.depth = TracedDepth.Load(int3(pixel, 0));
 	// Misses keep the game's motion vectors; the sky is still rasterized.
-	o.motionVectors = float4(TracedMotionVectors.Load(pixel).xy, 0.0, Traced.Load(pixel).a);
+	o.motionVectors = float4(TracedMotionVectors.Load(int3(pixel, 0)).xy, 0.0, Traced.Load(int3(pixel, 0)).a);
 	return o;
 }

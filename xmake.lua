@@ -129,10 +129,12 @@ end)
 
 local required_sdk_assets = {
     "features/Upscaling/Shaders/Upscaling/Streamline/nvngx_dlss.dll",
+    "features/Upscaling/Shaders/Upscaling/Streamline/nvngx_dlssd.dll",
     "features/Upscaling/Shaders/Upscaling/Streamline/nvngx_dlssg.dll",
     "features/Upscaling/Shaders/Upscaling/Streamline/sl.interposer.dll",
     "features/Upscaling/Shaders/Upscaling/Streamline/sl.common.dll",
     "features/Upscaling/Shaders/Upscaling/Streamline/sl.dlss.dll",
+    "features/Upscaling/Shaders/Upscaling/Streamline/sl.dlss_d.dll",
     "features/Upscaling/Shaders/Upscaling/Streamline/sl.dlss_g.dll",
     "features/Upscaling/Shaders/Upscaling/Streamline/sl.fsr.dll",
     "features/Upscaling/Shaders/Upscaling/Streamline/sl.fsr_g.dll",
