@@ -642,7 +642,6 @@ namespace cs::render
 		// Depth-stencil copies must cover the whole subresource.
 		a_context->CopyResource(sceneDepthCopy->resource.get(), depthTexture);
 		a_context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
-		const auto [renderWidth, renderHeight] = GetRenderSize();
 		CopyRenderRegion(a_context, refractionNormalsCopy->resource.get(), refractionNormalsTexture, renderWidth, renderHeight);
 
 		ID3D11ShaderResourceView* srvs[] = { refractionNormalsCopy->srv.get(),
