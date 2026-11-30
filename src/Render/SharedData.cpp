@@ -247,14 +247,11 @@ namespace cs::render
 				data.shared = BuildSharedData(nextTimer, *camera, data.fo4);
 				FeatureManager::Get().WriteSharedFrameDataAll(data.shared);
 				const auto resolution = GetRenderResolution();
-				// OG deferred, water and tiled-lighting shaders carry no dynamic-resolution constants.
-				const bool fullScale = REX::FModule::IsRuntimeOG();
-				const DirectX::XMFLOAT2 ratio{ fullScale ? 1.0f : resolution.widthRatio, fullScale ? 1.0f : resolution.heightRatio };
-				const DirectX::XMFLOAT2 previousRatio{
-					fullScale ? 1.0f : resolution.previousWidthRatio, fullScale ? 1.0f : resolution.previousHeightRatio
-				};
+				const DirectX::XMFLOAT2 ratio{ resolution.widthRatio, resolution.heightRatio };
+				const DirectX::XMFLOAT2 previousRatio{ resolution.previousWidthRatio, resolution.previousHeightRatio };
 				const float size = static_cast<float>(resolution.output.width);
-				const float clamp = fullScale ? (size - 1.0f) / size : ratio.x - 0.5f / size;
+				// Native OG clamps to the last whole render texel, NG/AE half a texel in.
+				const float clamp = REX::FModule::IsRuntimeOG() ? (static_cast<float>(resolution.render.width) - 1.0f) / size : ratio.x - 0.5f / size;
 				data.frame = PackFrameData(*camera, ratio, previousRatio, ratio.x - clamp);
 				data.fo4.DeltaTime = delta;
 				data.shared.ResetHistory = GetFrameState().HasReset() ? 1u : 0u;

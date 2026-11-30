@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Upscaling: on OG 1.10.163, depth of field is now correct across the whole screen.
+- Upscaling: on OG 1.10.163, depth of field, dynamic cubemap reflections, water screen-space reflections, subsurface scattering and skylighting are now correct across the whole screen.
 - Motion Vector Fixes: grass swaying in wind now has motion vectors.
 - Upscaling: FSR 3 ghosts less on fire, smoke and particles; DLSS and FSR ghost less on water.
 - Frame Generation: turning it on or off, or changing its method, now applies at the next launch.
