@@ -1,5 +1,5 @@
-#include "Render/OccluderBatch.h"
-#include "Render/OccluderPasses.h"
+#include "Render/Occlusion/OccluderBatch.h"
+#include "Render/Occlusion/OccluderPasses.h"
 
 #include "Log.h"
 #include "Render/Annotation.h"

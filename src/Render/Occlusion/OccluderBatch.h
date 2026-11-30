@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Render/PrecipitationOcclusion.h"
+#include "Render/Occlusion/PrecipitationOcclusion.h"
 
 #include <array>
 #include <atomic>

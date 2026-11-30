@@ -1,6 +1,6 @@
-#include "Render/OccluderGather.h"
+#include "Render/Occlusion/OccluderGather.h"
 
-#include "Render/OrthoFrustum.h"
+#include "Render/Occlusion/OrthoFrustum.h"
 #include "Telemetry/Telemetry.h"
 
 #include <cstdint>

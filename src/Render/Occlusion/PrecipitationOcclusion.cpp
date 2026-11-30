@@ -1,12 +1,12 @@
-#include "Render/PrecipitationOcclusion.h"
+#include "Render/Occlusion/PrecipitationOcclusion.h"
 
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
-#include "Render/OccluderBatch.h"
-#include "Render/OccluderGather.h"
-#include "Render/OccluderPasses.h"
+#include "Render/Occlusion/OccluderBatch.h"
+#include "Render/Occlusion/OccluderGather.h"
+#include "Render/Occlusion/OccluderPasses.h"
 
 #include <d3d11.h>
 

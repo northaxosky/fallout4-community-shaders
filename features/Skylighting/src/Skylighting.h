@@ -2,7 +2,7 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
-#include "Render/PrecipitationOcclusion.h"
+#include "Render/Occlusion/PrecipitationOcclusion.h"
 #include "Render/ShadowCascades.h"
 #include "Render/SharedFeatureData.h"
 #include "Render/SunShadowLights.h"

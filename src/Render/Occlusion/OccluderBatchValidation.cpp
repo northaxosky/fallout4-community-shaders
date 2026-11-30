@@ -1,4 +1,4 @@
-#include "Render/OccluderBatch.h"
+#include "Render/Occlusion/OccluderBatch.h"
 
 #include "Log.h"
 #include "Render/Annotation.h"
