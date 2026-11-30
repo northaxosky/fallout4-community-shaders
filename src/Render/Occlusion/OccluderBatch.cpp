@@ -57,21 +57,7 @@ namespace cs::engine
 			std::to_underlying(Flag::kCombined) | std::to_underlying(Flag::kInstanced);
 		constexpr std::uint32_t kMergeTechnique = std::to_underlying(Flag::kCombined) | std::to_underlying(Flag::kInstanced);
 
-		// Mirrors OccluderBatchVS.hlsl Record.
-		struct Record
-		{
-			float world[4][4];
-			std::uint32_t vertexOffset;
-			std::uint32_t indexOffset;
-			std::uint32_t slotOffset;
-			// Heap indices (vertex, index << 4, slot << 8) and the half-position bit 12.
-			std::uint32_t heaps;
-			std::uint32_t stride;
-			std::uint32_t indexCount;
-			std::uint32_t trianglesPerSlot;
-			std::uint32_t instanceBase;
-		};
-		static_assert(sizeof(Record) == 96);
+		using Record = BatchRecord;
 
 		constexpr std::uint32_t kHalfPosition = 1u << 12;
 
@@ -400,94 +386,6 @@ namespace cs::engine
 			return a_geometry.GetRTTI() == rtti.get();
 		}
 
-		// Returns the reason an occluder cannot batch; empty when it was recorded.
-		[[nodiscard]] std::optional<BatchFallback> TryRecord(
-			const RE::BSLightingShaderProperty& a_property,
-			RE::BSGeometry& a_geometry,
-			std::uint32_t a_technique,
-			BatchClass& a_class)
-		{
-			if (const auto unbatchable = a_technique & ~kBatchableTechnique)
-				return UnbatchableReason(unbatchable);
-			if (a_property.flags.any(ShaderFlag::kVATSTarget))
-				return BatchFallback::kVatsTarget;
-			// The engine builds no draw for animated properties; neither do we.
-			const auto* alpha = a_geometry.GetAlphaProperty();
-			if (a_property.controllers || (alpha && alpha->controllers))
-				return BatchFallback::kAnimated;
-
-			const bool merge = (a_technique & kMergeTechnique) == kMergeTechnique;
-			if (!(g_classMask.load(std::memory_order_relaxed) & 1u << static_cast<unsigned>(merge ? BatchClass::kMergeInstanced : BatchClass::kPlain)))
-				return BatchFallback::kClassDisabled;
-			auto* shape = static_cast<RE::BSTriShape*>(&a_geometry);
-			auto* renderer = static_cast<RE::BSGraphics::TriShape*>(a_geometry.rendererData);
-			if (!renderer)
-				return BatchFallback::kRendererData;
-			if (!Ready(renderer->vertexBuffer) || !Ready(renderer->indexBuffer))
-				return BatchFallback::kBufferNotReady;
-
-			Record record{};
-			std::uint32_t indexCount = 0;
-			RE::BSMergeInstancedTriShape* merged = nullptr;
-			if (merge) {
-				merged = a_geometry.IsBSMergeInstancedTriShape();
-				if (!merged)
-					return BatchFallback::kMergeShape;
-				// The engine reads the LOD bands only for type 5, else numTriangles.
-				indexCount = (a_geometry.type == kMeshLODType ? a_geometry.GetRenderableTris(kDefaultLodMode) : shape->numTriangles) * 3;
-			} else if (a_geometry.type == kPlainType) {
-				indexCount = shape->numTriangles * 3;
-			} else if (a_geometry.type == kMeshLODType && IsMeshLOD(a_geometry)) {
-				indexCount = a_geometry.GetRenderableTris(kDefaultLodMode) * 3;
-			} else {
-				return BatchFallback::kGeometryType;
-			}
-			if (indexCount == 0)
-				return BatchFallback::kNoIndices;
-
-			const int vertexHeap = g_heaps.Slot(*renderer->vertexBuffer);
-			const int indexHeap = g_heaps.Slot(*renderer->indexBuffer);
-			if (vertexHeap < 0 || indexHeap < 0)
-				return BatchFallback::kHeapView;
-			record.heaps = static_cast<std::uint32_t>(vertexHeap) | static_cast<std::uint32_t>(indexHeap) << 4;
-			record.vertexOffset = renderer->vertexBuffer->dataOffset;
-			record.indexOffset = renderer->indexBuffer->dataOffset;
-			record.indexCount = indexCount;
-
-			if (merge) {
-				auto* slots = merged->shapeIdLookupTable;
-				auto* instances = merged->shapeDataBuffer;
-				if (!Ready(slots) || !instances || !instances->buffer || Load(instances->pendingRequests.load_unchecked()) != 0)
-					return BatchFallback::kStructuredNotReady;
-				const int slotHeap = g_heaps.Slot(*slots);
-				if (slotHeap < 0)
-					return BatchFallback::kHeapView;
-				const auto result = g_pool.Acquire(reinterpret_cast<ID3D11Buffer*>(instances->buffer), record.instanceBase);
-				if (result != InstancePool::Result::kOk)
-					return result == InstancePool::Result::kFull ? BatchFallback::kPoolFull : BatchFallback::kStructuredNotReady;
-				record.heaps |= static_cast<std::uint32_t>(slotHeap) << 8;
-				record.slotOffset = slots->dataOffset;
-				record.stride = merged->vertexStride;
-				record.trianglesPerSlot = merged->trianglesPerSlot;
-			} else {
-				auto& desc = renderer->vertexDesc;
-				record.stride = desc.GetSize();
-				// Exactly one of the vertex and full-precision bits means half floats.
-				using Vertex = RE::BSGraphics::Vertex;
-				if (desc.HasFlag(Vertex::VF_VERTEX) != desc.HasFlag(Vertex::VF_FULLPREC))
-					record.heaps |= kHalfPosition;
-			}
-
-			FillWorld(record, a_geometry.world);
-			a_class = merge ? BatchClass::kMergeInstanced : BatchClass::kPlain;
-			auto& arena = g_arenas[GroupIndex(a_class, a_property.flags.any(ShaderFlag::kTwoSided))];
-			const auto slot = arena.count.fetch_add(1, std::memory_order_relaxed);
-			if (slot >= kArenaCapacity)
-				return BatchFallback::kArenaFull;
-			arena.records[slot] = record;
-			return std::nullopt;
-		}
-
 		[[nodiscard]] std::unique_ptr<Resources> CreateResources()
 		{
 			auto* device = GetDevice();
@@ -565,26 +463,116 @@ namespace cs::engine
 		return g_stats;
 	}
 
-	BatchDecision RecordOccluder(
-		OccluderBatchMode a_mode,
+	BatchOutcome ClassifyBatchable(
 		const RE::BSLightingShaderProperty& a_property,
 		RE::BSGeometry& a_geometry,
 		std::uint32_t a_technique)
 	{
+		BatchOutcome outcome;
+		const auto fallback = [&](BatchFallback a_reason) {
+			outcome.fallback = a_reason;
+			return outcome;
+		};
+		if (const auto unbatchable = a_technique & ~kBatchableTechnique)
+			return fallback(UnbatchableReason(unbatchable));
+		if (a_property.flags.any(ShaderFlag::kVATSTarget))
+			return fallback(BatchFallback::kVatsTarget);
+		// The engine builds no draw for animated properties; neither do we.
+		const auto* alpha = a_geometry.GetAlphaProperty();
+		if (a_property.controllers || (alpha && alpha->controllers))
+			return fallback(BatchFallback::kAnimated);
+
+		const bool merge = (a_technique & kMergeTechnique) == kMergeTechnique;
+		auto* shape = static_cast<RE::BSTriShape*>(&a_geometry);
+		auto* renderer = static_cast<RE::BSGraphics::TriShape*>(a_geometry.rendererData);
+		if (!renderer)
+			return fallback(BatchFallback::kRendererData);
+		if (!Ready(renderer->vertexBuffer) || !Ready(renderer->indexBuffer))
+			return fallback(BatchFallback::kBufferNotReady);
+
+		auto& record = outcome.record;
+		std::uint32_t indexCount = 0;
+		RE::BSMergeInstancedTriShape* merged = nullptr;
+		if (merge) {
+			merged = a_geometry.IsBSMergeInstancedTriShape();
+			if (!merged)
+				return fallback(BatchFallback::kMergeShape);
+			// The engine reads the LOD bands only for type 5, else numTriangles.
+			indexCount = (a_geometry.type == kMeshLODType ? a_geometry.GetRenderableTris(kDefaultLodMode) : shape->numTriangles) * 3;
+		} else if (a_geometry.type == kPlainType) {
+			indexCount = shape->numTriangles * 3;
+		} else if (a_geometry.type == kMeshLODType && IsMeshLOD(a_geometry)) {
+			indexCount = a_geometry.GetRenderableTris(kDefaultLodMode) * 3;
+		} else {
+			return fallback(BatchFallback::kGeometryType);
+		}
+		if (indexCount == 0)
+			return fallback(BatchFallback::kNoIndices);
+
+		const int vertexHeap = g_heaps.Slot(*renderer->vertexBuffer);
+		const int indexHeap = g_heaps.Slot(*renderer->indexBuffer);
+		if (vertexHeap < 0 || indexHeap < 0)
+			return fallback(BatchFallback::kHeapView);
+		record.heaps = static_cast<std::uint32_t>(vertexHeap) | static_cast<std::uint32_t>(indexHeap) << 4;
+		record.vertexOffset = renderer->vertexBuffer->dataOffset;
+		record.indexOffset = renderer->indexBuffer->dataOffset;
+		record.indexCount = indexCount;
+
+		if (merge) {
+			auto* slots = merged->shapeIdLookupTable;
+			auto* instances = merged->shapeDataBuffer;
+			if (!Ready(slots) || !instances || !instances->buffer || Load(instances->pendingRequests.load_unchecked()) != 0)
+				return fallback(BatchFallback::kStructuredNotReady);
+			const int slotHeap = g_heaps.Slot(*slots);
+			if (slotHeap < 0)
+				return fallback(BatchFallback::kHeapView);
+			outcome.instances = reinterpret_cast<ID3D11Buffer*>(instances->buffer);
+			record.heaps |= static_cast<std::uint32_t>(slotHeap) << 8;
+			record.slotOffset = slots->dataOffset;
+			record.stride = merged->vertexStride;
+			record.trianglesPerSlot = merged->trianglesPerSlot;
+		} else {
+			auto& desc = renderer->vertexDesc;
+			record.stride = desc.GetSize();
+			// Exactly one of the vertex and full-precision bits means half floats.
+			using Vertex = RE::BSGraphics::Vertex;
+			if (desc.HasFlag(Vertex::VF_VERTEX) != desc.HasFlag(Vertex::VF_FULLPREC))
+				record.heaps |= kHalfPosition;
+		}
+
+		FillWorld(record, a_geometry.world);
+		outcome.batchClass = merge ? BatchClass::kMergeInstanced : BatchClass::kPlain;
+		outcome.twoSided = a_property.flags.any(ShaderFlag::kTwoSided);
+		return outcome;
+	}
+
+	BatchDecision RecordOccluder(OccluderBatchMode a_mode, BatchOutcome& a_outcome)
+	{
 		if (a_mode == OccluderBatchMode::kOff)
 			return BatchDecision::kStock;
-		auto batchClass = BatchClass::kPlain;
-		const auto reason = TryRecord(a_property, a_geometry, a_technique, batchClass);
 		// Only telemetry reads these; validation's scratch captures stay out.
 		const bool counting = telemetry::pump::Enabled() && !g_validating.load(std::memory_order_relaxed);
-		if (reason) {
-			if (counting) {
-				Count(*reason);
-			}
+		const auto reject = [&](BatchFallback a_reason) {
+			if (counting)
+				Count(a_reason);
 			return BatchDecision::kStock;
+		};
+		if (a_outcome.fallback)
+			return reject(*a_outcome.fallback);
+		if (!(g_classMask.load(std::memory_order_relaxed) & 1u << static_cast<unsigned>(a_outcome.batchClass)))
+			return reject(BatchFallback::kClassDisabled);
+		if (a_outcome.instances) {
+			const auto result = g_pool.Acquire(a_outcome.instances, a_outcome.record.instanceBase);
+			if (result != InstancePool::Result::kOk)
+				return reject(result == InstancePool::Result::kFull ? BatchFallback::kPoolFull : BatchFallback::kStructuredNotReady);
 		}
+		auto& arena = g_arenas[GroupIndex(a_outcome.batchClass, a_outcome.twoSided)];
+		const auto slot = arena.count.fetch_add(1, std::memory_order_relaxed);
+		if (slot >= kArenaCapacity)
+			return reject(BatchFallback::kArenaFull);
+		arena.records[slot] = a_outcome.record;
 		if (counting)
-			g_stats.batched[static_cast<std::size_t>(batchClass)].fetch_add(1, std::memory_order_relaxed);
+			g_stats.batched[static_cast<std::size_t>(a_outcome.batchClass)].fetch_add(1, std::memory_order_relaxed);
 		return BatchDecision::kRecorded;
 	}
 

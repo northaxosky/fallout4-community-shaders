@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "Render/Occlusion/OccluderBatch.h"
+#include "Render/Occlusion/OccluderClassify.h"
 #include "Render/RendererContext.h"
 #include "Telemetry/Telemetry.h"
 
@@ -26,57 +27,6 @@ namespace cs::engine
 		constexpr std::uint8_t kGeometryType15 = 15;
 		constexpr std::uint8_t kTreeAnimPassType = 11;
 		constexpr std::uint8_t kVatsPassType = 21;
-
-		[[nodiscard]] std::optional<OccluderReject> RejectOccluder(
-			const RE::BSLightingShaderProperty& a_property,
-			const RE::BSGeometry& a_geometry,
-			const OccluderPolicy& a_policy)
-		{
-			// FO4: the engine rejects skinned geometry before this builder runs.
-			if (a_property.flags.any(ShaderFlag::kSkinned) && a_property.flags.none(ShaderFlag::kTreeAnim))
-				return OccluderReject::kSkinned;
-
-			const bool validOccluder = a_property.flags.any(ShaderFlag::kZBufferWrite) &&
-			                           a_property.flags.none(
-										   ShaderFlag::kRefraction,
-										   ShaderFlag::kTempRefraction,
-										   ShaderFlag::kLODLandscape,
-										   ShaderFlag::kEyeReflect,
-										   ShaderFlag::kDecal,
-										   ShaderFlag::kDynamicDecal);
-			if (!validOccluder)
-				return OccluderReject::kFlags;
-			if (!(a_geometry.worldBound.fRadius > a_policy.minOccluderRadius))
-				return OccluderReject::kRadius;
-
-			// Only occluders above a probe lie on its ray to the sky
-			if (a_geometry.worldBound.center.z + a_geometry.worldBound.fRadius < a_policy.probeGridBottomZ - a_policy.belowGridMargin)
-				return OccluderReject::kBelowGrid;
-
-			RE::BSFadeNode* fadeNode = nullptr;
-			for (RE::NiNode* parent = a_geometry.parent; parent && !fadeNode; parent = parent->parent)
-				fadeNode = parent->IsFadeNode();
-
-			// FO4: only the REFR's root fade node carries userData, never leaf geometry.
-			if (!fadeNode || !fadeNode->userData)
-				return std::nullopt;
-
-			static const RE::BSFixedString bsxKey{ "BSX" };
-			if (const auto* bsx = fadeNode->GetExtraData<RE::BSXFlags>(bsxKey)) {
-				using Flag = RE::BSXFlags::Flag;
-				if (bsx->GetFlags().any(
-						Flag::kRagdoll,
-						Flag::kDynamic,
-						Flag::kAddon,
-						Flag::kNeedsTransformUpdate,
-						Flag::kMagicShaderParticles,
-						Flag::kLights,
-						Flag::kBreakable,
-						Flag::kSearchedBreakable))
-					return OccluderReject::kBsx;
-			}
-			return std::nullopt;
-		}
 
 		// Names the stock builder condition that upstream's predicate does not share.
 		[[nodiscard]] OwnBuildReason ClassifyStockRejection(
@@ -146,17 +96,16 @@ namespace cs::engine
 				const ScopedCaptureTimer timer{ GetCaptureTimings().passes };
 				auto& stats = GetOccluderStats();
 				const bool counting = telemetry::pump::Enabled();
-				const auto reject = RejectOccluder(*a_property, *a_geometry, capture->occluders);
-				if (reject) {
+				auto verdict = ClassifyOccluder(a_property, *a_geometry, capture->occluders);
+				if (verdict.kind == OccluderVerdictKind::kReject) {
 					if (counting)
-						stats.rejected[static_cast<std::size_t>(*reject)].fetch_add(1, std::memory_order_relaxed);
+						stats.rejected[static_cast<std::size_t>(verdict.reject)].fetch_add(1, std::memory_order_relaxed);
 					return nullptr;
 				}
 				if (counting)
 					stats.accepted.fetch_add(1, std::memory_order_relaxed);
 
-				if (capture->batchMode != OccluderBatchMode::kOff &&
-					RecordOccluder(capture->batchMode, *a_property, *a_geometry, OcclusionTechnique(*a_property, *a_geometry)) != BatchDecision::kStock)
+				if (capture->batchMode != OccluderBatchMode::kOff && RecordOccluder(capture->batchMode, verdict.batch) != BatchDecision::kStock)
 					return nullptr;
 
 				auto* passes = func(a_property, a_geometry, a_renderMode, a_accumulator);

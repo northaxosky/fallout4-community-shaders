@@ -5,7 +5,9 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
+struct ID3D11Buffer;
 struct ID3D11DepthStencilView;
 
 namespace RE
@@ -77,6 +79,40 @@ namespace cs::engine
 		return total;
 	}
 
+	// Mirrors OccluderBatchVS.hlsl Record.
+	struct BatchRecord
+	{
+		float world[4][4];
+		std::uint32_t vertexOffset;
+		std::uint32_t indexOffset;
+		std::uint32_t slotOffset;
+		// Heap indices (vertex, index << 4, slot << 8) and the half-position bit 12.
+		std::uint32_t heaps;
+		std::uint32_t stride;
+		std::uint32_t indexCount;
+		std::uint32_t trianglesPerSlot;
+		std::uint32_t instanceBase;
+	};
+	static_assert(sizeof(BatchRecord) == 96);
+
+	// Whether an accepted occluder batches, and the record that draws it.
+	struct BatchOutcome
+	{
+		// The reason it stays on the engine path; empty when it batches.
+		std::optional<BatchFallback> fallback;
+		BatchClass batchClass = BatchClass::kPlain;
+		bool twoSided = false;
+		BatchRecord record{};
+		// Merge shapes: the engine's instance buffer, mirrored into the pool.
+		ID3D11Buffer* instances = nullptr;
+	};
+
+	// Pure of capture state; any thread. a_technique is the stock occlusion technique.
+	[[nodiscard]] BatchOutcome ClassifyBatchable(
+		const RE::BSLightingShaderProperty& a_property,
+		RE::BSGeometry& a_geometry,
+		std::uint32_t a_technique);
+
 	enum class BatchDecision : std::uint8_t
 	{
 		// Build the engine pass as usual.
@@ -85,12 +121,8 @@ namespace cs::engine
 		kRecorded
 	};
 
-	// Slot-44 thunk, any thread. a_technique is the stock occlusion technique.
-	[[nodiscard]] BatchDecision RecordOccluder(
-		OccluderBatchMode a_mode,
-		const RE::BSLightingShaderProperty& a_property,
-		RE::BSGeometry& a_geometry,
-		std::uint32_t a_technique);
+	// Slot-44 thunk, any thread: records a batchable outcome for the capture's draw.
+	[[nodiscard]] BatchDecision RecordOccluder(OccluderBatchMode a_mode, BatchOutcome& a_outcome);
 
 	// Validation captures batch only the classes in a_mask, a bit per BatchClass.
 	void BeginValidationCapture(std::uint32_t a_mask) noexcept;
