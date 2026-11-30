@@ -24,18 +24,25 @@ Texture2D<float> DepthTex : register(t1);
 cbuffer JitterCB : register(b0)
 {
 	float2 jitter;
-	float2 pad0;
+	float2 TrueSamplingDim;
 };
 
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 
-	float2 originalUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
+	uint width;
+	uint height;
+	DepthTex.GetDimensions(width, height);
+	const float2 allocationDimensions = float2(width, height);
+	const float2 sourceScale = TrueSamplingDim / allocationDimensions;
+	const float2 maxSourceUv = (TrueSamplingDim - 0.5f) / allocationDimensions;
+
+	float2 originalUV = clamp(input.TexCoord * sourceScale, 0.0f, maxSourceUv);
 
 	float2 uv = originalUV - (jitter * SharedData::BufferDim.zw);
 
-	uv = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(uv, input.TexCoord);
+	uv = clamp(uv, 0.0f, maxSourceUv);
 
 	psout.RefractionNormals = RefractionNormals.SampleLevel(LinearSampler, uv, 0);
 	psout.Depth = DepthTex.SampleLevel(LinearSampler, uv, 0);
