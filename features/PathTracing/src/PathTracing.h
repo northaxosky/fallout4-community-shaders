@@ -53,7 +53,6 @@ namespace cs::features
 
 		// Render-thread phases.
 		void OnPreDeferredPrePass();
-		void OnPostDeferredPrePass();
 		void OnPreImagespace();
 
 		bool CreateD3D12Device(IDXGIAdapter* a_adapter, ID3D11Device* a_device);
@@ -74,7 +73,6 @@ namespace cs::features
 		void PushFeatureData();
 
 		void UpdateSkyHemisphere(ID3D11DeviceContext* a_context);
-		void CopyGBuffer(ID3D11DeviceContext* a_context);
 		void Composite(ID3D11DeviceContext* a_context);
 		void CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context);
 		void Disable(std::string a_reason) noexcept;

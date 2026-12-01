@@ -112,7 +112,6 @@ namespace cs::features
 			// CERT's texture and buffer hooks need Initialize before the first menu frame frees anything.
 			cs::engine::RegisterPostResetState(*this, [this] { EnsureResources(); }) &&
 			cs::engine::RegisterPreDeferredPrePass(*this, [this] { OnPreDeferredPrePass(); }) &&
-			cs::engine::RegisterPostDeferredPrePass(*this, [this] { OnPostDeferredPrePass(); }) &&
 			// Before the temporal chain reads depth, motion vectors and scene color.
 			cs::engine::RegisterPreImagespace(*this, [this] { OnPreImagespace(); }, cs::engine::HookPriority::OutermostPre);
 		if (!hooked) {
@@ -543,9 +542,21 @@ namespace cs::features
 				_api.UpdateJitter(jitter);
 			}
 			_api.UpdateCamera();
+
+			UpdateSkyHemisphere(_context11.get());
+			{
+				cs::render::annotation::ScopedEvent event("PathTracing::Execute");
+				DX::ThrowIfFailed(_context11->Signal(_fence11.get(), ++_fenceValue));
+				DX::ThrowIfFailed(_directQueue->Wait(_fence12.get(), _fenceValue));
+				_api.Execute();
+				_counters.lastFrame.store(_api.PostExecution(), std::memory_order_relaxed);
+				DX::ThrowIfFailed(_directQueue->Signal(_fence12.get(), ++_fenceValue));
+				// Raster is culled, so D3D11 has nothing to overlap with the trace.
+				DX::ThrowIfFailed(_context11->Wait(_fence11.get(), _fenceValue));
+			}
 			_worldFrame = true;
 		} catch (const std::exception& error) {
-			Disable(std::format("Path Tracing camera update failed: {}", error.what()));
+			Disable(std::format("Path Tracing trace failed: {}", error.what()));
 		}
 	}
 
@@ -563,22 +574,6 @@ namespace cs::features
 		}
 	}
 
-	void PathTracing::OnPostDeferredPrePass()
-	{
-		if (!_worldFrame)
-			return;
-		CopyGBuffer(_context11.get());
-	}
-
-	void PathTracing::CopyGBuffer(ID3D11DeviceContext* a_context)
-	{
-		cs::render::annotation::ScopedEvent event("PathTracing::CopyGBuffer");
-		if (auto* albedo = TargetTexture(kAlbedo))
-			a_context->CopyResource(_albedo->texture11.get(), albedo);
-		if (auto* material = TargetTexture(kMaterial))
-			a_context->CopyResource(_material->texture11.get(), material);
-	}
-
 	void PathTracing::OnPreImagespace()
 	{
 		if (!_worldFrame || !_resourcesReady || !IsEnabled())
@@ -586,18 +581,6 @@ namespace cs::features
 		_worldFrame = false;
 		auto* context = _context11.get();
 		try {
-			UpdateSkyHemisphere(context);
-
-			{
-				cs::render::annotation::ScopedEvent event("PathTracing::Execute");
-				// D3D12 starts after the D3D11 work recorded so far, and D3D11 resumes after the trace.
-				DX::ThrowIfFailed(_context11->Signal(_fence11.get(), ++_fenceValue));
-				DX::ThrowIfFailed(_directQueue->Wait(_fence12.get(), _fenceValue));
-				_api.Execute();
-				_counters.lastFrame.store(_api.PostExecution(), std::memory_order_relaxed);
-				DX::ThrowIfFailed(_directQueue->Signal(_fence12.get(), ++_fenceValue));
-				DX::ThrowIfFailed(_context11->Wait(_fence11.get(), _fenceValue));
-			}
 
 			Composite(context);
 			CopyDepthAndMotionVectors(context);
