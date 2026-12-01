@@ -180,8 +180,6 @@ namespace cs::features
 		// Top-down depth: which probes share a receiver's side of a roof.
 		cs::engine::OcclusionDepthMap _zenithMap;
 		std::atomic_bool _debugPreviewEnabled{ false };
-		// Debug only: every Nth capture diffs the batch against the engine; 0 is off.
-		std::atomic<std::uint32_t> _batchValidationInterval{ 0 };
 		std::atomic<DebugVisualization> _debugVisualization{ DebugVisualization::kOff };
 
 		static constexpr std::array<std::uint32_t, 3> kProbeArrayDims{ 256, 256, 128 };

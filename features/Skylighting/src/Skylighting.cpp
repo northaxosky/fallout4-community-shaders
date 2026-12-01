@@ -552,7 +552,7 @@ namespace cs::features
 				.minOccluderRadius = MIN_OCCLUDER_RADIUS,
 				.belowGridMargin = OCCLUSION_BELOW_GRID_MARGIN,
 				.probeGridBottomZ = probeGridBottomZ },
-			.batching = { _settings.BatchOccluders, _batchValidationInterval.load(std::memory_order_relaxed) },
+			.batching = { _settings.BatchOccluders, _settings.BatchValidationInterval },
 			.target = _zenithFrame ? _zenithMap.Target() : _occlusionMap.Target()
 		};
 		cs::engine::OcclusionCaptureResult result;
@@ -1045,13 +1045,8 @@ namespace cs::features
 
 	void Skylighting::DrawDebug()
 	{
-		// Runtime only: not part of the persisted settings.
-		auto interval = _batchValidationInterval.load(std::memory_order_relaxed);
-		const auto edit = ui::EditSetting(
-			{ "skylighting-batch-validation-interval", { .label = "Batch Validation Interval", .help = "Every Nth capture also renders the batchable occluders through the engine and the batch, logs the texels that differ, and checks the occluder scene against the engine's set. 0 is off." } },
-			interval, std::uint32_t{ 0 }, settings::Range<std::uint32_t>{ 0, 3600 });
-		if (edit.changed)
-			_batchValidationInterval.store(interval, std::memory_order_relaxed);
+		settings::SettingsEdit edit{ *this };
+		edit.Bind(_live)(&Settings::BatchValidationInterval);
 	}
 
 	namespace
