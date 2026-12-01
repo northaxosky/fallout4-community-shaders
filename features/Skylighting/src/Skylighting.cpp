@@ -610,36 +610,17 @@ namespace cs::features
 		const float extentY = extent(2.0f, 1);
 		const float depthRange = extent(1.0f, 2);
 
-		const auto& stats = cs::engine::GetOccluderStats();
-		const auto count = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
-		using Reject = cs::engine::OccluderReject;
-		const auto rejected = [&](Reject a_reason) { return count(stats.rejected[static_cast<std::size_t>(a_reason)]); };
-		using Own = cs::engine::OwnBuildReason;
-		const auto own = [&](Own a_reason) { return count(stats.ownBuilt[static_cast<std::size_t>(a_reason)]); };
-		const auto ownTotal = own(Own::kLandscape) + own(Own::kNotCasting) + own(Own::kAlphaBlended) + own(Own::kOther);
-
 		const auto& timings = cs::engine::GetCaptureTimings();
 		std::array<float, kCaptureTimers.size()> timerMs{};
-		std::string timerFields;
 		for (std::size_t i = 0; i < kCaptureTimers.size(); ++i) {
 			const auto now = (timings.*kCaptureTimers[i].slot).load(std::memory_order_relaxed);
 			timerMs[i] = _windowCaptures ? static_cast<float>(cs::engine::TicksToMs(now - _timerSnapshots[i]) / _windowCaptures) : 0.0f;
 			_timerSnapshots[i] = now;
 			_counters.timerMs[i].store(timerMs[i], std::memory_order_relaxed);
-			std::format_to(std::back_inserter(timerFields), "{}={:.3f} ", kCaptureTimers[i].key, timerMs[i]);
 		}
 		// Impl time outside accumulate and render: lock, binds, release.
 		const float setupTeardownMs = std::max(0.0f, timerMs[0] - timerMs[2] - timerMs[3]);
 		_counters.setupTeardownMs.store(setupTeardownMs, std::memory_order_relaxed);
-		const auto& batch = cs::engine::GetBatchStats();
-		std::string fallbackFields;
-		for (std::size_t i = 0; i < kBatchFallbackKeys.size(); ++i)
-			std::format_to(std::back_inserter(fallbackFields), "{}={} ", kBatchFallbackKeys[i], batch.fallback[i].load(std::memory_order_relaxed));
-		const auto gauge = [](const std::atomic<std::uint32_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
-		const auto& scene = cs::engine::GetOccluderSceneStats();
-
-		const auto cascadeSkipped = [&](CascadeSkip a_reason) { return count(_cascadeCounters.skipped[static_cast<std::size_t>(a_reason)]); };
-		const auto statusSkipped = [&](cs::engine::SunCascadeStatus a_status) { return count(_cascadeCounters.statusSkipped[static_cast<std::size_t>(a_status)]); };
 		const auto probeStateNames = std::array{ "pending", "dispatched", "not_full_sky", "no_occlusion", "no_grid", "disabled" };
 		const auto cellID = _grid.cellID;
 		const auto& block = _grid.block;
@@ -656,39 +637,15 @@ namespace cs::features
 				probeGpuMs = result.gpuTimeMs;
 		}
 		_probeCounters.gpuMs.store(probeGpuMs, std::memory_order_relaxed);
+		cs::telemetry::Sink sink;
+		CollectTelemetry(sink);
 		CaptureLog->log(
 			a_level,
-			"summary enabled={} state={} anchor_frames={} frame={} captures={} skipped_interior={} skipped_disabled={} skipped_targets={} failed={} "
-			"L={:.0f} sh4pi=({:.3f},{:.3f},{:.3f},{:.3f}) quadrant={} zenith_frame={} zenith_captures={} zenith_valid={} skipped_settled={} settled={} "
-			"accepted={} delegated={} own_built={} own_new={} own_landscape={} own_not_casting={} own_alpha_blended={} own_other={} stock_only={} "
-			"rej_skinned={} rej_flags={} rej_radius={} rej_below_grid={} rej_bsx={} rej_actor={} "
-			"batch_alpha_groups={} batch_alpha_groups_drawn={} batch_draws={} batch_pool_records={} {}"
-			"scene_leaves={} scene_records={} scene_fallback={} scene_engine_only={} scene_pending={} "
-			"cpu_ms_avg={:.3f} cpu_ms_max={:.3f} {}ms_setup_teardown={:.3f} stock_ds8_restored={} "
-			"mx_ext_x={:.3f} mx_ext_y={:.3f} mx_depth={:.3f} "
-			"sun_live_frames={} sun_live_skipped_unavailable={} sun_live_skipped_not_full_sky={} sun_live_skipped_no_light={} sun_live_skipped_unsupported_count={} sun_live_skipped_no_target={} sun_live_skipped_invalid={} sun_live_skipped_source={} sun_live_skipped_disabled={} "
-			"cascade_count={} split_end=({:.1f},{:.1f},{:.1f}) "
-			"probe_state={} probe_dispatches={} probe_skipped_not_full_sky={} probe_skipped_no_occlusion={} probe_skipped_no_grid={} resets={} resets_load={} resets_rebuild={} resets_enable={} resets_teleport={} "
-			"grid_cell=({},{},{}) array_origin=({},{},{}) valid_margin=({},{},{}) probe_update_gpu_ms={:.3f} water_draws_bound={} effect_draws_bound={} composite_draws_bound={} dflight_draws_bound={} tiled_dispatches_bound={} shadow_vis_draws_bound={}",
-			IsEnabled() ? 1 : 0, stateName, _anchorFrames, frameCount, count(_counters.captures), count(_counters.skippedInterior), count(_counters.skippedDisabled),
-			count(_counters.skippedTargets), count(_counters.failed),
-			occlusionDistance, OcclusionSHBasis4Pi.x, OcclusionSHBasis4Pi.y, OcclusionSHBasis4Pi.z, OcclusionSHBasis4Pi.w, frameCount % 4,
-			_zenithFrame ? 1 : 0, count(_counters.zenithCaptures), _counters.zenithValid.load(std::memory_order_relaxed) ? 1 : 0,
-			count(_counters.skippedSettled), _counters.settled.load(std::memory_order_relaxed) ? 1 : 0,
-			count(stats.accepted), count(stats.delegated), ownTotal, count(stats.ownNew),
-			own(Own::kLandscape), own(Own::kNotCasting), own(Own::kAlphaBlended), own(Own::kOther), count(stats.stockOnly),
-			rejected(Reject::kSkinned), rejected(Reject::kFlags), rejected(Reject::kRadius), rejected(Reject::kBelowGrid), rejected(Reject::kBsx), rejected(Reject::kActor),
-			gauge(batch.alphaGroups), gauge(batch.alphaGroupsDrawn), count(batch.draws), gauge(batch.poolRecords), fallbackFields,
-			gauge(scene.leaves), gauge(scene.records), gauge(scene.fallback), gauge(scene.engineOnly), gauge(scene.pending),
-			cpuMsAverage, _windowCpuMsMax, timerFields, setupTeardownMs, _counters.stockTargetRestored.load(std::memory_order_relaxed) ? 1 : 0,
-			extentX, extentY, depthRange,
-			count(_cascadeCounters.liveFrames), cascadeSkipped(CascadeSkip::kUnavailable), cascadeSkipped(CascadeSkip::kNotFullSky), statusSkipped(cs::engine::SunCascadeStatus::kNoLight),
-			statusSkipped(cs::engine::SunCascadeStatus::kUnsupportedCount), statusSkipped(cs::engine::SunCascadeStatus::kNoTarget), statusSkipped(cs::engine::SunCascadeStatus::kInvalid), cascadeSkipped(CascadeSkip::kSource), cascadeSkipped(CascadeSkip::kDisabled),
-			_cascadeCounters.count.load(std::memory_order_relaxed), _cascadeCounters.splitEnd[0].load(std::memory_order_relaxed), _cascadeCounters.splitEnd[1].load(std::memory_order_relaxed), _cascadeCounters.splitEnd[2].load(std::memory_order_relaxed),
-			probeStateNames[static_cast<std::size_t>(_probeState)], count(_probeCounters.dispatches), count(_probeCounters.skippedNotFullSky), count(_probeCounters.skippedNoOcclusion), count(_probeCounters.skippedNoGrid),
-			count(_probeCounters.resets), count(_probeCounters.resetsLoad), count(_probeCounters.resetsRebuild), count(_probeCounters.resetsEnable), count(_probeCounters.resetsTeleport),
-			grid[0], grid[1], grid[2], grid[3], grid[4], grid[5], grid[6], grid[7], grid[8], _probeCounters.gpuMs.load(std::memory_order_relaxed), count(_probeCounters.waterDraws),
-			count(_probeCounters.effectDraws), count(_probeCounters.compositeDraws), count(_probeCounters.lightDraws), count(_probeCounters.tiledDispatches), count(_probeCounters.shadowVisDraws));
+			"summary enabled={} state={} anchor_frames={} frame={} L={:.0f} sh4pi=({:.3f},{:.3f},{:.3f},{:.3f}) quadrant={} zenith_frame={} "
+			"mx_ext_x={:.3f} mx_ext_y={:.3f} mx_depth={:.3f} probe_state={} {}",
+			IsEnabled() ? 1 : 0, stateName, _anchorFrames, frameCount,
+			occlusionDistance, OcclusionSHBasis4Pi.x, OcclusionSHBasis4Pi.y, OcclusionSHBasis4Pi.z, OcclusionSHBasis4Pi.w, frameCount % 4, _zenithFrame ? 1 : 0,
+			extentX, extentY, depthRange, probeStateNames[static_cast<std::size_t>(_probeState)], sink.ToLine());
 		_windowCpuMsSum = 0.0;
 		_windowCpuMsMax = 0.0f;
 		_windowCaptures = 0;

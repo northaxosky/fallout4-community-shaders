@@ -68,32 +68,6 @@ namespace cs::engine
 		const OrthoFrustum& a_frustum,
 		const OccluderPolicy& a_policy);
 
-	struct OccluderSceneStats
-	{
-		// Queue overflows, each answered by a rebuild.
-		std::atomic<std::uint64_t> overflows{ 0 };
-		// As of the last sync.
-		std::atomic<std::uint32_t> leaves{ 0 };
-		std::atomic<std::uint32_t> records{ 0 };
-		std::atomic<std::uint32_t> fallback{ 0 };
-		std::atomic<std::uint32_t> engineOnly{ 0 };
-		std::atomic<std::uint32_t> pending{ 0 };
-		std::atomic<std::uint32_t> refs{ 0 };
-		std::atomic<std::uint32_t> cells{ 0 };
-		// Releases the engine garbage could not take yet; retried each sync.
-		std::atomic<std::uint32_t> releaseRetries{ 0 };
-		// Last set check; see CheckOccluderScene.
-		std::atomic<std::uint32_t> setExtra{ 0 };
-		std::atomic<std::uint32_t> setMissing{ 0 };
-		std::atomic<std::uint32_t> setExtraTransient{ 0 };
-		std::atomic<std::uint32_t> setMissingTransient{ 0 };
-		std::atomic<std::uint32_t> setFedMissing{ 0 };
-		// Reached geometry outside every held cell: the stock feed's.
-		std::atomic<std::uint32_t> setOutside{ 0 };
-	};
-
-	[[nodiscard]] OccluderSceneStats& GetOccluderSceneStats() noexcept;
-
 	// Scene sizes and the last set check under scene_ and set_ keys.
 	void CollectOccluderSceneTelemetry(telemetry::Sink& a_sink);
 }
