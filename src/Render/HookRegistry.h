@@ -5,7 +5,10 @@
 #include "Render/RenderHooks.h"
 
 #include <algorithm>
+#include <concepts>
+#include <expected>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -60,20 +63,36 @@ namespace cs::engine
 		return ReportHookInstall<Hook>(a_name);
 	}
 
-	// Detours a_id once; false, and logged, if the hook did not attach.
-	template <class Hook>
-	bool EnsureDetourInstalled(bool& a_installed, REL::VariantID a_id, const char* a_name)
+	// Runs a_install once; false, and logged, if it did not attach.
+	bool EnsureInstalled(bool& a_installed, std::string_view a_label, std::invocable auto a_install)
 	{
-		if (a_installed) {
+		if (a_installed)
 			return true;
-		}
 		auto* log = cs::log::Get("cs.hooks");
-		if (!InstallDetourHook<Hook>(a_id, a_name).installed) {
-			log->error("Hook failed on {}", a_name);
+		if (const auto installed = a_install(); !installed) {
+			log->error("Hook failed on {}: {}", a_label, installed.error());
 			return false;
 		}
 		a_installed = true;
-		log->info("Hook installed on {}", a_name);
+		log->info("Hook installed on {}", a_label);
 		return true;
+	}
+
+	// Redirects a_anchors through Hook once; see EnsureInstalled.
+	template <class Hook>
+	bool EnsureCallSitesInstalled(bool& a_installed, std::span<const CallSiteAnchor> a_anchors, std::string_view a_label)
+	{
+		return EnsureInstalled(a_installed, a_label, [&] { return InstallCallSites<Hook>(a_anchors); });
+	}
+
+	// Detours a_id once; see EnsureInstalled.
+	template <class Hook>
+	bool EnsureDetourInstalled(bool& a_installed, REL::VariantID a_id, const char* a_name)
+	{
+		return EnsureInstalled(a_installed, a_name, [&]() -> std::expected<void, std::string> {
+			if (auto install = InstallDetourHook<Hook>(a_id, a_name); !install.installed)
+				return std::unexpected(std::move(install.detail));
+			return {};
+		});
 	}
 }

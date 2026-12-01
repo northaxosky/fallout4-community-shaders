@@ -149,13 +149,10 @@ namespace cs::engine
 	std::expected<std::vector<std::uintptr_t>, std::string> ResolveSharedCallSites(
 		std::span<const CallSiteAnchor> a_anchors)
 	{
-		std::vector<std::uintptr_t> sites;
-		for (const auto& anchor : a_anchors) {
-			auto site = ResolveCallSite(anchor);
-			if (!site)
-				return std::unexpected(std::move(site.error()));
-			sites.push_back(*site);
-		}
+		auto resolved = ResolveAll(a_anchors);
+		if (!resolved)
+			return resolved;
+		const auto& sites = *resolved;
 		const auto target = &REL::ASM::CALL5::TARGET;
 		for (std::size_t i = 1; i < sites.size(); ++i) {
 			if (target(sites[i]) != target(sites[0])) {
@@ -164,7 +161,7 @@ namespace cs::engine
 					a_anchors[i].name, sites[i], target(sites[i]), a_anchors[0].name, target(sites[0])));
 			}
 		}
-		return sites;
+		return resolved;
 	}
 
 	std::expected<std::uintptr_t, std::string> ResolveCallSite(
@@ -232,6 +229,19 @@ namespace cs::engine
 		std::uintptr_t a_thunk) noexcept
 	{
 		return RedirectCall<6>(a_site, a_thunk);
+	}
+
+	std::expected<void, std::string> RedirectContextCalls(
+		std::span<const ContextCallRedirect> a_redirects)
+	{
+		const auto sites = ResolveAll(a_redirects, &ContextCallRedirect::anchor);
+		if (!sites)
+			return std::unexpected(sites.error());
+		for (std::size_t i = 0; i < sites->size(); ++i) {
+			if (auto redirected = RedirectContextCall((*sites)[i], a_redirects[i].thunk); !redirected)
+				return redirected;
+		}
+		return {};
 	}
 
 	std::expected<void, std::string> RedirectContextIndirectCall(
