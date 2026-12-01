@@ -43,7 +43,7 @@ namespace ScreenSpaceGI
 		float3 linAlbedo = albedo;
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
 		// FO4: native diffuse folds in powered DALC without an upstream Masks.z channel.
-		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalVS, normalWS, albedo, vertexAO);
+		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, albedo, vertexAO);
 		float maxScale = 1.0;
 		if (directionalAmbientColor.x > 0.0)
 			maxScale = min(maxScale, diffuseColor.x / directionalAmbientColor.x);
