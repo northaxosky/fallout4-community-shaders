@@ -78,7 +78,7 @@ namespace cs::features
 		void UpdateKernels();
 		void UpdateConstants(const cs::engine::WorldCameraRecord&, const cs::render::PixelRect& a_rect);
 		cs::render::PixelRect ResolveSkinRect();
-		bool CanRun() const noexcept { return _registrationsReady && IsEnabled() && !_unsupported && !_failed; }
+		bool CanRun() const noexcept { return IsEnabled() && !_unsupported && !_failed; }
 		bool SkinDrawnThisFrame() const noexcept { return _skinFrame.load(std::memory_order_relaxed) == cs::engine::GetFrameCount(); }
 		void ApplyNativeControls();
 		void RestoreNativeControls() noexcept;

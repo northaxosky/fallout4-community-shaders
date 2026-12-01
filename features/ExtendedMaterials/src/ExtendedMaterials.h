@@ -32,7 +32,6 @@ namespace cs::features
 		using Settings = extended_materials::Settings;
 
 	private:
-		std::string_view GetRegistrationFailureMessage() const override;
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		ExtendedMaterials() = default;
 

@@ -117,7 +117,6 @@ namespace cs::features
 			FailLoad("Water caustics shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 
 		if (!cs::engine::RegisterPreDeferredComposite(
 				*this,
@@ -374,9 +373,6 @@ namespace cs::features
 				"debug_mode",
 				DebugVisualizationName(
 					_debugVisualization.load(std::memory_order_relaxed)))
-			.Field(
-				"registrations_ready",
-				_registrationsReady.load(std::memory_order_relaxed))
 			.Field(
 				"render_callbacks_ready",
 				_renderCallbacksReady.load(std::memory_order_relaxed))

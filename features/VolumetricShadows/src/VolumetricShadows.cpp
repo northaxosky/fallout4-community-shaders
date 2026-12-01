@@ -83,7 +83,6 @@ namespace cs::features
 			FailLoad("Volumetric Shadows needs the main sun shadow render hook");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	bool VolumetricShadows::ValidateInjectionPrerequisites(std::string& a_error)

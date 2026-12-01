@@ -262,7 +262,6 @@ namespace cs::features
 			return;
 		}
 
-		_registrationsReady.store(true, std::memory_order_release);
 		L->info(
 			"Registered post-sky capture, forward BSWater consumption at t{}-t{}, "
 			"composite consumption at t{}-t{}, and deferred lighting contributions.",
@@ -342,8 +341,7 @@ namespace cs::features
 
 	void DynamicCubemaps::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!_registrationsReady.load(std::memory_order_acquire) ||
-			!a_device) {
+		if (!a_device) {
 			return;
 		}
 
@@ -661,11 +659,6 @@ namespace cs::features
 		cs::render::annotation::SetName(
 			_defaultCubemap.get(), "DynamicCubemaps/Default.SRV");
 		return true;
-	}
-
-	std::string_view DynamicCubemaps::GetRegistrationFailureMessage() const
-	{
-		return "shader contribution and hooks did not all register";
 	}
 
 	bool DynamicCubemaps::ValidateInjectionPrerequisites(std::string& a_error)

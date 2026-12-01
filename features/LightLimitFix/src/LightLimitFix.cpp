@@ -487,7 +487,6 @@ namespace cs::features
 			FailLoad("Unable to register the LLF local shadow copy");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 	void LightLimitFix::OnDataLoaded()
 	{

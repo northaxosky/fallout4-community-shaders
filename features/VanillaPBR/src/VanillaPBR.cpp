@@ -52,13 +52,11 @@ namespace cs::features
 			FailLoad("Vanilla PBR shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void VanillaPBR::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (_registrationsReady.load(std::memory_order_acquire))
-			_blurMatchCreated.store(_blurMatch.Create(a_device, *Log()), std::memory_order_release);
+		_blurMatchCreated.store(_blurMatch.Create(a_device, *Log()), std::memory_order_release);
 	}
 
 	void VanillaPBR::OnEnabledChanged(bool a_enabled) noexcept

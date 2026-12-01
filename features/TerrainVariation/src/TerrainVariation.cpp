@@ -156,20 +156,13 @@ namespace cs::features
 			FailLoad("Terrain Variation prepass draw classifier installation failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void TerrainVariation::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink
-			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed));
+			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassLaneComponent::kY, "mesh");
-	}
-
-	std::string_view TerrainVariation::GetRegistrationFailureMessage() const
-	{
-		return "shader contributions did not all register";
 	}
 
 	bool TerrainVariation::ValidateInjectionPrerequisites(std::string& a_error)

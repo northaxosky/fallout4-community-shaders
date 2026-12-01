@@ -139,12 +139,6 @@ namespace cs::features
 		}
 		if (!cs::engine::RegisterPostImagespace(*this, [this] { RenderOverlay(); }))
 			L->warn("The fullscreen debug views need the post-imagespace hook.");
-		_registrationsReady.store(true, std::memory_order_release);
-	}
-
-	std::string_view CloudShadows::GetRegistrationFailureMessage() const
-	{
-		return "the shader contribution or sky reflection cube did not register";
 	}
 
 	bool CloudShadows::ValidateInjectionPrerequisites(std::string& a_error)

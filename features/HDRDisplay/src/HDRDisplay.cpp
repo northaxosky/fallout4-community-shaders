@@ -181,7 +181,7 @@ namespace cs::features
 		}
 		InstallScreenshotCopy();
 		if (!engine::RegisterFeatureShaderBindings(*this)) {
-			FailLoad(std::string(GetRegistrationFailureMessage()));
+			FailLoad("HDR Display could not register its imagespace shader define.");
 			return;
 		}
 		if (!engine::RegisterPreImagespace(*this, [this] { OnPreImagespace(); }) ||
@@ -189,7 +189,6 @@ namespace cs::features
 			FailLoad("HDR Display needs the imagespace hooks.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void HDRDisplay::OnPreImagespace()

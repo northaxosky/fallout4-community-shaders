@@ -189,7 +189,6 @@ namespace cs::features
 			FailLoad("Terrain shadow shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 
 		if (!cs::engine::RegisterPostDeferredPrePass(
 				*this,

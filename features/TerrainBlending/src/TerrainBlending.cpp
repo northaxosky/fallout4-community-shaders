@@ -169,7 +169,6 @@ namespace cs::features
 			FailLoad("Terrain Blending needs the world Z-prepass draw hook to offset terrain depth.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void TerrainBlending::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
@@ -183,11 +182,6 @@ namespace cs::features
 			return;
 		}
 		_resourcesReady.store(true, std::memory_order_release);
-	}
-
-	std::string_view TerrainBlending::GetRegistrationFailureMessage() const
-	{
-		return "hooks or shader contributions did not all register";
 	}
 
 	bool TerrainBlending::ValidateInjectionPrerequisites(std::string& a_error)
@@ -338,7 +332,6 @@ namespace cs::features
 	{
 		a_sink
 			.Field("operational", IsOperational())
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed))
 			.Field("frame_buckets_held", _frameBuckets.load(std::memory_order_relaxed))
 			.Field("frame_passes_held", _framePasses.load(std::memory_order_relaxed))
 			.Field("buckets_held", _bucketsHeld.load(std::memory_order_relaxed))

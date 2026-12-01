@@ -58,8 +58,6 @@ namespace cs::features
 	private:
 		HDRDisplay() = default;
 
-		std::string_view GetRegistrationFailureMessage() const override { return "HDR Display could not register its imagespace shader define."; }
-
 		// Start of Render_UI: the interface layer redirects the target to the scene.
 		void OnPreImagespace();
 		// The scene is final; the interface takes the proxy. Idempotent for pauses.

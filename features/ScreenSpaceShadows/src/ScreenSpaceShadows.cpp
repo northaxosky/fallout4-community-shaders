@@ -142,7 +142,6 @@ namespace cs::features
 			ScreenSpaceShadows::GetSingleton()->OnPreDeferredLights();
 			ScreenSpaceShadows::GetSingleton()->Prepass();
 		});
-		_registrationsReady.store(true, std::memory_order_release);
 		L->info(
 			"Registered deferred-lights callbacks (enabled={}).",
 			IsEnabled());
@@ -314,7 +313,7 @@ namespace cs::features
 
 	void ScreenSpaceShadows::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!_registrationsReady.load(std::memory_order_acquire) || !a_device)
+		if (!a_device)
 			return;
 		if (_deviceIdentity != a_device) {
 			_deviceIdentity = a_device;
@@ -452,10 +451,6 @@ namespace cs::features
 	void ScreenSpaceShadows::OnPreDeferredLights()
 	{
 		_realMaskReadyForDraw = false;
-		if (!_registrationsReady.load(std::memory_order_acquire)) {
-			return;
-		}
-
 		_dispatchedLastFrame.store(0, std::memory_order_relaxed);
 		render::Extent required;
 		render::Extent allocation;

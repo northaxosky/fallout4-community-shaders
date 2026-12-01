@@ -49,7 +49,6 @@ namespace cs::features
 		ID3D11VertexShader* SelectZPrepassShader(const RE::BSGeometry& a_geometry) noexcept;
 
 	private:
-		std::string_view GetRegistrationFailureMessage() const override;
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		TerrainBlending() = default;
 		bool IsOperational() const noexcept;

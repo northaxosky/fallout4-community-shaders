@@ -164,7 +164,6 @@ namespace cs::features
 			FailLoad("Motion Vector Fixes shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 		L->info("Installed previous-transform corrections");
 	}
 

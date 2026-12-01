@@ -160,7 +160,6 @@ namespace cs::features
 			FailLoad("Skylighting debug views need a deferred-composite producer");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	bool Skylighting::ValidateInjectionPrerequisites(std::string& a_error)

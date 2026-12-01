@@ -80,12 +80,11 @@ namespace cs::features
 			FailLoad("Image Based Lighting needs the host sky reflection cube.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void ImageBasedLighting::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!_registrationsReady.load(std::memory_order_acquire) || !a_device)
+		if (!a_device)
 			return;
 		const D3D11_TEXTURE2D_DESC texDesc{
 			.Width = 3,
@@ -124,11 +123,6 @@ namespace cs::features
 		_projectCompute = util::RequireComputeShader("IBL/DiffuseIBL.CS", L"Data\\Shaders\\IBL\\DiffuseIBLCS.hlsl");
 		_resourcesReady.store(true, std::memory_order_release);
 		L->info("SH textures ready: 2x 3x1 R16G16B16A16_FLOAT at t{}-t{}.", cs::render::kIblSHSlot.first, cs::render::kIblSHSlot.first + cs::render::kIblSHSlot.count - 1);
-	}
-
-	std::string_view ImageBasedLighting::GetRegistrationFailureMessage() const
-	{
-		return kUnavailable;
 	}
 
 	bool ImageBasedLighting::ValidateInjectionPrerequisites(std::string& a_error)

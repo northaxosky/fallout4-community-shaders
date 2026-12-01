@@ -60,7 +60,6 @@ namespace cs::features
 			FailLoad("Unified Water shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void UnifiedWater::OnPostPostLoad()

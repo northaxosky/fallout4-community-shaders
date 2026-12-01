@@ -271,11 +271,11 @@ namespace cs
 		std::atomic<std::uint8_t> _bits{ 0 };
 	};
 
-	// Owns the registration/operational flags and the common injection validation.
+	// Owns the operational flags and the common injection validation.
 	class ShaderInjectionFeature : public Feature
 	{
 	public:
-		// Registered, prerequisites, routes, variants; validated if all pass.
+		// Prerequisites, routes, variants; validated if all pass.
 		bool ValidateShaderInjections(std::string& a_error) final;
 		bool IsInjectionOperational() const noexcept { return _injectionsOperational.load(std::memory_order_acquire); }
 		std::string GetInjectionValidationError() const;
@@ -284,14 +284,12 @@ namespace cs
 		bool FollowsShaderOwnership() const override { return true; }
 
 	protected:
-		virtual std::string_view GetRegistrationFailureMessage() const { return "the shader contribution did not register"; }
 		// Runs before route validation; the feature's own readiness checks.
 		virtual bool ValidateInjectionPrerequisites(std::string&) { return true; }
 		// Runs after route validation, once the routes exist.
 		virtual bool PrepareInjectionVariants(std::string&) { return true; }
 		static bool RequireSharedData(std::string& a_error, std::string_view a_consequence = {});
 
-		std::atomic_bool _registrationsReady{ false };
 		// Permanently drops the feature's injections, e.g. after a quarantine.
 		void RevokeInjections() noexcept { _injectionsOperational.Set(InjectionGate::kValidated, false); }
 

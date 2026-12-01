@@ -35,7 +35,6 @@ namespace cs::features
 		using Settings = terrain_variation::Settings;
 
 	private:
-		std::string_view GetRegistrationFailureMessage() const override;
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		TerrainVariation() = default;
 
