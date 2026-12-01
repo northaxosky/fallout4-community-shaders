@@ -3,8 +3,6 @@
 #include <d3d11.h>
 #include <dxgi.h>
 
-#include <cstdint>
-#include <functional>
 #include <optional>
 
 namespace cs::render
@@ -29,28 +27,21 @@ namespace cs::render
 		ID3D11DeviceContext** immediateContext;
 	};
 
-	// Runs before the real creation call; may adjust the descriptor.
-	using PreCreateDeviceCallback = std::function<void(DXGI_SWAP_CHAIN_DESC*)>;
-
-	// Runs before the D3D bootstrap so a callback may upgrade the device and swap chain in place.
-	using PostCreateDeviceCallback =
-		std::function<void(IDXGIAdapter*, ID3D11Device**, IDXGISwapChain**)>;
-	using ReplacementCreateDeviceCallback =
-		std::function<std::optional<HRESULT>(CreateDeviceAndSwapChainContext&)>;
-
-	enum class SwapChainHookState : std::uint8_t
+	// The swap chain's one creation consumer, called on the creating thread.
+	class ISwapChainCreateHandler
 	{
-		kUnattempted,
-		kInstalling,
-		kInstalled,
-		kFailed
+	public:
+		virtual ~ISwapChainCreateHandler() = default;
+		// Runs before the real creation call; may adjust the descriptor.
+		virtual void OnPreCreateDeviceAndSwapChain(DXGI_SWAP_CHAIN_DESC* a_desc) = 0;
+		// A result replaces the real creation call.
+		virtual std::optional<HRESULT> OnReplacementCreateDeviceAndSwapChain(CreateDeviceAndSwapChainContext& a_context) = 0;
+		// Before the D3D bootstrap; may upgrade device and swap chain in place.
+		virtual void OnPostCreateDeviceAndSwapChain(IDXGIAdapter* a_adapter, ID3D11Device** a_device, IDXGISwapChain** a_swapChain) = 0;
 	};
 
-	// Register only on the startup thread, before the swap chain is created.
-	bool RegisterPreCreateDeviceAndSwapChain(PreCreateDeviceCallback a_callback);
-	bool RegisterPostCreateDeviceAndSwapChain(PostCreateDeviceCallback a_callback);
-	bool RegisterReplacementCreateDeviceAndSwapChain(ReplacementCreateDeviceCallback a_callback);
+	// Startup thread, before swap chain creation; false once set.
+	bool SetSwapChainCreateHandler(ISwapChainCreateHandler& a_handler);
 
 	bool InstallSwapChainHook();
-	[[nodiscard]] SwapChainHookState GetSwapChainHookState() noexcept;
 }

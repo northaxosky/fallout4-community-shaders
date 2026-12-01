@@ -139,7 +139,7 @@ namespace cs::render
 		std::uint32_t height = 0;
 	};
 
-	class TemporalPipeline
+	class TemporalPipeline : private ISwapChainCreateHandler
 	{
 	public:
 		struct FrameGenerationCaptureResources
@@ -280,12 +280,12 @@ namespace cs::render
 		TemporalPipeline(const TemporalPipeline&) = delete;
 		TemporalPipeline& operator=(const TemporalPipeline&) = delete;
 
-		void OnPreCreateDeviceAndSwapChain(DXGI_SWAP_CHAIN_DESC* a_desc);
+		void OnPreCreateDeviceAndSwapChain(DXGI_SWAP_CHAIN_DESC* a_desc) override;
 		std::optional<HRESULT> OnReplacementCreateDeviceAndSwapChain(
-			CreateDeviceAndSwapChainContext& a_context);
+			CreateDeviceAndSwapChainContext& a_context) override;
 		void OnPostCreateDeviceAndSwapChain(IDXGIAdapter* a_adapter,
 			ID3D11Device** a_device,
-			IDXGISwapChain** a_swapChain);
+			IDXGISwapChain** a_swapChain) override;
 		bool InstallLatencyHooks() noexcept;
 		[[nodiscard]] bool OnMainLoopThread() const noexcept;
 		[[nodiscard]] bool LatencyActive() const noexcept;

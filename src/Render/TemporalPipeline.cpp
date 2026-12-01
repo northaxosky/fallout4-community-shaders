@@ -459,21 +459,7 @@ namespace cs::render
 				EndSimulationAndBeginRenderSubmit();
 		});
 
-		const bool preRegistered = RegisterPreCreateDeviceAndSwapChain(
-			[this](DXGI_SWAP_CHAIN_DESC* a_desc) {
-				OnPreCreateDeviceAndSwapChain(a_desc);
-			});
-		const bool postRegistered = RegisterPostCreateDeviceAndSwapChain(
-			[this](IDXGIAdapter* a_adapter, ID3D11Device** a_device,
-				IDXGISwapChain** a_swapChain) {
-				OnPostCreateDeviceAndSwapChain(a_adapter, a_device, a_swapChain);
-			});
-		const bool replacementRegistered =
-			RegisterReplacementCreateDeviceAndSwapChain(
-				[this](CreateDeviceAndSwapChainContext& a_context) {
-					return OnReplacementCreateDeviceAndSwapChain(a_context);
-				});
-		if (!preRegistered || !postRegistered || !replacementRegistered) {
+		if (!SetSwapChainCreateHandler(*this)) {
 			_impl->creationState.store(TemporalCreationState::kFailed,
 				std::memory_order_release);
 			PostFailure(temporal::FailureDomain::kConfiguration,
