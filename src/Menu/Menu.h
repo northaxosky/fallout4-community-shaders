@@ -2,11 +2,13 @@
 
 #include "LogThrottle.h"
 #include "Menu/DebugViewSelection.h"
+#include "Menu/SettingsLayout.h"
 
 #include <DearModdingUI/Client.h>
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <toml++/toml.hpp>
@@ -109,6 +111,11 @@ namespace cs
 			dmui::DialogSession::Submit a_submit);
 		bool ClearShaderCache(std::string& a_error);
 		bool DrawRestartRequired(dmui::Client& a_client, std::string_view a_operation);
+		// False only when the host failed the table; a closed section is true.
+		bool DrawSectionTable(
+			dmui::Client& a_client,
+			const ui::SectionTable& a_table,
+			const std::function<bool()>& a_draw);
 		bool CheckHostResult(
 			dmui::Client& a_client,
 			bool a_succeeded,

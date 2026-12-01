@@ -2,10 +2,22 @@
 
 #include <DearModdingUI/Client.h>
 
+#include <string_view>
 #include <utility>
 
 namespace cs::ui
 {
+	struct SectionTable
+	{
+		const char* id;
+		const char* title;
+		const char* tableId;
+		// Names the table in host failure logs.
+		std::string_view operation;
+		// Wrapped text above the table.
+		const char* note{};
+	};
+
 	template <class Draw>
 	bool DrawTable(dmui::Client& a_client, const char* a_id, Draw&& a_draw)
 	{
