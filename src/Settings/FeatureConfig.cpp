@@ -430,6 +430,12 @@ namespace cs::feature_config
 		return std::nullopt;
 	}
 
+	bool LoadsAtStartup(std::string_view a_key)
+	{
+		const auto feature = GetFeature(a_key);
+		return feature && ParseActivation(*feature).load;
+	}
+
 	WriteResult UpdateOwnedSettings(
 		std::span<const std::string_view> a_path, const toml::table& a_value, SectionWrite a_mode)
 	{

@@ -50,6 +50,8 @@ namespace cs::feature_config
 	RefreshResult Reload();
 	toml::table GetRoot();
 	std::optional<toml::table> GetFeature(std::string_view a_key);
+	// The TOML load flag, which may differ from what this session loaded.
+	bool LoadsAtStartup(std::string_view a_key);
 
 	struct ShaderOwnershipTargets
 	{

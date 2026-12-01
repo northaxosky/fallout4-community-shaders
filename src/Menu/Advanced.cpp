@@ -177,11 +177,7 @@ namespace cs
 				for (auto* feature : features) {
 					if (!feature || !feature->IsInMenu())
 						continue;
-					const auto featureConfig =
-						feature_config::GetFeature(feature->GetConfigKey());
-					bool loadAtBoot = featureConfig &&
-				                      featureConfig->get("load") &&
-				                      featureConfig->get("load")->value_or(false);
+					bool loadAtBoot = feature_config::LoadsAtStartup(feature->GetConfigKey());
 					const auto id =
 						std::format("load-on-startup-{}", feature->GetName());
 					const auto label = std::string(feature->GetDisplayName());

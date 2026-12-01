@@ -51,14 +51,6 @@ namespace cs::host
 			};
 		}
 
-		bool LoadAtBoot(const Feature& a_feature)
-		{
-			const auto feature = feature_config::GetFeature(a_feature.GetConfigKey());
-			return feature &&
-			       feature->get("load") &&
-			       feature->get("load")->value_or(false);
-		}
-
 		// The host must still see a page callback's throw after the quarantine.
 		template <class Fn, class OnFailure = void (*)(const std::string&)>
 		decltype(auto) QuarantineOnThrow(
@@ -489,7 +481,7 @@ namespace cs::host
 			return true;
 		};
 
-		const bool loadAtBoot = LoadAtBoot(a_feature);
+		const bool loadAtBoot = feature_config::LoadsAtStartup(a_feature.GetConfigKey());
 		const auto& state = a_feature.GetState();
 		if (!ui::DrawTable(_client, std::format("feature-settings-{}", a_feature.GetName()).c_str(), [&] {
 				if (state.runtimeState == FeatureRuntimeState::kFailed ||
