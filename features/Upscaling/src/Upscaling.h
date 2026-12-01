@@ -7,7 +7,9 @@
 
 #include <d3d11.h>
 
+#include <array>
 #include <optional>
+#include <string_view>
 
 #include <winrt/base.h>
 
@@ -61,6 +63,13 @@ namespace cs::features
 		void SubmitConfiguration();
 		engine::OwnedShaderDefineProvider _mipBiasDefines{ upscaling::kMipBiasShaderDefines, *this };
 		engine::OwnedShaderDefineProvider _imageSpaceUvDefines{ upscaling::kImageSpaceUvShaderDefines, *this };
+		engine::OwnedShaderDefineProvider _temporalAADefines{ upscaling::kTemporalAAShaderDefines, *this };
+		// Own contributors, so stock targets cannot fail Upscaling.
+		const std::array<engine::ShaderContribution, 3> _shaderContributions{ {
+			{ "UpscalingMipBias", &_mipBiasDefines },
+			{ "UpscalingImageSpaceUv", &_imageSpaceUvDefines },
+			{ "UpscalingTemporalAA", &_temporalAADefines },
+		} };
 		winrt::com_ptr<ID3D11PixelShader> _zPrepassAlphaPS;
 	};
 }

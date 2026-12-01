@@ -18,3 +18,4 @@
 | Divergence | Preset defaults to 0, which picks J/M/L by GPU series and quality mode | Preset defaults to K; 0 leaves NVIDIA's per-mode choice | K costs less at Performance and Ultra Performance |
 | Forced | Reactive from the engine TAA mask; transparency from water normal.z | FSR 3 reactive from the color difference across the alpha phase; transparency from the water stencil class; DLSS and FSR 4 reactive zero | FO4 has no TAA mask target or water normal.z; current DLSS models ignore the bias mask and FSR 4 does not need one |
 | Pending | Underwater-mask upscale (`UnderwaterMaskUpscalePS`) | Own depth/refraction publication and linear-depth regeneration instead | Underwater producer/consumer chain not ported |
+| Divergence | Engine TAA history rejection stays stock | Near water-flagged pixels keep luma-clamped history like distant water (`UPSCALING_TAA`) | Stock FO4 drops history there, so alpha-tested plants under the water plane shimmered |

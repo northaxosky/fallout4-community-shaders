@@ -1,5 +1,6 @@
 #include "Upscaling.h"
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <string>
@@ -76,19 +77,18 @@ namespace cs::features
 		if (!cs::engine::RegisterAlphaTestZPrepassPixelShader(&SelectZPrepassAlphaPS)) {
 			FailLoad("Upscaling needs the alpha-test Z-prepass draw hook to bias its alpha test");
 		}
-		// Own contributor, so stock targets cannot fail Upscaling.
-		if (!cs::engine::RegisterFeatureShaderBindings("UpscalingMipBias", _mipBiasDefines)) {
-			FailLoad("Upscaling could not register its mip bias shader define");
-		}
-		if (!cs::engine::RegisterFeatureShaderBindings("UpscalingImageSpaceUv", _imageSpaceUvDefines)) {
-			FailLoad("Upscaling could not register its imagespace UV shader define");
+		for (const auto& [name, provider] : _shaderContributions) {
+			if (!cs::engine::RegisterFeatureShaderBindings(name, *provider)) {
+				FailLoad(std::format("Upscaling could not register its {} shader define", name));
+			}
 		}
 	}
 
 	bool Upscaling::ValidateShaderInjections(std::string& a_error)
 	{
-		return cs::engine::ValidateShaderInjectionRoutes("UpscalingMipBias", a_error) &&
-		       cs::engine::ValidateShaderInjectionRoutes("UpscalingImageSpaceUv", a_error);
+		return std::ranges::all_of(_shaderContributions, [&](const auto& a_contribution) {
+			return cs::engine::ValidateShaderInjectionRoutes(a_contribution.name, a_error);
+		});
 	}
 
 	void Upscaling::OnRuntimeQuarantined(std::string_view a_phase, std::string_view a_reason) noexcept

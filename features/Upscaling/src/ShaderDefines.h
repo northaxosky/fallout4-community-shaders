@@ -20,6 +20,13 @@ namespace cs::features::upscaling
 		engine::ShaderStageBit(engine::ShaderStage::kVertex)
 	};
 
+	// Engine TAA deviations: near flagged water keeps clamped history.
+	inline const engine::ShaderDefineDeclaration kTemporalAAShaderDefines{
+		"UPSCALING_TAA",
+		{ engine::ShaderInjectionTarget::kImageSpace }
+	};
+
 	inline const engine::RegisterShaderContribution kRegisterMipBias{ "UpscalingMipBias", kMipBiasShaderDefines };
 	inline const engine::RegisterShaderContribution kRegisterImageSpaceUv{ "UpscalingImageSpaceUv", kImageSpaceUvShaderDefines };
+	inline const engine::RegisterShaderContribution kRegisterTemporalAA{ "UpscalingTemporalAA", kTemporalAAShaderDefines };
 }
