@@ -51,24 +51,6 @@ namespace cs::host
 			};
 		}
 
-		// The host must still see a page callback's throw after the quarantine.
-		template <class Fn, class OnFailure = void (*)(const std::string&)>
-		decltype(auto) QuarantineOnThrow(
-			Feature& a_feature,
-			std::string_view a_phase,
-			Fn&& a_fn,
-			OnFailure&& a_onFailure = [](const std::string&) {})
-		{
-			try {
-				return a_fn();
-			} catch (...) {
-				const auto reason = util::CurrentExceptionMessage();
-				FeatureManager::Get().QuarantineRuntimeCallback(a_feature, a_phase, reason);
-				a_onFailure(reason);
-				throw;
-			}
-		}
-
 		// Widgets edit the draft; a stale one would post old values back.
 		template <class Draw>
 		void DrawEditing(Feature& a_feature, Draw&& a_draw)
@@ -449,7 +431,7 @@ namespace cs::host
 	{
 		// A failure quarantines the feature and posts a diagnostic first.
 		const auto guard = [this, &a_feature](std::string_view a_phase, const char* a_summary, auto&& a_fn) -> decltype(auto) {
-			return QuarantineOnThrow(a_feature, a_phase, a_fn, [&](const std::string& a_reason) {
+			return FeatureManager::Get().QuarantineOnThrow(a_feature, a_phase, a_fn, [&](const std::string& a_reason) {
 				if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
 						a_feature.GetName().data(),
 						a_summary,
@@ -597,10 +579,10 @@ namespace cs::host
 		if (!_overlayVisible.load(std::memory_order_relaxed))
 			return;
 		auto* performance = features::PerformanceOverlay::GetSingleton();
-		if (!FeatureManager::Get().PrepareRuntimeCallback(
-				*performance, "DearModdingUI::DrawOverlay"))
+		auto& manager = FeatureManager::Get();
+		if (!manager.PrepareRuntimeCallback(*performance, "DearModdingUI::DrawOverlay"))
 			return;
-		QuarantineOnThrow(*performance, "DearModdingUI::DrawOverlay", [&] { performance->DrawOverlay(); });
+		manager.QuarantineOnThrow(*performance, "DearModdingUI::DrawOverlay", [&] { performance->DrawOverlay(); });
 	}
 
 	void HostClient::DrawShaderCompileOverlayPage()

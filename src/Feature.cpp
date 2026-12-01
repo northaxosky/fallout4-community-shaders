@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <exception>
 #include <format>
 #include <string>
 #include <string_view>
@@ -254,27 +253,16 @@ namespace cs
 
 		if (value->finalize) {
 			value->finalize = [this, feature = &a_feature, phase = std::string(a_phase), finalize = std::move(value->finalize)] {
-				if (!PrepareRuntimeCallback(*feature, phase))
-					return;
-				try {
-					finalize();
-				} catch (const std::exception& error) {
-					QuarantineRuntimeCallback(*feature, phase, error.what());
-					throw;
-				} catch (...) {
-					QuarantineRuntimeCallback(*feature, phase, "non-standard exception");
-					throw;
-				}
+				if (PrepareRuntimeCallback(*feature, phase))
+					QuarantineOnThrow(*feature, phase, finalize);
 			};
 		}
 		if (value->persist) {
 			value->persist = [this, feature = &a_feature, phase = std::string(a_phase), persist = std::move(value->persist)] {
 				try {
 					return persist();
-				} catch (const std::exception& error) {
-					QuarantineRuntimeCallback(*feature, phase, error.what());
 				} catch (...) {
-					QuarantineRuntimeCallback(*feature, phase, "non-standard exception");
+					QuarantineRuntimeCallback(*feature, phase, util::CurrentExceptionMessage());
 				}
 				return false;
 			};
@@ -318,10 +306,8 @@ namespace cs
 			if (settings::ApplyPreparedLiveSettings(transaction))
 				return true;
 			a_error = "the changes are live but could not be saved";
-		} catch (const std::exception& error) {
-			a_error = error.what();
 		} catch (...) {
-			a_error = "non-standard exception";
+			a_error = util::CurrentExceptionMessage();
 		}
 		return false;
 	}
@@ -377,10 +363,8 @@ namespace cs
 			try {
 				if (SaveFeature(*feature))
 					continue;
-			} catch (const std::exception& error) {
-				L->error("{} {} threw: {}", phase, feature->GetName(), error.what());
 			} catch (...) {
-				L->error("{} {} threw a non-standard exception", phase, feature->GetName());
+				L->error("{} {} threw: {}", phase, feature->GetName(), util::CurrentExceptionMessage());
 			}
 			failed += (failed.empty() ? "" : ", ");
 			failed += feature->GetName();
@@ -422,11 +406,8 @@ namespace cs
 		}
 		try {
 			(void)settings::ApplyPreparedLiveSettings(prepared);
-		} catch (const std::exception& error) {
-			a_error = error.what();
-			return false;
 		} catch (...) {
-			a_error = "non-standard exception";
+			a_error = util::CurrentExceptionMessage();
 			return false;
 		}
 		// Restart-only values become pending, never live.
@@ -458,10 +439,8 @@ namespace cs
 			try {
 				if (RestoreDefaults(*feature, reason))
 					continue;
-			} catch (const std::exception& error) {
-				reason = error.what();
 			} catch (...) {
-				reason = "non-standard exception";
+				reason = util::CurrentExceptionMessage();
 			}
 			failed += std::format("{}{}: {}", failed.empty() ? "" : "; ", feature->GetName(), reason);
 		}
@@ -566,10 +545,8 @@ namespace cs
 				feature->SetState({ .desiredActive = desiredActive,
 					.runtimeState = desiredActive ? FeatureRuntimeState::kPending : FeatureRuntimeState::kInactive,
 					.detail = deactivation ? std::string(deactivation->rule.reason) : std::string{} });
-			} catch (const std::exception& e) {
-				failConfiguration(feature, e.what());
 			} catch (...) {
-				failConfiguration(feature, "Feature configuration threw a non-standard exception");
+				failConfiguration(feature, util::CurrentExceptionMessage());
 			}
 		}
 	}
@@ -640,12 +617,10 @@ namespace cs
 					L->error("Feature {} reported degraded activation: {}", feature->GetName(), result.GetDetail());
 					break;
 				}
-			} catch (const std::exception& e) {
-				feature->ApplyActivationResult(ActivationResult::Degraded(e.what()));
-				L->error("Feature {} threw during Activate(): {}", feature->GetName(), e.what());
 			} catch (...) {
-				feature->ApplyActivationResult(ActivationResult::Degraded("Non-standard exception thrown during Activate()"));
-				L->error("Feature {} threw a non-standard exception during Activate()", feature->GetName());
+				const auto reason = util::CurrentExceptionMessage();
+				feature->ApplyActivationResult(ActivationResult::Degraded(reason));
+				L->error("Feature {} threw during Activate(): {}", feature->GetName(), reason);
 			}
 		}
 
@@ -751,10 +726,8 @@ namespace cs
 			bool valid = false;
 			try {
 				valid = feature->ValidateShaderInjections(reason);
-			} catch (const std::exception& e) {
-				reason = e.what();
 			} catch (...) {
-				reason = "non-standard exception";
+				reason = util::CurrentExceptionMessage();
 			}
 			if (valid) {
 				continue;

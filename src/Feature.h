@@ -6,9 +6,9 @@
 #include "Render/ShaderDefineProvider.h"
 #include "Settings/LiveSettings.h"
 #include "Settings/SettingsMetadata.h"
+#include "Utils/CSUtil.h"
 
 #include <atomic>
-#include <exception>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -366,10 +366,26 @@ namespace cs
 				return;
 			try {
 				a_fn();
-			} catch (const std::exception& e) {
-				QuarantineRuntimeCallback(a_feature, a_phase, e.what());
 			} catch (...) {
-				QuarantineRuntimeCallback(a_feature, a_phase, "non-standard exception");
+				QuarantineRuntimeCallback(a_feature, a_phase, util::CurrentExceptionMessage());
+			}
+		}
+
+		// Quarantines the feature on a throw, then rethrows to the caller.
+		template <class Fn, class OnFailure = void (*)(const std::string&)>
+		decltype(auto) QuarantineOnThrow(
+			Feature& a_feature,
+			std::string_view a_phase,
+			Fn&& a_fn,
+			OnFailure&& a_onFailure = [](const std::string&) {})
+		{
+			try {
+				return a_fn();
+			} catch (...) {
+				const auto reason = util::CurrentExceptionMessage();
+				QuarantineRuntimeCallback(a_feature, a_phase, reason);
+				a_onFailure(reason);
+				throw;
 			}
 		}
 
