@@ -1,5 +1,5 @@
-#include "Render/ShaderInjection.h"
 #include "RE/B/BSComputeShader.h"
+#include "Render/ShaderInjection.h"
 
 #include "Log.h"
 #include "LogThrottle.h"
