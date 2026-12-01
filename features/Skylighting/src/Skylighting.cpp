@@ -671,7 +671,7 @@ namespace cs::features
 			"summary enabled={} state={} anchor_frames={} frame={} captures={} skipped_interior={} skipped_disabled={} skipped_targets={} failed={} "
 			"L={:.0f} sh4pi=({:.3f},{:.3f},{:.3f},{:.3f}) quadrant={} zenith_frame={} zenith_captures={} zenith_valid={} skipped_settled={} settled={} "
 			"accepted={} delegated={} own_built={} own_new={} own_landscape={} own_not_casting={} own_alpha_blended={} own_other={} stock_only={} "
-			"rej_skinned={} rej_flags={} rej_radius={} rej_below_grid={} rej_bsx={} "
+			"rej_skinned={} rej_flags={} rej_radius={} rej_below_grid={} rej_bsx={} rej_actor={} "
 			"batch_draws={} batch_pool_records={} {}"
 			"scene_leaves={} scene_records={} scene_fallback={} scene_engine_only={} scene_pending={} "
 			"cpu_ms_avg={:.3f} cpu_ms_max={:.3f} {}ms_setup_teardown={:.3f} stock_ds8_restored={} "
@@ -687,7 +687,7 @@ namespace cs::features
 			count(_counters.skippedSettled), _counters.settled.load(std::memory_order_relaxed) ? 1 : 0,
 			count(stats.accepted), count(stats.delegated), ownTotal, count(stats.ownNew),
 			own(Own::kLandscape), own(Own::kNotCasting), own(Own::kAlphaBlended), own(Own::kOther), count(stats.stockOnly),
-			rejected(Reject::kSkinned), rejected(Reject::kFlags), rejected(Reject::kRadius), rejected(Reject::kBelowGrid), rejected(Reject::kBsx),
+			rejected(Reject::kSkinned), rejected(Reject::kFlags), rejected(Reject::kRadius), rejected(Reject::kBelowGrid), rejected(Reject::kBsx), rejected(Reject::kActor),
 			count(batch.draws), gauge(batch.poolRecords), fallbackFields,
 			gauge(scene.leaves), gauge(scene.records), gauge(scene.fallback), gauge(scene.engineOnly), gauge(scene.pending),
 			cpuMsAverage, _windowCpuMsMax, timerFields, setupTeardownMs, _counters.stockTargetRestored.load(std::memory_order_relaxed) ? 1 : 0,
@@ -747,6 +747,7 @@ namespace cs::features
 			.Field("rejected_radius", rejected(Reject::kRadius))
 			.Field("rejected_below_grid", rejected(Reject::kBelowGrid))
 			.Field("rejected_bsx", rejected(Reject::kBsx))
+			.Field("rejected_actor", rejected(Reject::kActor))
 			.Field("gather_roots_tested", count(gather.rootsTested))
 			.Field("gather_roots_culled", count(gather.rootsCulled))
 			.Field("gather_leaves_fed", count(gather.leavesFed))

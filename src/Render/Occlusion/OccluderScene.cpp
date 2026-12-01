@@ -457,8 +457,6 @@ namespace cs::engine
 				_cellRoots[root] = a_form;
 				const auto visit = [&](RE::BSGeometry& a_geometry, const RE::NiAVObject* a_refRoot) {
 					const auto* ref = a_refRoot ? OwnerOf(*a_refRoot) : nullptr;
-					if (ref && NeverOccludes(*ref))
-						return;
 					Hold(a_geometry, { .ref = ref ? ref->GetFormID() : 0, .cell = a_form });
 				};
 				for (const auto& child : root->children) {

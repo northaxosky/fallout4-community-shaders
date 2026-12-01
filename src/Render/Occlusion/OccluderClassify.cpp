@@ -40,6 +40,12 @@ namespace cs::engine
 			return (*reinterpret_cast<const std::uintptr_t* const*>(&a_property))[kOcclusionPassesSlot] != stub;
 		}
 
+		[[nodiscard]] std::optional<OccluderReject> RejectOwner(const RE::BSGeometry& a_geometry) noexcept
+		{
+			const auto* owner = OwnerOf(a_geometry);
+			return owner && NeverOccludes(*owner) ? std::optional{ OccluderReject::kActor } : std::nullopt;
+		}
+
 		[[nodiscard]] std::optional<OccluderReject> RejectLighting(
 			const RE::BSLightingShaderProperty& a_property,
 			const RE::BSGeometry& a_geometry,
@@ -65,6 +71,8 @@ namespace cs::engine
 			// Only occluders above a probe lie on its ray to the sky
 			if (a_policy.BelowGrid(a_geometry.worldBound))
 				return OccluderReject::kBelowGrid;
+			if (const auto owner = RejectOwner(a_geometry))
+				return owner;
 
 			const RE::BSFadeNode* fadeNode = nullptr;
 			for (RE::NiNode* parent = a_geometry.parent; parent && !fadeNode; parent = parent->parent)
@@ -111,7 +119,7 @@ namespace cs::engine
 		const auto* lighting = netimmerse_cast<const RE::BSLightingShaderProperty*>(a_property);
 		if (!lighting && !(a_property && BuildsOcclusionPasses(*a_property)))
 			return Rejected(OccluderReject::kNoPasses);
-		if (const auto reject = lighting ? RejectLighting(*lighting, a_geometry, a_policy) : std::nullopt)
+		if (const auto reject = lighting ? RejectLighting(*lighting, a_geometry, a_policy) : RejectOwner(a_geometry))
 			return Rejected(*reject);
 		OccluderVerdict verdict;
 		if (!lighting || a_stage == ClassifyStage::kRejectOnly)

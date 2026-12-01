@@ -149,6 +149,7 @@ namespace cs::engine
 		kRadius,
 		kBelowGrid,
 		kBsx,
+		kActor,
 		// A non-lighting property whose builder is the base stub: no depth.
 		kNoPasses,
 		kCount
