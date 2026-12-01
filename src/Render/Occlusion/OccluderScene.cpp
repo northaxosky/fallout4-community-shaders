@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -153,6 +154,8 @@ namespace cs::engine
 			BatchOutcome outcome;
 			RE::NiBound bound{};
 			std::uint32_t slot = kNoSlot;
+			// The resident record's draw group.
+			std::uint32_t group = 0;
 			// The instance buffer pinned in the pool for a resident merge record.
 			ID3D11Buffer* pinned = nullptr;
 			std::array<std::uint32_t, static_cast<std::size_t>(List::kCount)> listed{ kUnlisted, kUnlisted };
@@ -169,8 +172,9 @@ namespace cs::engine
 
 		[[nodiscard]] bool NeedsPoll(const Leaf& a_leaf) noexcept
 		{
+			const auto reason = a_leaf.outcome.fallback;
 			return a_leaf.kind == OccluderVerdictKind::kFallback &&
-			       (a_leaf.outcome.fallback == BatchFallback::kBufferNotReady || a_leaf.outcome.fallback == BatchFallback::kStructuredNotReady);
+			       (reason == BatchFallback::kBufferNotReady || reason == BatchFallback::kStructuredNotReady || reason == BatchFallback::kTextureNotReady);
 		}
 
 		[[nodiscard]] OccluderVerdict ClassifyLeaf(RE::BSGeometry& a_geometry, const OccluderPolicy& a_policy)
@@ -178,10 +182,96 @@ namespace cs::engine
 			return ClassifyOccluder(walk::ShaderOf(a_geometry), a_geometry, a_policy, ClassifyStage::kFull);
 		}
 
-		[[nodiscard]] std::uint32_t GroupOf(const BatchOutcome& a_outcome) noexcept
+		// Alpha records draw per key; each group's bound grows until it empties.
+		class AlphaGroups
 		{
-			return BatchGroup(a_outcome.batchClass, a_outcome.twoSided);
-		}
+		public:
+			// A group id for the key; none once the cull's group field is full.
+			[[nodiscard]] std::optional<std::uint32_t> Acquire(const BatchAlphaKey& a_key, const RE::NiBound& a_bound)
+			{
+				auto found = _ids.find(a_key);
+				if (found == _ids.end()) {
+					std::uint32_t id;
+					if (!_free.empty()) {
+						id = _free.back();
+						_free.pop_back();
+					} else if (kOpaqueGroupCount + _groups.size() < kMaxBatchGroups) {
+						id = kOpaqueGroupCount + static_cast<std::uint32_t>(_groups.size());
+						_groups.emplace_back();
+					} else {
+						return std::nullopt;
+					}
+					found = _ids.emplace(a_key, id).first;
+					_groups[id - kOpaqueGroupCount] = { .key = a_key };
+				}
+				auto& group = _groups[found->second - kOpaqueGroupCount];
+				++group.refs;
+				Grow(group, a_bound);
+				return found->second;
+			}
+
+			void Grow(std::uint32_t a_id, const RE::NiBound& a_bound) { Grow(_groups[a_id - kOpaqueGroupCount], a_bound); }
+
+			void Release(std::uint32_t a_id)
+			{
+				auto& group = _groups[a_id - kOpaqueGroupCount];
+				if (--group.refs)
+					return;
+				_ids.erase(group.key);
+				group = {};
+				_free.push_back(a_id);
+			}
+
+			// The groups with records, each with the sphere around its box.
+			[[nodiscard]] std::span<const BatchAlphaGroup> Active()
+			{
+				_active.clear();
+				for (std::size_t i = 0; i < _groups.size(); ++i) {
+					const auto& group = _groups[i];
+					if (!group.refs)
+						continue;
+					const RE::NiPoint3 low{ group.low[0], group.low[1], group.low[2] };
+					const RE::NiPoint3 high{ group.high[0], group.high[1], group.high[2] };
+					RE::NiBound bound{};
+					bound.center = (low + high) * 0.5f;
+					bound.fRadius = (high - low).Length() * 0.5f;
+					_active.push_back({ .id = kOpaqueGroupCount + static_cast<std::uint32_t>(i), .key = group.key, .bound = bound });
+				}
+				return _active;
+			}
+
+		private:
+			struct KeyHash
+			{
+				[[nodiscard]] std::size_t operator()(const BatchAlphaKey& a_key) const noexcept
+				{
+					const auto bits = static_cast<std::size_t>(std::to_underlying(a_key.address)) << 2 | static_cast<std::size_t>(a_key.twoSided) << 1 | static_cast<std::size_t>(a_key.merge);
+					return std::hash<const void*>{}(a_key.texture) ^ bits;
+				}
+			};
+
+			struct Group
+			{
+				BatchAlphaKey key;
+				std::uint32_t refs = 0;
+				float low[3]{ FLT_MAX, FLT_MAX, FLT_MAX };
+				float high[3]{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
+			};
+
+			static void Grow(Group& a_group, const RE::NiBound& a_bound) noexcept
+			{
+				const float center[3]{ a_bound.center.x, a_bound.center.y, a_bound.center.z };
+				for (std::size_t axis = 0; axis < 3; ++axis) {
+					a_group.low[axis] = std::min(a_group.low[axis], center[axis] - a_bound.fRadius);
+					a_group.high[axis] = std::max(a_group.high[axis], center[axis] + a_bound.fRadius);
+				}
+			}
+
+			std::unordered_map<BatchAlphaKey, std::uint32_t, KeyHash> _ids;
+			std::vector<Group> _groups;
+			std::vector<std::uint32_t> _free;
+			std::vector<BatchAlphaGroup> _active;
+		};
 
 		using LeafMap = std::unordered_map<const RE::BSGeometry*, Leaf>;
 		using OwnerIndex = std::unordered_map<RE::TESFormID, std::vector<const RE::BSGeometry*>>;
@@ -254,7 +344,9 @@ namespace cs::engine
 
 			void Draw(const OrthoFrustum& a_frustum, const OccluderPolicy& a_policy, ID3D11DepthStencilView* a_target, std::uint32_t a_extent)
 			{
-				DrawOccluderBatch(a_target, a_extent, a_frustum, a_policy.GridCut(), _table);
+				const auto groups = _alphaGroups.Active();
+				GetBatchStats().alphaGroups.store(static_cast<std::uint32_t>(groups.size()), std::memory_order_relaxed);
+				DrawOccluderBatch(a_target, a_extent, a_frustum, a_policy.GridCut(), _table, groups);
 			}
 
 			// A mismatch persists over checks whose frustum held it, not consecutive ones.
@@ -502,13 +594,16 @@ namespace cs::engine
 			{
 				a_leaf.bound = a_leaf.geometry->worldBound;
 				const auto& outcome = a_verdict.batch;
-				const bool keep = Resident(a_leaf) && a_verdict.kind == OccluderVerdictKind::kRecord &&
-				                  outcome.instances == a_leaf.outcome.instances && GroupOf(outcome) == GroupOf(a_leaf.outcome);
+				const bool keep = Resident(a_leaf) && a_verdict.kind == OccluderVerdictKind::kRecord && outcome.instances == a_leaf.outcome.instances &&
+				                  outcome.batchClass == a_leaf.outcome.batchClass && outcome.twoSided == a_leaf.outcome.twoSided &&
+				                  (!outcome.alpha || outcome.alpha->key == a_leaf.outcome.alpha->key);
 				if (keep) {
 					const auto instanceBase = a_leaf.outcome.record.instanceBase;
 					a_leaf.outcome = outcome;
 					a_leaf.outcome.record.instanceBase = instanceBase;
-					_table.Write(a_leaf.slot, a_leaf.outcome.record, a_leaf.bound);
+					if (a_leaf.outcome.alpha)
+						_alphaGroups.Grow(a_leaf.group, a_leaf.bound);
+					_table.Write(a_leaf.slot, a_leaf.outcome.record, AlphaRecordOf(a_leaf), a_leaf.bound);
 				} else {
 					Uninstall(a_leaf);
 					Count(a_leaf, -1);
@@ -533,8 +628,24 @@ namespace cs::engine
 					a_leaf.outcome.record.instanceBase = *first;
 					a_leaf.pinned = instances;
 				}
-				a_leaf.slot = _table.Allocate(a_leaf.outcome.record, a_leaf.bound, GroupOf(a_leaf.outcome));
+				if (a_leaf.outcome.alpha) {
+					const auto group = _alphaGroups.Acquire(a_leaf.outcome.alpha->key, a_leaf.bound);
+					if (!group) {
+						if (a_leaf.pinned)
+							ReleaseBatchInstances(std::exchange(a_leaf.pinned, nullptr));
+						return false;
+					}
+					a_leaf.group = *group;
+				} else {
+					a_leaf.group = OpaqueGroup(a_leaf.outcome.batchClass, a_leaf.outcome.twoSided);
+				}
+				a_leaf.slot = _table.Allocate(a_leaf.outcome.record, AlphaRecordOf(a_leaf), a_leaf.bound, a_leaf.group);
 				return true;
+			}
+
+			[[nodiscard]] static const BatchAlphaRecord* AlphaRecordOf(const Leaf& a_leaf) noexcept
+			{
+				return a_leaf.outcome.alpha ? &a_leaf.outcome.alpha->record : nullptr;
 			}
 
 			void Uninstall(Leaf& a_leaf)
@@ -542,6 +653,8 @@ namespace cs::engine
 				if (!Resident(a_leaf))
 					return;
 				_table.Release(std::exchange(a_leaf.slot, kNoSlot));
+				if (a_leaf.group >= kOpaqueGroupCount)
+					_alphaGroups.Release(a_leaf.group);
 				if (a_leaf.pinned)
 					ReleaseBatchInstances(std::exchange(a_leaf.pinned, nullptr));
 			}
@@ -679,6 +792,7 @@ namespace cs::engine
 			std::vector<QueuedEvent> _deferred;
 			SuspectMap _suspects;
 			OccluderRecordTable _table;
+			AlphaGroups _alphaGroups;
 			OccluderPolicy _policy;
 			std::uint64_t _frame = 0;
 			std::uint64_t _stamp = 0;

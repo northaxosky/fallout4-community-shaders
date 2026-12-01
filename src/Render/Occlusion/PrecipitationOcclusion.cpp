@@ -419,9 +419,9 @@ namespace cs::engine
 			const auto& result = a_run.result;
 			L->log(result.mismatchedTexels ? spdlog::level::warn : spdlog::level::info,
 				"occluder batch validation [{}]: mismatched_texels={} max_delta={} batch_nearer={} engine_nearer={} "
-				"bounds=({},{})-({},{}) plain={} merge={}",
+				"bounds=({},{})-({},{}) plain={} merge={} alpha={}",
 				a_label, result.mismatchedTexels, result.maxDelta, result.batchNearer, result.engineNearer,
-				result.bounds[0], result.bounds[1], result.bounds[2], result.bounds[3], a_run.recorded.plain, a_run.recorded.mergeInstanced);
+				result.bounds[0], result.bounds[1], result.bounds[2], result.bounds[3], a_run.recorded.plain, a_run.recorded.mergeInstanced, a_run.recorded.alpha);
 		}
 
 		// On a mismatch each class is batched alone to say which one differs.
@@ -444,7 +444,7 @@ namespace cs::engine
 			CheckOccluderScene(run->reached, run->fed, run->frustum, a_request.occluders);
 			if (!run->result.mismatchedTexels)
 				return;
-			constexpr std::array<std::pair<std::string_view, BatchClass>, 2> kClasses{ { { "plain", BatchClass::kPlain }, { "merge", BatchClass::kMergeInstanced } } };
+			constexpr std::array<std::pair<std::string_view, BatchClass>, 3> kClasses{ { { "plain", BatchClass::kPlain }, { "merge", BatchClass::kMergeInstanced }, { "alpha", BatchClass::kAlpha } } };
 			for (const auto& [label, batchClass] : kClasses) {
 				if (const auto alone = RunValidation(a_request, a_precipitation, a_stockTarget, 1u << static_cast<unsigned>(batchClass)))
 					LogValidation(label, *alone);

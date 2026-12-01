@@ -14,12 +14,14 @@
 #include <d3d11.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <exception>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -39,12 +41,22 @@ namespace cs::engine
 		constexpr std::uint32_t kInstanceStride = 80;
 		constexpr std::uint32_t kPoolRecords = 1u << 18;
 		constexpr std::uint32_t kCullThreads = 64;
-		// Mirrors OccluderCullCS.hlsl: four draw-args records, then class survivors.
-		constexpr std::uint32_t kArgsWords = kBatchGroupCount * 4 + static_cast<std::uint32_t>(BatchClass::kCount);
-		constexpr std::uint32_t kSurvivorsWord = kBatchGroupCount * 4;
+		// Mirrors OccluderCullCS.hlsl: survivors per class, then draw args per group.
+		constexpr std::uint32_t kArgsHeaderWords = 4;
+		constexpr std::uint32_t kArgsWords = kArgsHeaderWords + kMaxBatchGroups * 4;
+		static_assert(static_cast<std::uint32_t>(BatchClass::kCount) <= kArgsHeaderWords);
 		constexpr std::uint8_t kPlainType = 3;
 		constexpr std::uint8_t kMeshLODType = 5;
-		constexpr std::uint32_t kShaderResourceCount = 11;
+		// Colour heap views sit past t17, which every stage keeps for depth.
+		constexpr std::uint32_t kAlphaRecordSlot = 11;
+		constexpr std::uint32_t kHeapColorSlot = 20;
+		constexpr std::uint32_t kShaderResourceCount = kHeapColorSlot + kHeapCount;
+		// The occlusion technique's alpha sampler filter (SetupMaterial): anisotropic.
+		constexpr auto kAlphaFilter = RE::BSGraphics::TextureFilterMode::kAniso;
+		// SetupGeometry's alpha reference scale and bias, and its blended reference.
+		constexpr float kRefScale = std::bit_cast<float>(0x3B808081u);
+		constexpr float kRefBias = std::bit_cast<float>(0x3B80802Cu);
+		constexpr float kBlendedRef = std::bit_cast<float>(0x3F7EFEFFu);
 
 		// Techniques the batch reproduces; anything else keeps the engine's pass.
 		constexpr std::uint32_t kBatchableTechnique =
@@ -53,6 +65,7 @@ namespace cs::engine
 			std::to_underlying(Flag::kRenderShadowMap) | std::to_underlying(Flag::kRenderShadowMapClamped) |
 			std::to_underlying(Flag::kCombined) | std::to_underlying(Flag::kInstanced);
 		constexpr std::uint32_t kMergeTechnique = std::to_underlying(Flag::kCombined) | std::to_underlying(Flag::kInstanced);
+		constexpr std::uint32_t kAlphaTechnique = std::to_underlying(Flag::kAlphaTest);
 
 		using Record = BatchRecord;
 
@@ -106,8 +119,18 @@ namespace cs::engine
 				winrt::com_ptr<ID3D11ShaderResourceView> srv;
 				if (FAILED(device->CreateShaderResourceView(buffer, &view, srv.put())))
 					return -1;
+				// Colours load through the input assembler's format conversion.
+				D3D11_SHADER_RESOURCE_VIEW_DESC colors{};
+				colors.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				colors.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+				colors.Buffer.NumElements = desc.ByteWidth / 4;
+				winrt::com_ptr<ID3D11ShaderResourceView> colorSrv;
+				if (FAILED(device->CreateShaderResourceView(buffer, &colors, colorSrv.put())))
+					return -1;
 				cs::render::annotation::SetName(srv.get(), "Skylighting/OccluderBatch.Heap.SRV");
+				cs::render::annotation::SetName(colorSrv.get(), "Skylighting/OccluderBatch.HeapColor.SRV");
 				_entries[count].srv = std::move(srv);
+				_entries[count].colorSrv = std::move(colorSrv);
 				_entries[count].buffer.store(buffer, std::memory_order_relaxed);
 				_count.store(count + 1, std::memory_order_release);
 				L->info("occluder batch: heap {} is {} MiB", count, desc.ByteWidth >> 20);
@@ -118,8 +141,10 @@ namespace cs::engine
 			void Bind(std::array<ID3D11ShaderResourceView*, kShaderResourceCount>& a_views) const noexcept
 			{
 				const auto count = _count.load(std::memory_order_acquire);
-				for (std::uint32_t i = 0; i < kHeapCount; ++i)
+				for (std::uint32_t i = 0; i < kHeapCount; ++i) {
 					a_views[i] = i < count ? _entries[i].srv.get() : nullptr;
+					a_views[kHeapColorSlot + i] = i < count ? _entries[i].colorSrv.get() : nullptr;
+				}
 			}
 
 		private:
@@ -136,6 +161,7 @@ namespace cs::engine
 			{
 				std::atomic<const ID3D11Buffer*> buffer{ nullptr };
 				winrt::com_ptr<ID3D11ShaderResourceView> srv;
+				winrt::com_ptr<ID3D11ShaderResourceView> colorSrv;
 			};
 
 			std::array<Entry, kHeapCount> _entries;
@@ -279,7 +305,6 @@ namespace cs::engine
 			float extents[4];
 			float range[4];
 			std::uint32_t counts[4];
-			std::uint32_t groupBase[kBatchGroupCount];
 		};
 		static_assert(sizeof(CullConstants) % 16 == 0);
 
@@ -287,7 +312,9 @@ namespace cs::engine
 		struct Resources
 		{
 			winrt::com_ptr<ID3DDeviceContextState> state;
-			std::array<winrt::com_ptr<ID3D11VertexShader>, static_cast<std::size_t>(BatchClass::kCount)> shaders;
+			// By merge-instanced, then alpha-tested.
+			std::array<std::array<winrt::com_ptr<ID3D11VertexShader>, 2>, 2> shaders;
+			winrt::com_ptr<ID3D11PixelShader> alpha;
 			winrt::com_ptr<ID3D11ComputeShader> cull;
 			winrt::com_ptr<ID3D11RasterizerState> cullBack;
 			winrt::com_ptr<ID3D11RasterizerState> cullNone;
@@ -301,6 +328,8 @@ namespace cs::engine
 			bool readbackPending = false;
 			std::unique_ptr<cs::buffer::StructuredBuffer> chunks;
 			std::uint32_t chunkCapacity = 0;
+			// Each group's first chunk; the cull appends from there.
+			std::unique_ptr<cs::buffer::StructuredBuffer> groupBase;
 		};
 
 		HeapTable g_heaps;
@@ -325,11 +354,9 @@ namespace cs::engine
 			a_record.world[3][3] = 1.0f;
 		}
 
-		// Names the first technique bit outside kBatchableTechnique.
+		// Names the first technique bit the batch does not reproduce.
 		[[nodiscard]] BatchFallback UnbatchableReason(std::uint32_t a_bits) noexcept
 		{
-			if (a_bits & std::to_underlying(Flag::kAlphaTest))
-				return BatchFallback::kAlphaTest;
 			if (a_bits & std::to_underlying(Flag::kAdditionalAlphaMask))
 				return BatchFallback::kAlphaMask;
 			if (a_bits & std::to_underlying(Flag::kTreeAnim))
@@ -351,14 +378,21 @@ namespace cs::engine
 			auto resources = std::make_unique<Resources>();
 			resources->state = cs::render::CreateContextState(device);
 
-			for (std::size_t i = 0; i < resources->shaders.size(); ++i) {
-				std::vector<std::pair<const char*, const char*>> defines;
-				if (i == static_cast<std::size_t>(BatchClass::kMergeInstanced))
-					defines.emplace_back("MERGE_INSTANCED", "");
-				resources->shaders[i] = cs::util::CompileVertexShader(L"Data\\Shaders\\FO4\\OccluderBatchVS.hlsl", defines);
-				if (!resources->shaders[i])
-					return nullptr;
+			for (std::size_t merge = 0; merge < 2; ++merge) {
+				for (std::size_t alpha = 0; alpha < 2; ++alpha) {
+					std::vector<std::pair<const char*, const char*>> defines;
+					if (merge)
+						defines.emplace_back("MERGE_INSTANCED", "");
+					if (alpha)
+						defines.emplace_back("ALPHA_TEST", "");
+					resources->shaders[merge][alpha] = cs::util::CompileVertexShader(L"Data\\Shaders\\FO4\\OccluderBatchVS.hlsl", defines);
+					if (!resources->shaders[merge][alpha])
+						return nullptr;
+				}
 			}
+			resources->alpha = cs::util::CompilePixelShader(L"Data\\Shaders\\FO4\\OccluderBatchAlphaPS.hlsl");
+			if (!resources->alpha)
+				return nullptr;
 			resources->cull = cs::util::CompileComputeShader(L"Data\\Shaders\\FO4\\OccluderCullCS.hlsl");
 			if (!resources->cull)
 				return nullptr;
@@ -402,8 +436,19 @@ namespace cs::engine
 			desc.BindFlags = 0;
 			desc.MiscFlags = 0;
 			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			desc.ByteWidth = sizeof(std::uint32_t) * kArgsHeaderWords;
 			DX::ThrowIfFailed(device->CreateBuffer(&desc, nullptr, resources->readback.put()));
 			cs::render::annotation::SetName(resources->readback.get(), "Skylighting/OccluderBatch.Readback");
+
+			D3D11_BUFFER_DESC bases{};
+			bases.ByteWidth = sizeof(std::uint32_t) * kMaxBatchGroups;
+			bases.Usage = D3D11_USAGE_DEFAULT;
+			bases.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			bases.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+			bases.StructureByteStride = sizeof(std::uint32_t);
+			resources->groupBase = std::make_unique<cs::buffer::StructuredBuffer>(bases, kMaxBatchGroups);
+			resources->groupBase->CreateSRV();
+			resources->groupBase->SetName("Skylighting/OccluderBatch.GroupBase");
 
 			g_pool.Create();
 			return resources;
@@ -446,7 +491,7 @@ namespace cs::engine
 			outcome.fallback = a_reason;
 			return outcome;
 		};
-		if (const auto unbatchable = a_technique & ~kBatchableTechnique)
+		if (const auto unbatchable = a_technique & ~(kBatchableTechnique | kAlphaTechnique))
 			return fallback(UnbatchableReason(unbatchable));
 		if (a_property.flags.any(ShaderFlag::kVATSTarget))
 			return fallback(BatchFallback::kVatsTarget);
@@ -516,6 +561,53 @@ namespace cs::engine
 		FillWorld(record, a_geometry.world);
 		outcome.batchClass = merge ? BatchClass::kMergeInstanced : BatchClass::kPlain;
 		outcome.twoSided = a_property.flags.any(ShaderFlag::kTwoSided);
+		if (!(a_technique & kAlphaTechnique))
+			return outcome;
+
+		// Utility alpha test: diffuse alpha times vertex alpha squared vs a reference.
+		const auto* material = static_cast<const RE::BSLightingShaderMaterialBase*>(a_property.material);
+		const auto* diffuse = material ? material->diffuseTexture.get() : nullptr;
+		const auto* texture = diffuse ? diffuse->rendererTexture : nullptr;
+		if (!texture || !texture->srView || !alpha)
+			return fallback(BatchFallback::kTextureNotReady);
+		// SetupMaterial reads one of two UV transforms; equal ones make it moot.
+		const auto& offsets = material->texCoordOffset;
+		const auto& scales = material->texCoordScale;
+		if (offsets[0].x != offsets[1].x || offsets[0].y != offsets[1].y || scales[0].x != scales[1].x || scales[0].y != scales[1].y)
+			return fallback(BatchFallback::kUvAnimated);
+		using Vertex = RE::BSGraphics::Vertex;
+		const auto& geometryDesc = merge ? a_geometry.vertexDesc : renderer->vertexDesc;
+		if (!geometryDesc.HasFlag(Vertex::VF_UV))
+			return fallback(BatchFallback::kNoTexCoord);
+
+		auto& state = outcome.alpha.emplace();
+		state.key = { .texture = texture, .address = material->textureClampMode, .twoSided = outcome.twoSided, .merge = merge };
+		auto& inputs = state.record;
+		inputs.uvTransform[0] = offsets[0].x;
+		inputs.uvTransform[1] = offsets[0].y;
+		inputs.uvTransform[2] = scales[0].x;
+		inputs.uvTransform[3] = scales[0].y;
+		// SetupGeometry: blended tests near-opaque, else threshold/255 plus a bias.
+		if (alpha->GetAlphaBlending()) {
+			inputs.alphaRef = kBlendedRef;
+		} else {
+			const auto threshold = static_cast<std::uint8_t>(alpha->alphaTestRef);
+			float ref = static_cast<float>(threshold) * kRefScale;
+			ref = ref + kRefBias;
+			if (threshold == 4)
+				ref = ref + kRefScale;
+			inputs.alphaRef = ref;
+		}
+		const bool vertexColor = a_technique & std::to_underlying(Flag::kVertexColors);
+		inputs.flags = vertexColor ? kAlphaVertexColor : 0;
+		if (merge) {
+			inputs.uvOffset = merged->vsAttributeOffsets[2];
+			inputs.colorOffset = merged->vsAttributeOffsets[3];
+		} else {
+			inputs.uvOffset = geometryDesc.GetAttributeOffset(Vertex::VA_TEXCOORD0);
+			inputs.colorOffset = geometryDesc.GetAttributeOffset(Vertex::VA_COLOR);
+		}
+		outcome.batchClass = BatchClass::kAlpha;
 		return outcome;
 	}
 
@@ -578,8 +670,8 @@ namespace cs::engine
 		D3D11_MAPPED_SUBRESOURCE mapped{};
 		if (FAILED(context->Map(g_resources->readback.get(), 0, D3D11_MAP_READ, 0, &mapped)))
 			return {};
-		const auto* survivors = static_cast<const std::uint32_t*>(mapped.pData) + kSurvivorsWord;
-		const BatchRecorded recorded{ .plain = survivors[0], .mergeInstanced = survivors[1] };
+		const auto* survivors = static_cast<const std::uint32_t*>(mapped.pData);
+		const BatchRecorded recorded{ .plain = survivors[0], .mergeInstanced = survivors[1], .alpha = survivors[2] };
 		context->Unmap(g_resources->readback.get(), 0);
 		return recorded;
 	}
@@ -589,7 +681,8 @@ namespace cs::engine
 		std::uint32_t a_extent,
 		const OrthoFrustum& a_frustum,
 		float a_bottom,
-		OccluderRecordTable& a_records)
+		OccluderRecordTable& a_records,
+		std::span<const BatchAlphaGroup> a_alphaGroups)
 	{
 		auto* context = GetImmediateContext();
 		auto* engineContext = GetActiveContext();
@@ -605,15 +698,21 @@ namespace cs::engine
 		a_records.Flush(context);
 
 		// Each group appends into its own range, sized for all its resident records.
-		CullConstants cull{};
+		const auto groupChunks = a_records.GroupChunks();
+		const auto groups = static_cast<std::uint32_t>(groupChunks.size());
+		std::vector<std::uint32_t> groupBase(groups);
 		std::uint32_t chunks = 0;
-		for (std::uint32_t group = 0; group < kBatchGroupCount; ++group) {
-			cull.groupBase[group] = chunks;
-			chunks += a_records.GroupChunks()[group];
+		for (std::uint32_t group = 0; group < groups; ++group) {
+			groupBase[group] = chunks;
+			chunks += groupChunks[group];
 		}
 		if (!chunks)
 			return;
 		EnsureChunkCapacity(resources, chunks);
+		const D3D11_BOX baseBox{ 0, 0, 0, groups * static_cast<UINT>(sizeof(std::uint32_t)), 1, 1 };
+		context->UpdateSubresource(resources.groupBase->Resource(), 0, &baseBox, groupBase.data(), 0, 0);
+
+		CullConstants cull{};
 		const auto copy = [](float (&a_out)[4], const OrthoFrustum::Vec& a_in) { a_out[0] = a_in[0], a_out[1] = a_in[1], a_out[2] = a_in[2]; };
 		copy(cull.origin, a_frustum.origin);
 		copy(cull.depthAxis, a_frustum.depthAxis);
@@ -627,20 +726,21 @@ namespace cs::engine
 		cull.counts[1] = BatchClassMask();
 		resources.cullConstants->Update(cull);
 
-		std::array<std::uint32_t, kArgsWords> args{};
-		for (std::uint32_t group = 0; group < kBatchGroupCount; ++group)
-			args[group * 4] = kBatchChunkIndices;
-		context->UpdateSubresource(resources.args.get(), 0, nullptr, args.data(), 0, 0);
+		std::vector<std::uint32_t> args(kArgsHeaderWords + groups * 4, 0);
+		for (std::uint32_t group = 0; group < groups; ++group)
+			args[kArgsHeaderWords + group * 4] = kBatchChunkIndices;
+		const D3D11_BOX argsBox{ 0, 0, 0, static_cast<UINT>(args.size() * sizeof(std::uint32_t)), 1, 1 };
+		context->UpdateSubresource(resources.args.get(), 0, &argsBox, args.data(), 0, 0);
 
 		const cs::render::ScopedContextState state{ context, resources.state.get() };
 		if (!state.IsActive())
 			return;
 		{
-			ID3D11ShaderResourceView* entries[]{ a_records.CullView() };
+			ID3D11ShaderResourceView* inputs[]{ a_records.CullView(), resources.groupBase->SRV() };
 			ID3D11UnorderedAccessView* uavs[]{ resources.argsView.get(), resources.chunks->UAV() };
 			ID3D11Buffer* constants[]{ resources.cullConstants->CB() };
 			context->CSSetShader(resources.cull.get(), nullptr, 0);
-			context->CSSetShaderResources(0, 1, entries);
+			context->CSSetShaderResources(0, 2, inputs);
 			context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
 			context->CSSetConstantBuffers(0, 1, constants);
 			context->Dispatch((a_records.Slots() + kCullThreads - 1) / kCullThreads, 1, 1);
@@ -648,7 +748,8 @@ namespace cs::engine
 			context->CSSetUnorderedAccessViews(0, 2, none, nullptr);
 		}
 		if (ValidatingBatch()) {
-			context->CopyResource(resources.readback.get(), resources.args.get());
+			const D3D11_BOX header{ 0, 0, 0, kArgsHeaderWords * sizeof(std::uint32_t), 1, 1 };
+			context->CopySubresourceRegion(resources.readback.get(), 0, 0, 0, 0, resources.args.get(), 0, &header);
 			resources.readbackPending = true;
 		}
 		cullTimer.reset();
@@ -658,6 +759,7 @@ namespace cs::engine
 		views[8] = g_pool.View();
 		views[9] = resources.chunks->SRV();
 		views[10] = a_records.RecordView();
+		views[kAlphaRecordSlot] = a_records.AlphaView();
 		context->VSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
 		// The per-frame buffer still holds the occlusion camera.
 		ID3D11Buffer* constants[]{ resources.drawConstants->CB(), reinterpret_cast<ID3D11Buffer*>(engineContext->perFrameConstantBuffer) };
@@ -670,15 +772,41 @@ namespace cs::engine
 		context->OMSetDepthStencilState(resources.depth.get(), 0);
 		context->OMSetRenderTargets(0, nullptr, a_target);
 
-		for (std::uint32_t group = 0; group < kBatchGroupCount; ++group) {
-			if (!a_records.GroupChunks()[group] || !(BatchClassMask() & 1u << (group / 2)))
-				continue;
-			const std::uint32_t drawConstants[4]{ cull.groupBase[group], 0, 0, 0 };
+		const auto draw = [&](std::uint32_t a_group, bool a_merge, bool a_alpha, bool a_twoSided) {
+			const std::uint32_t drawConstants[4]{ groupBase[a_group], 0, 0, 0 };
 			resources.drawConstants->Update(drawConstants, sizeof(drawConstants));
-			context->VSSetShader(resources.shaders[group / 2].get(), nullptr, 0);
-			context->RSSetState((group & 1 ? resources.cullNone : resources.cullBack).get());
-			context->DrawInstancedIndirect(resources.args.get(), group * 4 * sizeof(std::uint32_t));
+			context->VSSetShader(resources.shaders[a_merge][a_alpha].get(), nullptr, 0);
+			context->RSSetState((a_twoSided ? resources.cullNone : resources.cullBack).get());
+			context->DrawInstancedIndirect(resources.args.get(), (kArgsHeaderWords + a_group * 4) * sizeof(std::uint32_t));
 			g_stats.draws.fetch_add(1, std::memory_order_relaxed);
+		};
+		for (std::uint32_t group = 0; group < std::min(groups, kOpaqueGroupCount); ++group) {
+			const auto batchClass = group / 2;
+			if (groupChunks[group] && BatchClassMask() & 1u << batchClass)
+				draw(group, batchClass == static_cast<std::uint32_t>(BatchClass::kMergeInstanced), false, group & 1);
 		}
+		if (!(BatchClassMask() & 1u << static_cast<unsigned>(BatchClass::kAlpha)))
+			return;
+
+		// The engine's own texture view and sampler; the cull fills the args.
+		context->PSSetShader(resources.alpha.get(), nullptr, 0);
+		auto& samplers = RE::BSGraphics::GetSamplerStateTable();
+		std::uint32_t drawn = 0;
+		for (const auto& group : a_alphaGroups) {
+			const auto& bound = group.bound;
+			if (!groupChunks[group.id] || bound.center.z + bound.fRadius < a_bottom || BoundOutside(a_frustum, bound))
+				continue;
+			const auto& key = group.key;
+			auto* view = reinterpret_cast<ID3D11ShaderResourceView*>(key.texture->srView);
+			if (!view)
+				continue;
+			auto* sampler = reinterpret_cast<ID3D11SamplerState*>(
+				samplers[std::to_underlying(key.address)][std::to_underlying(kAlphaFilter)][std::min<std::uint32_t>(key.texture->minLOD, 15)]);
+			context->PSSetShaderResources(0, 1, &view);
+			context->PSSetSamplers(0, 1, &sampler);
+			draw(group.id, key.merge, true, key.twoSided);
+			++drawn;
+		}
+		g_stats.alphaGroupsDrawn.store(drawn, std::memory_order_relaxed);
 	}
 }

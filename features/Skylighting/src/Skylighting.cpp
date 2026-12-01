@@ -62,10 +62,11 @@ namespace cs::features
 
 		// BatchFallback order.
 		constexpr std::array kBatchFallbackKeys{
-			"batch_fallback_alpha_test", "batch_fallback_alpha_mask", "batch_fallback_tree_anim", "batch_fallback_technique_other",
-			"batch_fallback_vats_target", "batch_fallback_merge_shape", "batch_fallback_geometry_type", "batch_fallback_no_indices",
-			"batch_fallback_animated", "batch_fallback_moving", "batch_fallback_renderer_data", "batch_fallback_buffer",
-			"batch_fallback_structured", "batch_fallback_heap_view", "batch_fallback_pool_full"
+			"batch_fallback_alpha_mask", "batch_fallback_tree_anim", "batch_fallback_technique_other", "batch_fallback_vats_target",
+			"batch_fallback_merge_shape", "batch_fallback_geometry_type", "batch_fallback_no_indices", "batch_fallback_animated",
+			"batch_fallback_moving", "batch_fallback_renderer_data", "batch_fallback_buffer", "batch_fallback_structured",
+			"batch_fallback_texture", "batch_fallback_uv_animated", "batch_fallback_no_texcoord", "batch_fallback_heap_view",
+			"batch_fallback_pool_full"
 		};
 		static_assert(kBatchFallbackKeys.size() == static_cast<std::size_t>(cs::engine::BatchFallback::kCount));
 
@@ -672,7 +673,7 @@ namespace cs::features
 			"L={:.0f} sh4pi=({:.3f},{:.3f},{:.3f},{:.3f}) quadrant={} zenith_frame={} zenith_captures={} zenith_valid={} skipped_settled={} settled={} "
 			"accepted={} delegated={} own_built={} own_new={} own_landscape={} own_not_casting={} own_alpha_blended={} own_other={} stock_only={} "
 			"rej_skinned={} rej_flags={} rej_radius={} rej_below_grid={} rej_bsx={} rej_actor={} "
-			"batch_draws={} batch_pool_records={} {}"
+			"batch_alpha_groups={} batch_alpha_groups_drawn={} batch_draws={} batch_pool_records={} {}"
 			"scene_leaves={} scene_records={} scene_fallback={} scene_engine_only={} scene_pending={} "
 			"cpu_ms_avg={:.3f} cpu_ms_max={:.3f} {}ms_setup_teardown={:.3f} stock_ds8_restored={} "
 			"mx_ext_x={:.3f} mx_ext_y={:.3f} mx_depth={:.3f} "
@@ -688,7 +689,7 @@ namespace cs::features
 			count(stats.accepted), count(stats.delegated), ownTotal, count(stats.ownNew),
 			own(Own::kLandscape), own(Own::kNotCasting), own(Own::kAlphaBlended), own(Own::kOther), count(stats.stockOnly),
 			rejected(Reject::kSkinned), rejected(Reject::kFlags), rejected(Reject::kRadius), rejected(Reject::kBelowGrid), rejected(Reject::kBsx), rejected(Reject::kActor),
-			count(batch.draws), gauge(batch.poolRecords), fallbackFields,
+			gauge(batch.alphaGroups), gauge(batch.alphaGroupsDrawn), count(batch.draws), gauge(batch.poolRecords), fallbackFields,
 			gauge(scene.leaves), gauge(scene.records), gauge(scene.fallback), gauge(scene.engineOnly), gauge(scene.pending),
 			cpuMsAverage, _windowCpuMsMax, timerFields, setupTeardownMs, _counters.stockTargetRestored.load(std::memory_order_relaxed) ? 1 : 0,
 			extentX, extentY, depthRange,
@@ -728,6 +729,8 @@ namespace cs::features
 			.Field("capture_cpu_ms_max", static_cast<double>(_counters.cpuMsMax.load(std::memory_order_relaxed)))
 			.Field("stock_ds8_restored", _counters.stockTargetRestored.load(std::memory_order_relaxed))
 			.Field("ms_setup_teardown", static_cast<double>(_counters.setupTeardownMs.load(std::memory_order_relaxed)))
+			.Field("batch_alpha_groups", batch.alphaGroups.load(std::memory_order_relaxed))
+			.Field("batch_alpha_groups_drawn", batch.alphaGroupsDrawn.load(std::memory_order_relaxed))
 			.Field("batch_draws", count(batch.draws))
 			.Field("batch_pool_records", batch.poolRecords.load(std::memory_order_relaxed))
 			.Field("batch_validations", count(batch.validations))

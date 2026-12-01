@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 struct ID3D11Buffer;
@@ -19,18 +20,19 @@ namespace RE
 
 namespace cs::engine
 {
-	// Opaque static occluders draw in a few batched calls.
+	// Static occluders draw in a few batched calls; alpha-tested ones per texture.
 	enum class BatchClass : std::uint8_t
 	{
 		kPlain,
 		kMergeInstanced,
+		// Alpha-tested, plain or merge-instanced.
+		kAlpha,
 		kCount
 	};
 
 	// Why an accepted occluder stays on the engine path.
 	enum class BatchFallback : std::uint8_t
 	{
-		kAlphaTest,
 		kAlphaMask,
 		kTreeAnim,
 		// Any other technique bit the batch does not reproduce.
@@ -48,8 +50,14 @@ namespace cs::engine
 		kRendererData,
 		kBufferNotReady,
 		kStructuredNotReady,
+		// Alpha test: the diffuse texture has no view yet.
+		kTextureNotReady,
+		// Alpha test: the material's two UV transforms differ, so it animates.
+		kUvAnimated,
+		// Alpha test: no texture coordinates to sample with.
+		kNoTexCoord,
 		kHeapView,
-		// The instance pool is full.
+		// The instance pool or the alpha group ids are full.
 		kPoolFull,
 		kCount
 	};
@@ -65,6 +73,9 @@ namespace cs::engine
 		std::atomic<std::uint32_t> mismatchedTexels{ 0 };
 		std::atomic<std::uint32_t> maxDelta{ 0 };
 		std::atomic<std::uint32_t> poolRecords{ 0 };
+		// Alpha texture groups with records, and those the last capture drew.
+		std::atomic<std::uint32_t> alphaGroups{ 0 };
+		std::atomic<std::uint32_t> alphaGroupsDrawn{ 0 };
 	};
 
 	[[nodiscard]] BatchStats& GetBatchStats() noexcept;
@@ -85,6 +96,40 @@ namespace cs::engine
 	};
 	static_assert(sizeof(BatchRecord) == 96);
 
+	// Mirrors OccluderBatchVS.hlsl AlphaRecord: the Utility alpha-test inputs.
+	struct BatchAlphaRecord
+	{
+		// The material UV transform as TexCoordOffset: offset xy, scale zw.
+		float uvTransform[4];
+		float alphaRef;
+		// Bit 0: vertex-colour alpha joins the test.
+		std::uint32_t flags;
+		// Byte offsets of the UV and colour attributes in a vertex.
+		std::uint32_t uvOffset;
+		std::uint32_t colorOffset;
+	};
+	static_assert(sizeof(BatchAlphaRecord) == 32);
+
+	inline constexpr std::uint32_t kAlphaVertexColor = 1;
+
+	// What one alpha draw shares: texture, address mode, sidedness, vertex path.
+	struct BatchAlphaKey
+	{
+		// The material's diffuse texture; its view and MinLOD are read at draw time.
+		const RE::BSGraphics::Texture* texture = nullptr;
+		RE::BSGraphics::TextureAddressMode address = RE::BSGraphics::TextureAddressMode::kWrap_S_Wrap_T;
+		bool twoSided = false;
+		bool merge = false;
+
+		[[nodiscard]] bool operator==(const BatchAlphaKey&) const noexcept = default;
+	};
+
+	struct BatchAlphaState
+	{
+		BatchAlphaKey key;
+		BatchAlphaRecord record{};
+	};
+
 	// Whether an accepted occluder batches, and the record that draws it.
 	struct BatchOutcome
 	{
@@ -95,6 +140,8 @@ namespace cs::engine
 		BatchRecord record{};
 		// Merge shapes: the engine's instance buffer, mirrored into the pool.
 		ID3D11Buffer* instances = nullptr;
+		// Alpha-tested records only.
+		std::optional<BatchAlphaState> alpha;
 	};
 
 	// Pure of capture state; a_technique is the stock occlusion technique.
@@ -117,15 +164,25 @@ namespace cs::engine
 	void CreateOccluderBatchResources();
 	[[nodiscard]] bool OccluderBatchReady() noexcept;
 
-	// Draw groups: batch class by single or two sided.
-	inline constexpr std::uint32_t kBatchGroupCount = static_cast<std::uint32_t>(BatchClass::kCount) * 2;
+	// Opaque draw groups: plain or merge, single or two sided; alpha follows.
+	inline constexpr std::uint32_t kOpaqueGroupCount = 4;
+	// Groups the cull's packed entry can name.
+	inline constexpr std::uint32_t kMaxBatchGroups = 1u << 12;
 	// Triangles per instance; each chunk draws 64 triangles of one record.
 	inline constexpr std::uint32_t kBatchChunkIndices = 192;
 
-	[[nodiscard]] constexpr std::uint32_t BatchGroup(BatchClass a_class, bool a_twoSided) noexcept
+	[[nodiscard]] constexpr std::uint32_t OpaqueGroup(BatchClass a_class, bool a_twoSided) noexcept
 	{
 		return static_cast<std::uint32_t>(a_class) * 2 + (a_twoSided ? 1 : 0);
 	}
+
+	struct BatchAlphaGroup
+	{
+		std::uint32_t id = 0;
+		BatchAlphaKey key;
+		// Encloses every record the group held since it last emptied.
+		RE::NiBound bound{};
+	};
 
 	class OccluderRecordTable;
 	struct OrthoFrustum;
@@ -136,13 +193,15 @@ namespace cs::engine
 		std::uint32_t a_extent,
 		const OrthoFrustum& a_frustum,
 		float a_bottom,
-		OccluderRecordTable& a_records);
+		OccluderRecordTable& a_records,
+		std::span<const BatchAlphaGroup> a_alphaGroups);
 
 	// Records the last draw's cull kept, by class.
 	struct BatchRecorded
 	{
 		std::uint32_t plain = 0;
 		std::uint32_t mergeInstanced = 0;
+		std::uint32_t alpha = 0;
 	};
 	// Blocks on the GPU; validation only.
 	[[nodiscard]] BatchRecorded ReadBatchRecorded();
