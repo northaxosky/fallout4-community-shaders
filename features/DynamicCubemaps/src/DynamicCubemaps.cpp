@@ -1190,7 +1190,6 @@ namespace cs::features
 			.Field(
 				"camera_ready",
 				_cameraReadyLastFrame.load(std::memory_order_relaxed))
-			.Field("capture_source", "logical scene color post-sky")
 			.Field(
 				"capture_width",
 				static_cast<std::int64_t>(
@@ -1217,9 +1216,6 @@ namespace cs::features
 			.Field(
 				"reflections_valid",
 				_cubemapValid[1].load(std::memory_order_relaxed))
-			.Field(
-				"next_task",
-				static_cast<std::int64_t>(task))
 			.Field("task_state", taskName)
 			.Field(
 				"pipeline_advances",

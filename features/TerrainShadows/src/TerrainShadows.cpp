@@ -361,7 +361,7 @@ namespace cs::features::terrain_shadows
 	[[nodiscard]] constexpr bool IsReadyForInjectionFreeze(
 		const BootstrapReadiness& a_readiness) noexcept
 	{
-		return a_readiness.renderCallbacksInstalled && a_readiness.computeShaderReady && a_readiness.constantBufferReady;
+		return a_readiness.computeShaderReady && a_readiness.constantBufferReady;
 	}
 
 	[[nodiscard]] inline std::string MissingBootstrapPrerequisites(
@@ -375,7 +375,6 @@ namespace cs::features::terrain_shadows
 				missing += ", ";
 			missing += a_name;
 		};
-		append(a_readiness.renderCallbacksInstalled, "render callbacks");
 		append(a_readiness.computeShaderReady, "shadow update compute shader");
 		append(a_readiness.constantBufferReady, "shadow update constant buffer");
 		return missing;
@@ -534,7 +533,6 @@ namespace cs::features
 				"anchor failed");
 			return;
 		}
-		_renderCallbacksReady.store(true, std::memory_order_release);
 		_started.store(true, std::memory_order_release);
 
 		L->info(
@@ -550,8 +548,6 @@ namespace cs::features
 	TerrainShadows::GetBootstrapReadiness() const noexcept
 	{
 		return {
-			.renderCallbacksInstalled =
-				_renderCallbacksReady.load(std::memory_order_acquire),
 			.computeShaderReady = _computeShaderReady.load(std::memory_order_acquire),
 			.constantBufferReady =
 				_constantBufferReady.load(std::memory_order_acquire)

@@ -51,7 +51,6 @@ namespace cs::features::terrain_shadows
 
 	struct BootstrapReadiness
 	{
-		bool renderCallbacksInstalled = false;
 		bool computeShaderReady = false;
 		bool constantBufferReady = false;
 	};
@@ -168,7 +167,6 @@ namespace cs::features
 		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView()); }
 
 		std::atomic_bool _started{ false };
-		std::atomic_bool _renderCallbacksReady{ false };
 		std::atomic_bool _computeShaderReady{ false };
 		std::atomic_bool _constantBufferReady{ false };
 		std::atomic_bool _shadowResourcesReady{ false };

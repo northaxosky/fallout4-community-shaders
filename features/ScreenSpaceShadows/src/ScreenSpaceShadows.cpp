@@ -50,6 +50,13 @@ namespace cs::features
 
 		constexpr const wchar_t* kRaymarchPath = L"Data\\Shaders\\ScreenSpaceShadows\\RaymarchCS.hlsl";
 
+		constexpr std::uint8_t kWhiteR8Unorm = 0xFF;
+
+		constexpr bool Covers(render::Extent a_available, render::Extent a_required) noexcept
+		{
+			return a_required.IsValid() && a_available.width >= a_required.width && a_available.height >= a_required.height;
+		}
+
 		// Engine depth uses near=0, far=1.
 		constexpr float kFarDepthValue = 1.0f;
 		constexpr float kNearDepthValue = 0.0f;
@@ -189,7 +196,7 @@ namespace cs::features
 		try {
 			white.assign(
 				pixelCount * 2,
-				sss_resources::kWhiteR8Unorm);
+				kWhiteR8Unorm);
 		} catch (...) {
 			if (L->should_log(spdlog::level::err)) {
 				CS_LOG_EVERY_MS(
@@ -255,9 +262,7 @@ namespace cs::features
 		cs::render::annotation::SetName(
 			srv.get(), "ScreenSpaceShadows/WhiteFallback.SRV");
 		_whiteFallbackSRV = std::move(srv);
-		(void)_whiteFallbackExtent.CompleteAllocation(
-			a_allocation,
-			true);
+		_whiteFallbackExtent = a_allocation;
 		return true;
 	}
 
@@ -266,39 +271,34 @@ namespace cs::features
 		render::Extent a_required,
 		render::Extent a_allocation)
 	{
-		const sss_resources::FallbackAllocationKey key{
-			a_allocation,
-			_deviceGeneration
-		};
 		const bool needsAllocation =
-			!_whiteFallbackSRV || _whiteFallbackExtent.allocated != a_allocation;
+			!_whiteFallbackSRV || _whiteFallbackExtent != a_allocation;
 		if (!needsAllocation) {
-			if (_whiteFallbackBackoff.HasFailure() && !_whiteFallbackBackoff.IsLatchedFor(key)) {
-				_whiteFallbackBackoff.RecordSuccess();
-			}
-		} else if (_whiteFallbackBackoff.ShouldAttempt(key)) {
+			if (_whiteFallbackFailedExtent != a_allocation)
+				_whiteFallbackFailedExtent.reset();
+		} else if (_whiteFallbackFailedExtent != a_allocation) {
 			_whiteFallbackAllocationAttempts.fetch_add(
 				1,
 				std::memory_order_relaxed);
 			if (CreateWhiteFallback(a_device, a_allocation)) {
-				_whiteFallbackBackoff.RecordSuccess();
+				_whiteFallbackFailedExtent.reset();
 			} else {
-				_whiteFallbackBackoff.RecordFailure(key);
+				_whiteFallbackFailedExtent = a_allocation;
 				_whiteFallbackAllocationFailures.fetch_add(
 					1,
 					std::memory_order_relaxed);
 			}
 		}
 		const bool ready =
-			_whiteFallbackSRV && _whiteFallbackExtent.IsCompatible(a_required);
+			_whiteFallbackSRV && Covers(_whiteFallbackExtent, a_required);
 		_whiteFallbackFailureLatchedTelemetry.store(
-			needsAllocation && _whiteFallbackBackoff.IsLatchedFor(key),
+			needsAllocation && _whiteFallbackFailedExtent == a_allocation,
 			std::memory_order_relaxed);
 		_whiteFallbackWidthTelemetry.store(
-			_whiteFallbackExtent.allocated.width,
+			_whiteFallbackExtent.width,
 			std::memory_order_relaxed);
 		_whiteFallbackHeightTelemetry.store(
-			_whiteFallbackExtent.allocated.height,
+			_whiteFallbackExtent.height,
 			std::memory_order_relaxed);
 		_whiteFallbackReady.store(ready, std::memory_order_release);
 		return ready;
@@ -310,7 +310,6 @@ namespace cs::features
 			return;
 		if (_deviceIdentity != a_device) {
 			_deviceIdentity = a_device;
-			++_deviceGeneration;
 			_resourcesReady.store(false, std::memory_order_release);
 			_whiteFallbackReady.store(false, std::memory_order_release);
 			_resourceInitFailed = false;
@@ -324,7 +323,7 @@ namespace cs::features
 			_allocHeight = 0;
 			_lastCompiledSampleCount = 0;
 			_whiteFallbackExtent = {};
-			_whiteFallbackBackoff.RecordSuccess();
+			_whiteFallbackFailedExtent.reset();
 		}
 		render::Extent required;
 		render::Extent allocation;
@@ -490,7 +489,7 @@ namespace cs::features
 			_allocWidth,
 			_allocHeight
 		};
-		if (_maskTexture && _maskTexture->uav && sss_resources::Covers(realExtent, required)) {
+		if (_maskTexture && _maskTexture->uav && Covers(realExtent, required)) {
 			cs::render::annotation::ScopedEvent annotationScope(
 				"ScreenSpaceShadows::ClearMask");
 			context->ClearUnorderedAccessViewFloat(
@@ -605,9 +604,9 @@ namespace cs::features
 	void ScreenSpaceShadows::BindShadowMask(
 		ID3D11DeviceContext* a_context)
 	{
-		auto* fallback = _whiteFallbackExtent.IsCompatible(_requiredMaskExtent) ? _whiteFallbackSRV.get() : nullptr;
+		auto* fallback = Covers(_whiteFallbackExtent, _requiredMaskExtent) ? _whiteFallbackSRV.get() : nullptr;
 		auto* selected = _realMaskReadyForDraw && _maskTexture && _maskTexture->srv &&
-		                         sss_resources::Covers({ _allocWidth, _allocHeight }, _requiredMaskExtent) ?
+		                         Covers({ _allocWidth, _allocHeight }, _requiredMaskExtent) ?
 		                     _maskTexture->srv.get() :
 		                     fallback;
 		if (!selected) {

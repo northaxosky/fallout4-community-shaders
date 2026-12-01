@@ -79,7 +79,6 @@ namespace cs::features
 		bool CanBind() const noexcept;
 
 		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView()); }
-		std::atomic_bool _renderCallbacksReady{ false };
 		std::atomic_bool _resourcesReady{ false };
 		std::atomic_bool _debugResourcesReady{ false };
 		std::atomic_uint64_t _binds{ 0 };

@@ -2,7 +2,7 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
-#include "ScreenSpaceShadowsResources.h"
+#include "Render/Extent.h"
 #include "ScreenSpaceShadowsSettings.h"
 #include "ShaderDefines.h"
 #include "Utils/CSBuffer.h"
@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include <winrt/base.h>
 
@@ -96,11 +97,10 @@ namespace cs::features
 		bool _resourceInitFailed = false;
 		bool _realMaskReadyForDraw = false;
 		ID3D11Device* _deviceIdentity = nullptr;
-		std::uint64_t _deviceGeneration = 0;
 		render::Extent _requiredMaskExtent;
-		sss_resources::ExtentState _whiteFallbackExtent;
-		sss_resources::FallbackAllocationBackoff
-			_whiteFallbackBackoff;
+		render::Extent _whiteFallbackExtent;
+		// Latched until the allocation extent or the device changes.
+		std::optional<render::Extent> _whiteFallbackFailedExtent;
 
 		std::unique_ptr<cs::buffer::ConstantBuffer> _raymarchCB;
 		std::unique_ptr<cs::buffer::Texture2D> _maskTexture;

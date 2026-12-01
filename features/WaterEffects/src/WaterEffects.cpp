@@ -119,7 +119,6 @@ namespace cs::features
 				"Water caustics debug views need a deferred-composite producer");
 			return;
 		}
-		_renderCallbacksReady.store(true, std::memory_order_release);
 
 		L->info(
 			"Water caustics installed: hooks=deferred_lights+deferred_composite, "
@@ -293,10 +292,6 @@ namespace cs::features
 
 	bool WaterEffects::ValidateInjectionPrerequisites(std::string& a_error)
 	{
-		if (!_renderCallbacksReady.load(std::memory_order_acquire)) {
-			a_error = "the deferred binding scopes did not install";
-			return false;
-		}
 		if (!_resourcesReady.load(std::memory_order_acquire)) {
 			const auto detail = GetValidationDetail();
 			a_error = detail.empty() ?
@@ -363,9 +358,6 @@ namespace cs::features
 				"debug_mode",
 				DebugVisualizationName(
 					Visualization()))
-			.Field(
-				"render_callbacks_ready",
-				_renderCallbacksReady.load(std::memory_order_relaxed))
 			.Field("resources_ready", _resourcesReady.load(std::memory_order_relaxed))
 			.Field("debug_resources_ready", _debugResourcesReady.load(std::memory_order_relaxed))
 			.Field("shared_data_ready", cs::render::IsSharedDataReady())
