@@ -13,6 +13,11 @@
 
 #include <winrt/base.h>
 
+namespace cs::render
+{
+	class DebugSnapshotChannel;
+}
+
 namespace cs::features
 {
 	class Upscaling : public Feature
@@ -21,6 +26,8 @@ namespace cs::features
 		using Settings = render::temporal::UpscalingSettings;
 
 		static Upscaling* GetSingleton();
+		// The snapshot refresh row both temporal features draw.
+		static void DrawDebugSnapshotRefresh(render::DebugSnapshotChannel& a_snapshot);
 
 		std::string_view GetName() const override { return "Upscaling"; }
 		std::string_view GetDisplayName() const override { return "Upscaling"; }

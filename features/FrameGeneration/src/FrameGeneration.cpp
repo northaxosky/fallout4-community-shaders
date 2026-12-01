@@ -18,6 +18,7 @@
 #include "Render/TemporalPresentation.h"
 #include "Render/TemporalRenderer.h"
 #include "Telemetry/Telemetry.h"
+#include "Upscaling.h"
 
 namespace cs::features
 {
@@ -373,7 +374,7 @@ namespace cs::features
 
 	void FrameGeneration::OnDebugViewSelected(std::uint32_t) noexcept
 	{
-		render::TemporalPipeline::Get().Renderer().SetFrameGenerationDebugView(GetDebugView());
+		render::TemporalPipeline::Get().Renderer().FrameGenerationSnapshot().Select(GetDebugView());
 	}
 
 	FeatureDebugTexture FrameGeneration::GetDebugTexture(render::FrameGenerationDebugResource a_view) const
@@ -615,14 +616,7 @@ namespace cs::features
 				"%s",
 				currentStatus.failure.c_str());
 		}
-		auto& renderer = pipeline.Renderer();
-		if (renderer.HasFrameGenerationDebugSnapshotSelection()) {
-			if (dmui::ui::Button("Refresh snapshot"))
-				renderer.RefreshFrameGenerationDebugSnapshot();
-			if (renderer.FrameGenerationDebugSnapshotPending())
-				dmui::ui::TextDisabled(
-					"Refresh pending; the previous snapshot remains visible.");
-		}
+		Upscaling::DrawDebugSnapshotRefresh(pipeline.Renderer().FrameGenerationSnapshot());
 	}
 
 	namespace

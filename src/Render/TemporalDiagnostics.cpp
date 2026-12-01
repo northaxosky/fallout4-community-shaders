@@ -4,6 +4,31 @@ namespace cs::render
 {
 	using namespace renderer_detail;
 
+	namespace
+	{
+		struct SnapshotFailureText
+		{
+			std::string_view name;
+			std::string_view providerOutput;
+		};
+
+		// Indexed by DebugSnapshotChannel::Failure.
+		constexpr std::array<SnapshotFailureText, 7> kSnapshotFailures{ {
+			{ "none", "Frozen RT0 provider-output snapshot is pending." },
+			{ "no_device", "RT0 provider output preview is unavailable: no D3D11 device." },
+			{ "no_context", "RT0 provider output preview is unavailable: no D3D11 context." },
+			{ "no_texture", "RT0 provider output preview is unavailable: the scene color target (kMain) has no texture." },
+			{ "unsupported_format", "RT0 provider output preview is unavailable: the scene color target (kMain) has no safe SRV format." },
+			{ "texture_creation_failed", "RT0 provider output preview is unavailable: preview texture creation failed." },
+			{ "view_creation_failed", "RT0 provider output preview is unavailable: preview SRV creation failed." },
+		} };
+
+		const SnapshotFailureText& FailureText(DebugSnapshotChannel::Failure a_failure) noexcept
+		{
+			return kSnapshotFailures[static_cast<std::size_t>(a_failure)];
+		}
+	}
+
 	std::span<const FeatureDebugView> TemporalRenderer::GetDebugViews() const noexcept
 	{
 		static constexpr std::array views{
@@ -12,101 +37,101 @@ namespace cs::render
 				.label = "Active render sub-rect (scene color)",
 				.kind = FeatureDebugViewKind::kTexturePreview,
 				.textureProvider = [](const Feature&) {
-					return TemporalRenderer::GetSingleton()->GetRenderSubrectDebugTexture();
+					return TemporalRenderer::GetSingleton()->GetSuperResolutionDebugTexture(DebugView::kRenderSubrect, "Frozen scene-color snapshot is pending.");
 				} },
 			FeatureDebugView{ .id = "render_proxy", .label = "Render-resolution proxy (scene color)", .kind = FeatureDebugViewKind::kTexturePreview, .textureProvider = [](const Feature&) {
-								 return TemporalRenderer::GetSingleton()->GetProxyDebugTexture();
+								 return TemporalRenderer::GetSingleton()->GetSuperResolutionDebugTexture(DebugView::kProxy, "Frozen scene-color proxy snapshot is pending.");
 							 } },
 			FeatureDebugView{ .id = "motion_vectors", .label = "Provider motion-vector input", .kind = FeatureDebugViewKind::kTexturePreview, .textureProvider = [](const Feature&) {
-								 return TemporalRenderer::GetSingleton()->GetMotionVectorsDebugTexture();
+								 return TemporalRenderer::GetSingleton()->GetSuperResolutionDebugTexture(DebugView::kMotionVectors, "Frozen motion-vector snapshot is pending.");
 							 } },
 			FeatureDebugView{ .id = "provider_output", .label = "Provider output (RT0)", .kind = FeatureDebugViewKind::kTexturePreview, .textureProvider = [](const Feature&) {
-								 return TemporalRenderer::GetSingleton()->GetProviderOutputDebugTexture();
+								 const auto* renderer = TemporalRenderer::GetSingleton();
+								 return renderer->GetSuperResolutionDebugTexture(DebugView::kProviderOutput, FailureText(renderer->_superResolutionSnapshot.GetFailure()).providerOutput);
 							 } }
 		};
 		return views;
 	}
 
-	void TemporalRenderer::SetDebugView(std::uint32_t a_view) noexcept
+	DebugSnapshotChannel::DebugSnapshotChannel(const char* a_textureName, const char* a_viewName, std::string_view a_logName) noexcept :
+		_textureName(a_textureName), _viewName(a_viewName), _logName(a_logName)
+	{}
+
+	void DebugSnapshotChannel::Select(std::uint32_t a_view) noexcept
 	{
-		const auto view = static_cast<DebugView>(a_view);
-		const auto previous = _debugView.exchange(view, std::memory_order_acq_rel);
-		if (previous != view) {
-			_superResolutionDebugSnapshot.request.Reset();
-			_superResolutionDebugSnapshot.request.Select(
-				view != DebugView::kOff);
-			ResetDebugSnapshotResources();
+		if (_selected.exchange(a_view, std::memory_order_acq_rel) == a_view)
+			return;
+		_request.Reset();
+		_request.Select(a_view != 0);
+		ReleaseResources();
+	}
+
+	void DebugSnapshotChannel::Invalidate() noexcept
+	{
+		_request.Invalidate();
+		ReleaseResources();
+	}
+
+	void DebugSnapshotChannel::ReleaseResources() noexcept
+	{
+		_texture = nullptr;
+		_view = nullptr;
+		_sourceDesc = {};
+		_capturedView = 0;
+		Fail(Failure::kNone);
+		_result = S_OK;
+	}
+
+	void DebugSnapshotChannel::Refresh() noexcept
+	{
+		if (HasSelection())
+			_request.Refresh();
+	}
+
+	bool DebugSnapshotChannel::Capture(std::uint32_t a_view, ID3D11ShaderResourceView* a_source)
+	{
+		if (Selected() != a_view || !a_source)
+			return false;
+		winrt::com_ptr<ID3D11Resource> sourceResource;
+		a_source->GetResource(sourceResource.put());
+		winrt::com_ptr<ID3D11Texture2D> sourceTexture;
+		if (!sourceResource ||
+			FAILED(sourceResource->QueryInterface(
+				IID_PPV_ARGS(sourceTexture.put())))) {
+			return false;
 		}
+		D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+		a_source->GetDesc(&viewDesc);
+		return Capture(a_view, sourceTexture.get(), viewDesc);
 	}
 
-	void TemporalRenderer::RefreshDebugSnapshot() noexcept
-	{
-		if (HasDebugSnapshotSelection())
-			_superResolutionDebugSnapshot.request.Refresh();
-	}
-
-	bool TemporalRenderer::HasDebugSnapshotSelection() const noexcept
-	{
-		return _debugView.load(std::memory_order_acquire) != DebugView::kOff;
-	}
-
-	bool TemporalRenderer::DebugSnapshotPending() const noexcept
-	{
-		return _superResolutionDebugSnapshot.request.Pending() != 0;
-	}
-
-	void TemporalRenderer::ResetDebugSnapshotResources() noexcept
-	{
-		_superResolutionDebugSnapshot.ResetResources();
-		_providerOutputDebugAllocated.store(false, std::memory_order_release);
-		_providerOutputDebugWidth.store(0, std::memory_order_relaxed);
-		_providerOutputDebugHeight.store(0, std::memory_order_relaxed);
-		_providerOutputDebugFailure.store(
-			ProviderOutputDebugFailure::kNotInitialized,
-			std::memory_order_release);
-	}
-
-	void TemporalRenderer::FrozenTextureSnapshot::ResetResources() noexcept
-	{
-		texture = nullptr;
-		view = nullptr;
-		sourceDesc = {};
-		capturedView = 0;
-		failure = FrozenTextureSnapshotFailure::kNone;
-		result = S_OK;
-	}
-
-	bool TemporalRenderer::CaptureFrozenTextureSnapshot(
-		FrozenTextureSnapshot& a_snapshot,
-		std::uint8_t a_view,
+	bool DebugSnapshotChannel::Capture(
+		std::uint32_t a_view,
 		ID3D11Texture2D* a_source,
-		const D3D11_SHADER_RESOURCE_VIEW_DESC& a_viewDesc,
-		const char* a_textureName,
-		const char* a_viewName,
-		std::string_view a_logName)
+		const D3D11_SHADER_RESOURCE_VIEW_DESC& a_viewDesc)
 	{
-		const auto request = a_snapshot.request.Pending();
+		const auto request = _request.Pending();
 		if (!request)
 			return false;
 		if (!a_source) {
-			a_snapshot.failure = FrozenTextureSnapshotFailure::kNoTexture;
+			Fail(Failure::kNoTexture);
 			return false;
 		}
 		auto* device = cs::engine::GetDevice();
 		auto* context = cs::engine::GetImmediateContext();
 		if (!device) {
-			a_snapshot.failure = FrozenTextureSnapshotFailure::kNoDevice;
+			Fail(Failure::kNoDevice);
 			return false;
 		}
 		if (!context) {
-			a_snapshot.failure = FrozenTextureSnapshotFailure::kNoContext;
+			Fail(Failure::kNoContext);
 			return false;
 		}
 
 		D3D11_TEXTURE2D_DESC sourceDesc{};
 		a_source->GetDesc(&sourceDesc);
-		const bool needsResources = !a_snapshot.texture || !a_snapshot.view ||
-		                            !HaveSameTextureDescription(sourceDesc, a_snapshot.sourceDesc);
+		const bool needsResources = !_texture || !_view ||
+		                            !HaveSameTextureDescription(sourceDesc, _sourceDesc);
 		if (needsResources) {
 			auto snapshotDesc = sourceDesc;
 			snapshotDesc.Usage = D3D11_USAGE_DEFAULT;
@@ -119,374 +144,100 @@ namespace cs::render
 			auto result =
 				device->CreateTexture2D(&snapshotDesc, nullptr, snapshot.put());
 			if (FAILED(result)) {
-				a_snapshot.failure =
-					FrozenTextureSnapshotFailure::kTextureCreationFailed;
+				Fail(Failure::kTextureCreationFailed);
 			} else {
 				result = device->CreateShaderResourceView(
 					snapshot.get(), &a_viewDesc, snapshotView.put());
-				if (FAILED(result)) {
-					a_snapshot.failure =
-						FrozenTextureSnapshotFailure::kViewCreationFailed;
-				}
+				if (FAILED(result))
+					Fail(Failure::kViewCreationFailed);
 			}
 			if (FAILED(result)) {
-				if (!a_logName.empty() && result != a_snapshot.result) {
+				if (result != _result) {
 					L->error(
 						"{} allocation failed: HRESULT {:#010x}",
-						a_logName,
+						_logName,
 						static_cast<std::uint32_t>(result));
 				}
-				a_snapshot.result = result;
+				_result = result;
 				return false;
 			}
-			cs::render::annotation::SetName(snapshot.get(), a_textureName);
-			cs::render::annotation::SetName(snapshotView.get(), a_viewName);
-			a_snapshot.texture = std::move(snapshot);
-			a_snapshot.view = std::move(snapshotView);
-			a_snapshot.sourceDesc = sourceDesc;
+			cs::render::annotation::SetName(snapshot.get(), _textureName);
+			cs::render::annotation::SetName(snapshotView.get(), _viewName);
+			_texture = std::move(snapshot);
+			_view = std::move(snapshotView);
+			_sourceDesc = sourceDesc;
 		}
 
 		cs::render::annotation::ScopedEvent event("Temporal::CaptureDebugSnapshot");
-		cs::engine::CopyResourcePreservingOM(
-			context, a_snapshot.texture.get(), a_source);
-		a_snapshot.capturedView = a_view;
-		a_snapshot.failure = FrozenTextureSnapshotFailure::kNone;
-		a_snapshot.result = S_OK;
-		a_snapshot.request.Captured(request);
+		cs::engine::CopyResourcePreservingOM(context, _texture.get(), a_source);
+		_capturedView = a_view;
+		Fail(Failure::kNone);
+		_result = S_OK;
+		_request.Captured(request);
 		return true;
 	}
 
-	FeatureDebugTexture TemporalRenderer::GetFrozenTextureSnapshot(
-		const FrozenTextureSnapshot& a_snapshot,
-		std::uint8_t a_view,
-		bool a_selected,
-		std::string_view a_unavailableText) const
+	FeatureDebugTexture DebugSnapshotChannel::Get(std::uint32_t a_view, std::string_view a_unavailableText) const
 	{
 		FeatureDebugTexture texture{ .unavailableText = a_unavailableText };
-		if (!a_selected || !a_snapshot.request.Ready() ||
-			a_snapshot.capturedView != a_view || !a_snapshot.view) {
+		if (!a_view || Selected() != a_view || !_request.Ready() ||
+			_capturedView != a_view || !_view) {
 			return texture;
 		}
-		texture.texture = a_snapshot.view.get();
-		texture.width = a_snapshot.sourceDesc.Width;
-		texture.height = a_snapshot.sourceDesc.Height;
+		texture.texture = _view.get();
+		texture.width = _sourceDesc.Width;
+		texture.height = _sourceDesc.Height;
 		return texture;
-	}
-
-	bool TemporalRenderer::CaptureDebugSnapshot(
-		DebugView a_view,
-		ID3D11ShaderResourceView* a_source)
-	{
-		if (_debugView.load(std::memory_order_acquire) != a_view || !a_source)
-			return false;
-		winrt::com_ptr<ID3D11Resource> sourceResource;
-		a_source->GetResource(sourceResource.put());
-		winrt::com_ptr<ID3D11Texture2D> sourceTexture;
-		if (!sourceResource ||
-			FAILED(sourceResource->QueryInterface(
-				IID_PPV_ARGS(sourceTexture.put())))) {
-			return false;
-		}
-		D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
-		a_source->GetDesc(&viewDesc);
-		return CaptureFrozenTextureSnapshot(
-			_superResolutionDebugSnapshot,
-			static_cast<std::uint8_t>(a_view),
-			sourceTexture.get(),
-			viewDesc,
-			"Upscaling/DebugSnapshot.Texture",
-			"Upscaling/DebugSnapshot.SRV",
-			"Upscaling debug snapshot");
-	}
-
-	void TemporalRenderer::SetFrameGenerationDebugView(std::uint32_t a_view) noexcept
-	{
-		const auto view = a_view ? static_cast<FrameGenerationDebugResource>(a_view - 1) : FrameGenerationDebugResource::kOff;
-		const auto previous =
-			_frameGenerationDebugView.exchange(view, std::memory_order_acq_rel);
-		if (previous != view) {
-			_frameGenerationDebugSnapshot.request.Reset();
-			_frameGenerationDebugSnapshot.request.Select(
-				view != FrameGenerationDebugResource::kOff);
-			ResetFrameGenerationDebugSnapshotResources();
-		}
-	}
-
-	void TemporalRenderer::RefreshFrameGenerationDebugSnapshot() noexcept
-	{
-		if (HasFrameGenerationDebugSnapshotSelection())
-			_frameGenerationDebugSnapshot.request.Refresh();
-	}
-
-	bool TemporalRenderer::HasFrameGenerationDebugSnapshotSelection() const noexcept
-	{
-		return _frameGenerationDebugView.load(std::memory_order_acquire) !=
-		       FrameGenerationDebugResource::kOff;
-	}
-
-	bool TemporalRenderer::FrameGenerationDebugSnapshotPending() const noexcept
-	{
-		return _frameGenerationDebugSnapshot.request.Pending() != 0;
-	}
-
-	void TemporalRenderer::ResetFrameGenerationDebugSnapshotResources() noexcept
-	{
-		_frameGenerationDebugSnapshot.ResetResources();
-	}
-
-	bool TemporalRenderer::CaptureFrameGenerationDebugSnapshot(
-		FrameGenerationDebugResource a_view,
-		ID3D11ShaderResourceView* a_source)
-	{
-		if (_frameGenerationDebugView.load(std::memory_order_acquire) != a_view ||
-			!a_source) {
-			return false;
-		}
-
-		winrt::com_ptr<ID3D11Resource> sourceResource;
-		a_source->GetResource(sourceResource.put());
-		winrt::com_ptr<ID3D11Texture2D> sourceTexture;
-		if (!sourceResource ||
-			FAILED(sourceResource->QueryInterface(
-				IID_PPV_ARGS(sourceTexture.put())))) {
-			return false;
-		}
-		D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
-		a_source->GetDesc(&viewDesc);
-		return CaptureFrozenTextureSnapshot(
-			_frameGenerationDebugSnapshot,
-			static_cast<std::uint8_t>(a_view),
-			sourceTexture.get(),
-			viewDesc,
-			"FrameGeneration/DebugSnapshot.Texture",
-			"FrameGeneration/DebugSnapshot.SRV",
-			"Frame-generation debug snapshot");
 	}
 
 	FeatureDebugTexture TemporalRenderer::GetFrameGenerationDebugTexture(
 		FrameGenerationDebugResource a_view) const
 	{
-		return GetFrozenTextureSnapshot(
-			_frameGenerationDebugSnapshot,
-			static_cast<std::uint8_t>(a_view),
-			a_view != FrameGenerationDebugResource::kOff &&
-				_frameGenerationDebugView.load(std::memory_order_acquire) == a_view,
+		return _frameGenerationSnapshot.Get(
+			static_cast<std::uint32_t>(a_view) + 1,
 			"Frozen frame-generation snapshot is pending.");
 	}
 
-	void TemporalRenderer::CaptureFrameGenerationInputDebugSnapshot()
+	void TemporalRenderer::CaptureFrameGenerationDebugSnapshot(
+		std::initializer_list<FrameGenerationDebugResource> a_stage)
 	{
-		const auto selected =
-			_frameGenerationDebugView.load(std::memory_order_acquire);
-		if (selected != FrameGenerationDebugResource::kDepth &&
-			selected != FrameGenerationDebugResource::kMotion) {
+		const auto view = _frameGenerationSnapshot.Selected();
+		if (!view)
 			return;
-		}
-		const auto source =
-			render::TemporalPipeline::Get().GetFrameGenerationDebugTexture(
-				selected);
-		CaptureFrameGenerationDebugSnapshot(
-			selected, source.srv);
-	}
-
-	void TemporalRenderer::CaptureFrameGenerationHudlessDebugSnapshot()
-	{
-		if (_frameGenerationDebugView.load(std::memory_order_acquire) !=
-			FrameGenerationDebugResource::kHudless) {
+		const auto resource = static_cast<FrameGenerationDebugResource>(view - 1);
+		if (std::ranges::find(a_stage, resource) == a_stage.end())
 			return;
-		}
 		const auto source =
-			render::TemporalPipeline::Get().GetFrameGenerationDebugTexture(
-				render::FrameGenerationDebugResource::kHudless);
-		CaptureFrameGenerationDebugSnapshot(
-			FrameGenerationDebugResource::kHudless,
-			source.srv);
+			render::TemporalPipeline::Get().GetFrameGenerationDebugTexture(resource);
+		_frameGenerationSnapshot.Capture(view, source.srv);
 	}
 
-	void TemporalRenderer::CaptureFrameGenerationFinalDebugSnapshot()
+	FeatureDebugTexture TemporalRenderer::GetSuperResolutionDebugTexture(
+		DebugView a_view,
+		std::string_view a_unavailableText) const
 	{
-		if (_frameGenerationDebugView.load(std::memory_order_acquire) !=
-			FrameGenerationDebugResource::kFinal) {
-			return;
-		}
-		const auto source =
-			render::TemporalPipeline::Get().GetFrameGenerationDebugTexture(
-				render::FrameGenerationDebugResource::kFinal);
-		CaptureFrameGenerationDebugSnapshot(
-			FrameGenerationDebugResource::kFinal,
-			source.srv);
-	}
-
-	FeatureDebugTexture TemporalRenderer::GetRenderSubrectDebugTexture() const
-	{
-		return GetFrozenTextureSnapshot(
-			_superResolutionDebugSnapshot,
-			static_cast<std::uint8_t>(DebugView::kRenderSubrect),
-			_debugView.load(std::memory_order_acquire) ==
-				DebugView::kRenderSubrect,
-			"Frozen scene-color snapshot is pending.");
-	}
-
-	FeatureDebugTexture TemporalRenderer::GetProxyDebugTexture() const
-	{
-		return GetFrozenTextureSnapshot(
-			_superResolutionDebugSnapshot,
-			static_cast<std::uint8_t>(DebugView::kProxy),
-			_debugView.load(std::memory_order_acquire) == DebugView::kProxy,
-			"Frozen scene-color proxy snapshot is pending.");
-	}
-
-	FeatureDebugTexture TemporalRenderer::GetMotionVectorsDebugTexture() const
-	{
-		return GetFrozenTextureSnapshot(
-			_superResolutionDebugSnapshot,
-			static_cast<std::uint8_t>(DebugView::kMotionVectors),
-			_debugView.load(std::memory_order_acquire) ==
-				DebugView::kMotionVectors,
-			"Frozen motion-vector snapshot is pending.");
-	}
-
-	FeatureDebugTexture TemporalRenderer::GetProviderOutputDebugTexture() const
-	{
-		const auto failure =
-			_providerOutputDebugFailure.load(std::memory_order_acquire);
-		return GetFrozenTextureSnapshot(
-			_superResolutionDebugSnapshot,
-			static_cast<std::uint8_t>(DebugView::kProviderOutput),
-			_debugView.load(std::memory_order_acquire) ==
-				DebugView::kProviderOutput,
-			ProviderOutputDebugUnavailableText(failure));
-	}
-
-	std::string_view TemporalRenderer::ProviderOutputDebugFailureName(
-		ProviderOutputDebugFailure a_failure) noexcept
-	{
-		switch (a_failure) {
-		case ProviderOutputDebugFailure::kNone:
-			return "none";
-		case ProviderOutputDebugFailure::kNotInitialized:
-			return "not_initialized";
-		case ProviderOutputDebugFailure::kNoDevice:
-			return "no_device";
-		case ProviderOutputDebugFailure::kNoTexture:
-			return "no_scene_color_texture";
-		case ProviderOutputDebugFailure::kUnsupportedFormat:
-			return "unsupported_scene_color_format";
-		case ProviderOutputDebugFailure::kTextureCreationFailed:
-			return "preview_texture_creation_failed";
-		case ProviderOutputDebugFailure::kSRVCreationFailed:
-			return "preview_srv_creation_failed";
-		}
-		return "unknown";
-	}
-
-	std::string_view TemporalRenderer::ProviderOutputDebugUnavailableText(
-		ProviderOutputDebugFailure a_failure) noexcept
-	{
-		switch (a_failure) {
-		case ProviderOutputDebugFailure::kNoDevice:
-			return "RT0 provider output preview is unavailable: no D3D11 device.";
-		case ProviderOutputDebugFailure::kNoTexture:
-			return "RT0 provider output preview is unavailable: the scene color target (kMain) has no texture.";
-		case ProviderOutputDebugFailure::kUnsupportedFormat:
-			return "RT0 provider output preview is unavailable: the scene color target (kMain) has no safe SRV format.";
-		case ProviderOutputDebugFailure::kTextureCreationFailed:
-			return "RT0 provider output preview is unavailable: preview texture creation failed.";
-		case ProviderOutputDebugFailure::kSRVCreationFailed:
-			return "RT0 provider output preview is unavailable: preview SRV creation failed.";
-		case ProviderOutputDebugFailure::kNone:
-		case ProviderOutputDebugFailure::kNotInitialized:
-			return "Frozen RT0 provider-output snapshot is pending.";
-		}
-		return "RT0 provider output preview is unavailable for an unknown reason.";
-	}
-
-	void TemporalRenderer::SetProviderOutputDebugFailure(
-		ProviderOutputDebugFailure a_failure,
-		DXGI_FORMAT a_sourceFormat,
-		DXGI_FORMAT a_viewFormat,
-		HRESULT a_result)
-	{
-		const bool preserveSnapshot =
-			_superResolutionDebugSnapshot.request.Ready() &&
-			_superResolutionDebugSnapshot.capturedView ==
-				static_cast<std::uint8_t>(DebugView::kProviderOutput) &&
-			_superResolutionDebugSnapshot.view;
-		if (!preserveSnapshot) {
-			_providerOutputDebugAllocated.store(false, std::memory_order_release);
-			_providerOutputDebugWidth.store(0, std::memory_order_relaxed);
-			_providerOutputDebugHeight.store(0, std::memory_order_relaxed);
-		}
-		_providerOutputDebugFailure.store(a_failure, std::memory_order_release);
-
-		switch (a_failure) {
-		case ProviderOutputDebugFailure::kNoDevice:
-			CS_LOG_ONCE(
-				L,
-				spdlog::level::warn,
-				"RT0 provider output preview allocation failed: no D3D11 device");
-			break;
-		case ProviderOutputDebugFailure::kNoTexture:
-			CS_LOG_ONCE(
-				L,
-				spdlog::level::warn,
-				"RT0 provider output preview allocation failed: the scene color target (kMain) has no texture");
-			break;
-		case ProviderOutputDebugFailure::kUnsupportedFormat:
-			CS_LOG_ONCE(
-				L,
-				spdlog::level::warn,
-				"RT0 provider output preview allocation failed: source format {} has no supported "
-				"typed SRV format (candidate {})",
-				static_cast<std::uint32_t>(a_sourceFormat),
-				static_cast<std::uint32_t>(a_viewFormat));
-			break;
-		case ProviderOutputDebugFailure::kTextureCreationFailed:
-			CS_LOG_ONCE(
-				L,
-				spdlog::level::warn,
-				"RT0 provider output preview texture creation failed for source format {}, "
-				"view format {} (HRESULT 0x{:08X})",
-				static_cast<std::uint32_t>(a_sourceFormat),
-				static_cast<std::uint32_t>(a_viewFormat),
-				static_cast<std::uint32_t>(a_result));
-			break;
-		case ProviderOutputDebugFailure::kSRVCreationFailed:
-			CS_LOG_ONCE(
-				L,
-				spdlog::level::warn,
-				"RT0 provider output preview SRV creation failed for source format {}, "
-				"view format {} (HRESULT 0x{:08X})",
-				static_cast<std::uint32_t>(a_sourceFormat),
-				static_cast<std::uint32_t>(a_viewFormat),
-				static_cast<std::uint32_t>(a_result));
-			break;
-		case ProviderOutputDebugFailure::kNone:
-		case ProviderOutputDebugFailure::kNotInitialized:
-			break;
-		}
+		return _superResolutionSnapshot.Get(static_cast<std::uint32_t>(a_view), a_unavailableText);
 	}
 
 	void TemporalRenderer::CaptureSelectedDebugSnapshot()
 	{
-		const auto request = _superResolutionDebugSnapshot.request.Pending();
-		if (!request)
+		if (!_superResolutionSnapshot.Pending())
 			return;
 
-		const auto selected = _debugView.load(std::memory_order_acquire);
-		if (selected == DebugView::kRenderSubrect) {
-			auto* view = cs::engine::GetRenderTargetSRV(kSceneColorTarget);
+		const auto selected = static_cast<DebugView>(_superResolutionSnapshot.Selected());
+		const auto capture = [&](ID3D11ShaderResourceView* a_view) {
 			D3D11_TEXTURE2D_DESC desc{};
-			if (!TryDescribeTextureView(view, desc))
-				return;
-			CaptureDebugSnapshot(selected, view);
+			if (TryDescribeTextureView(a_view, desc))
+				_superResolutionSnapshot.Capture(static_cast<std::uint32_t>(selected), a_view);
+		};
+		if (selected == DebugView::kRenderSubrect) {
+			capture(cs::engine::GetRenderTargetSRV(kSceneColorTarget));
 			return;
 		}
 		if (selected == DebugView::kProxy) {
 			const auto proxy = dynamicResolution.GetProxyTexture(kSceneColorTarget);
-			if (!proxy.view)
-				return;
-			CaptureDebugSnapshot(selected, proxy.view);
+			if (proxy.view)
+				_superResolutionSnapshot.Capture(static_cast<std::uint32_t>(selected), proxy.view);
 			return;
 		}
 		if (selected == DebugView::kMotionVectors) {
@@ -499,10 +250,7 @@ namespace cs::render
 				view =
 					cs::engine::GetRenderTargetSRV(kMotionVectorTarget);
 			}
-			D3D11_TEXTURE2D_DESC desc{};
-			if (!TryDescribeTextureView(view, desc))
-				return;
-			CaptureDebugSnapshot(selected, view);
+			capture(view);
 			return;
 		}
 		if (selected != DebugView::kProviderOutput ||
@@ -510,15 +258,27 @@ namespace cs::render
 			return;
 		}
 
+		using Failure = DebugSnapshotChannel::Failure;
+		const auto fail = [&](Failure a_failure, DXGI_FORMAT a_source = DXGI_FORMAT_UNKNOWN, DXGI_FORMAT a_viewFormat = DXGI_FORMAT_UNKNOWN) {
+			_superResolutionSnapshot.Fail(a_failure);
+			CS_LOG_ONCE_BY_KEY(
+				L,
+				spdlog::level::warn,
+				static_cast<int>(a_failure),
+				"{} Source format {}, view format {}.",
+				FailureText(a_failure).providerOutput,
+				static_cast<std::uint32_t>(a_source),
+				static_cast<std::uint32_t>(a_viewFormat));
+		};
 		auto* device = cs::engine::GetDevice();
 		winrt::com_ptr<ID3D11Texture2D> frameBuffer;
 		D3D11_TEXTURE2D_DESC frameBufferDesc{};
 		if (!device) {
-			SetProviderOutputDebugFailure(ProviderOutputDebugFailure::kNoDevice);
+			fail(Failure::kNoDevice);
 			return;
 		}
 		if (!TryGetSceneColorTexture(frameBuffer, frameBufferDesc)) {
-			SetProviderOutputDebugFailure(ProviderOutputDebugFailure::kNoTexture);
+			fail(Failure::kNoTexture);
 			return;
 		}
 
@@ -529,10 +289,7 @@ namespace cs::render
 			FAILED(device->CheckFormatSupport(viewFormat, &formatSupport)) ||
 			(formatSupport & D3D11_FORMAT_SUPPORT_TEXTURE2D) == 0 ||
 			(formatSupport & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE) == 0) {
-			SetProviderOutputDebugFailure(
-				ProviderOutputDebugFailure::kUnsupportedFormat,
-				frameBufferDesc.Format,
-				viewFormat);
+			fail(Failure::kUnsupportedFormat, frameBufferDesc.Format, viewFormat);
 			return;
 		}
 
@@ -555,49 +312,10 @@ namespace cs::render
 			viewDesc.Texture2DArray.MipLevels = frameBufferDesc.MipLevels;
 			viewDesc.Texture2DArray.ArraySize = frameBufferDesc.ArraySize;
 		}
-
-		if (!CaptureFrozenTextureSnapshot(
-				_superResolutionDebugSnapshot,
-				static_cast<std::uint8_t>(DebugView::kProviderOutput),
-				frameBuffer.get(),
-				viewDesc,
-				"Upscaling/ProviderOutputDebugCopy.Texture",
-				"Upscaling/ProviderOutputDebugCopy.SRV",
-				std::string_view{})) {
-			switch (_superResolutionDebugSnapshot.failure) {
-			case FrozenTextureSnapshotFailure::kNoDevice:
-			case FrozenTextureSnapshotFailure::kNoContext:
-				SetProviderOutputDebugFailure(
-					ProviderOutputDebugFailure::kNoDevice);
-				break;
-			case FrozenTextureSnapshotFailure::kTextureCreationFailed:
-				SetProviderOutputDebugFailure(
-					ProviderOutputDebugFailure::kTextureCreationFailed,
-					frameBufferDesc.Format,
-					viewFormat,
-					_superResolutionDebugSnapshot.result);
-				break;
-			case FrozenTextureSnapshotFailure::kViewCreationFailed:
-				SetProviderOutputDebugFailure(
-					ProviderOutputDebugFailure::kSRVCreationFailed,
-					frameBufferDesc.Format,
-					viewFormat,
-					_superResolutionDebugSnapshot.result);
-				break;
-			case FrozenTextureSnapshotFailure::kNone:
-			case FrozenTextureSnapshotFailure::kNoTexture:
-				break;
-			}
-			return;
-		}
-		_providerOutputDebugWidth.store(
-			frameBufferDesc.Width, std::memory_order_relaxed);
-		_providerOutputDebugHeight.store(
-			frameBufferDesc.Height, std::memory_order_relaxed);
-		_providerOutputDebugFailure.store(
-			ProviderOutputDebugFailure::kNone,
-			std::memory_order_release);
-		_providerOutputDebugAllocated.store(true, std::memory_order_release);
+		_superResolutionSnapshot.Capture(
+			static_cast<std::uint32_t>(DebugView::kProviderOutput),
+			frameBuffer.get(),
+			viewDesc);
 	}
 
 	void TemporalRenderer::CollectTelemetry(cs::telemetry::Sink& a_sink) const
@@ -673,20 +391,9 @@ namespace cs::render
 			.Field("resolve_seam_seen", _resolveSeamSeen.load(std::memory_order_acquire))
 			.Field("native_fallback_pending", _nativeSuperResolutionFallbackPending.load(std::memory_order_acquire))
 			.Field("sr_published_to_framebuffer", _srPublishedToFramebuffer.load(std::memory_order_acquire))
-			.Field("provider_preview_allocated", _providerOutputDebugAllocated.load(std::memory_order_acquire))
-			.Field("provider_preview_width", static_cast<std::int64_t>(_providerOutputDebugWidth.load(std::memory_order_relaxed)))
-			.Field("provider_preview_height", static_cast<std::int64_t>(_providerOutputDebugHeight.load(std::memory_order_relaxed)))
-			.Field(
-				"debug_snapshot_revision",
-				static_cast<std::int64_t>(
-					_superResolutionDebugSnapshot.request.Revision()))
-			.Field(
-				"debug_snapshot_refresh_pending",
-				_superResolutionDebugSnapshot.request.Pending() != 0)
-			.Field(
-				"provider_preview_failure",
-				ProviderOutputDebugFailureName(
-					_providerOutputDebugFailure.load(std::memory_order_acquire)))
+			.Field("debug_snapshot_revision", _superResolutionSnapshot.Revision())
+			.Field("debug_snapshot_refresh_pending", _superResolutionSnapshot.Pending())
+			.Field("debug_snapshot_failure", FailureText(_superResolutionSnapshot.GetFailure()).name)
 			.Field("resolution_scale_x", static_cast<double>(_renderSize.WidthRatio()))
 			.Field("resolution_scale_y", static_cast<double>(_renderSize.HeightRatio()))
 			.Field("mip_bias", static_cast<double>(_mipBias.load(std::memory_order_relaxed)))

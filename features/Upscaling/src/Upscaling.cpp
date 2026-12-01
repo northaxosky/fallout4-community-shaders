@@ -314,13 +314,17 @@ namespace cs::features
 			dmui::ui::TextDisabled(
 				"%s",
 				currentStatus.failure.c_str());
-		if (pipeline.Renderer().HasDebugSnapshotSelection()) {
-			if (dmui::ui::Button("Refresh snapshot"))
-				pipeline.Renderer().RefreshDebugSnapshot();
-			if (pipeline.Renderer().DebugSnapshotPending())
-				dmui::ui::TextDisabled(
-					"Refresh pending; the previous snapshot remains visible.");
-		}
+		DrawDebugSnapshotRefresh(pipeline.Renderer().SuperResolutionSnapshot());
+	}
+
+	void Upscaling::DrawDebugSnapshotRefresh(render::DebugSnapshotChannel& a_snapshot)
+	{
+		if (!a_snapshot.HasSelection())
+			return;
+		if (dmui::ui::Button("Refresh snapshot"))
+			a_snapshot.Refresh();
+		if (a_snapshot.Pending())
+			dmui::ui::TextDisabled("Refresh pending; the previous snapshot remains visible.");
 	}
 
 	void Upscaling::CollectTelemetry(cs::telemetry::Sink& a_sink) const
@@ -354,7 +358,7 @@ namespace cs::features
 	}
 	void Upscaling::OnDebugViewSelected(std::uint32_t) noexcept
 	{
-		render::TemporalPipeline::Get().Renderer().SetDebugView(GetDebugView());
+		render::TemporalPipeline::Get().Renderer().SuperResolutionSnapshot().Select(GetDebugView());
 	}
 
 	namespace

@@ -506,10 +506,8 @@ namespace cs::render
 	{
 		InvalidateFirstPersonAlphaState();
 		dynamicResolution.Release();
-		_superResolutionDebugSnapshot.request.Invalidate();
-		ResetDebugSnapshotResources();
-		_frameGenerationDebugSnapshot.request.Invalidate();
-		ResetFrameGenerationDebugSnapshotResources();
+		_superResolutionSnapshot.Invalidate();
+		_frameGenerationSnapshot.Invalidate();
 		// Restore native ratios/offsets and clear the latch so a later non-driving frame can't strand a sub-rect.
 		RestoreNativeFrameState();
 		_resourcesReady.store(false, std::memory_order_release);

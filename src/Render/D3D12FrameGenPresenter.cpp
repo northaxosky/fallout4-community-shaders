@@ -559,7 +559,7 @@ namespace cs::render
 			                   _callbacks.queryFrameState() :
 			                   temporal::FrameGenerationRequest{};
 			if (frameGenerationRequested) {
-				pipeline.Renderer().CaptureFrameGenerationFinalDebugSnapshot();
+				pipeline.Renderer().CaptureFrameGenerationDebugSnapshot({ FrameGenerationDebugResource::kFinal });
 			}
 			SubmissionRecord* submission = nullptr;
 			{

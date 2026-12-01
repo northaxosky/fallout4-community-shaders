@@ -351,7 +351,7 @@ namespace cs::render
 		}
 		render::TemporalPipeline::Get().RecordFrameGenerationCapture(
 			alphaConditioned);
-		CaptureFrameGenerationInputDebugSnapshot();
+		CaptureFrameGenerationDebugSnapshot({ FrameGenerationDebugResource::kDepth, FrameGenerationDebugResource::kMotion });
 
 		_frameGenerationInputsCaptured = true;
 		_hudlessCapturePending = true;
@@ -404,7 +404,7 @@ namespace cs::render
 				})) {
 			return false;
 		}
-		CaptureFrameGenerationHudlessDebugSnapshot();
+		CaptureFrameGenerationDebugSnapshot({ FrameGenerationDebugResource::kHudless });
 		return true;
 	}
 
