@@ -11,8 +11,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
-#include <cstdio>
-#include <ctime>
+#include <format>
 #include <fstream>
 #include <ranges>
 #include <sstream>
@@ -63,18 +62,7 @@ namespace
 
 	std::string Iso8601UtcNow()
 	{
-		const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-		std::tm tm{};
-#ifdef _WIN32
-		gmtime_s(&tm, &now);
-#else
-		gmtime_r(&now, &tm);
-#endif
-		char buf[32];
-		std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ",
-			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-			tm.tm_hour, tm.tm_min, tm.tm_sec);
-		return std::string(buf);
+		return std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
 	}
 
 	bool IsWindowsReservedName(std::string_view a_name)
@@ -167,21 +155,6 @@ namespace cs
 		_entries.clear();
 		ScanDir(std::filesystem::path(kPresetsBuiltin), true, _entries);
 		ScanDir(std::filesystem::path(kPresetsRoot), false, _entries);
-
-		// Deduplicate file-shadowing edge cases.
-		std::vector<PresetMeta> deduped;
-		deduped.reserve(_entries.size());
-		for (auto& e : _entries) {
-			auto it = std::find_if(deduped.begin(), deduped.end(),
-				[&](const PresetMeta& x) { return x.identity == e.identity; });
-			if (it == deduped.end()) {
-				deduped.push_back(std::move(e));
-			} else {
-				L->warn("preset name collision on '{}'; keeping {} copy",
-					e.name, it->builtin ? "builtin" : "user");
-			}
-		}
-		_entries = std::move(deduped);
 
 		// Bare names prefer user presets.
 		for (std::size_t i = 0; i < _entries.size(); ++i) {
@@ -319,9 +292,7 @@ namespace cs
 			return false;
 		}
 
-		activeIdentity = a_meta.identity;
-		activeName = a_meta.name;
-		pendingComboIdentity = a_meta.identity;
+		Select(a_meta);
 		if (!SaveCoreConfig()) {
 			a_err = "live preset state was swapped, but active preset identity could not be saved";
 			L->error("{}", a_err);
@@ -426,6 +397,52 @@ namespace cs
 			return false;
 		}
 		return true;
+	}
+
+	bool PresetManager::SaveAs(std::string_view a_name, std::string& a_err)
+	{
+		if (!ValidatePresetName(a_name, _entries, a_err)) {
+			a_err = "Invalid name: " + a_err;
+			return false;
+		}
+		const std::string name(a_name);
+		if (!Save(std::filesystem::path(kPresetsRoot) / (name + ".toml"), name, a_err))
+			return false;
+		Refresh();
+		if (const auto* saved = FindByName(name))
+			Select(*saved);
+		if (!SaveCoreConfig()) {
+			a_err = "Preset was saved, but active preset configuration could not be persisted.";
+			return false;
+		}
+		lastError.clear();
+		return true;
+	}
+
+	bool PresetManager::Overwrite(const PresetMeta& a_meta, std::string& a_err)
+	{
+		// Refresh invalidates a_meta when it points into the list.
+		const auto target = a_meta;
+		if (!Save(target.path, target.name, a_err, true))
+			return false;
+		Refresh();
+		Select(target);
+		return true;
+	}
+
+	void PresetManager::Select(const PresetMeta& a_meta)
+	{
+		activeIdentity = a_meta.identity;
+		activeName = a_meta.name;
+		pendingComboIdentity = a_meta.identity;
+	}
+
+	void PresetManager::ClearActive()
+	{
+		activeIdentity.clear();
+		activeName.clear();
+		pendingComboIdentity.clear();
+		autoLoadOnBoot = false;
 	}
 
 	bool PresetManager::Delete(const PresetMeta& a_meta, std::string& a_err) const

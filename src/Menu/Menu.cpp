@@ -38,8 +38,6 @@ namespace
 {
 	auto* L = cs::log::Get("cs.menu");
 
-	constexpr std::string_view kPresetRoot =
-		"Data\\F4SE\\Plugins\\FO4CommunityShaders\\Presets";
 	constexpr std::uint64_t kImageRetryFrames = 60;
 	void SaveShaderOwnership(const cs::feature_config::ShaderOwnershipConfig& a_config)
 	{
@@ -921,19 +919,11 @@ namespace cs
 		{
 			const dmui::DisabledScope disabled{ !active || active->builtin };
 			if (dmui::ui::Button("Save") && active && !active->builtin) {
-				const auto identity = active->identity;
-				const auto name = active->name;
-				const auto path = active->path;
 				std::string error;
-				if (!presets.Save(path, name, error, true)) {
+				if (!presets.Overwrite(*active, error))
 					presets.lastError = "Save failed: " + error;
-				} else {
-					presets.Refresh();
-					presets.activeIdentity = identity;
-					presets.activeName = name;
-					presets.pendingComboIdentity = identity;
+				else
 					presets.lastError.clear();
-				}
 				active = presets.FindByIdentity(presets.activeIdentity);
 			}
 		}
@@ -951,24 +941,9 @@ namespace cs
 				65u
 			};
 			StartDialog(a_client, descriptor, [](std::string_view a_text) -> std::optional<std::string> {
-				auto& manager = PresetManager::Get();
-				std::string error;
-				if (!ValidatePresetName(a_text, manager.List(), error))
-					return "Invalid name: " + error;
-				const std::string name(a_text);
-				const auto path = std::filesystem::path(kPresetRoot) / (name + ".toml");
-				if (!manager.Save(path, name, error))
+				if (std::string error; !PresetManager::Get().SaveAs(a_text, error))
 					return error;
-				manager.Refresh();
-				if (const auto* saved = manager.FindByName(name)) {
-					manager.activeIdentity = saved->identity;
-					manager.activeName = saved->name;
-					manager.pendingComboIdentity = saved->identity;
-				}
-				if (!manager.SaveCoreConfig())
-					return "Preset was saved, but active preset configuration could not be persisted.";
-				manager.lastError.clear();
-				ShowToast("Preset saved", 2.5, DMUI_STATUS_SEVERITY_SUCCESS, name);
+				ShowToast("Preset saved", 2.5, DMUI_STATUS_SEVERITY_SUCCESS, std::string(a_text));
 				return std::nullopt;
 			});
 		}
@@ -998,10 +973,7 @@ namespace cs
 					if (!manager.Delete(target, error))
 						return error;
 					manager.Refresh();
-					manager.activeIdentity.clear();
-					manager.activeName.clear();
-					manager.pendingComboIdentity.clear();
-					manager.autoLoadOnBoot = false;
+					manager.ClearActive();
 					if (!manager.SaveCoreConfig())
 						return "Preset was deleted, but preset configuration could not be persisted.";
 					manager.lastError.clear();
