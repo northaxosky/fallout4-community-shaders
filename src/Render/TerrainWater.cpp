@@ -134,11 +134,14 @@ namespace cs::engine::water
 
 	bool InstallWaterMaterialIdentity()
 	{
-		static REL::Relocation<std::uintptr_t> addWater{ RE::ID::TESWaterSystem::AddWater };
-		const auto site = addWater.address() + (REX::FModule::IsRuntimeOG() ? 0x377 : 0x433);
-		if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8)
+		constexpr std::array anchors{
+			CallSiteAnchor{ "AddWater UpdateWaterMaterial", RE::ID::TESWaterSystem::AddWater,
+				{ 0x377, 0x433, 0x433 }, RE::ID::TESWaterForm::UpdateWaterMaterial }
+		};
+		if (const auto installed = InstallCallSites<AddWaterUpdateMaterial>(anchors); !installed) {
+			cs::log::Get("cs.render.terrainwater")->error("{}", installed.error());
 			return false;
-		stl::write_thunk_call<AddWaterUpdateMaterial>(site);
+		}
 		// FO4: ComputeCRC32 is vtable slot 3, Skyrim slot 4.
 		stl::write_vfunc<3, WaterMaterialCRC>(RE::VTABLE::BSWaterShaderMaterial[0]);
 		return true;
