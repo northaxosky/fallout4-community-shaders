@@ -16,6 +16,7 @@
 #include "Render/SharedData.h"
 #include "Settings/FeatureConfig.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/CSUtil.h"
 #include "Utils/ShaderInclude.h"
 
 #include <algorithm>
@@ -40,6 +41,8 @@
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+
+#include <REX/TScopeExit.h>
 
 namespace cs::engine
 {
@@ -840,11 +843,9 @@ namespace cs::engine
 				candidate->stage = a_key.stage;
 				service.nativeVariants.emplace(a_key, candidate);
 			}
-			struct SettleOnExit
-			{
-				NativeVariant& variant;
-				~SettleOnExit() { variant.settled.store(true, std::memory_order_release); }
-			} settle{ *candidate };
+			const REX::TScopeExit settle{ [variant = candidate.get()]() noexcept {
+				variant->settled.store(true, std::memory_order_release);
+			} };
 
 			auto family = BuildShaderFamilyCompilationDescriptor(descriptor);
 			if (!family) {
@@ -1124,37 +1125,8 @@ namespace cs::engine
 				a_nativeWrapper, replacementReference.get());
 		}
 
-		thread_local const ShaderInjectionDefines* t_activeDefines = nullptr;
-		thread_local ShaderInjectionTarget t_activeTarget =
-			ShaderInjectionTarget::kCount;
-
-		class ActiveVariantScope
-		{
-		public:
-			explicit ActiveVariantScope(const NativeVariant* a_variant) noexcept :
-				_previousDefines(t_activeDefines),
-				_previousTarget(t_activeTarget)
-			{
-				t_activeDefines = a_variant ?
-				                      &a_variant->effectiveDefines :
-				                      nullptr;
-				t_activeTarget = a_variant ?
-				                     a_variant->target :
-				                     ShaderInjectionTarget::kCount;
-			}
-			~ActiveVariantScope() noexcept
-			{
-				t_activeDefines = _previousDefines;
-				t_activeTarget = _previousTarget;
-			}
-
-			ActiveVariantScope(const ActiveVariantScope&) = delete;
-			ActiveVariantScope& operator=(const ActiveVariantScope&) = delete;
-
-		private:
-			const ShaderInjectionDefines* _previousDefines;
-			ShaderInjectionTarget _previousTarget;
-		};
+		// The replacement whose injections are binding on this thread.
+		thread_local const NativeVariant* t_activeVariant = nullptr;
 
 		// Set by the compute bind hook for the dispatch RunComputeShader makes next.
 		struct ComputeBinding
@@ -1226,7 +1198,7 @@ namespace cs::engine
 			const auto plan = GetService().published.load(std::memory_order_acquire);
 			ComputeBinding owner;
 			if (const auto* target = RouteComputeDispatch(a_context, plan.get(), owner)) {
-				const ActiveVariantScope variantScope(owner.variant.get());
+				const util::ScopedValue variantScope{ t_activeVariant, owner.variant.get() };
 				// FO4 rebuilds the native low-slot inputs for each tiled dispatch.
 				ScopedShaderInjectionBindings contributionBindings(ShaderStage::kCompute);
 				DispatchPublishedTarget(*target, ShaderStage::kCompute, a_context);
@@ -2372,7 +2344,7 @@ namespace cs::engine
 	{
 		if (const auto* bound = FindBoundPixelBinding()) {
 			const auto* variant = bound->pixelVariant.get();
-			const ActiveVariantScope scope(variant);
+			const util::ScopedValue scope{ t_activeVariant, variant };
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
 		}
 	}
@@ -2396,7 +2368,8 @@ namespace cs::engine
 	const ShaderInjectionDefines* GetActiveShaderInjectionVariantDefines(
 		ShaderInjectionTarget a_target) noexcept
 	{
-		return t_activeTarget == a_target ? t_activeDefines : nullptr;
+		const auto* variant = t_activeVariant;
+		return variant && variant->target == a_target ? &variant->effectiveDefines : nullptr;
 	}
 
 	ShaderInjectionTargetSnapshot GetShaderInjectionTargetSnapshot(

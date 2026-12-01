@@ -7,6 +7,7 @@
 #include "Render/HookRegistry.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
+#include "Utils/CSUtil.h"
 
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSShadowFrustumLight.h"
@@ -197,27 +198,6 @@ namespace cs::engine
 			bool _active;
 		};
 
-		class ScopedRenderPhase
-		{
-		public:
-			explicit ScopedRenderPhase(bool& a_phase) noexcept :
-				_phase(a_phase),
-				_previous(std::exchange(a_phase, true))
-			{}
-
-			~ScopedRenderPhase()
-			{
-				_phase = _previous;
-			}
-
-			ScopedRenderPhase(const ScopedRenderPhase&) = delete;
-			ScopedRenderPhase& operator=(const ScopedRenderPhase&) = delete;
-
-		private:
-			bool& _phase;
-			bool _previous;
-		};
-
 		// Callbacks run inside engine frames, so failures are logged, not unwound.
 		template <class Callback, class... Args>
 		void Dispatch(const BasicHookPoint<Callback>& a_point, const char* a_label, Args&... a_args) noexcept
@@ -268,7 +248,7 @@ namespace cs::engine
 				const PostDispatchScope post(g_postDeferredLightsImpl, "Deferred-lights post");
 				Dispatch(g_preDeferredLightsImpl, "Deferred-lights pre");
 				{
-					ScopedRenderPhase phase(g_insideDeferredLightsImpl);
+					const util::ScopedValue phase{ g_insideDeferredLightsImpl, true };
 					func();
 				}
 			}
@@ -517,7 +497,7 @@ namespace cs::engine
 			{
 				for (auto& hold : g_prepassHolds)
 					hold.held.clear();
-				ScopedRenderPhase phase(g_insideWorldPrepassBatch);
+				const util::ScopedValue phase{ g_insideWorldPrepassBatch, true };
 				func(a_accumulator, a_shaderType, a_alpha, a_group);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
