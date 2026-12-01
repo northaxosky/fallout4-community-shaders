@@ -135,6 +135,9 @@ namespace cs::render
 		[[nodiscard]] HRESULT WaitForSubmission(const SubmissionRecord& a_record) noexcept;
 		[[nodiscard]] HRESULT WaitForGpu() noexcept;
 		[[nodiscard]] HRESULT WaitForInputRetirementGpu() noexcept;
+		// Blocks on the bridge event until a_fence reaches a_value.
+		[[nodiscard]] HRESULT WaitForFence(ID3D12Fence* a_fence, UINT64 a_value) noexcept;
+		[[nodiscard]] HRESULT SignalAndWait(ID3D12CommandQueue* a_queue, ID3D12Fence* a_fence, UINT64 a_value) noexcept;
 
 		winrt::com_ptr<ID3D11Device5> _device11;
 		winrt::com_ptr<ID3D11DeviceContext4> _context11;

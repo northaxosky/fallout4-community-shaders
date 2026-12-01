@@ -719,16 +719,7 @@ namespace cs::render
 	HRESULT InteropBridge::WaitForSubmission(
 		const SubmissionRecord& a_record) noexcept
 	{
-		if (!a_record.completionValue ||
-			_fence12->GetCompletedValue() >= a_record.completionValue) {
-			return S_OK;
-		}
-		const HRESULT result = _fence12->SetEventOnCompletion(
-			a_record.completionValue, _fenceEvent);
-		if (FAILED(result)) {
-			return result;
-		}
-		return WaitForSingleObject(_fenceEvent, INFINITE) == WAIT_OBJECT_0 ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+		return a_record.completionValue ? WaitForFence(_fence12.get(), a_record.completionValue) : S_OK;
 	}
 
 	HRESULT InteropBridge::WaitForGpu() noexcept
@@ -736,16 +727,7 @@ namespace cs::render
 		if (!_queue || !_fence12 || !_fenceEvent) {
 			return E_FAIL;
 		}
-		const UINT64 value = _nextFenceValue++;
-		HRESULT result = _queue->Signal(_fence12.get(), value);
-		if (FAILED(result)) {
-			return result;
-		}
-		result = _fence12->SetEventOnCompletion(value, _fenceEvent);
-		if (FAILED(result)) {
-			return result;
-		}
-		return WaitForSingleObject(_fenceEvent, INFINITE) == WAIT_OBJECT_0 ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+		return SignalAndWait(_queue.get(), _fence12.get(), _nextFenceValue++);
 	}
 
 	HRESULT InteropBridge::WaitForInputRetirementGpu() noexcept
@@ -753,17 +735,25 @@ namespace cs::render
 		if (!_retirementQueue || !_inputRetirementFence12 || !_fenceEvent) {
 			return E_FAIL;
 		}
-		const UINT64 value = _nextInputRetirementValue++;
-		HRESULT result =
-			_retirementQueue->Signal(_inputRetirementFence12.get(), value);
-		if (FAILED(result)) {
-			return result;
+		return SignalAndWait(_retirementQueue.get(), _inputRetirementFence12.get(), _nextInputRetirementValue++);
+	}
+
+	HRESULT InteropBridge::WaitForFence(ID3D12Fence* a_fence, UINT64 a_value) noexcept
+	{
+		if (a_fence->GetCompletedValue() >= a_value) {
+			return S_OK;
 		}
-		result =
-			_inputRetirementFence12->SetEventOnCompletion(value, _fenceEvent);
+		const HRESULT result = a_fence->SetEventOnCompletion(a_value, _fenceEvent);
 		if (FAILED(result)) {
 			return result;
 		}
 		return WaitForSingleObject(_fenceEvent, INFINITE) == WAIT_OBJECT_0 ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+	}
+
+	HRESULT InteropBridge::SignalAndWait(
+		ID3D12CommandQueue* a_queue, ID3D12Fence* a_fence, UINT64 a_value) noexcept
+	{
+		const HRESULT result = a_queue->Signal(a_fence, a_value);
+		return FAILED(result) ? result : WaitForFence(a_fence, a_value);
 	}
 }  // namespace cs::render
