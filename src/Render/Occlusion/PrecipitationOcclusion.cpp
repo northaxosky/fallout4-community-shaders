@@ -7,6 +7,8 @@
 #include "Render/Occlusion/OccluderBatch.h"
 #include "Render/Occlusion/OccluderGather.h"
 #include "Render/Occlusion/OccluderPasses.h"
+#include "Render/Occlusion/OccluderScene.h"
+#include "Render/Occlusion/OrthoFrustum.h"
 
 #include <d3d11.h>
 
@@ -15,6 +17,8 @@
 #include <format>
 #include <optional>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace cs::engine
 {
@@ -175,7 +179,7 @@ namespace cs::engine
 				_precipitation(a_precipitation),
 				_stockTarget(a_stockTarget),
 				_batchMode(a_batchMode),
-				_batchTarget(a_request.target.depthView),
+				_target(a_request.target.depthView),
 				_savedTarget(a_stockTarget),
 				_savedBoxSize(RE::Precipitation::GetBoxSize()),
 				_savedDirection(RE::Precipitation::GetDirection())
@@ -197,6 +201,7 @@ namespace cs::engine
 				g_active.camera = a_precipitation.occlusionData.camera.get();
 				g_active.walkThread = ::GetCurrentThreadId();
 				g_active.batchMode = a_batchMode;
+				g_active.sceneFed = false;
 				g_active.accumulator.store(a_precipitation.occlusionData.accumulator.get(), std::memory_order_release);
 			}
 
@@ -210,6 +215,9 @@ namespace cs::engine
 			{
 				_precipitation.ComputeProjection(_precipitation.occlusionData.camera);
 				_primed = true;
+				// The engine clears on its first draw, so an empty pass would keep the old map.
+				if (auto* context = GetImmediateContext())
+					context->ClearDepthStencilView(_target, D3D11_CLEAR_DEPTH, 1.0f, 0);
 				{
 					const cs::render::annotation::ScopedEvent event{ "Skylighting::OcclusionMask" };
 					{
@@ -217,8 +225,9 @@ namespace cs::engine
 						const ScopedCaptureTimer timer{ g_timings.capture };
 						_precipitation.RenderOcclusionMapImpl(nullptr);
 					}
+					_frustum = MakeFrustum(*_precipitation.occlusionData.camera);
 					if (_batchMode == OccluderBatchMode::kBatch)
-						DrawOccluderBatch(_batchTarget, kOcclusionMapSize);
+						DrawOccluderScene(_frustum, g_active.occluders, _target, kOcclusionMapSize);
 				}
 				std::memcpy(&a_matrix, RE::Precipitation::GetOcclusionMatrix(), sizeof(a_matrix));
 			}
@@ -244,16 +253,19 @@ namespace cs::engine
 			}
 
 			[[nodiscard]] bool TargetRestored() const noexcept { return _targetRestored; }
+			// The capture camera's volume; Restore re-aims the camera.
+			[[nodiscard]] const OrthoFrustum& Frustum() const noexcept { return _frustum; }
 
 		private:
 			RE::Precipitation& _precipitation;
 			RE::BSGraphics::DepthStencilTarget& _stockTarget;
 			const OccluderBatchMode _batchMode;
-			ID3D11DepthStencilView* const _batchTarget;
+			ID3D11DepthStencilView* const _target;
 			const RE::BSGraphics::DepthStencilTarget _savedTarget;
 			const float _savedBoxSize;
 			const RE::NiPoint3 _savedDirection;
 			RE::Precipitation::OcclusionMatrix _savedMatrix;
+			OrthoFrustum _frustum;
 			bool _primed = false;
 			bool _restored = false;
 			bool _targetRestored = false;
@@ -312,21 +324,6 @@ namespace cs::engine
 		return g_gather;
 	}
 
-	HookInstall InstallCallSiteHook(const CallSiteAnchor& a_anchor, void (*a_install)(std::uintptr_t))
-	{
-		HookInstall install{ .name = std::string(a_anchor.name) };
-		const auto site = ResolveCallSite(a_anchor);
-		if (!site) {
-			install.detail = site.error();
-			L->error("Hook {} unavailable: {}", install.name, install.detail);
-			return install;
-		}
-		a_install(*site);
-		install.installed = true;
-		install.detail = std::format("call site {:#x}", *site);
-		return install;
-	}
-
 	CaptureTimings& GetCaptureTimings() noexcept
 	{
 		return g_timings;
@@ -343,6 +340,9 @@ namespace cs::engine
 		installs.push_back(InstallOccluderPassHook());
 		installs.push_back(InstallOccluderDepthBiasHook());
 		installs.push_back(InstallOccluderGatherHook());
+		installs.push_back(InstallOccluderRegisterHook());
+		// Without the scene the batch stays off; captures take the stock walk.
+		installs.append_range(InstallOccluderSceneHooks());
 		return installs;
 	}
 
@@ -374,6 +374,12 @@ namespace cs::engine
 		{
 			BatchValidationResult result;
 			BatchRecorded recorded;
+			// What the stock walk handed the engine in the reference capture.
+			std::vector<RE::NiPointer<RE::BSGeometry>> reached;
+			// What the batch capture handed the engine.
+			std::vector<RE::NiPointer<RE::BSGeometry>> fed;
+			// The batch capture's volume.
+			OrthoFrustum frustum;
 		};
 
 		// Two scratch captures: all engine, then a_classes batched.
@@ -388,20 +394,21 @@ namespace cs::engine
 				return std::nullopt;
 			BeginValidationCapture(a_classes);
 			const auto capture = [&](const OcclusionCaptureTarget& a_target, OccluderBatchMode a_mode) {
-				if (a_mode == OccluderBatchMode::kBatch && !PrepareOccluderBatch())
-					return false;
 				auto request = a_request;
 				request.target = a_target;
 				ScopedOcclusionCapture scoped{ request, a_precipitation, a_stockTarget, a_mode };
 				DirectX::XMFLOAT4X4 ignored;
 				scoped.Capture(ignored);
-				return true;
+				return scoped.Frustum();
 			};
-			const bool ok = capture(targets.engine, OccluderBatchMode::kOff) && capture(targets.batch, OccluderBatchMode::kBatch);
+			BeginReachedCapture();
+			capture(targets.engine, OccluderBatchMode::kOff);
+			auto reached = EndReachedCapture();
+			BeginReachedCapture();
+			const auto frustum = capture(targets.batch, OccluderBatchMode::kBatch);
+			auto fed = EndReachedCapture();
 			EndValidationCapture();
-			if (!ok)
-				return std::nullopt;
-			ValidationRun run{ .result = CompareValidationTargets(kOcclusionMapSize), .recorded = GetBatchRecorded() };
+			ValidationRun run{ .result = CompareValidationTargets(kOcclusionMapSize), .recorded = ReadBatchRecorded(), .reached = std::move(reached), .fed = std::move(fed), .frustum = frustum };
 			if (!run.result.ok)
 				return std::nullopt;
 			return run;
@@ -434,6 +441,7 @@ namespace cs::engine
 			stats.mismatchedTexels.store(run->result.mismatchedTexels, std::memory_order_relaxed);
 			stats.maxDelta.store(run->result.maxDelta, std::memory_order_relaxed);
 			LogValidation("all", *run);
+			CheckOccluderScene(run->reached, run->fed, run->frustum, a_request.occluders);
 			if (!run->result.mismatchedTexels)
 				return;
 			constexpr std::array<std::pair<std::string_view, BatchClass>, 2> kClasses{ { { "plain", BatchClass::kPlain }, { "merge", BatchClass::kMergeInstanced } } };
@@ -458,7 +466,7 @@ namespace cs::engine
 		if (!stock || !target.texture || !target.depthView || !target.depthSRV || !StockTargetsMatch())
 			return OcclusionCaptureStatus::kTargetsUnavailable;
 
-		const bool batched = a_request.batching.enabled && PrepareOccluderBatch();
+		const bool batched = a_request.batching.enabled && OccluderSceneActive();
 		ScopedOcclusionCapture capture{ a_request, *precipitation, *stock,
 			batched ? OccluderBatchMode::kBatch : OccluderBatchMode::kOff };
 		capture.Capture(a_result.matrix);

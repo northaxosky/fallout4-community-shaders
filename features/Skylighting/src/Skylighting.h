@@ -44,6 +44,8 @@ namespace cs::features
 
 		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
+		void OnDataLoaded() override;
+		void OnRuntimeQuarantined(std::string_view a_phase, std::string_view a_reason) noexcept override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void Prepass() override;
 		void DrawSettings() override;
@@ -238,6 +240,26 @@ namespace cs::features
 			render::SkylightingSettings block{};
 		} _grid;
 
+		// A CaptureTimings slot, reported as ms per capture over a summary window.
+		struct CaptureTimer
+		{
+			std::string_view key;
+			std::atomic<cs::engine::CaptureClock::rep> cs::engine::CaptureTimings::* slot;
+		};
+		using Timings = cs::engine::CaptureTimings;
+		static constexpr std::array kCaptureTimers{
+			CaptureTimer{ "ms_capture", &Timings::capture },
+			CaptureTimer{ "ms_gather", &Timings::gather },
+			CaptureTimer{ "ms_accumulate", &Timings::accumulate },
+			CaptureTimer{ "ms_render", &Timings::render },
+			CaptureTimer{ "ms_passes", &Timings::passes },
+			CaptureTimer{ "ms_batch", &Timings::batch },
+			CaptureTimer{ "ms_cull", &Timings::cull },
+			CaptureTimer{ "ms_feed", &Timings::feed },
+			// Syncs run every frame; the window divides their total by its captures.
+			CaptureTimer{ "ms_sync", &Timings::sync }
+		};
+
 		// Counters are atomic for telemetry; the window state is render-thread only.
 		struct CaptureCounters
 		{
@@ -254,13 +276,8 @@ namespace cs::features
 			std::atomic<std::uint64_t> failed{ 0 };
 			std::atomic<float> cpuMsAverage{ 0.0f };
 			std::atomic<float> cpuMsMax{ 0.0f };
-			std::atomic<float> captureMs{ 0 };
-			std::atomic<float> gatherMs{ 0 };
-			std::atomic<float> accumulateMs{ 0 };
-			std::atomic<float> renderMs{ 0 };
+			std::array<std::atomic<float>, kCaptureTimers.size()> timerMs{};
 			std::atomic<float> setupTeardownMs{ 0 };
-			std::atomic<float> passesMs{ 0 };
-			std::atomic<float> batchMs{ 0 };
 			std::atomic_bool stockTargetRestored{ true };
 		} _counters;
 		struct ProbeCounters
@@ -303,12 +320,7 @@ namespace cs::features
 		double _windowCpuMsSum = 0.0;
 		float _windowCpuMsMax = 0.0f;
 		std::uint32_t _windowCaptures = 0;
-		cs::engine::CaptureClock::rep _timingSnapshot = 0;
-		cs::engine::CaptureClock::rep _gatherSnapshot = 0;
-		cs::engine::CaptureClock::rep _accumulateSnapshot = 0;
-		cs::engine::CaptureClock::rep _renderSnapshot = 0;
-		cs::engine::CaptureClock::rep _passesSnapshot = 0;
-		cs::engine::CaptureClock::rep _batchSnapshot = 0;
+		std::array<cs::engine::CaptureClock::rep, kCaptureTimers.size()> _timerSnapshots{};
 		std::uint64_t _anchorFrames = 0;
 		CaptureState _loggedState = CaptureState::kDisabled;
 		ProbeState _probeState = ProbeState::kPending;

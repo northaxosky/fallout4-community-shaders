@@ -5,11 +5,16 @@
 namespace RE
 {
 	class BSGeometry;
-	class BSLightingShaderProperty;
+	class BSShaderProperty;
+	class NiAVObject;
+	class TESObjectREFR;
 }
 
 namespace cs::engine
 {
+	// RegisterObject_OcclusionMap builds every property's passes through it.
+	inline constexpr std::size_t kOcclusionPassesSlot = 44;
+
 	enum class OccluderVerdictKind : std::uint8_t
 	{
 		// The engine or our policy never draws it.
@@ -18,7 +23,7 @@ namespace cs::engine
 		kFallback,
 		// Batchable; batch.record draws it.
 		kRecord,
-		// A property that does not share the lighting builder; the engine always draws it.
+		// A non-lighting property; the engine always draws it.
 		kEngineOnly
 	};
 
@@ -29,9 +34,23 @@ namespace cs::engine
 		BatchOutcome batch;
 	};
 
-	// The one occluder classifier. A null a_property is a non-lighting property.
+	enum class ClassifyStage : std::uint8_t
+	{
+		// Reject test only; accepted occluders report kEngineOnly.
+		kRejectOnly,
+		kFull
+	};
+
+	// FO4: a reference's 3D root carries it in userData; null for cell art.
+	[[nodiscard]] const RE::TESObjectREFR* OwnerOf(const RE::NiAVObject& a_object) noexcept;
+
+	// Whether a reference's geometry never occludes, whatever its flags.
+	[[nodiscard]] bool NeverOccludes(const RE::TESObjectREFR& a_ref) noexcept;
+
+	// The occluder rules for every property type a capture registers.
 	[[nodiscard]] OccluderVerdict ClassifyOccluder(
-		const RE::BSLightingShaderProperty* a_property,
+		const RE::BSShaderProperty* a_property,
 		RE::BSGeometry& a_geometry,
-		const OccluderPolicy& a_policy);
+		const OccluderPolicy& a_policy,
+		ClassifyStage a_stage);
 }

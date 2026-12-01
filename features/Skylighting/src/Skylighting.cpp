@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -30,6 +31,7 @@
 #include "Render/FrameProfiler.h"
 #include "Render/FrameState.h"
 #include "Render/Occlusion/OccluderBatch.h"
+#include "Render/Occlusion/OccluderScene.h"
 #include "Render/Occlusion/PrecipitationOcclusion.h"
 #include "Render/PrepassVertexAO.h"
 #include "Render/RenderExtents.h"
@@ -57,6 +59,15 @@ namespace cs::features
 		constexpr float kRadiansToDegrees = 180.0f / std::numbers::pi_v<float>;
 
 		constexpr std::array kCascadeSkipNames{ "none", "unavailable", "not_full_sky", "sun_cascades", "source", "disabled" };
+
+		// BatchFallback order.
+		constexpr std::array kBatchFallbackKeys{
+			"batch_fallback_alpha_test", "batch_fallback_alpha_mask", "batch_fallback_tree_anim", "batch_fallback_technique_other",
+			"batch_fallback_vats_target", "batch_fallback_merge_shape", "batch_fallback_geometry_type", "batch_fallback_no_indices",
+			"batch_fallback_animated", "batch_fallback_moving", "batch_fallback_renderer_data", "batch_fallback_buffer",
+			"batch_fallback_structured", "batch_fallback_heap_view", "batch_fallback_pool_full"
+		};
+		static_assert(kBatchFallbackKeys.size() == static_cast<std::size_t>(cs::engine::BatchFallback::kCount));
 
 		bool ActiveLightReadsShadowVisibility() noexcept
 		{
@@ -90,10 +101,22 @@ namespace cs::features
 		return _live.Configure(a_config, a_error);
 	}
 
+	void Skylighting::OnDataLoaded()
+	{
+		cs::engine::RegisterOccluderSceneSinks();
+	}
+
+	void Skylighting::OnRuntimeQuarantined(std::string_view, std::string_view) noexcept
+	{
+		// Stops the detours queueing and releases the held geometry.
+		cs::engine::ClearOccluderScene();
+	}
+
 	void Skylighting::Load()
 	{
 		bool installed = true;
-		for (const auto& hook : cs::engine::InstallOcclusionCaptureHooks()) {
+		const auto hooks = cs::engine::InstallOcclusionCaptureHooks();
+		for (const auto& hook : hooks) {
 			CaptureLog->info("hook {}: {} ({})", hook.name, hook.installed ? "installed" : "unavailable", hook.detail);
 			installed = installed && (hook.installed || !hook.required);
 		}
@@ -312,6 +335,7 @@ namespace cs::features
 	{
 		_occlusionMap.Create(a_device, "Skylighting/Occlusion");
 		_zenithMap.Create(a_device, "Skylighting/ZenithOcclusion");
+		cs::engine::CreateOccluderBatchResources();
 		CaptureLog->info("occlusion depth targets: 2x {0}x{0} R16_TYPELESS, DSV D16_UNORM, SRV R16_UNORM", cs::engine::kOcclusionMapSize);
 	}
 
@@ -445,6 +469,11 @@ namespace cs::features
 	{
 		_accumulateCapture = false;
 		const auto readiness = CaptureReadiness();
+		// The scene follows the engine on every frame the batch may capture.
+		if (readiness == CaptureState::kCaptured && _settings.BatchOccluders)
+			cs::engine::SyncOccluderScene({ .minOccluderRadius = MIN_OCCLUDER_RADIUS, .belowGridMargin = OCCLUSION_BELOW_GRID_MARGIN });
+		else
+			cs::engine::ClearOccluderScene();
 		if (readiness == CaptureState::kDisabled) {
 			if (!IsEnabled())
 				_wasEnabled = false;
@@ -600,30 +629,24 @@ namespace cs::features
 		const auto ownTotal = own(Own::kLandscape) + own(Own::kNotCasting) + own(Own::kAlphaBlended) + own(Own::kOther);
 
 		const auto& timings = cs::engine::GetCaptureTimings();
-		const auto windowMs = [&](const std::atomic<cs::engine::CaptureClock::rep>& a_slot, cs::engine::CaptureClock::rep& a_snapshot) {
-			const auto now = a_slot.load(std::memory_order_relaxed);
-			const auto ms = _windowCaptures ? static_cast<float>(cs::engine::TicksToMs(now - a_snapshot) / _windowCaptures) : 0.0f;
-			a_snapshot = now;
-			return ms;
-		};
-		const float captureMs = windowMs(timings.capture, _timingSnapshot);
-		_counters.captureMs.store(captureMs, std::memory_order_relaxed);
-		const float gatherMs = windowMs(timings.gather, _gatherSnapshot);
-		const float accumulateMs = windowMs(timings.accumulate, _accumulateSnapshot);
-		const float renderMs = windowMs(timings.render, _renderSnapshot);
+		std::array<float, kCaptureTimers.size()> timerMs{};
+		std::string timerFields;
+		for (std::size_t i = 0; i < kCaptureTimers.size(); ++i) {
+			const auto now = (timings.*kCaptureTimers[i].slot).load(std::memory_order_relaxed);
+			timerMs[i] = _windowCaptures ? static_cast<float>(cs::engine::TicksToMs(now - _timerSnapshots[i]) / _windowCaptures) : 0.0f;
+			_timerSnapshots[i] = now;
+			_counters.timerMs[i].store(timerMs[i], std::memory_order_relaxed);
+			std::format_to(std::back_inserter(timerFields), "{}={:.3f} ", kCaptureTimers[i].key, timerMs[i]);
+		}
 		// Impl time outside accumulate and render: lock, binds, release.
-		const float setupTeardownMs = std::max(0.0f, captureMs - accumulateMs - renderMs);
-		_counters.accumulateMs.store(accumulateMs, std::memory_order_relaxed);
-		_counters.renderMs.store(renderMs, std::memory_order_relaxed);
+		const float setupTeardownMs = std::max(0.0f, timerMs[0] - timerMs[2] - timerMs[3]);
 		_counters.setupTeardownMs.store(setupTeardownMs, std::memory_order_relaxed);
-		const float passesMs = windowMs(timings.passes, _passesSnapshot);
-		const float batchMs = windowMs(timings.batch, _batchSnapshot);
-		_counters.batchMs.store(batchMs, std::memory_order_relaxed);
 		const auto& batch = cs::engine::GetBatchStats();
-		using BatchFallback = cs::engine::BatchFallback;
-		const auto fallback = [&](BatchFallback a_reason) { return count(batch.fallback[static_cast<std::size_t>(a_reason)]); };
-		_counters.gatherMs.store(gatherMs, std::memory_order_relaxed);
-		_counters.passesMs.store(passesMs, std::memory_order_relaxed);
+		std::string fallbackFields;
+		for (std::size_t i = 0; i < kBatchFallbackKeys.size(); ++i)
+			std::format_to(std::back_inserter(fallbackFields), "{}={} ", kBatchFallbackKeys[i], batch.fallback[i].load(std::memory_order_relaxed));
+		const auto gauge = [](const std::atomic<std::uint32_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
+		const auto& scene = cs::engine::GetOccluderSceneStats();
 
 		const auto cascadeSkipped = [&](CascadeSkip a_reason) { return count(_cascadeCounters.skipped[static_cast<std::size_t>(a_reason)]); };
 		const auto statusSkipped = [&](cs::engine::SunCascadeStatus a_status) { return count(_cascadeCounters.statusSkipped[static_cast<std::size_t>(a_status)]); };
@@ -649,8 +672,9 @@ namespace cs::features
 			"L={:.0f} sh4pi=({:.3f},{:.3f},{:.3f},{:.3f}) quadrant={} zenith_frame={} zenith_captures={} zenith_valid={} skipped_settled={} settled={} "
 			"accepted={} delegated={} own_built={} own_new={} own_landscape={} own_not_casting={} own_alpha_blended={} own_other={} stock_only={} "
 			"rej_skinned={} rej_flags={} rej_radius={} rej_below_grid={} rej_bsx={} "
-			"batched_plain={} batched_merge={} batch_draws={} batch_pool_records={} batch_fallback_technique={} batch_fallback_alpha_test={} batch_fallback_alpha_mask={} batch_fallback_tree_anim={} batch_fallback_technique_other={} batch_fallback_vats_target={} batch_fallback_class_disabled={} batch_fallback_merge_shape={} batch_fallback_geometry_type={} batch_fallback_no_indices={} batch_fallback_animated={} batch_fallback_renderer_data={} batch_fallback_buffer={} batch_fallback_structured={} batch_fallback_heap_view={} batch_fallback_pool_full={} batch_fallback_arena_full={} "
-			"cpu_ms_avg={:.3f} cpu_ms_max={:.3f} ms_capture={:.3f} ms_gather={:.3f} ms_accumulate={:.3f} ms_render={:.3f} ms_setup_teardown={:.3f} ms_passes={:.3f} ms_batch={:.3f} stock_ds8_restored={} "
+			"batch_draws={} batch_pool_records={} {}"
+			"scene_leaves={} scene_records={} scene_fallback={} scene_engine_only={} scene_pending={} "
+			"cpu_ms_avg={:.3f} cpu_ms_max={:.3f} {}ms_setup_teardown={:.3f} stock_ds8_restored={} "
 			"mx_ext_x={:.3f} mx_ext_y={:.3f} mx_depth={:.3f} "
 			"sun_live_frames={} sun_live_skipped_unavailable={} sun_live_skipped_not_full_sky={} sun_live_skipped_no_light={} sun_live_skipped_unsupported_count={} sun_live_skipped_no_target={} sun_live_skipped_invalid={} sun_live_skipped_source={} sun_live_skipped_disabled={} "
 			"cascade_count={} split_end=({:.1f},{:.1f},{:.1f}) "
@@ -664,10 +688,9 @@ namespace cs::features
 			count(stats.accepted), count(stats.delegated), ownTotal, count(stats.ownNew),
 			own(Own::kLandscape), own(Own::kNotCasting), own(Own::kAlphaBlended), own(Own::kOther), count(stats.stockOnly),
 			rejected(Reject::kSkinned), rejected(Reject::kFlags), rejected(Reject::kRadius), rejected(Reject::kBelowGrid), rejected(Reject::kBsx),
-			count(batch.batched[0]), count(batch.batched[1]), count(batch.draws), batch.poolRecords.load(std::memory_order_relaxed),
-			cs::engine::TechniqueFallbacks(batch), fallback(BatchFallback::kAlphaTest), fallback(BatchFallback::kAlphaMask), fallback(BatchFallback::kTreeAnim), fallback(BatchFallback::kTechniqueOther), fallback(BatchFallback::kVatsTarget), fallback(BatchFallback::kClassDisabled), fallback(BatchFallback::kMergeShape), fallback(BatchFallback::kGeometryType), fallback(BatchFallback::kNoIndices), fallback(BatchFallback::kAnimated), fallback(BatchFallback::kRendererData), fallback(BatchFallback::kBufferNotReady),
-			fallback(BatchFallback::kStructuredNotReady), fallback(BatchFallback::kHeapView), fallback(BatchFallback::kPoolFull), fallback(BatchFallback::kArenaFull),
-			cpuMsAverage, _windowCpuMsMax, captureMs, gatherMs, accumulateMs, renderMs, setupTeardownMs, passesMs, batchMs, _counters.stockTargetRestored.load(std::memory_order_relaxed) ? 1 : 0,
+			count(batch.draws), gauge(batch.poolRecords), fallbackFields,
+			gauge(scene.leaves), gauge(scene.records), gauge(scene.fallback), gauge(scene.engineOnly), gauge(scene.pending),
+			cpuMsAverage, _windowCpuMsMax, timerFields, setupTeardownMs, _counters.stockTargetRestored.load(std::memory_order_relaxed) ? 1 : 0,
 			extentX, extentY, depthRange,
 			count(_cascadeCounters.liveFrames), cascadeSkipped(CascadeSkip::kUnavailable), cascadeSkipped(CascadeSkip::kNotFullSky), statusSkipped(cs::engine::SunCascadeStatus::kNoLight),
 			statusSkipped(cs::engine::SunCascadeStatus::kUnsupportedCount), statusSkipped(cs::engine::SunCascadeStatus::kNoTarget), statusSkipped(cs::engine::SunCascadeStatus::kInvalid), cascadeSkipped(CascadeSkip::kSource), cascadeSkipped(CascadeSkip::kDisabled),
@@ -687,8 +710,6 @@ namespace cs::features
 		const auto& stats = cs::engine::GetOccluderStats();
 		const auto& gather = cs::engine::GetGatherStats();
 		const auto& batch = cs::engine::GetBatchStats();
-		using BatchFallback = cs::engine::BatchFallback;
-		const auto batchFallback = [&](BatchFallback a_reason) { return count(batch.fallback[static_cast<std::size_t>(a_reason)]); };
 		using Reject = cs::engine::OccluderReject;
 		const auto rejected = [&](Reject a_reason) { return count(stats.rejected[static_cast<std::size_t>(a_reason)]); };
 		const auto cascadeSkipped = [&](CascadeSkip a_reason) { return count(_cascadeCounters.skipped[static_cast<std::size_t>(a_reason)]); };
@@ -706,34 +727,9 @@ namespace cs::features
 			.Field("capture_cpu_ms_avg", static_cast<double>(_counters.cpuMsAverage.load(std::memory_order_relaxed)))
 			.Field("capture_cpu_ms_max", static_cast<double>(_counters.cpuMsMax.load(std::memory_order_relaxed)))
 			.Field("stock_ds8_restored", _counters.stockTargetRestored.load(std::memory_order_relaxed))
-			.Field("ms_capture", static_cast<double>(_counters.captureMs.load(std::memory_order_relaxed)))
-			.Field("ms_gather", static_cast<double>(_counters.gatherMs.load(std::memory_order_relaxed)))
-			.Field("ms_accumulate", static_cast<double>(_counters.accumulateMs.load(std::memory_order_relaxed)))
-			.Field("ms_render", static_cast<double>(_counters.renderMs.load(std::memory_order_relaxed)))
 			.Field("ms_setup_teardown", static_cast<double>(_counters.setupTeardownMs.load(std::memory_order_relaxed)))
-			.Field("ms_passes", static_cast<double>(_counters.passesMs.load(std::memory_order_relaxed)))
-			.Field("ms_batch", static_cast<double>(_counters.batchMs.load(std::memory_order_relaxed)))
-			.Field("batched_plain", count(batch.batched[static_cast<std::size_t>(cs::engine::BatchClass::kPlain)]))
-			.Field("batched_merge", count(batch.batched[static_cast<std::size_t>(cs::engine::BatchClass::kMergeInstanced)]))
 			.Field("batch_draws", count(batch.draws))
-			.Field("batch_pool_records", static_cast<std::uint64_t>(batch.poolRecords.load(std::memory_order_relaxed)))
-			.Field("batch_fallback_technique", cs::engine::TechniqueFallbacks(batch))
-			.Field("batch_fallback_alpha_test", batchFallback(BatchFallback::kAlphaTest))
-			.Field("batch_fallback_alpha_mask", batchFallback(BatchFallback::kAlphaMask))
-			.Field("batch_fallback_tree_anim", batchFallback(BatchFallback::kTreeAnim))
-			.Field("batch_fallback_technique_other", batchFallback(BatchFallback::kTechniqueOther))
-			.Field("batch_fallback_vats_target", batchFallback(BatchFallback::kVatsTarget))
-			.Field("batch_fallback_class_disabled", batchFallback(BatchFallback::kClassDisabled))
-			.Field("batch_fallback_merge_shape", batchFallback(BatchFallback::kMergeShape))
-			.Field("batch_fallback_geometry_type", batchFallback(BatchFallback::kGeometryType))
-			.Field("batch_fallback_no_indices", batchFallback(BatchFallback::kNoIndices))
-			.Field("batch_fallback_animated", batchFallback(BatchFallback::kAnimated))
-			.Field("batch_fallback_renderer_data", batchFallback(BatchFallback::kRendererData))
-			.Field("batch_fallback_buffer", batchFallback(BatchFallback::kBufferNotReady))
-			.Field("batch_fallback_structured", batchFallback(BatchFallback::kStructuredNotReady))
-			.Field("batch_fallback_heap_view", batchFallback(BatchFallback::kHeapView))
-			.Field("batch_fallback_pool_full", batchFallback(BatchFallback::kPoolFull))
-			.Field("batch_fallback_arena_full", batchFallback(BatchFallback::kArenaFull))
+			.Field("batch_pool_records", batch.poolRecords.load(std::memory_order_relaxed))
 			.Field("batch_validations", count(batch.validations))
 			.Field("batch_validation_failures", count(batch.validationFailures))
 			.Field("batch_mismatched_texels", static_cast<std::uint64_t>(batch.mismatchedTexels.load(std::memory_order_relaxed)))
@@ -795,6 +791,11 @@ namespace cs::features
 			.Field("split_end_1", static_cast<double>(_cascadeCounters.splitEnd[1].load(std::memory_order_relaxed)))
 			.Field("split_end_2", static_cast<double>(_cascadeCounters.splitEnd[2].load(std::memory_order_relaxed)))
 			.Field("cascade_overlap", static_cast<double>(_cascadeCounters.overlap.load(std::memory_order_relaxed)));
+		for (std::size_t i = 0; i < kCaptureTimers.size(); ++i)
+			a_sink.Field(kCaptureTimers[i].key, static_cast<double>(_counters.timerMs[i].load(std::memory_order_relaxed)));
+		for (std::size_t i = 0; i < kBatchFallbackKeys.size(); ++i)
+			a_sink.Field(kBatchFallbackKeys[i], batch.fallback[i].load(std::memory_order_relaxed));
+		cs::engine::CollectOccluderSceneTelemetry(a_sink);
 		cs::render::profiling::CollectPassTimings(a_sink, *this);
 	}
 
@@ -879,6 +880,8 @@ namespace cs::features
 		// FO4 captures occlusion before the world-frame reset commits at the prepass.
 		if (const auto resets = cs::render::GetFrameState().resets & cs::render::kWorldAnchoredResets) {
 			QueueReset(resets & static_cast<cs::render::ResetMask>(cs::render::ResetReason::kLoad) ? kResetLoad : kResetTeleport);
+			// A world jump re-walks the attached cells to prove the event-kept scene.
+			cs::engine::RequestOccluderSceneRebuild();
 			if (CaptureReadiness() == CaptureState::kCaptured)
 				ApplyQueuedReset();
 		}
@@ -1044,7 +1047,7 @@ namespace cs::features
 		// Runtime only: not part of the persisted settings.
 		auto interval = _batchValidationInterval.load(std::memory_order_relaxed);
 		const auto edit = ui::EditSetting(
-			{ "skylighting-batch-validation-interval", { .label = "Batch Validation Interval", .help = "Every Nth capture also renders the batchable occluders through the engine and the batch and logs the texels that differ. 0 is off." } },
+			{ "skylighting-batch-validation-interval", { .label = "Batch Validation Interval", .help = "Every Nth capture also renders the batchable occluders through the engine and the batch, logs the texels that differ, and checks the occluder scene against the engine's set. 0 is off." } },
 			interval, std::uint32_t{ 0 }, settings::Range<std::uint32_t>{ 0, 3600 });
 		if (edit.changed)
 			_batchValidationInterval.store(interval, std::memory_order_relaxed);

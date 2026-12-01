@@ -1,10 +1,12 @@
 #include "Render/Occlusion/OccluderGather.h"
 
+#include "Render/Occlusion/OccluderScene.h"
+#include "Render/Occlusion/OccluderWalk.h"
 #include "Render/Occlusion/OrthoFrustum.h"
 #include "Telemetry/Telemetry.h"
 
 #include <cstdint>
-#include <tuple>
+#include <utility>
 
 namespace cs::engine
 {
@@ -21,10 +23,6 @@ namespace cs::engine
 			.target = RE::ID::BSCullingGroup::Add
 		};
 
-		// Keeps the container test looser than the culler's own plane test.
-		constexpr float kRadiusScale = 1.01f;
-		constexpr float kRadiusPad = 1.0f;
-
 		struct GatherCounters
 		{
 			std::uint64_t tested = 0;
@@ -34,46 +32,6 @@ namespace cs::engine
 		};
 
 		constexpr std::size_t kUpdateWorldBoundSlot = 0x33;
-
-		// The stock walk skips radius-zero objects unless flagged always-draw.
-		[[nodiscard]] bool HasUsableBound(const RE::NiAVObject& a_object) noexcept
-		{
-			return a_object.HasFlag(RE::NiAVObject::Flag::kAlwaysDraw) || a_object.worldBound.fRadius != 0.0f;
-		}
-
-		[[nodiscard]] OrthoFrustum MakeFrustum(const RE::NiCamera& a_camera) noexcept
-		{
-			const auto axis = [&](std::size_t a_row) {
-				const auto& row = a_camera.world.rotate[a_row];
-				return OrthoFrustum::Vec{ row.x, row.y, row.z };
-			};
-			const auto& translate = a_camera.world.translate;
-			// Windows headers define near and far as macros, so bind by position.
-			const auto& [left, right, top, bottom, nearZ, farZ, ortho] = a_camera.viewFrustum;
-			std::ignore = ortho;
-			// NiFrustumPlanes::Set reads rows 0, 1 and 2 as depth, up and right.
-			return {
-				.depthAxis = axis(0),
-				.upAxis = axis(1),
-				.rightAxis = axis(2),
-				.origin = { translate.x, translate.y, translate.z },
-				.left = left,
-				.right = right,
-				.top = top,
-				.bottom = bottom,
-				.nearPlane = nearZ,
-				.farPlane = farZ
-			};
-		}
-
-		[[nodiscard]] bool BoundOutside(const OrthoFrustum& a_frustum, const RE::NiBound& a_bound) noexcept
-		{
-			return a_bound.fRadius > 0.0f &&
-			       SphereOutside(
-					   a_frustum,
-					   { a_bound.center.x, a_bound.center.y, a_bound.center.z },
-					   a_bound.fRadius * kRadiusScale + kRadiusPad);
-		}
 
 		// FO4: only NiNode's own UpdateWorldBound merges every child into the bound.
 		[[nodiscard]] bool BoundEnclosesChildren(const RE::NiNode& a_node) noexcept
@@ -90,17 +48,21 @@ namespace cs::engine
 			return a_object.IsFadeNode() ? nullptr : a_object.IsNode();
 		}
 
-		// The stock container flatten, leaving leaf tests to the culler.
+		// The stock container flatten; a_scene skips cells the batch covers.
 		template <class Add>
-		void FeedLeaves(RE::NiNode& a_container, const OrthoFrustum& a_frustum, const Add& a_add, GatherCounters& a_counters)
+		void FeedLeaves(RE::NiNode& a_container, const OrthoFrustum& a_frustum, const Add& a_add, GatherCounters& a_counters, bool a_scene)
 		{
 			for (const auto& entry : a_container.children) {
 				auto* child = entry.get();
-				if (!child || child->GetAppCulled() || !HasUsableBound(*child))
+				if (!child || child->GetAppCulled() || walk::gate::UnusableBound(*child))
 					continue;
 				const bool leaf = child->IsGeometry() || child->IsFadeNode();
 				auto* node = leaf ? nullptr : child->IsNode();
 				if (!leaf && !node)
+					continue;
+				// Cells under a shared container are the scene's; the rest go to the culler.
+				const auto coverage = a_scene && node ? OccluderSceneCoverageOf(*node) : OccluderSceneCoverage::kNone;
+				if (coverage == OccluderSceneCoverage::kCell)
 					continue;
 				// FO4: the culler keeps kAlwaysDraw entries whatever their bound.
 				const bool prunable = !child->HasFlag(RE::NiAVObject::Flag::kAlwaysDraw) && (leaf || BoundEnclosesChildren(*node));
@@ -112,7 +74,7 @@ namespace cs::engine
 					a_add(child, &child->worldBound);
 					++a_counters.leaves;
 				} else {
-					FeedLeaves(*node, a_frustum, a_add, a_counters);
+					FeedLeaves(*node, a_frustum, a_add, a_counters, coverage == OccluderSceneCoverage::kPartial);
 				}
 			}
 		}
@@ -132,17 +94,26 @@ namespace cs::engine
 
 				const ScopedCaptureTimer timer{ GetCaptureTimings().gather };
 				GatherCounters counters;
-				if (HasUsableBound(*a_root)) {
+				const auto add = [&](RE::NiAVObject* a_leaf, const RE::NiBound* a_leafBound) { func(a_group, a_leaf, a_leafBound, 0); };
+				// The scene owns only containers holding attached cells.
+				const auto coverage = capture->batchMode == OccluderBatchMode::kBatch ? OccluderSceneCoverageOf(*container) : OccluderSceneCoverage::kNone;
+				if (coverage != OccluderSceneCoverage::kNone) {
+					if (!std::exchange(capture->sceneFed, true)) {
+						const ScopedCaptureTimer feed{ GetCaptureTimings().feed };
+						FeedOccluderScene(MakeFrustum(*capture->camera), capture->occluders, [&](RE::BSGeometry& a_leaf) {
+							add(&a_leaf, &a_leaf.worldBound);
+							++counters.leaves;
+						});
+					}
+					if (coverage == OccluderSceneCoverage::kPartial)
+						FeedLeaves(*container, MakeFrustum(*capture->camera), add, counters, true);
+				} else if (!walk::gate::UnusableBound(*a_root)) {
 					++counters.tested;
 					const auto frustum = MakeFrustum(*capture->camera);
 					if (BoundOutside(frustum, a_root->worldBound)) {
 						++counters.culled;
 					} else {
-						FeedLeaves(
-							*container,
-							frustum,
-							[&](RE::NiAVObject* a_leaf, const RE::NiBound* a_leafBound) { func(a_group, a_leaf, a_leafBound, 0); },
-							counters);
+						FeedLeaves(*container, frustum, add, counters, false);
 					}
 				}
 

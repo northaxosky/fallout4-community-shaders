@@ -1,24 +1,17 @@
 #include "Render/Occlusion/OccluderPasses.h"
 
-#include "Log.h"
 #include "Render/Occlusion/OccluderBatch.h"
 #include "Render/Occlusion/OccluderClassify.h"
+#include "Render/Occlusion/OccluderWalk.h"
 #include "Render/RendererContext.h"
 #include "Telemetry/Telemetry.h"
 
 #include <cstdint>
-#include <format>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <utility>
 
 namespace cs::engine
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.skylighting.capture");
-
 		using ShaderFlag = RE::BSShaderProperty::EShaderPropertyFlag;
 
 		using UtilityFlag = RE::BSUtilityShader::Flags;
@@ -96,7 +89,9 @@ namespace cs::engine
 				const ScopedCaptureTimer timer{ GetCaptureTimings().passes };
 				auto& stats = GetOccluderStats();
 				const bool counting = telemetry::pump::Enabled();
-				auto verdict = ClassifyOccluder(a_property, *a_geometry, capture->occluders);
+				// Only the class bisect needs more than the reject test.
+				const bool validating = ValidatingBatch();
+				const auto verdict = ClassifyOccluder(a_property, *a_geometry, capture->occluders, validating ? ClassifyStage::kFull : ClassifyStage::kRejectOnly);
 				if (verdict.kind == OccluderVerdictKind::kReject) {
 					if (counting)
 						stats.rejected[static_cast<std::size_t>(verdict.reject)].fetch_add(1, std::memory_order_relaxed);
@@ -105,8 +100,10 @@ namespace cs::engine
 				if (counting)
 					stats.accepted.fetch_add(1, std::memory_order_relaxed);
 
-				if (capture->batchMode != OccluderBatchMode::kOff && RecordOccluder(capture->batchMode, verdict.batch) != BatchDecision::kStock)
+				// Class bisecting drops the other classes from every validation capture.
+				if (validating && verdict.kind == OccluderVerdictKind::kRecord && !(BatchClassMask() & 1u << static_cast<unsigned>(verdict.batch.batchClass)))
 					return nullptr;
+				NoteReached(*a_geometry);
 
 				auto* passes = func(a_property, a_geometry, a_renderMode, a_accumulator);
 				if (passes) {
@@ -152,17 +149,23 @@ namespace cs::engine
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// Reports an install by the original address the hook captured.
-		template <class Hook>
-		[[nodiscard]] HookInstall ReportInstall(std::string a_name, std::string_view a_original)
+		// Other property types; the lighting builder classifies its own geometry.
+		struct RegisterOcclusionMap_Hook
 		{
-			HookInstall install{ .name = std::move(a_name) };
-			install.installed = Hook::func.address() != 0;
-			install.detail = std::format("{} {:#x}", a_original, Hook::func.address());
-			if (!install.installed)
-				L->error("Hook {} unavailable: the {} did not resolve", install.name, a_original);
-			return install;
-		}
+			static bool thunk(RE::BSShaderAccumulator* a_accumulator, RE::BSGeometry* a_geometry, RE::BSShaderProperty* a_property)
+			{
+				const auto* capture = GetActiveCapture(a_accumulator);
+				if (!capture || !a_geometry || !a_property || !walk::gate::OcclusionRegisters(*a_property) ||
+					netimmerse_cast<RE::BSLightingShaderProperty*>(a_property))
+					return func(a_accumulator, a_geometry, a_property);
+				// The stock function always reports success.
+				if (ClassifyOccluder(a_property, *a_geometry, capture->occluders, ClassifyStage::kRejectOnly).kind == OccluderVerdictKind::kReject)
+					return true;
+				NoteReached(*a_geometry);
+				return func(a_accumulator, a_geometry, a_property);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 	}
 
 	// The stock technique for the occlusion mode, from the same inputs.
@@ -193,14 +196,19 @@ namespace cs::engine
 
 	HookInstall InstallOccluderPassHook()
 	{
-		stl::write_vfunc<44, LightingShaderProperty_OcclusionPasses>(RE::VTABLE::BSLightingShaderProperty[0]);
-		return ReportInstall<LightingShaderProperty_OcclusionPasses>(
-			"BSLightingShaderProperty vslot 44 (GetRenderPasses_ShadowMapOrMask)", "stock builder");
+		stl::write_vfunc<kOcclusionPassesSlot, LightingShaderProperty_OcclusionPasses>(RE::VTABLE::BSLightingShaderProperty[0]);
+		return ReportHookInstall<LightingShaderProperty_OcclusionPasses>("BSLightingShaderProperty vslot 44 (GetRenderPasses_ShadowMapOrMask)");
+	}
+
+	HookInstall InstallOccluderRegisterHook()
+	{
+		auto install = InstallDetourHook<RegisterOcclusionMap_Hook>(RE::ID::BSShaderAccumulator::RegisterObject_OcclusionMap, "BSShaderAccumulator::RegisterObject_OcclusionMap");
+		install.required = false;
+		return install;
 	}
 
 	HookInstall InstallOccluderDepthBiasHook()
 	{
-		stl::detour_thunk<UtilityShader_SetupTechnique>(RE::ID::BSUtilityShader::SetupTechnique);
-		return ReportInstall<UtilityShader_SetupTechnique>("BSUtilityShader::SetupTechnique", "stock setup");
+		return InstallDetourHook<UtilityShader_SetupTechnique>(RE::ID::BSUtilityShader::SetupTechnique, "BSUtilityShader::SetupTechnique");
 	}
 }

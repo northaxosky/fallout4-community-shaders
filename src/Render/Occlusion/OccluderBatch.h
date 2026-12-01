@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 struct ID3D11Buffer;
 struct ID3D11DepthStencilView;
@@ -18,7 +19,7 @@ namespace RE
 
 namespace cs::engine
 {
-	// Opaque static occluders are drawn in a few batched calls.
+	// Opaque static occluders draw in a few batched calls.
 	enum class BatchClass : std::uint8_t
 	{
 		kPlain,
@@ -29,15 +30,12 @@ namespace cs::engine
 	// Why an accepted occluder stays on the engine path.
 	enum class BatchFallback : std::uint8_t
 	{
-		// The technique-level reasons are contiguous; see TechniqueFallbacks.
 		kAlphaTest,
 		kAlphaMask,
 		kTreeAnim,
 		// Any other technique bit the batch does not reproduce.
 		kTechniqueOther,
 		kVatsTarget,
-		// Validation bisecting disabled this batch class.
-		kClassDisabled,
 		// Merge technique on a geometry that is not a merge-instanced shape.
 		kMergeShape,
 		// Plain or LOD technique on a geometry type the batch does not read.
@@ -45,19 +43,21 @@ namespace cs::engine
 		kNoIndices,
 		// Animated properties get no engine draw either.
 		kAnimated,
+		// The engine animates a node above it without a scene event.
+		kMoving,
 		kRendererData,
 		kBufferNotReady,
 		kStructuredNotReady,
 		kHeapView,
+		// The instance pool is full.
 		kPoolFull,
-		kArenaFull,
 		kCount
 	};
 
 	struct BatchStats
 	{
-		std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(BatchClass::kCount)> batched{};
-		std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(BatchFallback::kCount)> fallback{};
+		// Scene leaves the engine draws, by reason, as of the last sync.
+		std::array<std::atomic<std::uint32_t>, static_cast<std::size_t>(BatchFallback::kCount)> fallback{};
 		std::atomic<std::uint64_t> draws{ 0 };
 		std::atomic<std::uint64_t> validations{ 0 };
 		std::atomic<std::uint64_t> validationFailures{ 0 };
@@ -68,16 +68,6 @@ namespace cs::engine
 	};
 
 	[[nodiscard]] BatchStats& GetBatchStats() noexcept;
-
-	// Sum of the technique-level reasons: what the single technique counter was.
-	[[nodiscard]] inline std::uint64_t TechniqueFallbacks(const BatchStats& a_stats) noexcept
-	{
-		std::uint64_t total = 0;
-		for (auto reason = static_cast<std::size_t>(BatchFallback::kAlphaTest);
-			reason <= static_cast<std::size_t>(BatchFallback::kNoIndices); ++reason)
-			total += a_stats.fallback[reason].load(std::memory_order_relaxed);
-		return total;
-	}
 
 	// Mirrors OccluderBatchVS.hlsl Record.
 	struct BatchRecord
@@ -107,40 +97,60 @@ namespace cs::engine
 		ID3D11Buffer* instances = nullptr;
 	};
 
-	// Pure of capture state; any thread. a_technique is the stock occlusion technique.
+	// Pure of capture state; a_technique is the stock occlusion technique.
 	[[nodiscard]] BatchOutcome ClassifyBatchable(
 		const RE::BSLightingShaderProperty& a_property,
 		RE::BSGeometry& a_geometry,
 		std::uint32_t a_technique);
 
-	enum class BatchDecision : std::uint8_t
-	{
-		// Build the engine pass as usual.
-		kStock,
-		// Recorded for the batch; the thunk returns no pass.
-		kRecorded
-	};
+	// Render thread: pins merge instances; the first pool record, or none.
+	[[nodiscard]] std::optional<std::uint32_t> AcquireBatchInstances(ID3D11Buffer* a_source);
+	void ReleaseBatchInstances(ID3D11Buffer* a_source);
 
-	// Slot-44 thunk, any thread: records a batchable outcome for the capture's draw.
-	[[nodiscard]] BatchDecision RecordOccluder(OccluderBatchMode a_mode, BatchOutcome& a_outcome);
-
-	// Validation captures batch only the classes in a_mask, a bit per BatchClass.
+	// Validation captures draw only the classes in a_mask, a bit per BatchClass.
 	void BeginValidationCapture(std::uint32_t a_mask) noexcept;
 	void EndValidationCapture() noexcept;
+	[[nodiscard]] std::uint32_t BatchClassMask() noexcept;
+	[[nodiscard]] bool ValidatingBatch() noexcept;
 
-	// Render thread, before a capture: false if this runtime cannot batch.
-	[[nodiscard]] bool PrepareOccluderBatch();
+	// Device ready: the cull and draw resources; none on failure.
+	void CreateOccluderBatchResources();
+	[[nodiscard]] bool OccluderBatchReady() noexcept;
 
-	// Render thread, after the engine's pass, while the camera is still bound.
-	void DrawOccluderBatch(ID3D11DepthStencilView* a_target, std::uint32_t a_extent);
+	// Draw groups: batch class by single or two sided.
+	inline constexpr std::uint32_t kBatchGroupCount = static_cast<std::uint32_t>(BatchClass::kCount) * 2;
+	// Triangles per instance; each chunk draws 64 triangles of one record.
+	inline constexpr std::uint32_t kBatchChunkIndices = 192;
 
-	// Records of the last capture by class, for validation logs.
+	[[nodiscard]] constexpr std::uint32_t BatchGroup(BatchClass a_class, bool a_twoSided) noexcept
+	{
+		return static_cast<std::uint32_t>(a_class) * 2 + (a_twoSided ? 1 : 0);
+	}
+
+	class OccluderRecordTable;
+	struct OrthoFrustum;
+
+	// After the engine pass: culls and draws a_records above a_bottom.
+	void DrawOccluderBatch(
+		ID3D11DepthStencilView* a_target,
+		std::uint32_t a_extent,
+		const OrthoFrustum& a_frustum,
+		float a_bottom,
+		OccluderRecordTable& a_records);
+
+	// Records the last draw's cull kept, by class.
 	struct BatchRecorded
 	{
 		std::uint32_t plain = 0;
 		std::uint32_t mergeInstanced = 0;
 	};
-	[[nodiscard]] BatchRecorded GetBatchRecorded() noexcept;
+	// Blocks on the GPU; validation only.
+	[[nodiscard]] BatchRecorded ReadBatchRecorded();
+
+	// Validation: what a capture hands the engine to draw, every property type.
+	void BeginReachedCapture();
+	[[nodiscard]] std::vector<RE::NiPointer<RE::BSGeometry>> EndReachedCapture();
+	void NoteReached(RE::BSGeometry& a_geometry);
 
 	// Two scratch D16 maps for validation: the engine's draw and the batched draw.
 	struct BatchValidationTargets

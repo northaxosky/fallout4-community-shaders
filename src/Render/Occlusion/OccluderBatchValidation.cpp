@@ -10,7 +10,11 @@
 #include <d3d11.h>
 
 #include <array>
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <utility>
+#include <vector>
 
 #include <winrt/base.h>
 
@@ -37,6 +41,11 @@ namespace cs::engine
 
 		std::unique_ptr<Validation> g_validation;
 		bool g_failed = false;
+
+		// Registration runs on worker threads, so the reached list takes a lock.
+		std::atomic<bool> g_collecting{ false };
+		std::mutex g_reachedMutex;
+		std::vector<RE::NiPointer<RE::BSGeometry>> g_reached;
 
 		[[nodiscard]] std::unique_ptr<Validation> Create()
 		{
@@ -92,6 +101,28 @@ namespace cs::engine
 			}
 			return true;
 		}
+	}
+
+	void BeginReachedCapture()
+	{
+		const std::scoped_lock lock{ g_reachedMutex };
+		g_reached.clear();
+		g_collecting.store(true, std::memory_order_release);
+	}
+
+	std::vector<RE::NiPointer<RE::BSGeometry>> EndReachedCapture()
+	{
+		g_collecting.store(false, std::memory_order_release);
+		const std::scoped_lock lock{ g_reachedMutex };
+		return std::exchange(g_reached, {});
+	}
+
+	void NoteReached(RE::BSGeometry& a_geometry)
+	{
+		if (!g_collecting.load(std::memory_order_acquire))
+			return;
+		const std::scoped_lock lock{ g_reachedMutex };
+		g_reached.emplace_back(&a_geometry);
 	}
 
 	bool AcquireValidationTargets(BatchValidationTargets& a_targets)

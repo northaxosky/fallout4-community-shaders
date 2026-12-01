@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+
 // Batched occlusion depth: the Utility VS math, vertices from the heaps.
 
 cbuffer PerFrame : register(b12)

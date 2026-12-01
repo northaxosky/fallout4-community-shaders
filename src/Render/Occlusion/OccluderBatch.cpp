@@ -1,12 +1,13 @@
 #include "Render/Occlusion/OccluderBatch.h"
 #include "Render/Occlusion/OccluderPasses.h"
+#include "Render/Occlusion/OccluderRecordTable.h"
+#include "Render/Occlusion/OrthoFrustum.h"
 
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/RendererContext.h"
 #include "Render/ScopedContextState.h"
-#include "Telemetry/Telemetry.h"
 #include "Utils/CSBuffer.h"
 #include "Utils/CSUtil.h"
 
@@ -19,7 +20,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <shared_mutex>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -36,15 +36,12 @@ namespace cs::engine
 		using ShaderFlag = RE::BSShaderProperty::EShaderPropertyFlag;
 
 		constexpr std::uint32_t kHeapCount = 8;
-		// Records per class and cull group; overflow stays on the engine.
-		constexpr std::uint32_t kArenaCapacity = 8192;
-		constexpr std::uint32_t kGroupCount = static_cast<std::uint32_t>(BatchClass::kCount) * 2;
-		// Triangles per instance; each chunk draws 64 triangles of one record.
-		constexpr std::uint32_t kChunkIndices = 192;
 		constexpr std::uint32_t kInstanceStride = 80;
 		constexpr std::uint32_t kPoolRecords = 1u << 18;
-		// Captures a record buffer may go unseen before its copy is freed.
-		constexpr std::uint64_t kPoolIdleCaptures = 600;
+		constexpr std::uint32_t kCullThreads = 64;
+		// Mirrors OccluderCullCS.hlsl: four draw-args records, then class survivors.
+		constexpr std::uint32_t kArgsWords = kBatchGroupCount * 4 + static_cast<std::uint32_t>(BatchClass::kCount);
+		constexpr std::uint32_t kSurvivorsWord = kBatchGroupCount * 4;
 		constexpr std::uint8_t kPlainType = 3;
 		constexpr std::uint8_t kMeshLODType = 5;
 		constexpr std::uint32_t kShaderResourceCount = 11;
@@ -65,12 +62,6 @@ namespace cs::engine
 		// Validation can batch one class at a time to bisect a mismatch.
 		std::atomic<std::uint32_t> g_classMask{ ~0u };
 		std::atomic<bool> g_validating{ false };
-
-		[[nodiscard]] bool RuntimeSupported() noexcept
-		{
-			// OG: the per-frame constant buffer and pendingCopy offsets are unverified.
-			return !REX::FModule::IsRuntimeOG();
-		}
 
 		[[nodiscard]] std::uint32_t Load(const std::uint32_t& a_value) noexcept
 		{
@@ -152,17 +143,10 @@ namespace cs::engine
 			std::mutex _mutex;
 		};
 
-		// A pool mirrors each merge shape's record buffer for one draw.
+		// A pool mirrors each merge shape's record buffer; render thread only.
 		class InstancePool
 		{
 		public:
-			enum class Result : std::uint8_t
-			{
-				kOk,
-				kInvalid,
-				kFull
-			};
-
 			void Create()
 			{
 				D3D11_BUFFER_DESC desc{};
@@ -177,72 +161,54 @@ namespace cs::engine
 				_free = { { 0, kPoolRecords } };
 			}
 
-			[[nodiscard]] bool Ready() const noexcept { return _pool != nullptr; }
 			[[nodiscard]] ID3D11ShaderResourceView* View() const noexcept { return _pool->SRV(); }
 
-			// Worker threads. The held reference keeps the address from being reused.
-			[[nodiscard]] Result Acquire(ID3D11Buffer* a_source, std::uint32_t& a_first)
+			// Pinned until Release; the held reference keeps the address unique.
+			[[nodiscard]] std::optional<std::uint32_t> Acquire(ID3D11Buffer* a_source)
 			{
-				const auto epoch = _epoch.load(std::memory_order_relaxed);
-				{
-					const std::shared_lock lock{ _mutex };
-					if (const auto found = _entries.find(a_source); found != _entries.end()) {
-						found->second->lastSeen.store(epoch, std::memory_order_relaxed);
-						a_first = found->second->first;
-						return Result::kOk;
-					}
+				if (const auto found = _entries.find(a_source); found != _entries.end()) {
+					++found->second->refs;
+					return found->second->first;
 				}
 
 				D3D11_BUFFER_DESC desc{};
 				a_source->GetDesc(&desc);
 				if (desc.StructureByteStride != kInstanceStride || desc.ByteWidth == 0 ||
 					desc.ByteWidth % kInstanceStride != 0 || !(desc.BindFlags & D3D11_BIND_SHADER_RESOURCE))
-					return Result::kInvalid;
+					return std::nullopt;
 				const std::uint32_t count = desc.ByteWidth / kInstanceStride;
 
-				const std::unique_lock lock{ _mutex };
-				if (const auto found = _entries.find(a_source); found != _entries.end()) {
-					a_first = found->second->first;
-					return Result::kOk;
-				}
 				const auto first = Allocate(count);
 				if (!first)
-					return Result::kFull;
+					return std::nullopt;
 				auto entry = std::make_unique<Entry>();
 				entry->source.copy_from(a_source);
 				entry->first = *first;
 				entry->count = count;
-				entry->lastSeen.store(epoch, std::memory_order_relaxed);
+				entry->refs = 1;
 				_pending.push_back(entry.get());
 				_entries.emplace(a_source, std::move(entry));
 				_used += count;
-				a_first = *first;
-				return Result::kOk;
+				return first;
 			}
 
-			// Render thread, before the recorders run.
-			void BeginCapture()
+			void Release(ID3D11Buffer* a_source)
 			{
-				const auto epoch = _epoch.fetch_add(1, std::memory_order_relaxed) + 1;
-				if (epoch % 64 != 0)
+				const auto found = _entries.find(a_source);
+				if (found == _entries.end() || --found->second->refs)
 					return;
-				const std::unique_lock lock{ _mutex };
-				for (auto it = _entries.begin(); it != _entries.end();) {
-					const auto& entry = *it->second;
-					if (!entry.uploaded || epoch - entry.lastSeen.load(std::memory_order_relaxed) <= kPoolIdleCaptures) {
-						++it;
-						continue;
-					}
-					Free(entry.first, entry.count);
-					_used -= entry.count;
-					it = _entries.erase(it);
-				}
+				auto& entry = *found->second;
+				if (!entry.uploaded)
+					std::erase(_pending, &entry);
+				Free(entry.first, entry.count);
+				_used -= entry.count;
+				_entries.erase(found);
+				g_stats.poolRecords.store(_used, std::memory_order_relaxed);
 			}
 
-			// Render thread, after the recorders: copies each new shape's records in once.
+			// Copies each new shape's records in once, before the draw that reads them.
 			void Flush(ID3D11DeviceContext* a_context)
 			{
-				const std::unique_lock lock{ _mutex };
 				for (auto* entry : _pending) {
 					const D3D11_BOX box{ 0, 0, 0, entry->count * kInstanceStride, 1, 1 };
 					a_context->CopySubresourceRegion(
@@ -259,8 +225,8 @@ namespace cs::engine
 				winrt::com_ptr<ID3D11Buffer> source;
 				std::uint32_t first = 0;
 				std::uint32_t count = 0;
+				std::uint32_t refs = 0;
 				bool uploaded = false;
-				std::atomic<std::uint64_t> lastSeen{ 0 };
 			};
 
 			[[nodiscard]] std::optional<std::uint32_t> Allocate(std::uint32_t a_count)
@@ -297,58 +263,49 @@ namespace cs::engine
 			}
 
 			std::unique_ptr<cs::buffer::StructuredBuffer> _pool;
-			std::shared_mutex _mutex;
 			std::unordered_map<ID3D11Buffer*, std::unique_ptr<Entry>> _entries;
 			std::vector<Entry*> _pending;
 			std::map<std::uint32_t, std::uint32_t> _free;
 			std::uint32_t _used = 0;
-			std::atomic<std::uint64_t> _epoch{ 0 };
 		};
 
-		// Records of one class and cull group, appended by the recorder threads.
-		struct Arena
+		// Mirrors OccluderCullCS.hlsl Cull.
+		struct CullConstants
 		{
-			std::unique_ptr<Record[]> records = std::make_unique<Record[]>(kArenaCapacity);
-			std::atomic<std::uint32_t> count{ 0 };
+			float origin[4];
+			float depthAxis[4];
+			float upAxis[4];
+			float rightAxis[4];
+			float extents[4];
+			float range[4];
+			std::uint32_t counts[4];
+			std::uint32_t groupBase[kBatchGroupCount];
 		};
+		static_assert(sizeof(CullConstants) % 16 == 0);
 
-		[[nodiscard]] constexpr std::size_t GroupIndex(BatchClass a_class, bool a_twoSided) noexcept
-		{
-			return static_cast<std::size_t>(a_class) * 2 + (a_twoSided ? 1 : 0);
-		}
-
-		// Draw-side state: shaders, raster variants, upload buffers.
+		// Draw-side state: shaders, raster variants, cull and draw buffers.
 		struct Resources
 		{
 			winrt::com_ptr<ID3DDeviceContextState> state;
 			std::array<winrt::com_ptr<ID3D11VertexShader>, static_cast<std::size_t>(BatchClass::kCount)> shaders;
+			winrt::com_ptr<ID3D11ComputeShader> cull;
 			winrt::com_ptr<ID3D11RasterizerState> cullBack;
 			winrt::com_ptr<ID3D11RasterizerState> cullNone;
 			winrt::com_ptr<ID3D11DepthStencilState> depth;
 			std::unique_ptr<cs::buffer::ConstantBuffer> drawConstants;
-			std::unique_ptr<cs::buffer::StructuredBuffer> records;
+			std::unique_ptr<cs::buffer::ConstantBuffer> cullConstants;
+			winrt::com_ptr<ID3D11Buffer> args;
+			winrt::com_ptr<ID3D11UnorderedAccessView> argsView;
+			winrt::com_ptr<ID3D11Buffer> readback;
+			// Validation: readback holds the last draw's survivor counts.
+			bool readbackPending = false;
 			std::unique_ptr<cs::buffer::StructuredBuffer> chunks;
 			std::uint32_t chunkCapacity = 0;
 		};
 
-		std::array<Arena, kGroupCount> g_arenas;
 		HeapTable g_heaps;
 		InstancePool g_pool;
 		std::unique_ptr<Resources> g_resources;
-		bool g_resourcesFailed = false;
-
-		struct Chunk
-		{
-			std::uint32_t record;
-			std::uint32_t firstIndex;
-		};
-		std::vector<Record> g_recordScratch;
-		std::vector<Chunk> g_chunkScratch;
-
-		void Count(BatchFallback a_reason) noexcept
-		{
-			g_stats.fallback[static_cast<std::size_t>(a_reason)].fetch_add(1, std::memory_order_relaxed);
-		}
 
 		// SetupGeometry's cb2 rows: scaled rotation transposed, then translation.
 		void FillWorld(Record& a_record, const RE::NiTransform& a_world) noexcept
@@ -402,6 +359,9 @@ namespace cs::engine
 				if (!resources->shaders[i])
 					return nullptr;
 			}
+			resources->cull = cs::util::CompileComputeShader(L"Data\\Shaders\\FO4\\OccluderCullCS.hlsl");
+			if (!resources->cull)
+				return nullptr;
 
 			// Probes are volume points, so the map keeps true depth; no raster bias.
 			D3D11_RASTERIZER_DESC raster{};
@@ -422,16 +382,28 @@ namespace cs::engine
 			resources->drawConstants = std::make_unique<cs::buffer::ConstantBuffer>(cs::buffer::ConstantBufferDesc(16, false));
 			resources->drawConstants->SetName("Skylighting/OccluderBatch.Draw");
 
+			resources->cullConstants = std::make_unique<cs::buffer::ConstantBuffer>(cs::buffer::ConstantBufferDesc<CullConstants>(false));
+			resources->cullConstants->SetName("Skylighting/OccluderBatch.Cull");
+
 			D3D11_BUFFER_DESC desc{};
-			desc.Usage = D3D11_USAGE_DYNAMIC;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-			desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-			desc.StructureByteStride = sizeof(Record);
-			desc.ByteWidth = sizeof(Record) * kArenaCapacity * kGroupCount;
-			resources->records = std::make_unique<cs::buffer::StructuredBuffer>(desc, kArenaCapacity * kGroupCount);
-			resources->records->CreateSRV();
-			resources->records->SetName("Skylighting/OccluderBatch.Records");
+			desc.ByteWidth = sizeof(std::uint32_t) * kArgsWords;
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+			desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
+			DX::ThrowIfFailed(device->CreateBuffer(&desc, nullptr, resources->args.put()));
+			cs::render::annotation::SetName(resources->args.get(), "Skylighting/OccluderBatch.Args");
+			const D3D11_UNORDERED_ACCESS_VIEW_DESC argsView{
+				.Format = DXGI_FORMAT_R32_TYPELESS,
+				.ViewDimension = D3D11_UAV_DIMENSION_BUFFER,
+				.Buffer = { .FirstElement = 0, .NumElements = kArgsWords, .Flags = D3D11_BUFFER_UAV_FLAG_RAW }
+			};
+			DX::ThrowIfFailed(device->CreateUnorderedAccessView(resources->args.get(), &argsView, resources->argsView.put()));
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.BindFlags = 0;
+			desc.MiscFlags = 0;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			DX::ThrowIfFailed(device->CreateBuffer(&desc, nullptr, resources->readback.put()));
+			cs::render::annotation::SetName(resources->readback.get(), "Skylighting/OccluderBatch.Readback");
 
 			g_pool.Create();
 			return resources;
@@ -445,17 +417,18 @@ namespace cs::engine
 			while (capacity < a_count)
 				capacity *= 2;
 			D3D11_BUFFER_DESC desc{};
-			desc.Usage = D3D11_USAGE_DYNAMIC;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 			desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-			desc.StructureByteStride = sizeof(Chunk);
-			desc.ByteWidth = capacity * sizeof(Chunk);
+			desc.StructureByteStride = sizeof(std::uint32_t) * 2;
+			desc.ByteWidth = capacity * desc.StructureByteStride;
 			a_resources.chunks = std::make_unique<cs::buffer::StructuredBuffer>(desc, capacity);
 			a_resources.chunks->CreateSRV();
+			a_resources.chunks->CreateUAV();
 			a_resources.chunks->SetName("Skylighting/OccluderBatch.Chunks");
 			a_resources.chunkCapacity = capacity;
 		}
+
 	}
 
 	BatchStats& GetBatchStats() noexcept
@@ -546,34 +519,24 @@ namespace cs::engine
 		return outcome;
 	}
 
-	BatchDecision RecordOccluder(OccluderBatchMode a_mode, BatchOutcome& a_outcome)
+	std::optional<std::uint32_t> AcquireBatchInstances(ID3D11Buffer* a_source)
 	{
-		if (a_mode == OccluderBatchMode::kOff)
-			return BatchDecision::kStock;
-		// Only telemetry reads these; validation's scratch captures stay out.
-		const bool counting = telemetry::pump::Enabled() && !g_validating.load(std::memory_order_relaxed);
-		const auto reject = [&](BatchFallback a_reason) {
-			if (counting)
-				Count(a_reason);
-			return BatchDecision::kStock;
-		};
-		if (a_outcome.fallback)
-			return reject(*a_outcome.fallback);
-		if (!(g_classMask.load(std::memory_order_relaxed) & 1u << static_cast<unsigned>(a_outcome.batchClass)))
-			return reject(BatchFallback::kClassDisabled);
-		if (a_outcome.instances) {
-			const auto result = g_pool.Acquire(a_outcome.instances, a_outcome.record.instanceBase);
-			if (result != InstancePool::Result::kOk)
-				return reject(result == InstancePool::Result::kFull ? BatchFallback::kPoolFull : BatchFallback::kStructuredNotReady);
-		}
-		auto& arena = g_arenas[GroupIndex(a_outcome.batchClass, a_outcome.twoSided)];
-		const auto slot = arena.count.fetch_add(1, std::memory_order_relaxed);
-		if (slot >= kArenaCapacity)
-			return reject(BatchFallback::kArenaFull);
-		arena.records[slot] = a_outcome.record;
-		if (counting)
-			g_stats.batched[static_cast<std::size_t>(a_outcome.batchClass)].fetch_add(1, std::memory_order_relaxed);
-		return BatchDecision::kRecorded;
+		return g_pool.Acquire(a_source);
+	}
+
+	void ReleaseBatchInstances(ID3D11Buffer* a_source)
+	{
+		g_pool.Release(a_source);
+	}
+
+	std::uint32_t BatchClassMask() noexcept
+	{
+		return g_classMask.load(std::memory_order_relaxed);
+	}
+
+	bool ValidatingBatch() noexcept
+	{
+		return g_validating.load(std::memory_order_relaxed);
 	}
 
 	void BeginValidationCapture(std::uint32_t a_mask) noexcept
@@ -588,89 +551,113 @@ namespace cs::engine
 		g_validating.store(false, std::memory_order_relaxed);
 	}
 
-	bool PrepareOccluderBatch()
+	void CreateOccluderBatchResources()
 	{
-		if (!RuntimeSupported()) {
-			static bool logged = false;
-			if (!std::exchange(logged, true))
-				L->info("occluder batch unavailable on OG");
-			return false;
+		try {
+			g_resources = CreateResources();
+		} catch (const std::exception& error) {
+			L->error("occluder batch resources failed: {}", error.what());
 		}
-		if (g_resourcesFailed)
-			return false;
 		if (!g_resources) {
-			try {
-				g_resources = CreateResources();
-			} catch (const std::exception& error) {
-				L->error("occluder batch resources failed: {}", error.what());
-			}
-			if (!g_resources) {
-				g_resourcesFailed = true;
-				L->error("occluder batch disabled: its shaders or buffers could not be created");
-				return false;
-			}
-			L->info("occluder batch ready: arenas {}x{}, instance pool {} records", kGroupCount, kArenaCapacity, kPoolRecords);
+			L->error("occluder batch disabled: its shaders or buffers could not be created");
+			return;
 		}
-		for (auto& arena : g_arenas)
-			arena.count.store(0, std::memory_order_relaxed);
-		g_pool.BeginCapture();
-		return true;
+		L->info("occluder batch ready: instance pool {} records", kPoolRecords);
 	}
 
-	BatchRecorded GetBatchRecorded() noexcept
+	bool OccluderBatchReady() noexcept
 	{
-		const auto count = [](std::size_t a_group) {
-			return std::min(g_arenas[a_group].count.load(std::memory_order_relaxed), kArenaCapacity);
-		};
-		return {
-			.plain = count(GroupIndex(BatchClass::kPlain, false)) + count(GroupIndex(BatchClass::kPlain, true)),
-			.mergeInstanced = count(GroupIndex(BatchClass::kMergeInstanced, false)) + count(GroupIndex(BatchClass::kMergeInstanced, true))
-		};
+		return g_resources != nullptr;
 	}
 
-	void DrawOccluderBatch(ID3D11DepthStencilView* a_target, std::uint32_t a_extent)
+	BatchRecorded ReadBatchRecorded()
+	{
+		auto* context = GetImmediateContext();
+		if (!g_resources || !context || !std::exchange(g_resources->readbackPending, false))
+			return {};
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		if (FAILED(context->Map(g_resources->readback.get(), 0, D3D11_MAP_READ, 0, &mapped)))
+			return {};
+		const auto* survivors = static_cast<const std::uint32_t*>(mapped.pData) + kSurvivorsWord;
+		const BatchRecorded recorded{ .plain = survivors[0], .mergeInstanced = survivors[1] };
+		context->Unmap(g_resources->readback.get(), 0);
+		return recorded;
+	}
+
+	void DrawOccluderBatch(
+		ID3D11DepthStencilView* a_target,
+		std::uint32_t a_extent,
+		const OrthoFrustum& a_frustum,
+		float a_bottom,
+		OccluderRecordTable& a_records)
 	{
 		auto* context = GetImmediateContext();
 		auto* engineContext = GetActiveContext();
-		if (!g_resources || !context || !engineContext || !engineContext->perFrameConstantBuffer)
+		if (!g_resources || !context || !engineContext || !engineContext->perFrameConstantBuffer || !a_records.Used())
 			return;
 		auto& resources = *g_resources;
 
-		// Records pack back to back; each group owns a contiguous chunk range.
-		std::array<std::uint32_t, kGroupCount> chunkBase{};
-		std::array<std::uint32_t, kGroupCount> chunkCount{};
-		g_recordScratch.clear();
-		g_chunkScratch.clear();
-		for (std::uint32_t group = 0; group < kGroupCount; ++group) {
-			const auto count = std::min(g_arenas[group].count.load(std::memory_order_relaxed), kArenaCapacity);
-			const auto* records = g_arenas[group].records.get();
-			chunkBase[group] = static_cast<std::uint32_t>(g_chunkScratch.size());
-			for (std::uint32_t i = 0; i < count; ++i) {
-				const auto index = static_cast<std::uint32_t>(g_recordScratch.size());
-				g_recordScratch.push_back(records[i]);
-				for (std::uint32_t first = 0; first < records[i].indexCount; first += kChunkIndices)
-					g_chunkScratch.push_back({ index, first });
-			}
-			chunkCount[group] = static_cast<std::uint32_t>(g_chunkScratch.size()) - chunkBase[group];
-		}
-		if (g_chunkScratch.empty())
-			return;
-
 		const ScopedCaptureTimer timer{ GetCaptureTimings().batch };
 		const cs::render::annotation::ScopedEvent event{ "Skylighting::OccluderBatch" };
+		std::optional<ScopedCaptureTimer> cullTimer;
+		cullTimer.emplace(GetCaptureTimings().cull);
 		g_pool.Flush(context);
-		EnsureChunkCapacity(resources, static_cast<std::uint32_t>(g_chunkScratch.size()));
-		resources.records->Update(g_recordScratch.data(), g_recordScratch.size() * sizeof(Record));
-		resources.chunks->Update(g_chunkScratch.data(), g_chunkScratch.size() * sizeof(Chunk));
+		a_records.Flush(context);
+
+		// Each group appends into its own range, sized for all its resident records.
+		CullConstants cull{};
+		std::uint32_t chunks = 0;
+		for (std::uint32_t group = 0; group < kBatchGroupCount; ++group) {
+			cull.groupBase[group] = chunks;
+			chunks += a_records.GroupChunks()[group];
+		}
+		if (!chunks)
+			return;
+		EnsureChunkCapacity(resources, chunks);
+		const auto copy = [](float (&a_out)[4], const OrthoFrustum::Vec& a_in) { a_out[0] = a_in[0], a_out[1] = a_in[1], a_out[2] = a_in[2]; };
+		copy(cull.origin, a_frustum.origin);
+		copy(cull.depthAxis, a_frustum.depthAxis);
+		copy(cull.upAxis, a_frustum.upAxis);
+		copy(cull.rightAxis, a_frustum.rightAxis);
+		const float extents[4]{ a_frustum.left, a_frustum.right, a_frustum.top, a_frustum.bottom };
+		std::ranges::copy(extents, cull.extents);
+		const float range[4]{ a_frustum.nearPlane, a_frustum.farPlane, a_bottom, 0.0f };
+		std::ranges::copy(range, cull.range);
+		cull.counts[0] = a_records.Slots();
+		cull.counts[1] = BatchClassMask();
+		resources.cullConstants->Update(cull);
+
+		std::array<std::uint32_t, kArgsWords> args{};
+		for (std::uint32_t group = 0; group < kBatchGroupCount; ++group)
+			args[group * 4] = kBatchChunkIndices;
+		context->UpdateSubresource(resources.args.get(), 0, nullptr, args.data(), 0, 0);
 
 		const cs::render::ScopedContextState state{ context, resources.state.get() };
 		if (!state.IsActive())
 			return;
+		{
+			ID3D11ShaderResourceView* entries[]{ a_records.CullView() };
+			ID3D11UnorderedAccessView* uavs[]{ resources.argsView.get(), resources.chunks->UAV() };
+			ID3D11Buffer* constants[]{ resources.cullConstants->CB() };
+			context->CSSetShader(resources.cull.get(), nullptr, 0);
+			context->CSSetShaderResources(0, 1, entries);
+			context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+			context->CSSetConstantBuffers(0, 1, constants);
+			context->Dispatch((a_records.Slots() + kCullThreads - 1) / kCullThreads, 1, 1);
+			ID3D11UnorderedAccessView* const none[2]{};
+			context->CSSetUnorderedAccessViews(0, 2, none, nullptr);
+		}
+		if (ValidatingBatch()) {
+			context->CopyResource(resources.readback.get(), resources.args.get());
+			resources.readbackPending = true;
+		}
+		cullTimer.reset();
+
 		std::array<ID3D11ShaderResourceView*, kShaderResourceCount> views{};
 		g_heaps.Bind(views);
 		views[8] = g_pool.View();
 		views[9] = resources.chunks->SRV();
-		views[10] = resources.records->SRV();
+		views[10] = a_records.RecordView();
 		context->VSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
 		// The per-frame buffer still holds the occlusion camera.
 		ID3D11Buffer* constants[]{ resources.drawConstants->CB(), reinterpret_cast<ID3D11Buffer*>(engineContext->perFrameConstantBuffer) };
@@ -683,14 +670,14 @@ namespace cs::engine
 		context->OMSetDepthStencilState(resources.depth.get(), 0);
 		context->OMSetRenderTargets(0, nullptr, a_target);
 
-		for (std::uint32_t group = 0; group < kGroupCount; ++group) {
-			if (!chunkCount[group])
+		for (std::uint32_t group = 0; group < kBatchGroupCount; ++group) {
+			if (!a_records.GroupChunks()[group] || !(BatchClassMask() & 1u << (group / 2)))
 				continue;
-			const std::uint32_t drawConstants[4]{ chunkBase[group], 0, 0, 0 };
+			const std::uint32_t drawConstants[4]{ cull.groupBase[group], 0, 0, 0 };
 			resources.drawConstants->Update(drawConstants, sizeof(drawConstants));
 			context->VSSetShader(resources.shaders[group / 2].get(), nullptr, 0);
 			context->RSSetState((group & 1 ? resources.cullNone : resources.cullBack).get());
-			context->DrawInstanced(kChunkIndices, chunkCount[group], 0, 0);
+			context->DrawInstancedIndirect(resources.args.get(), group * 4 * sizeof(std::uint32_t));
 			g_stats.draws.fetch_add(1, std::memory_order_relaxed);
 		}
 	}

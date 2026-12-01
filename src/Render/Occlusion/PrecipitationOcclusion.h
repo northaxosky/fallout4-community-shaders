@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Render/EngineCallSite.h"
+#include "Render/HookRegistry.h"
 #include "Telemetry/Telemetry.h"
 
 #include <DirectXMath.h>
@@ -36,13 +36,17 @@ namespace cs::engine
 		float belowGridMargin = 0.0f;
 		// World height of the probe grid's bottom layer; lowest float disables the cut.
 		float probeGridBottomZ = -3.402823466e+38f;
+
+		// The below-grid cut the classifier, feed, cull and set check share.
+		[[nodiscard]] float GridCut() const noexcept { return probeGridBottomZ - belowGridMargin; }
+		[[nodiscard]] bool BelowGrid(const RE::NiBound& a_bound) const noexcept { return a_bound.center.z + a_bound.fRadius < GridCut(); }
 	};
 
-	// How the slot-44 thunk routes batchable occluders during a capture.
+	// Whether a capture draws the scene's records on the GPU.
 	enum class OccluderBatchMode : std::uint8_t
 	{
 		kOff,
-		// Record batchable occluders, skip their engine pass, draw them after.
+		// The GPU draws the scene's records after the engine pass draws the rest.
 		kBatch
 	};
 
@@ -106,20 +110,8 @@ namespace cs::engine
 		kTargetsUnavailable
 	};
 
-	struct HookInstall
-	{
-		std::string name;
-		bool installed = false;
-		std::string detail;
-		// Telemetry-only hooks may fail without failing the capture.
-		bool required = true;
-	};
-
 	// Registers the capture thunks and the occluder pass hook; call during Load.
 	[[nodiscard]] std::vector<HookInstall> InstallOcclusionCaptureHooks();
-
-	// Redirects a verified call site through a_install (stl::write_thunk_call).
-	[[nodiscard]] HookInstall InstallCallSiteHook(const CallSiteAnchor& a_anchor, void (*a_install)(std::uintptr_t));
 
 	// Runs one capture after the stock pass; restores every engine override.
 	[[nodiscard]] OcclusionCaptureStatus CaptureOcclusion(
@@ -137,6 +129,8 @@ namespace cs::engine
 		OccluderPolicy occluders;
 		const RE::NiCamera* camera = nullptr;
 		OccluderBatchMode batchMode = OccluderBatchMode::kOff;
+		// Walk thread: the batch capture already fed the scene's engine leaves.
+		mutable bool sceneFed = false;
 		// The thread that runs the capture's scene walk.
 		std::uint32_t walkThread = 0;
 	};
@@ -155,6 +149,8 @@ namespace cs::engine
 		kRadius,
 		kBelowGrid,
 		kBsx,
+		// A non-lighting property whose builder is the base stub: no depth.
+		kNoPasses,
 		kCount
 	};
 
@@ -202,13 +198,19 @@ namespace cs::engine
 	{
 		std::atomic<CaptureClock::rep> capture{ 0 };
 		std::atomic<CaptureClock::rep> gather{ 0 };
-		// BSShaderUtil::AccumulateScene: cull, classify and record every occluder.
+		// BSShaderUtil::AccumulateScene: culls and classifies engine occluders.
 		std::atomic<CaptureClock::rep> accumulate{ 0 };
 		// BSShaderUtil::RenderScene: the engine's draws of the delegated occluders.
 		std::atomic<CaptureClock::rep> render{ 0 };
 		std::atomic<CaptureClock::rep> passes{ 0 };
-		// The batched occluder draw, on the render thread.
+		// The GPU cull and batched occluder draw, on the render thread.
 		std::atomic<CaptureClock::rep> batch{ 0 };
+		// Part of batch: uploads and the cull dispatch, before the draws are submitted.
+		std::atomic<CaptureClock::rep> cull{ 0 };
+		// Part of gather: the scene's engine-drawn leaves handed to the culler.
+		std::atomic<CaptureClock::rep> feed{ 0 };
+		// The occluder scene sync, on the render thread every frame.
+		std::atomic<CaptureClock::rep> sync{ 0 };
 	};
 
 	[[nodiscard]] CaptureTimings& GetCaptureTimings() noexcept;
