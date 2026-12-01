@@ -43,6 +43,20 @@ namespace cs::engine
 	};
 	using ContextIndirectCallSiteAnchor = SiteAnchor<ContextIndirectCall>;
 
+	// A tail call, jmp [rax+disp32], with the context vtable already loaded.
+	struct ContextTailJump
+	{
+		std::uint16_t offset = 0;
+	};
+	using ContextTailJumpSiteAnchor = SiteAnchor<ContextTailJump>;
+
+	// Bytes each runtime holds at the site before a patch overwrites them.
+	struct ExpectedBytes
+	{
+		std::array<std::span<const std::uint8_t>, 3> runtime;
+	};
+	using PatchSiteAnchor = SiteAnchor<ExpectedBytes>;
+
 	// Returns the site once it calls the anchor's target or a foreign hook.
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const CallSiteAnchor& a_anchor) noexcept;
@@ -53,6 +67,8 @@ namespace cs::engine
 		const ContextCallSiteAnchor& a_anchor) noexcept;
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextIndirectCallSiteAnchor& a_anchor) noexcept;
+	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
+		const ContextTailJumpSiteAnchor& a_anchor) noexcept;
 
 	// Resolve all sites first so the group installs whole or not at all.
 	template <class Hook>
@@ -101,6 +117,11 @@ namespace cs::engine
 	// Verifies the write and restores the original bytes on mismatch.
 	[[nodiscard]] std::expected<void, std::string> WriteVerifiedPatch(
 		std::uintptr_t a_site,
+		std::span<const std::uint8_t> a_patch) noexcept;
+
+	// Verifies every site, then writes a_patch over each; all or none.
+	[[nodiscard]] std::expected<void, std::string> WritePatchGroup(
+		std::span<const PatchSiteAnchor> a_sites,
 		std::span<const std::uint8_t> a_patch) noexcept;
 
 	// Overwrites SiteLength bytes at a_site with a_branch padded by NOPs.

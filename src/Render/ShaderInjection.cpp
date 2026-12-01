@@ -629,11 +629,12 @@ namespace cs::engine
 		};
 
 		// The engine tail survives D3D11's lazy dispatch-table replacement.
-		constexpr std::ptrdiff_t kRunComputeShaderDispatchTailOffset = 0xAB;
-		constexpr std::array<std::uint8_t, 7>
-			kRunComputeShaderDispatchTail{
-				0x48, 0xFF, 0xA0, 0x48, 0x01, 0x00, 0x00
-			};
+		constexpr ContextTailJumpSiteAnchor kRunComputeShaderDispatchTail{
+			.name = "RunComputeShader -> ID3D11DeviceContext::Dispatch tail jump",
+			.function = RE::ID::BSGraphics::Renderer::RunComputeShader,
+			.offset = { 0xAB, 0xAB, 0xAB },
+			.target = { 0x148 }
+		};
 
 		std::mutex g_computeDispatchBridgeInstallMutex;
 		std::atomic<std::uintptr_t> g_computeDispatchBridgeTail{ 0 };
@@ -1218,30 +1219,22 @@ namespace cs::engine
 			return displacement >= std::numeric_limits<std::int32_t>::min() && displacement <= std::numeric_limits<std::int32_t>::max();
 		}
 
-		bool InstallComputeDispatchBridgeAt(
-			ID3D11DeviceContext* a_immediateContext,
-			std::uintptr_t a_validatedTail) noexcept
+		bool InstallComputeDispatchBridge(ID3D11DeviceContext* a_immediateContext) noexcept
 		{
-			if (!a_immediateContext || !a_validatedTail)
-				return false;
-
 			std::scoped_lock lock(g_computeDispatchBridgeInstallMutex);
 			const auto installedTail =
 				g_computeDispatchBridgeTail.load(
 					std::memory_order_acquire);
 			if (installedTail != 0) {
-				return installedTail == a_validatedTail && g_computeDispatchContext.load(std::memory_order_acquire) == a_immediateContext && std::memcmp(reinterpret_cast<const void*>(installedTail), g_computeDispatchBridgePatch.data(), g_computeDispatchBridgePatch.size()) == 0;
+				return g_computeDispatchContext.load(std::memory_order_acquire) == a_immediateContext && std::memcmp(reinterpret_cast<const void*>(installedTail), g_computeDispatchBridgePatch.data(), g_computeDispatchBridgePatch.size()) == 0;
 			}
 
-			if (std::memcmp(
-					reinterpret_cast<const void*>(a_validatedTail),
-					kRunComputeShaderDispatchTail.data(),
-					kRunComputeShaderDispatchTail.size()) != 0) {
-				L->error(
-					"RunComputeShader dispatch bridge installation refused: "
-					"the 7-byte tail does not match the supported layout.");
+			const auto tail = ResolveCallSite(kRunComputeShaderDispatchTail);
+			if (!tail) {
+				L->error("RunComputeShader dispatch bridge installation refused: {}", tail.error());
 				return false;
 			}
+			const auto site = *tail;
 
 			try {
 				auto& trampoline = REL::GetTrampoline();
@@ -1255,15 +1248,15 @@ namespace cs::engine
 					reinterpret_cast<std::uintptr_t>(
 						&RunComputeShaderDispatchBridge));
 				if (!IsRelativeBranchReachable(
-						a_validatedTail, branch)) {
+						site, branch)) {
 					L->error(
 						"RunComputeShader dispatch bridge installation failed: "
 						"the allocated branch is outside rel32 range.");
 					return false;
 				}
 
-				const REL::ASM::JMP5 jump(a_validatedTail, branch);
-				const auto patch = WriteBranchPatch<7>(a_validatedTail, jump);
+				const REL::ASM::JMP5 jump(site, branch);
+				const auto patch = WriteBranchPatch<7>(site, jump);
 				if (!patch) {
 					L->error(
 						"RunComputeShader dispatch bridge installation failed: {}",
@@ -1275,7 +1268,7 @@ namespace cs::engine
 				g_computeDispatchContext.store(
 					a_immediateContext, std::memory_order_release);
 				g_computeDispatchBridgeTail.store(
-					a_validatedTail, std::memory_order_release);
+					site, std::memory_order_release);
 				return true;
 			} catch (const std::exception& e) {
 				L->error(
@@ -1573,39 +1566,8 @@ namespace cs::engine
 			return sameContext && ComputeDispatchBridgeInstalled();
 		}
 
-		try {
-			const auto function =
-				RE::ID::BSGraphics::Renderer::RunComputeShader.address();
-			const auto tail =
-				function + kRunComputeShaderDispatchTailOffset;
-			const auto text =
-				REX::FModule::GetExecutingModule().GetSection(
-					".text");
-			const auto textBegin = text.GetAddress();
-			const auto textEnd = textBegin + text.GetSize();
-			if (!function || !textBegin || tail < textBegin || tail > textEnd || textEnd - tail < kRunComputeShaderDispatchTail.size()) {
-				L->error(
-					"RunComputeShader dispatch bridge installation refused: "
-					"REL target + {:#x} is outside the executable .text section.",
-					kRunComputeShaderDispatchTailOffset);
-				return false;
-			}
-
-			if (!InstallComputeDispatchBridgeAt(
-					a_immediateContext, tail)) {
-				return false;
-			}
-		} catch (const std::exception& e) {
-			L->error(
-				"RunComputeShader dispatch bridge resolution failed: {}",
-				e.what());
+		if (!InstallComputeDispatchBridge(a_immediateContext))
 			return false;
-		} catch (...) {
-			L->error(
-				"RunComputeShader dispatch bridge resolution failed: "
-				"unknown exception.");
-			return false;
-		}
 
 		L->info(
 			"RunComputeShader dispatch bridge installed at {:#x} for "

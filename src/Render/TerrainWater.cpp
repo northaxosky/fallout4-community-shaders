@@ -191,25 +191,23 @@ namespace cs::engine::water
 
 	bool DisableVanillaWaterLOD()
 	{
+		static constexpr std::uint8_t kAttachOG[]{ 0x0F, 0x83, 0xC0, 0, 0, 0 };
+		static constexpr std::uint8_t kAttach[]{ 0x0F, 0x83, 0xBC, 0, 0, 0 };
+		static constexpr std::uint8_t kRegistrationOG[]{ 0x0F, 0x83, 0x91, 0, 0, 0 };
+		static constexpr std::uint8_t kRegistration[]{ 0x0F, 0x86, 0xA6, 0, 0, 0 };
 		// Attach owns terrain water registration.
-		static REL::Relocation<std::uintptr_t> attach{ RE::ID::BGSTerrainChunk::Attach };
-		static REL::Relocation<std::uintptr_t> registration{ RE::ID::BGSBtrDB::WaterRegistration };
-		const std::array addresses{ attach.address() + 0x103, registration.address() + (REX::FModule::IsRuntimeOG() ? 0x67 : 0x10B) };
-		const std::array<std::array<std::uint8_t, 6>, 2> expected = REX::FModule::IsRuntimeOG() ?
-		                                                                std::array{ std::array<std::uint8_t, 6>{ 0x0F, 0x83, 0xC0, 0, 0, 0 }, std::array<std::uint8_t, 6>{ 0x0F, 0x83, 0x91, 0, 0, 0 } } :
-		                                                                std::array{ std::array<std::uint8_t, 6>{ 0x0F, 0x83, 0xBC, 0, 0, 0 }, std::array<std::uint8_t, 6>{ 0x0F, 0x86, 0xA6, 0, 0, 0 } };
-		for (std::size_t i = 0; i < addresses.size(); ++i)
-			if (std::memcmp(reinterpret_cast<const void*>(addresses[i]), expected[i].data(), 6) != 0)
-				return false;
-		for (std::size_t i = 0; i < addresses.size(); ++i) {
-			constexpr std::uint8_t patch[]{ 0x90, 0xE9 };
-			if (!WriteVerifiedPatch(addresses[i], patch)) {
-				for (std::size_t j = 0; j <= i; ++j)
-					(void)WriteVerifiedPatch(addresses[j], std::span(expected[j]).first(sizeof(patch)));
-				return false;
-			}
-		}
-		return true;
+		constexpr std::array sites{
+			PatchSiteAnchor{ "BGSTerrainChunk::Attach water registration branch", RE::ID::BGSTerrainChunk::Attach,
+				{ 0x103, 0x103, 0x103 }, { { kAttachOG, kAttach, kAttach } } },
+			PatchSiteAnchor{ "BGSBtrDB::WaterRegistration branch", RE::ID::BGSBtrDB::WaterRegistration,
+				{ 0x67, 0x10B, 0x10B }, { { kRegistrationOG, kRegistration, kRegistration } } }
+		};
+		// jcc rel32 becomes nop; jmp rel32.
+		constexpr std::uint8_t kJump[]{ 0x90, 0xE9 };
+		const auto patched = WritePatchGroup(sites, kJump);
+		if (!patched)
+			cs::log::Get("cs.render.terrainwater")->error("{}", patched.error());
+		return patched.has_value();
 	}
 
 	void Prepare(TerrainChunk* a_chunk)
