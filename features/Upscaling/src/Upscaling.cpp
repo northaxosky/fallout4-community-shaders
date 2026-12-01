@@ -29,7 +29,7 @@ namespace cs::features
 		std::string_view MethodName(std::uint32_t a_method) noexcept
 		{
 			return render::temporal::presentation::Name(
-				static_cast<Upscaling::UpscaleMethod>(a_method));
+				static_cast<render::temporal::UpscaleMethod>(a_method));
 		}
 
 	}
@@ -134,14 +134,14 @@ namespace cs::features
 			field.Choice(&Settings::upscaleMethod, methods, { .label = "Method" });
 
 			const bool externalMethod =
-				render::temporal::IsExternalUpscaler(static_cast<UpscaleMethod>(_live.Draft().upscaleMethod));
+				render::temporal::IsExternalUpscaler(static_cast<render::temporal::UpscaleMethod>(_live.Draft().upscaleMethod));
 			if (externalMethod) {
 				const std::array qualityModes{
 					dmui::ChoiceOption<std::uint32_t>{
 						0,
 						_live.Draft().upscaleMethod ==
 								static_cast<std::uint32_t>(
-									UpscaleMethod::kDLSS) ?
+									render::temporal::UpscaleMethod::kDLSS) ?
 							"DLAA" :
 							"Native AA",
 						"native-aa" },
@@ -155,7 +155,7 @@ namespace cs::features
 				field.Choice(&Settings::qualityMode, qualityModes, { .label = "Quality" });
 
 				if (_live.Draft().upscaleMethod ==
-					static_cast<std::uint32_t>(UpscaleMethod::kDLSS)) {
+					static_cast<std::uint32_t>(render::temporal::UpscaleMethod::kDLSS)) {
 					// One slider over the enable flag and strength; zero turns it off.
 					const Settings defaults = _live.DefaultSettings();
 					float sharpness = _live.Draft().sharpnessEnabledDLSS ? _live.Draft().sharpnessDLSS : 0.0f;
@@ -174,7 +174,7 @@ namespace cs::features
 					field(&Settings::sharpnessFSR, { .label = "Sharpening" });
 				}
 				if (_live.Draft().upscaleMethod ==
-					static_cast<std::uint32_t>(UpscaleMethod::kDLSS)) {
+					static_cast<std::uint32_t>(render::temporal::UpscaleMethod::kDLSS)) {
 					static const std::array presets{
 						dmui::ChoiceOption<std::uint32_t>{
 							0, "NVIDIA default", "default" },

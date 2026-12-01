@@ -4,7 +4,7 @@ namespace cs::render
 {
 	using namespace renderer_detail;
 
-	TemporalRenderer::ResourceConfiguration TemporalRenderer::GetResourceConfiguration(UpscaleMethod a_method) const noexcept
+	TemporalRenderer::ResourceConfiguration TemporalRenderer::GetResourceConfiguration(temporal::UpscaleMethod a_method) const noexcept
 	{
 		const auto* state = cs::engine::GetGraphicsState();
 		const auto [width, height] = GetRenderSize();
@@ -18,7 +18,7 @@ namespace cs::render
 		};
 	}
 
-	bool TemporalRenderer::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
+	bool TemporalRenderer::CreateUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod)
 	{
 		L->debug("Creating texture resources for method {} ({})",
 			static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod));
@@ -139,7 +139,7 @@ namespace cs::render
 		return ready;
 	}
 
-	bool TemporalRenderer::HasRequiredResources(UpscaleMethod a_upscalemethod) const noexcept
+	bool TemporalRenderer::HasRequiredResources(temporal::UpscaleMethod a_upscalemethod) const noexcept
 	{
 		if (!IsExternalUpscaler(a_upscalemethod)) {
 			return true;
@@ -172,8 +172,8 @@ namespace cs::render
 			return false;
 		}
 
-		if (a_upscalemethod == UpscaleMethod::kFSR3 ||
-			a_upscalemethod == UpscaleMethod::kFSR4) {
+		if (a_upscalemethod == temporal::UpscaleMethod::kFSR3 ||
+			a_upscalemethod == temporal::UpscaleMethod::kFSR4) {
 			return render::TemporalPipeline::Get()
 			           .IsSuperResolutionRuntimeReady(a_upscalemethod) &&
 			       sharpenerTexture &&
@@ -203,7 +203,7 @@ namespace cs::render
 				   sceneColorDesc.Format);
 	}
 
-	void TemporalRenderer::DestroyUpscalingTextureResources(UpscaleMethod a_upscalemethod)
+	void TemporalRenderer::DestroyUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod)
 	{
 		_resourceConfiguration.reset();
 		L->debug("Destroying texture resources for method {} ({})",
@@ -275,12 +275,12 @@ namespace cs::render
 		return a_copy->srv != nullptr;
 	}
 
-	bool TemporalRenderer::CheckResources(UpscaleMethod a_upscalemethod)
+	bool TemporalRenderer::CheckResources(temporal::UpscaleMethod a_upscalemethod)
 	{
 		const auto configuration = GetResourceConfiguration(a_upscalemethod);
 		const auto previousUpscaleMode = _resourceConfiguration ?
 		                                     _resourceConfiguration->method :
-		                                     UpscaleMethod::kTAA;
+		                                     temporal::UpscaleMethod::kTAA;
 		const auto previousQualityMode = _resourceConfiguration ?
 		                                     _resourceConfiguration->size.qualityMode :
 		                                     std::numeric_limits<std::uint32_t>::max();
@@ -328,11 +328,11 @@ namespace cs::render
 			cs::util::ShaderDefines defines = { { "DEPTH_OUTPUT", "1" } };
 
 			switch (upscaleMethod) {
-			case UpscaleMethod::kDLSS:
+			case temporal::UpscaleMethod::kDLSS:
 				defines.push_back({ "DLSS", "" });
 				break;
-			case UpscaleMethod::kFSR3:
-			case UpscaleMethod::kFSR4:
+			case temporal::UpscaleMethod::kFSR3:
+			case temporal::UpscaleMethod::kFSR4:
 				defines.push_back({ "FSR", "" });
 				break;
 			default:

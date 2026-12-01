@@ -9,7 +9,7 @@ namespace cs::render
 {
 	using namespace renderer_detail;
 
-	bool TemporalRenderer::PreflightExternalResolve(UpscaleMethod a_method)
+	bool TemporalRenderer::PreflightExternalResolve(temporal::UpscaleMethod a_method)
 	{
 		if (!IsExternalUpscaler(a_method)) {
 			return true;
@@ -192,7 +192,7 @@ namespace cs::render
 					(timer ? timer->realTimeDelta : 0.0f) * 1000.0f,
 				.resetHistory = resetHistory,
 				.postProcessSharpening =
-					upscaleMethod == UpscaleMethod::kDLSS &&
+					upscaleMethod == temporal::UpscaleMethod::kDLSS &&
 					settings.sharpnessEnabledDLSS &&
 					settings.sharpnessDLSS > 0.0f,
 				.color = { .resourceFormat = upscalingTexture->desc.Format,
@@ -208,15 +208,15 @@ namespace cs::render
 				request);
 
 			render::temporal::ProviderResult providerResult;
-			if (upscaleMethod == UpscaleMethod::kDLSS) {
+			if (upscaleMethod == temporal::UpscaleMethod::kDLSS) {
 				cs::render::annotation::ScopedEvent providerScope("Upscaling::DLSS");
 				providerResult =
 					render::TemporalPipeline::Get().EvaluateSuperResolution(
 						render::temporal::SuperResolutionMethod::kDLSS, request);
-			} else if (upscaleMethod == UpscaleMethod::kFSR3 ||
-					   upscaleMethod == UpscaleMethod::kFSR4) {
+			} else if (upscaleMethod == temporal::UpscaleMethod::kFSR3 ||
+					   upscaleMethod == temporal::UpscaleMethod::kFSR4) {
 				cs::render::annotation::ScopedEvent providerScope(
-					upscaleMethod == UpscaleMethod::kFSR4 ? "Upscaling::FSR4" : "Upscaling::FSR3");
+					upscaleMethod == temporal::UpscaleMethod::kFSR4 ? "Upscaling::FSR4" : "Upscaling::FSR3");
 				providerResult =
 					render::TemporalPipeline::Get().EvaluateSuperResolution(
 						upscaleMethod, request);
@@ -275,7 +275,7 @@ namespace cs::render
 	void TemporalRenderer::CapturePreAlphaScene()
 	{
 		_preAlphaSceneFrame.reset();
-		if (!IsDrivingVendorUpscaler() || GetUpscaleMethod() != UpscaleMethod::kFSR3) {
+		if (!IsDrivingVendorUpscaler() || GetUpscaleMethod() != temporal::UpscaleMethod::kFSR3) {
 			return;
 		}
 		auto* context = cs::engine::GetImmediateContext();
@@ -292,7 +292,7 @@ namespace cs::render
 
 	void TemporalRenderer::GenerateReactiveMask()
 	{
-		if (!IsDrivingVendorUpscaler() || GetUpscaleMethod() != UpscaleMethod::kFSR3 ||
+		if (!IsDrivingVendorUpscaler() || GetUpscaleMethod() != temporal::UpscaleMethod::kFSR3 ||
 			!reactiveMaskTexture || !reactiveMaskTexture->uav) {
 			return;
 		}
@@ -438,13 +438,13 @@ namespace cs::render
 
 		const auto method = GetUpscaleMethod();
 		bool published = false;
-		if (method == UpscaleMethod::kFSR3 ||
-			method == UpscaleMethod::kFSR4) {
+		if (method == temporal::UpscaleMethod::kFSR3 ||
+			method == temporal::UpscaleMethod::kFSR4) {
 			published = PublishUpscalingOutput(
 				context, sceneColor.get(),
 				sharpenerTexture ? sharpenerTexture->resource.get() : nullptr,
 				_upscaledThisFrame);
-		} else if (method == UpscaleMethod::kDLSS) {
+		} else if (method == temporal::UpscaleMethod::kDLSS) {
 			auto* output = _providerPublicationOutputReady ? publicationTexture : sharpenerTexture;
 			published = PublishUpscalingOutput(
 				context, sceneColor.get(),
@@ -774,7 +774,7 @@ namespace cs::render
 		cs::engine::SetJitter({});
 		FinishPreUiScene(
 			_sceneResolved, _preUiHandoff.ShouldCaptureHudlessColor(_sceneResolved));
-		SetTemporalEnabled(GetUpscaleMethod() == UpscaleMethod::kTAA);
+		SetTemporalEnabled(GetUpscaleMethod() == temporal::UpscaleMethod::kTAA);
 	}
 
 }  // namespace cs::render

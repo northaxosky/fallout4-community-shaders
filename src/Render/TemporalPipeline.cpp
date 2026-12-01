@@ -1467,7 +1467,7 @@ namespace cs::render
 			_impl->topology.FailSuperResolutionToNative(revision);
 			_impl->effectiveRenderSettings.upscaleMethod =
 				static_cast<std::uint32_t>(
-					features::Upscaling::UpscaleMethod::kTAA);
+					temporal::UpscaleMethod::kTAA);
 			_impl->effectiveRenderSettings.enabled = true;
 			_impl->resetEpochs.RequestSuperResolution();
 			_impl->resetEpochs.RequestFrameGeneration();
