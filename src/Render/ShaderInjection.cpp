@@ -466,16 +466,48 @@ namespace cs::engine
 			std::vector<PublishedTarget> targets;
 		};
 
-		struct NativeVariantKey
+		struct NativeShaderFamilyContext
 		{
 			ShaderInjectionTarget target = ShaderInjectionTarget::kCount;
-			ShaderStage stage = ShaderStage::kPixel;
-			std::uint32_t descriptor = 0;
 			std::string nativeName;
 			std::string nativeClassName;
 			std::string nativeSourceGroup;
-			bool forceEarlyDepthStencil = false;
 			ShaderInjectionDefines nativeMacros;
+
+			bool operator==(const NativeShaderFamilyContext&) const = default;
+		};
+
+		// Owns the strings that ShaderFamilyDescriptor views.
+		struct NativeVariantKey
+		{
+			NativeShaderFamilyContext family;
+			ShaderStage stage = ShaderStage::kPixel;
+			std::uint32_t descriptor = 0;
+			bool forceEarlyDepthStencil = false;
+
+			static NativeVariantKey From(const ShaderFamilyDescriptor& a_descriptor)
+			{
+				return { .family = { .target = a_descriptor.target,
+							 .nativeName = std::string(a_descriptor.nativeName),
+							 .nativeClassName = std::string(a_descriptor.nativeClassName),
+							 .nativeSourceGroup = std::string(a_descriptor.nativeSourceGroup),
+							 .nativeMacros = a_descriptor.nativeMacros },
+					.stage = a_descriptor.stage,
+					.descriptor = a_descriptor.descriptor,
+					.forceEarlyDepthStencil = a_descriptor.forceEarlyDepthStencil };
+			}
+
+			ShaderFamilyDescriptor View() const
+			{
+				return { .target = family.target,
+					.stage = stage,
+					.descriptor = descriptor,
+					.nativeName = family.nativeName,
+					.nativeClassName = family.nativeClassName,
+					.nativeSourceGroup = family.nativeSourceGroup,
+					.forceEarlyDepthStencil = forceEarlyDepthStencil,
+					.nativeMacros = family.nativeMacros };
+			}
 
 			bool operator==(const NativeVariantKey&) const = default;
 		};
@@ -484,17 +516,15 @@ namespace cs::engine
 		{
 			std::size_t operator()(const NativeVariantKey& a_key) const noexcept
 			{
-				auto value = static_cast<std::size_t>(a_key.target);
+				const auto& family = a_key.family;
+				auto value = static_cast<std::size_t>(family.target);
 				value = value * 131U + static_cast<std::size_t>(a_key.stage);
 				value = value * 131U + a_key.descriptor;
-				value = value * 131U +
-				        std::hash<std::string>{}(a_key.nativeName);
-				value = value * 131U +
-				        std::hash<std::string>{}(a_key.nativeClassName);
-				value = value * 131U +
-				        std::hash<std::string>{}(a_key.nativeSourceGroup);
+				value = value * 131U + std::hash<std::string>{}(family.nativeName);
+				value = value * 131U + std::hash<std::string>{}(family.nativeClassName);
+				value = value * 131U + std::hash<std::string>{}(family.nativeSourceGroup);
 				value = value * 131U + a_key.forceEarlyDepthStencil;
-				for (const auto& [name, macroValue] : a_key.nativeMacros) {
+				for (const auto& [name, macroValue] : family.nativeMacros) {
 					value = value * 131U + std::hash<std::string>{}(name);
 					value = value * 131U + std::hash<std::string>{}(macroValue);
 				}
@@ -517,16 +547,6 @@ namespace cs::engine
 			// Render thread: PS sampler slots its last engine-flush dispatch bound.
 			std::uint16_t samplerRequests = 0;
 			static_assert(std::atomic<util::ShaderSamplerUse>::is_always_lock_free);
-		};
-
-		struct NativeShaderFamilyContext
-		{
-			ShaderInjectionTarget target =
-				ShaderInjectionTarget::kCount;
-			std::string nativeName;
-			std::string nativeClassName;
-			std::string nativeSourceGroup;
-			ShaderInjectionDefines nativeMacros;
 		};
 
 		struct NativeReplacementWrapperKey
@@ -715,56 +735,6 @@ namespace cs::engine
 			return InternShaderFamily(a_shader);
 		}
 
-		NativeVariantKey MakeNativeVariantKey(
-			const ShaderFamilyDescriptor& a_descriptor)
-		{
-			return {
-				.target = a_descriptor.target,
-				.stage = a_descriptor.stage,
-				.descriptor = a_descriptor.descriptor,
-				.nativeName = std::string(a_descriptor.nativeName),
-				.nativeClassName =
-					std::string(a_descriptor.nativeClassName),
-				.nativeSourceGroup =
-					std::string(a_descriptor.nativeSourceGroup),
-				.forceEarlyDepthStencil =
-					a_descriptor.forceEarlyDepthStencil,
-				.nativeMacros = a_descriptor.nativeMacros
-			};
-		}
-
-		NativeVariantKey MakeNativeVariantKey(
-			const NativeShaderFamilyContext& a_family,
-			ShaderStage a_stage,
-			std::uint32_t a_descriptor,
-			bool a_forceEarlyDepthStencil = false)
-		{
-			return MakeNativeVariantKey({ .target = a_family.target,
-				.stage = a_stage,
-				.descriptor = a_descriptor,
-				.nativeName = a_family.nativeName,
-				.nativeClassName = a_family.nativeClassName,
-				.nativeSourceGroup = a_family.nativeSourceGroup,
-				.forceEarlyDepthStencil = a_forceEarlyDepthStencil,
-				.nativeMacros = a_family.nativeMacros });
-		}
-
-		ShaderFamilyDescriptor DescribeNativeVariant(
-			const NativeVariantKey& a_key)
-		{
-			return {
-				.target = a_key.target,
-				.stage = a_key.stage,
-				.descriptor = a_key.descriptor,
-				.nativeName = a_key.nativeName,
-				.nativeClassName = a_key.nativeClassName,
-				.nativeSourceGroup = a_key.nativeSourceGroup,
-				.forceEarlyDepthStencil =
-					a_key.forceEarlyDepthStencil,
-				.nativeMacros = a_key.nativeMacros
-			};
-		}
-
 		constexpr ShaderStageMask SupportedStages(
 			ShaderInjectionTarget a_target) noexcept
 		{
@@ -851,7 +821,7 @@ namespace cs::engine
 			const NativeVariantKey& a_key)
 		{
 			auto& service = GetService();
-			const auto descriptor = DescribeNativeVariant(a_key);
+			const auto descriptor = a_key.View();
 			std::shared_ptr<NativeVariant> candidate;
 			{
 				std::scoped_lock lock(service.nativeVariantMutex);
@@ -866,7 +836,7 @@ namespace cs::engine
 				if (!source->second)
 					return nullptr;
 				candidate = std::make_shared<NativeVariant>();
-				candidate->target = a_key.target;
+				candidate->target = a_key.family.target;
 				candidate->stage = a_key.stage;
 				service.nativeVariants.emplace(a_key, candidate);
 			}
@@ -973,14 +943,14 @@ namespace cs::engine
 			// Background mode compiles on first draw, not at shader load.
 			if (!ShaderCompileBlocksPlay())
 				return false;
-			if (!IsValidTarget(a_key.target))
+			if (!IsValidTarget(a_key.family.target))
 				return false;
 			const auto plan =
 				GetService().published.load(std::memory_order_acquire);
 			if (!plan)
 				return false;
 			const auto* target =
-				FindPublishedTarget(*plan, a_key.target);
+				FindPublishedTarget(*plan, a_key.family.target);
 			if (!target)
 				return false;
 			return static_cast<bool>(
@@ -992,7 +962,7 @@ namespace cs::engine
 			ID3D11ComputeShader* a_shader,
 			bool a_prequeue)
 		{
-			if (!IsValidTarget(a_key.target) || !a_shader)
+			if (!IsValidTarget(a_key.family.target) || !a_shader)
 				return;
 			{
 				auto& service = GetService();
@@ -1053,7 +1023,7 @@ namespace cs::engine
 			auto shader = compilation->Acquire();
 			if (!shader) {
 				auto& runtime =
-					GetService().runtime[ToIndex(a_key.target)];
+					GetService().runtime[ToIndex(a_key.family.target)];
 				if (compilation->GetState() == ShaderVariantCompilationState::kFailed) {
 					if (!variant->failureObserved.exchange(
 							true, std::memory_order_relaxed)) {
@@ -1474,7 +1444,7 @@ namespace cs::engine
 		for (const auto& descriptor : a_variants) {
 			const auto* target = FindPublishedTarget(*plan, descriptor.target);
 			const auto variant = target ?
-			                         FindOrPrepareNativeVariant(*plan, *target, MakeNativeVariantKey(descriptor)) :
+			                         FindOrPrepareNativeVariant(*plan, *target, NativeVariantKey::From(descriptor)) :
 			                         nullptr;
 			if (!variant) {
 				a_error = "Required shader variant has no published route";
@@ -1799,14 +1769,14 @@ namespace cs::engine
 			if ((supportedStages & ShaderStageBit(ShaderStage::kVertex)) != 0) {
 				for (auto* entry : a_shader.GetVertexShaders()) {
 					if (entry && entry->shader)
-						a_visit(MakeNativeVariantKey(a_family, ShaderStage::kVertex, entry->id), nullptr);
+						a_visit(NativeVariantKey{ a_family, ShaderStage::kVertex, entry->id }, nullptr);
 				}
 			}
 			if ((supportedStages & ShaderStageBit(ShaderStage::kPixel)) != 0) {
 				for (auto* entry : a_shader.GetPixelShaders()) {
 					if (entry && entry->shader) {
 						a_visit(
-							MakeNativeVariantKey(a_family, ShaderStage::kPixel, entry->id, NativePixelForcesEarlyDepthStencil(entry)),
+							NativeVariantKey{ a_family, ShaderStage::kPixel, entry->id, NativePixelForcesEarlyDepthStencil(entry) },
 							nullptr);
 					}
 				}
@@ -1815,7 +1785,7 @@ namespace cs::engine
 				for (auto* entry : a_shader.GetComputeShaders()) {
 					if (entry && entry->shader) {
 						a_visit(
-							MakeNativeVariantKey(a_family, ShaderStage::kCompute, entry->id),
+							NativeVariantKey{ a_family, ShaderStage::kCompute, entry->id },
 							reinterpret_cast<ID3D11ComputeShader*>(entry->shader));
 					}
 				}
@@ -1831,10 +1801,11 @@ namespace cs::engine
 			std::array<std::size_t, static_cast<std::size_t>(ShaderInjectionTarget::kCount)> perTarget{};
 			std::size_t total = 0;
 			const auto prewarm = [&](const NativeVariantKey& a_key) {
-				if ((!a_all && std::ranges::find(a_targets, a_key.target) == a_targets.end()) ||
-					(SupportedStages(a_key.target) & ShaderStageBit(a_key.stage)) == 0)
+				const auto targetId = a_key.family.target;
+				if ((!a_all && std::ranges::find(a_targets, targetId) == a_targets.end()) ||
+					(SupportedStages(targetId) & ShaderStageBit(a_key.stage)) == 0)
 					return;
-				const auto* target = FindPublishedTarget(*plan, a_key.target);
+				const auto* target = FindPublishedTarget(*plan, targetId);
 				if (!target || target->contributions.empty())
 					return;
 				const auto variant = FindOrPrepareNativeVariant(*plan, *target, a_key);
@@ -1842,7 +1813,7 @@ namespace cs::engine
 					return;
 				std::scoped_lock lock(variant->mutex);
 				if (variant->compilation) {
-					++perTarget[ToIndex(a_key.target)];
+					++perTarget[ToIndex(targetId)];
 					++total;
 				}
 			};
@@ -1884,7 +1855,7 @@ namespace cs::engine
 		{
 			std::scoped_lock lock(service.nativeVariantMutex);
 			std::erase_if(service.nativeVariants, [a_targets](const auto& a_entry) {
-				return std::ranges::find(a_targets, a_entry.first.target) != a_targets.end();
+				return std::ranges::find(a_targets, a_entry.first.family.target) != a_targets.end();
 			});
 			service.bindingEpoch.fetch_add(1, std::memory_order_release);
 		}
@@ -2052,7 +2023,7 @@ namespace cs::engine
 					if (auto* replacement =
 							AcquireNativeReplacementWrapper<RE::BSGraphics::VertexShader, ID3D11VertexShader>(
 								*a_plan, *target,
-								MakeNativeVariantKey(family, ShaderStage::kVertex, a_entry.vertexId),
+								NativeVariantKey{ family, ShaderStage::kVertex, a_entry.vertexId },
 								native.vertex, &outcome)) {
 						a_entry.replaced.vertex = replacement;
 					}
@@ -2063,8 +2034,8 @@ namespace cs::engine
 					if (auto* replacement =
 							AcquireNativeReplacementWrapper<RE::BSGraphics::PixelShader, ID3D11PixelShader>(
 								*a_plan, *target,
-								MakeNativeVariantKey(family, ShaderStage::kPixel, a_entry.pixelId,
-									NativePixelForcesEarlyDepthStencil(native.pixel)),
+								NativeVariantKey{ family, ShaderStage::kPixel, a_entry.pixelId,
+									NativePixelForcesEarlyDepthStencil(native.pixel) },
 								native.pixel, &pixel)) {
 						a_entry.replaced.pixel = replacement;
 					}
@@ -2184,23 +2155,23 @@ namespace cs::engine
 			}
 			if (!owner)
 				return a_nativeCompute;
-			Tally(GetService().runtime[ToIndex(owner->target)].computeBindCalls);
-			if (!ShaderEnabled(owner->target))
+			Tally(GetService().runtime[ToIndex(owner->family.target)].computeBindCalls);
+			if (!ShaderEnabled(owner->family.target))
 				return a_nativeCompute;
 			const auto* target =
-				FindPublishedTarget(*plan, owner->target);
+				FindPublishedTarget(*plan, owner->family.target);
 			if (!target)
 				return a_nativeCompute;
 
 			const bool hasFeatureBindings =
 				(target->contributedStages & ShaderStageBit(ShaderStage::kCompute)) != 0;
-			if (hasFeatureBindings && (owner->target != ShaderInjectionTarget::kDfTiledLighting || !render::IsDeferredLightsActive() || !ComputeDispatchBridgeInstalled())) {
+			if (hasFeatureBindings && (owner->family.target != ShaderInjectionTarget::kDfTiledLighting || !render::IsDeferredLightsActive() || !ComputeDispatchBridgeInstalled())) {
 				Tally(g_computePhaseRejections);
 				return a_nativeCompute;
 			}
 
 			auto& runtime =
-				GetService().runtime[ToIndex(owner->target)];
+				GetService().runtime[ToIndex(owner->family.target)];
 			Tally(runtime.matches);
 			AcquireOutcome outcome;
 			auto* replacement =
@@ -2214,7 +2185,7 @@ namespace cs::engine
 					&outcome);
 			if (!replacement)
 				return a_nativeCompute;
-			t_computeBound = { owner->target, std::move(outcome.variant) };
+			t_computeBound = { owner->family.target, std::move(outcome.variant) };
 			Tally(runtime.substitutions);
 			return replacement;
 		} catch (const std::exception& e) {
@@ -2247,10 +2218,9 @@ namespace cs::engine
 				if (!entry || !entry->shader)
 					continue;
 				RecordNativeComputeShader(
-					MakeNativeVariantKey({ .target = a_target,
+					{ .family = { .target = a_target, .nativeName = std::string(a_nativeName) },
 						.stage = ShaderStage::kCompute,
-						.descriptor = entry->id,
-						.nativeName = a_nativeName }),
+						.descriptor = entry->id },
 					reinterpret_cast<ID3D11ComputeShader*>(
 						entry->shader),
 					a_streamIsGood);
@@ -2464,7 +2434,7 @@ namespace cs::engine
 		if ((SupportedStages(a_target) & ShaderStageBit(ShaderStage::kCompute)) != 0) {
 			std::scoped_lock lock(service.nativeVariantMutex);
 			snapshot.observedComputeShaders = static_cast<std::size_t>(std::ranges::count_if(
-				service.nativeComputeOwners, [&](const auto& entry) { return entry.second.target == a_target; }));
+				service.nativeComputeOwners, [&](const auto& entry) { return entry.second.family.target == a_target; }));
 		}
 		return snapshot;
 	}
