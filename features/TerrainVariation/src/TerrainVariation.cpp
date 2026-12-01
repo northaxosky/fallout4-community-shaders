@@ -198,10 +198,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(TerrainVariation::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<TerrainVariation> _autoRegister;
 	}
 }

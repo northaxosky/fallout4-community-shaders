@@ -343,10 +343,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(VolumetricShadows::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<VolumetricShadows> _autoRegister;
 	}
 }

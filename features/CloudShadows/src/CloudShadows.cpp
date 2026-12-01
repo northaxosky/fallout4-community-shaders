@@ -700,10 +700,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(CloudShadows::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<CloudShadows> _autoRegister;
 	}
 }

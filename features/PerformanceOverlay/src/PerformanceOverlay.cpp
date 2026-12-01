@@ -573,10 +573,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(PerformanceOverlay::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<PerformanceOverlay> _autoRegister;
 	}
 }

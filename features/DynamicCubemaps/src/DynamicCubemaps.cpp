@@ -116,14 +116,7 @@ namespace cs::features
 			a_context->CSSetShader(nullptr, nullptr, 0);
 		}
 
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				cs::FeatureManager::Get().Register(
-					DynamicCubemaps::GetSingleton());
-			}
-		} autoRegister;
+		cs::AutoRegister<DynamicCubemaps> _autoRegister;
 	}
 
 	DynamicCubemaps* DynamicCubemaps::GetSingleton()

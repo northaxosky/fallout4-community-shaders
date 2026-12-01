@@ -165,10 +165,6 @@ namespace cs::features
 	}
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(VanillaPBR::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<VanillaPBR> _autoRegister;
 	}
 }

@@ -779,13 +779,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				cs::FeatureManager::Get().Register(RenderDoc::GetSingleton());
-			}
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<RenderDoc> _autoRegister;
 	}
 }

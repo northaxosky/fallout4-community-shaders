@@ -396,10 +396,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(Screenshot::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<Screenshot> _autoRegister;
 	}
 }

@@ -309,10 +309,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(ImageBasedLighting::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<ImageBasedLighting> _autoRegister;
 	}
 }

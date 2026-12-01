@@ -499,10 +499,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(UnifiedWater::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<UnifiedWater> _autoRegister;
 	}
 }

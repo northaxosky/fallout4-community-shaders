@@ -906,10 +906,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(SkySync::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<SkySync> _autoRegister;
 	}
 }

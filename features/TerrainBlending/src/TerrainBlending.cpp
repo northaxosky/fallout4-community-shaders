@@ -355,10 +355,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(TerrainBlending::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<TerrainBlending> _autoRegister;
 	}
 }

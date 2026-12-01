@@ -147,10 +147,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(ExtendedMaterials::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<ExtendedMaterials> _autoRegister;
 	}
 }

@@ -439,6 +439,13 @@ namespace cs
 		bool _d3d11ReadyDone = false;
 		std::string _ownershipSummary;
 	};
+
+	// A static instance registers T; registration order is lifecycle order.
+	template <class T>
+	struct AutoRegister
+	{
+		AutoRegister() { FeatureManager::Get().Register(T::GetSingleton()); }
+	};
 }
 
 #ifdef TRACY_SUPPORT

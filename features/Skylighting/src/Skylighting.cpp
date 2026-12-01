@@ -1054,10 +1054,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(Skylighting::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<Skylighting> _autoRegister;
 	}
 }

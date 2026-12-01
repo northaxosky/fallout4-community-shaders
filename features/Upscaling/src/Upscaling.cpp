@@ -397,10 +397,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { cs::FeatureManager::Get().Register(Upscaling::GetSingleton()); }
-		};
-		static AutoRegister autoRegister;
+		cs::AutoRegister<Upscaling> _autoRegister;
 	}
 }

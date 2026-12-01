@@ -184,13 +184,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				cs::FeatureManager::Get().Register(MotionVectorFixes::GetSingleton());
-			}
-		};
-		static AutoRegister autoRegister;
+		cs::AutoRegister<MotionVectorFixes> _autoRegister;
 	}
 }

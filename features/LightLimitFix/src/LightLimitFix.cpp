@@ -683,10 +683,6 @@ namespace cs::features
 	}
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(LightLimitFix::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<LightLimitFix> _autoRegister;
 	}
 }

@@ -699,13 +699,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				FeatureManager::Get().Register(FrameGeneration::GetSingleton());
-			}
-		};
-		static AutoRegister autoRegister;
+		cs::AutoRegister<FrameGeneration> _autoRegister;
 	}  // namespace
 }  // namespace cs::features

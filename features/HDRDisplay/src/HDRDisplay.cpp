@@ -245,11 +245,7 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(HDRDisplay::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<HDRDisplay> _autoRegister;
 	}
 }
 
