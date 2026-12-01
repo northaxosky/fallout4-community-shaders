@@ -50,13 +50,10 @@ namespace
 			std::string key;
 			try {
 				key = feature->GetConfigKey();
-			} catch (const std::exception& e) {
-				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", e.what());
-				a_err = "preset participant metadata threw: " + std::string(e.what());
-				return false;
 			} catch (...) {
-				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", "non-standard exception");
-				a_err = "preset participant metadata threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", reason);
+				a_err = "preset participant metadata threw: " + reason;
 				return false;
 			}
 			a_out.push_back({ feature, std::move(key) });
@@ -303,19 +300,10 @@ namespace cs
 					return false;
 				}
 				prepared.push_back(std::move(*value));
-			} catch (const std::exception& e) {
-				featureManager.QuarantineRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Prepare",
-					e.what());
-				a_err = "feature '" + entry.key + "' staging threw: " + e.what();
-				return false;
 			} catch (...) {
-				featureManager.QuarantineRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Prepare",
-					"non-standard exception");
-				a_err = "feature '" + entry.key + "' staging threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				featureManager.QuarantineRuntimeCallback(*entry.feature, "PresetManager::Prepare", reason);
+				a_err = "feature '" + entry.key + "' staging threw: " + reason;
 				return false;
 			}
 		}
@@ -326,11 +314,8 @@ namespace cs
 					5.0, DMUI_STATUS_SEVERITY_ERROR, a_meta.name);
 				return false;
 			}
-		} catch (const std::exception& e) {
-			a_err = std::string("preset finalization failed: ") + e.what();
-			return false;
 		} catch (...) {
-			a_err = "preset finalization failed: non-standard exception";
+			a_err = "preset finalization failed: " + cs::util::CurrentExceptionMessage();
 			return false;
 		}
 
@@ -392,19 +377,10 @@ namespace cs
 			toml::table sub;
 			try {
 				sub = featureManager.SnapshotLiveSettings(*participant.feature).value_or(toml::table{});
-			} catch (const std::exception& e) {
-				featureManager.QuarantineRuntimeCallback(
-					*participant.feature,
-					"PresetManager::Snapshot",
-					e.what());
-				a_err = "feature '" + participant.key + "' preset export threw: " + e.what();
-				return false;
 			} catch (...) {
-				featureManager.QuarantineRuntimeCallback(
-					*participant.feature,
-					"PresetManager::Snapshot",
-					"non-standard exception");
-				a_err = "feature '" + participant.key + "' preset export threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				featureManager.QuarantineRuntimeCallback(*participant.feature, "PresetManager::Snapshot", reason);
+				a_err = "feature '" + participant.key + "' preset export threw: " + reason;
 				return false;
 			}
 			if (sub.empty()) {

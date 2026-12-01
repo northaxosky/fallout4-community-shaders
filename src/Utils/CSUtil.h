@@ -37,6 +37,18 @@ namespace cs::util
 		return true;
 	}
 
+	// Rethrows the in-flight exception, so call it only inside a catch block.
+	[[nodiscard]] inline std::string CurrentExceptionMessage()
+	{
+		try {
+			throw;
+		} catch (const std::exception& error) {
+			return error.what();
+		} catch (...) {
+			return "non-standard exception";
+		}
+	}
+
 	HRESULT CreateShaderChild(
 		ID3D11Device& a_device,
 		engine::ShaderStage a_stage,

@@ -1096,10 +1096,8 @@ namespace cs
 		if (!_dialog.Open(a_client, a_descriptor, [submit = std::move(a_submit)](std::string_view a_text) -> std::optional<std::string> {
 				try {
 					return submit(a_text);
-				} catch (const std::exception& error) {
-					return std::format("Operation failed: {}", error.what());
 				} catch (...) {
-					return "Operation failed with a non-standard exception.";
+					return std::format("Operation failed: {}", util::CurrentExceptionMessage());
 				}
 			})) {
 			L->warn(

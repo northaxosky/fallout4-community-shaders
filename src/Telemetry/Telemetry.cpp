@@ -13,12 +13,12 @@
 #include "Render/ShaderInjection.h"
 #include "Render/SkyReflectionCube.h"
 #include "Settings/SettingsRegistry.h"
+#include "Utils/CSUtil.h"
 
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
-#include <exception>
 #include <limits>
 #include <sstream>
 #include <system_error>
@@ -394,21 +394,14 @@ namespace cs::telemetry
 				Sink sink;
 				a_collect(sink);
 				a_logger->info("frame={} component={} {}", a_frame, a_component, sink.ToLine());
-			} catch (const std::exception& e) {
+			} catch (...) {
 				CS_LOG_ONCE_BY_KEY(
 					a_logger,
 					spdlog::level::warn,
 					a_component,
 					"Telemetry collection failed for {}: {}",
 					a_component,
-					e.what());
-			} catch (...) {
-				CS_LOG_ONCE_BY_KEY(
-					a_logger,
-					spdlog::level::warn,
-					a_component,
-					"Telemetry collection failed for {}: non-standard exception",
-					a_component);
+					cs::util::CurrentExceptionMessage());
 			}
 		}
 
@@ -456,21 +449,14 @@ namespace cs::telemetry
 						logger->info("frame={} feature={}", frame, feature->GetName());
 					else
 						logger->info("frame={} feature={} {}", frame, feature->GetName(), fields);
-				} catch (const std::exception& e) {
+				} catch (...) {
 					CS_LOG_ONCE_BY_KEY(
 						logger,
 						spdlog::level::warn,
 						feature,
 						"Telemetry collection failed for {}: {}",
 						feature->GetName(),
-						e.what());
-				} catch (...) {
-					CS_LOG_ONCE_BY_KEY(
-						logger,
-						spdlog::level::warn,
-						feature,
-						"Telemetry collection failed for {}: non-standard exception",
-						feature->GetName());
+						cs::util::CurrentExceptionMessage());
 				}
 			}
 		}
@@ -516,10 +502,8 @@ namespace cs::telemetry
 						Sink sink;
 						CollectFeature(*feature, sink);
 						featureTable.insert_or_assign("telemetry", sink.AsTable());
-					} catch (const std::exception& e) {
-						featureTable.insert_or_assign("telemetry_error", e.what());
 					} catch (...) {
-						featureTable.insert_or_assign("telemetry_error", "non-standard exception");
+						featureTable.insert_or_assign("telemetry_error", cs::util::CurrentExceptionMessage());
 					}
 					features.insert_or_assign(feature->GetName(), std::move(featureTable));
 				}
@@ -528,10 +512,8 @@ namespace cs::telemetry
 				std::ostringstream out;
 				out << toml::json_formatter{ root };
 				logger->info("telemetry-dump {}", out.str());
-			} catch (const std::exception& e) {
-				logger->warn("Telemetry dump failed: {}", e.what());
 			} catch (...) {
-				logger->warn("Telemetry dump failed: non-standard exception");
+				logger->warn("Telemetry dump failed: {}", cs::util::CurrentExceptionMessage());
 			}
 		}
 

@@ -12,15 +12,14 @@
 #include "Render/FrameDispatcher.h"
 #include "Settings/FeatureConfig.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/CSUtil.h"
 
 #include "PerformanceOverlay.h"
 #include "RenderDoc.h"
 
 #include <algorithm>
 #include <array>
-#include <exception>
 #include <format>
-#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -58,6 +57,24 @@ namespace cs::host
 			return feature &&
 			       feature->get("load") &&
 			       feature->get("load")->value_or(false);
+		}
+
+		// The host must still see a page callback's throw after the quarantine.
+		template <class Fn, class OnFailure = void (*)(const std::string&)>
+		decltype(auto) QuarantineOnThrow(
+			Feature& a_feature,
+			std::string_view a_phase,
+			Fn&& a_fn,
+			OnFailure&& a_onFailure = [](const std::string&) {})
+		{
+			try {
+				return a_fn();
+			} catch (...) {
+				const auto reason = util::CurrentExceptionMessage();
+				FeatureManager::Get().QuarantineRuntimeCallback(a_feature, a_phase, reason);
+				a_onFailure(reason);
+				throw;
+			}
 		}
 
 		// Widgets edit the draft; a stale one would post old values back.
@@ -183,14 +200,10 @@ namespace cs::host
 			L->info(
 				"Registered {} forwarding-only pages with DearModdingUI",
 				_pages.size());
-		} catch (const std::exception& error) {
-			L->error(
-				"DearModdingUI registration failed: {}; registered callbacks remain disabled",
-				error.what());
 		} catch (...) {
 			L->error(
-				"DearModdingUI registration failed with a non-standard exception; "
-				"registered callbacks remain disabled");
+				"DearModdingUI registration failed: {}; registered callbacks remain disabled",
+				util::CurrentExceptionMessage());
 		}
 	}
 
@@ -442,19 +455,15 @@ namespace cs::host
 
 	void HostClient::DrawFeaturePage(Feature& a_feature)
 	{
-		const auto reportCallbackFailure = [&](const char* a_phase,
-											   const char* a_summary,
-											   const char* a_detail) {
-			FeatureManager::Get().QuarantineRuntimeCallback(
-				a_feature,
-				a_phase,
-				a_detail);
-			if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
-					a_feature.GetName().data(),
-					a_summary,
-					a_detail })) {
-				LogFailure("report feature callback diagnostic");
-			}
+		// A failure quarantines the feature and posts a diagnostic first.
+		const auto guard = [this, &a_feature](std::string_view a_phase, const char* a_summary, auto&& a_fn) -> decltype(auto) {
+			return QuarantineOnThrow(a_feature, a_phase, a_fn, [&](const std::string& a_reason) {
+				if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
+						a_feature.GetName().data(),
+						a_summary,
+						a_reason.c_str() }))
+					LogFailure("report feature callback diagnostic");
+			});
 		};
 
 		const auto isComparing = [&] {
@@ -468,87 +477,16 @@ namespace cs::host
 				return false;
 			CS_FEATURE_ZONE(&a_feature, "DrawSettings");
 			const bool comparing = isComparing();
-			const char* callback = "DearModdingUI::DrawSettings";
-			try {
-				DrawEditing(a_feature, [&] {
-					const dmui::DisabledScope disabled{ comparing };
+			constexpr auto failed = "Feature settings callback failed";
+			DrawEditing(a_feature, [&] {
+				const dmui::DisabledScope disabled{ comparing };
+				guard("DearModdingUI::DrawSettings", failed, [&] {
 					DrawEnabledToggle(a_feature);
 					a_feature.DrawSettings();
-					callback = "DearModdingUI::DrawDebug";
-					DrawFeatureDebugSection(a_feature);
 				});
-			} catch (const std::exception& error) {
-				FeatureManager::Get().QuarantineRuntimeCallback(
-					a_feature,
-					callback,
-					error.what());
-				if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
-						a_feature.GetName().data(),
-						"Feature settings callback failed",
-						error.what() })) {
-					LogFailure("report feature settings callback diagnostic");
-				}
-				throw;
-			} catch (...) {
-				FeatureManager::Get().QuarantineRuntimeCallback(
-					a_feature,
-					callback,
-					"non-standard exception");
-				if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
-						a_feature.GetName().data(),
-						"Feature settings callback failed",
-						"non-standard exception" })) {
-					LogFailure("report feature settings callback diagnostic");
-				}
-				throw;
-			}
-			return true;
-		};
-
-		struct ResetState
-		{
-			bool resettable{};
-			bool modified{};
-		};
-		const auto queryResetState = [&]() -> ResetState {
-			try {
-				const bool resettable = a_feature.HasResettableSettings();
-				return { resettable, resettable && a_feature.HasModifiedSettings() };
-			} catch (const std::exception& error) {
-				reportCallbackFailure(
-					"DearModdingUI::SettingsRowMetadata",
-					"Feature reset metadata callback failed",
-					error.what());
-				throw;
-			} catch (...) {
-				reportCallbackFailure(
-					"DearModdingUI::SettingsRowMetadata",
-					"Feature reset metadata callback failed",
-					"non-standard exception");
-				throw;
-			}
-		};
-
-		const auto restoreFeatureDefaults = [&] {
-			render::PostToFrame([&a_feature, report = reportCallbackFailure] {
-				try {
-					std::string error;
-					if (!FeatureManager::Get().RestoreDefaults(a_feature, error))
-						L->warn("{} restore defaults failed: {}", a_feature.GetName(), error);
-				} catch (const std::exception& error) {
-					report(
-						"DearModdingUI::RestoreDefaultSettings",
-						"Feature reset callback failed",
-						error.what());
-					throw;
-				} catch (...) {
-					report(
-						"DearModdingUI::RestoreDefaultSettings",
-						"Feature reset callback failed",
-						"non-standard exception");
-					throw;
-				}
+				guard("DearModdingUI::DrawDebug", failed, [&] { DrawFeatureDebugSection(a_feature); });
 			});
+			return true;
 		};
 
 		const bool loadAtBoot = LoadAtBoot(a_feature);
@@ -624,27 +562,23 @@ namespace cs::host
 		const ui::FieldPage page{ restartSettings };
 		if (state.runtimeState == FeatureRuntimeState::kFailed ||
 			state.runtimeState == FeatureRuntimeState::kDegraded) {
-			try {
+			guard("DearModdingUI::DrawFailLoadMessage", "Feature failure UI callback failed", [&] {
 				DrawEditing(a_feature, [&] { a_feature.DrawFailLoadMessage(); });
-			} catch (const std::exception& error) {
-				reportCallbackFailure(
-					"DearModdingUI::DrawFailLoadMessage",
-					"Feature failure UI callback failed",
-					error.what());
-				throw;
-			} catch (...) {
-				reportCallbackFailure(
-					"DearModdingUI::DrawFailLoadMessage",
-					"Feature failure UI callback failed",
-					"non-standard exception");
-				throw;
-			}
+			});
 		}
 		if (!a_feature.IsActive())
 			return;
 		if (!drawControls())
 			return;
-		const auto resetState = queryResetState();
+		struct ResetState
+		{
+			bool resettable{};
+			bool modified{};
+		};
+		const auto resetState = guard("DearModdingUI::SettingsRowMetadata", "Feature reset metadata callback failed", [&] {
+			const bool resettable = a_feature.HasResettableSettings();
+			return ResetState{ resettable, resettable && a_feature.HasModifiedSettings() };
+		});
 		if (!resetState.resettable)
 			return;
 		const auto comparing = isComparing();
@@ -655,8 +589,15 @@ namespace cs::host
 				const bool pressed = dmui::ui::Button(std::format("Restore{}", a_label).c_str());
 				return ui::EditResult{ pressed, pressed };
 			});
-		if (restore.changed)
-			restoreFeatureDefaults();
+		if (restore.changed) {
+			render::PostToFrame([&a_feature, guard] {
+				guard("DearModdingUI::RestoreDefaultSettings", "Feature reset callback failed", [&] {
+					std::string error;
+					if (!FeatureManager::Get().RestoreDefaults(a_feature, error))
+						L->warn("{} restore defaults failed: {}", a_feature.GetName(), error);
+				});
+			});
+		}
 	}
 
 	void HostClient::DrawOverlayPage()
@@ -667,21 +608,7 @@ namespace cs::host
 		if (!FeatureManager::Get().PrepareRuntimeCallback(
 				*performance, "DearModdingUI::DrawOverlay"))
 			return;
-		try {
-			performance->DrawOverlay();
-		} catch (const std::exception& error) {
-			FeatureManager::Get().QuarantineRuntimeCallback(
-				*performance,
-				"DearModdingUI::DrawOverlay",
-				error.what());
-			throw;
-		} catch (...) {
-			FeatureManager::Get().QuarantineRuntimeCallback(
-				*performance,
-				"DearModdingUI::DrawOverlay",
-				"non-standard exception");
-			throw;
-		}
+		QuarantineOnThrow(*performance, "DearModdingUI::DrawOverlay", [&] { performance->DrawOverlay(); });
 	}
 
 	void HostClient::DrawShaderCompileOverlayPage()
@@ -776,10 +703,8 @@ namespace cs::host
 				return;
 			try {
 				manager.CommitEdits(feature, true);
-			} catch (const std::exception& error) {
-				manager.QuarantineRuntimeCallback(feature, phase, error.what());
 			} catch (...) {
-				manager.QuarantineRuntimeCallback(feature, phase, "non-standard exception");
+				manager.QuarantineRuntimeCallback(feature, phase, util::CurrentExceptionMessage());
 			}
 			return;
 		}
