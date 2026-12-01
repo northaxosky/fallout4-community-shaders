@@ -1,8 +1,8 @@
 #include "Streamline.h"
-#include "StreamlineFidelityFXContract.h"
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <dxgi.h>
 #include <filesystem>
 #include <format>
@@ -15,13 +15,161 @@
 #include "LogThrottle.h"
 #include "Render/Engine.h"
 #include "Render/RendererContext.h"
-#include "StreamlineFrameGenerationContract.h"
 
 namespace cs::features
 {
 	namespace
 	{
 		auto* L = cs::log::Get("cs.feature.upscaling.streamline");
+
+		enum class FSRGStateValidation
+		{
+			kValid,
+			kCompletionFenceUnavailable,
+			kAlgorithmUnavailable,
+			kSubmittedDependencyMissing
+		};
+
+		[[nodiscard]] render::temporal::CapabilityAvailability
+		ClassifyCapability(
+			sl::Result a_result,
+			sl::Boolean a_available) noexcept
+		{
+			if (a_result != sl::Result::eOk) {
+				return render::temporal::CapabilityAvailability::kUnknown;
+			}
+			return a_available == sl::Boolean::eTrue ? render::temporal::CapabilityAvailability::kSupported : render::temporal::CapabilityAvailability::kUnsupported;
+		}
+
+		void SelectAlgorithm(
+			sl::FSROptions& a_options,
+			sl::FSRAlgorithmOptions& a_algorithmOptions,
+			sl::FSRAlgorithm a_algorithm) noexcept
+		{
+			a_options.next = nullptr;
+			if (a_algorithm == sl::FSRAlgorithm::eFSR4) {
+				a_algorithmOptions.algorithm = a_algorithm;
+				a_options.next = &a_algorithmOptions;
+			}
+		}
+
+		void SelectAlgorithm(
+			sl::FSRGOptions& a_options,
+			sl::FSRGAlgorithmOptions& a_algorithmOptions,
+			sl::FSRGAlgorithm a_algorithm) noexcept
+		{
+			a_options.next = nullptr;
+			if (a_algorithm == sl::FSRGAlgorithm::eFSR4) {
+				a_algorithmOptions.algorithm = a_algorithm;
+				a_options.next = &a_algorithmOptions;
+			}
+		}
+
+		[[nodiscard]] FSRGStateValidation ValidateState(
+			const sl::FSRGState& a_state,
+			sl::FSRGAlgorithm a_expectedAlgorithm,
+			bool a_requireSubmittedDependency) noexcept
+		{
+			if (a_state.completionMode != sl::FSRGCompletionMode::eFence ||
+				!a_state.completionFence) {
+				return FSRGStateValidation::kCompletionFenceUnavailable;
+			}
+			if (a_requireSubmittedDependency &&
+				(a_state.algorithm != a_expectedAlgorithm ||
+					a_state.available != sl::Boolean::eTrue)) {
+				return FSRGStateValidation::kAlgorithmUnavailable;
+			}
+			if (a_requireSubmittedDependency &&
+				a_state.completionFenceValue == 0) {
+				return FSRGStateValidation::kSubmittedDependencyMissing;
+			}
+			return FSRGStateValidation::kValid;
+		}
+
+		enum class ConfigurationSupport : std::uint8_t
+		{
+			kSupported,
+			kPendingCapabilities,
+			kUnsupported
+		};
+
+		[[nodiscard]] ConfigurationSupport ValidateConfiguration(
+			const render::temporal::FrameGenerationConfiguration& a_configuration,
+			const render::temporal::FrameGenerationCapabilities& a_capabilities) noexcept
+		{
+			if (!std::isfinite(
+					a_configuration.dynamicTargetFrameRate) ||
+				a_configuration.dynamicTargetFrameRate < 0.0f ||
+				(a_configuration.mode ==
+						render::temporal::FrameGenerationMode::kFixed &&
+					a_configuration.fixedMultiplier < 2)) {
+				return ConfigurationSupport::kUnsupported;
+			}
+			if (a_capabilities.availability ==
+					render::temporal::CapabilityAvailability::kUnsupported ||
+				a_capabilities.configurationQueryFailed) {
+				return ConfigurationSupport::kUnsupported;
+			}
+			if (a_capabilities.availability !=
+					render::temporal::CapabilityAvailability::kSupported ||
+				!a_capabilities.IsCurrent()) {
+				return ConfigurationSupport::kPendingCapabilities;
+			}
+			if (a_configuration.mode ==
+				render::temporal::FrameGenerationMode::kDynamic) {
+				return a_capabilities.dynamicModeSupported ? ConfigurationSupport::kSupported : ConfigurationSupport::kUnsupported;
+			}
+			return a_capabilities.maxGeneratedFrames > 0 &&
+			               a_configuration.fixedMultiplier - 1 <=
+			                   a_capabilities.maxGeneratedFrames ?
+			           ConfigurationSupport::kSupported :
+			           ConfigurationSupport::kUnsupported;
+		}
+
+		[[nodiscard]] sl::DLSSGOptions BuildOptions(
+			bool a_enabled,
+			const render::temporal::FrameGenerationConfiguration& a_configuration,
+			std::uint32_t a_renderWidth,
+			std::uint32_t a_renderHeight,
+			std::uint32_t a_outputWidth,
+			std::uint32_t a_outputHeight,
+			std::uint32_t a_backBufferCount,
+			const render::temporal::ColorContract& a_color,
+			bool a_retainResources) noexcept
+		{
+			sl::DLSSGOptions options{};
+			options.mode = !a_enabled ? sl::DLSSGMode::eOff : a_configuration.mode == render::temporal::FrameGenerationMode::kDynamic ? sl::DLSSGMode::eDynamic :
+			                                                                                                                            sl::DLSSGMode::eOn;
+			options.numFramesToGenerate =
+				a_configuration.mode ==
+						render::temporal::FrameGenerationMode::kFixed ?
+					a_configuration.fixedMultiplier - 1 :
+					1;
+			options.queueParallelismMode =
+				sl::DLSSGQueueParallelismMode::eBlockPresentingClientQueue;
+			options.dynamicTargetFrameRate =
+				a_configuration.dynamicTargetFrameRate;
+			options.mvecDepthWidth = a_renderWidth;
+			options.mvecDepthHeight = a_renderHeight;
+			options.colorWidth = a_outputWidth;
+			options.colorHeight = a_outputHeight;
+			options.numBackBuffers = a_backBufferCount;
+			options.colorBufferFormat = a_color.resourceFormat;
+			options.mvecBufferFormat = DXGI_FORMAT_R16G16_FLOAT;
+			options.depthBufferFormat = DXGI_FORMAT_R32_FLOAT;
+			options.hudLessBufferFormat = a_color.resourceFormat;
+			// Container frames carry a premultiplied fp16 UI layer for DLSS-G to recompose.
+			if (render::temporal::IsContainerPostTonemap(a_color)) {
+				options.uiBufferFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+				options.enableUserInterfaceRecomposition = sl::Boolean::eTrue;
+			} else {
+				options.enableUserInterfaceRecomposition = sl::Boolean::eFalse;
+			}
+			if (a_retainResources) {
+				options.flags |= sl::DLSSGFlags::eRetainResourcesWhenOff;
+			}
+			return options;
+		}
 
 		// The evaluate ran and its commands are recorded; only warn.
 		bool EvaluateSucceeded(
@@ -587,7 +735,7 @@ namespace cs::features
 				std::memory_order_relaxed);
 			_fsr4SrRuntimeDiagnostics.Store(capabilities);
 			_fsr4SrAvailability.store(
-				streamline_fidelityfx::ClassifyCapability(
+				ClassifyCapability(
 					result, capabilities.available),
 				std::memory_order_release);
 		}
@@ -619,7 +767,7 @@ namespace cs::features
 				std::memory_order_relaxed);
 			_fsr4FgRuntimeDiagnostics.Store(capabilities);
 			_fsr4FgAvailability.store(
-				streamline_fidelityfx::ClassifyCapability(
+				ClassifyCapability(
 					result, capabilities.available),
 				std::memory_order_release);
 		}
@@ -938,7 +1086,7 @@ namespace cs::features
 		options.useAutoExposure = sl::Boolean::eTrue;
 		options.dynamicResolutionEnabled = sl::Boolean::eFalse;
 		sl::FSRAlgorithmOptions algorithmOptions{};
-		streamline_fidelityfx::SelectAlgorithm(
+		SelectAlgorithm(
 			options, algorithmOptions, a_algorithm);
 		if (SL_FAILED(result, slFSRSetOptions(p_viewport, options))) {
 			L->error("Could not enable {}: {}",
@@ -972,7 +1120,7 @@ namespace cs::features
 		options.outputWidth = a_request.outputWidth;
 		options.outputHeight = a_request.outputHeight;
 		sl::FSRAlgorithmOptions algorithmOptions{};
-		streamline_fidelityfx::SelectAlgorithm(
+		SelectAlgorithm(
 			options, algorithmOptions, a_algorithm);
 		sl::FSROptimalSettings settings{};
 		const auto sdkResult =
@@ -1205,7 +1353,7 @@ namespace cs::features
 			(void)SetLatencyConstraint(_dlssGForcesLatency, false);
 			return false;
 		}
-		const auto options = streamline_fg::BuildOptions(
+		const auto options = BuildOptions(
 			a_enabled, a_configuration, a_renderWidth, a_renderHeight,
 			a_outputWidth, a_outputHeight, a_backBufferCount,
 			a_color, a_retainResources);
@@ -1267,7 +1415,7 @@ namespace cs::features
 			options.colorSpace = sl::FSRColorSpace::eGamma22;
 		}
 		sl::FSRGAlgorithmOptions algorithmOptions{};
-		streamline_fidelityfx::SelectAlgorithm(
+		SelectAlgorithm(
 			options, algorithmOptions, a_algorithm);
 		if (a_enabled) {
 			(void)SetLatencyConstraint(_fsrGForcesLatencyOff, true);
@@ -1445,42 +1593,8 @@ namespace cs::features
 			_dlssGLastStateQuerySucceeded = false;
 			return false;
 		}
-		const auto result = streamline_fg::PollState(
-			viewport, _dlssGGeneratedFrames,
-			_dlssGPresentedFrames, _dlssGStatus,
-			[this](sl::ViewportHandle a_viewport,
-				sl::DLSSGState& a_state,
-				const sl::DLSSGOptions* a_options) {
-				return slDLSSGGetState(
-					a_viewport, a_state, a_options);
-			},
-			[this](const sl::DLSSGState& a_state) {
-				_dlssGMaxGeneratedFrames.store(
-					a_state.numFramesToGenerateMax,
-					std::memory_order_relaxed);
-				_dlssGDynamicSupported.store(
-					a_state.bIsDynamicMFGSupported ==
-						sl::Boolean::eTrue,
-					std::memory_order_relaxed);
-				_dlssGVsyncSupportAvailable.store(
-					a_state.bIsVsyncSupportAvailable ==
-						sl::Boolean::eTrue,
-					std::memory_order_relaxed);
-				_dlssGProviderStatus.store(
-					static_cast<std::uint32_t>(
-						a_state.status),
-					std::memory_order_relaxed);
-				_dlssGSampledDeviceGeneration.store(
-					_dlssGDeviceGeneration.load(
-						std::memory_order_relaxed),
-					std::memory_order_relaxed);
-				_dlssGSampledDisplayGeneration.store(
-					_dlssGDisplayGeneration.load(
-						std::memory_order_relaxed),
-					std::memory_order_relaxed);
-				_dlssGConfigurationKnown.store(
-					true, std::memory_order_release);
-			});
+		sl::DLSSGState state{};
+		const auto result = slDLSSGGetState(viewport, state, nullptr);
 		if (result != sl::Result::eOk) {
 			_dlssGLastStateQuerySucceeded = false;
 			_dlssGConfigurationQueryFailed.store(
@@ -1490,6 +1604,34 @@ namespace cs::features
 				magic_enum::enum_name(result));
 			return false;
 		}
+		_dlssGGeneratedFrames.Add(state.numFramesActuallyPresented);
+		_dlssGPresentedFrames.Add(state.numFramesActuallyPresented);
+		_dlssGStatus = state.status;
+		_dlssGMaxGeneratedFrames.store(
+			state.numFramesToGenerateMax,
+			std::memory_order_relaxed);
+		_dlssGDynamicSupported.store(
+			state.bIsDynamicMFGSupported ==
+				sl::Boolean::eTrue,
+			std::memory_order_relaxed);
+		_dlssGVsyncSupportAvailable.store(
+			state.bIsVsyncSupportAvailable ==
+				sl::Boolean::eTrue,
+			std::memory_order_relaxed);
+		_dlssGProviderStatus.store(
+			static_cast<std::uint32_t>(
+				state.status),
+			std::memory_order_relaxed);
+		_dlssGSampledDeviceGeneration.store(
+			_dlssGDeviceGeneration.load(
+				std::memory_order_relaxed),
+			std::memory_order_relaxed);
+		_dlssGSampledDisplayGeneration.store(
+			_dlssGDisplayGeneration.load(
+				std::memory_order_relaxed),
+			std::memory_order_relaxed);
+		_dlssGConfigurationKnown.store(
+			true, std::memory_order_release);
 		_dlssGLastStateQuerySucceeded = true;
 		_dlssGConfigurationQueryFailed.store(
 			false, std::memory_order_release);
@@ -1544,11 +1686,11 @@ namespace cs::features
 		using render::temporal::ProviderResult;
 		using render::temporal::ProviderResultCode;
 		const auto capabilities = GetDLSSGCapabilities();
-		switch (streamline_fg::ValidateConfiguration(
+		switch (ValidateConfiguration(
 			a_configuration, capabilities)) {
-		case streamline_fg::ConfigurationSupport::kSupported:
+		case ConfigurationSupport::kSupported:
 			return { .code = ProviderResultCode::kSuccess };
-		case streamline_fg::ConfigurationSupport::
+		case ConfigurationSupport::
 			kPendingCapabilities:
 			return {
 				.code = ProviderResultCode::kSkipped,
@@ -1557,7 +1699,7 @@ namespace cs::features
 					"the current device and display.",
 				.failureDomain = FailureDomain::kFrameGeneration
 			};
-		case streamline_fg::ConfigurationSupport::kUnsupported:
+		case ConfigurationSupport::kUnsupported:
 			break;
 		}
 		if (capabilities.availability ==
@@ -1855,11 +1997,11 @@ namespace cs::features
 		completionFence.attach(
 			static_cast<ID3D12Fence*>(state.completionFence));
 		const auto validation =
-			streamline_fidelityfx::ValidateState(
+			ValidateState(
 				state, a_algorithm,
 				a_requireSubmittedDependency);
 		if (validation ==
-			streamline_fidelityfx::FSRGStateValidation::
+			FSRGStateValidation::
 				kCompletionFenceUnavailable) {
 			L->error(
 				"FSR-G does not expose the required host-input completion "
@@ -1867,7 +2009,7 @@ namespace cs::features
 			return std::nullopt;
 		}
 		if (validation ==
-			streamline_fidelityfx::FSRGStateValidation::
+			FSRGStateValidation::
 				kAlgorithmUnavailable) {
 			L->error(
 				"FSR-G reported algorithm {} availability {} while {} was active",
@@ -1877,7 +2019,7 @@ namespace cs::features
 			return std::nullopt;
 		}
 		if (validation ==
-			streamline_fidelityfx::FSRGStateValidation::
+			FSRGStateValidation::
 				kSubmittedDependencyMissing) {
 			L->error(
 				"FSR-G did not expose a submitted host-input completion "
@@ -1931,29 +2073,22 @@ namespace cs::features
 					"Streamline cleanup exports are unavailable."
 			};
 		}
-		const auto cleanup = streamline_fg::DestroyResources(
-			_dlssGResourcesConfigured,
-			viewport,
-			[&]() {
-				return ClearCurrentFrameGenerationTagsChecked();
-			},
-			slDLSSGSetOptions,
-			slFreeResources);
-		if (!cleanup.succeeded) {
-			L->error(
-				"Could not {}: {}",
-				cleanup.operation,
-				magic_enum::enum_name(cleanup.sdkResult));
+		const auto fail = [](sl::Result a_result, std::string_view a_operation) -> render::temporal::ProviderResult {
+			L->error("Could not {}: {}", a_operation, magic_enum::enum_name(a_result));
 			return {
-				.code =
-					render::temporal::ProviderResultCode::kFailure,
-				.sdkResult =
-					static_cast<std::int64_t>(cleanup.sdkResult),
-				.message =
-					std::string("Streamline could not ") +
-					cleanup.operation + "."
+				.code = render::temporal::ProviderResultCode::kFailure,
+				.sdkResult = static_cast<std::int64_t>(a_result),
+				.message = std::format("Streamline could not {}.", a_operation)
 			};
-		}
+		};
+		if (const auto result = ClearCurrentFrameGenerationTagsChecked(); result != sl::Result::eOk)
+			return fail(result, "clear frame tags");
+		sl::DLSSGOptions options{};
+		options.mode = sl::DLSSGMode::eOff;
+		if (const auto result = slDLSSGSetOptions(viewport, options); result != sl::Result::eOk)
+			return fail(result, "disable DLSS-G");
+		if (const auto result = slFreeResources(sl::kFeatureDLSS_G, viewport); result != sl::Result::eOk)
+			return fail(result, "free DLSS-G resources");
 		(void)_dlssGPresentedFrames.Consume();
 		(void)_dlssGGeneratedFrames.Consume();
 		_dlssGGenerationEnabled.store(
@@ -2138,7 +2273,7 @@ namespace cs::features
 		sl::FSROptions options{};
 		options.mode = sl::FSRMode::eOff;
 		sl::FSRAlgorithmOptions algorithmOptions{};
-		streamline_fidelityfx::SelectAlgorithm(
+		SelectAlgorithm(
 			options, algorithmOptions, a_algorithm);
 		const auto disable = slFSRSetOptions(viewport, options);
 		if (disable != sl::Result::eOk) {

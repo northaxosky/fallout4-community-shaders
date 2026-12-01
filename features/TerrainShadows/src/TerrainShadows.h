@@ -2,8 +2,8 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "Render/SharedFeatureData.h"
 #include "ShaderDefines.h"
-#include "TerrainShadowsMath.h"
 #include "Utils/CSBuffer.h"
 
 #include <array>
@@ -18,6 +18,44 @@
 
 #include <d3d11.h>
 #include <winrt/base.h>
+
+namespace cs::features::terrain_shadows
+{
+	enum class HeightMapSource : std::uint8_t
+	{
+		kXLodGen,
+		kCustom
+	};
+
+	struct HeightMapMetadata
+	{
+		std::string worldspace;
+		HeightMapSource source = HeightMapSource::kXLodGen;
+		std::array<float, 3> pos0{};
+		std::array<float, 3> pos1{};
+		std::array<float, 2> zRange{};
+	};
+
+	struct DdaPlan
+	{
+		bool valid = false;
+		bool vertical = false;
+		std::array<float, 2> lightPxDir{};
+		std::array<float, 2> lightDeltaZ{};
+		std::uint32_t edgePxCoord = 0;
+		std::int32_t signDir = 1;
+		std::uint32_t maxUpdates = 1;
+		std::uint32_t dispatchCount = 0;
+		std::uint32_t majorDimension = 0;
+	};
+
+	struct BootstrapReadiness
+	{
+		bool renderCallbacksInstalled = false;
+		bool computeShaderReady = false;
+		bool constantBufferReady = false;
+	};
+}
 
 namespace cs::features
 {
