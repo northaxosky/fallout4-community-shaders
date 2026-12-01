@@ -29,6 +29,13 @@ namespace FO4Forward
 		return Unproject(uv, depth);
 	}
 
+	// Shared scene depth, for passes that bind no depth of their own.
+	float3 SceneViewPosition(float2 pixelPosition)
+	{
+		float2 uv = ScreenUV(float3(pixelPosition, 0.0));
+		return Unproject(uv, SharedData::GetDepth(uv));
+	}
+
 	// Unit camera-to-fragment ray; no depth read, any depth lies on it.
 	float3 ViewDirection(float3 screenPosition)
 	{

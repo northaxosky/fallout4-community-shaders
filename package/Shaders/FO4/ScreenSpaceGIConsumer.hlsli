@@ -24,7 +24,7 @@ namespace ScreenSpaceGI
 	}
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:46-56,123-180.
-	float3 ComposeDiffuse(float2 screenPosition, float3x3 viewToWorld,
+	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
 		float3 albedo, float3 diffuseColor, float vertexAOStore)
 	{
 		[branch] if (!Enabled) return diffuseColor;
@@ -43,7 +43,7 @@ namespace ScreenSpaceGI
 		float3 linAlbedo = albedo;
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
 		// FO4: native diffuse folds in powered DALC without an upstream Masks.z channel.
-		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(screenPosition, normalVS, normalWS, albedo, vertexAO);
+		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalVS, normalWS, albedo, vertexAO);
 		float maxScale = 1.0;
 		if (directionalAmbientColor.x > 0.0)
 			maxScale = min(maxScale, diffuseColor.x / directionalAmbientColor.x);

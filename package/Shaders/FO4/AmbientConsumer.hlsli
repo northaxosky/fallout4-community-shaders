@@ -26,7 +26,7 @@ namespace FO4Ambient
 	}
 
 #ifdef FO4CS_SUBSTRATE
-	float3 DiffuseAlbedo(float2 screenPosition, float3 normalView, float3 normalWS, float3 albedo, float vertexAO)
+	float3 DiffuseAlbedo(float3 viewPosition, float3 normalView, float3 normalWS, float3 albedo, float vertexAO)
 	{
 		float3 ambient = FO4_AMBIENT_VANILLA_DIFFUSE(FO4SharedData::GetAmbientLinear(normalWS), normalView) * albedo;
 #	ifdef SKYLIGHTING
@@ -34,7 +34,7 @@ namespace FO4Ambient
 		float skylightingDiffuse = 1.0;
 		[branch] if (FO4SharedData::EnabledSkylighting != 0)
 		{
-			float3 positionMS = FrameBuffer::ViewToWorld(Skylighting::GetViewPosition(screenPosition));
+			float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
 			sh2 skylightingSH = Skylighting::SampleProbes(positionMS, normalWS);
 			// FO4: lighting scaled the ambient addend; scale the separated term too.
 			ambient *= Skylighting::GetAmbientScale(skylightingSH, positionMS, normalWS, albedo, vertexAO);

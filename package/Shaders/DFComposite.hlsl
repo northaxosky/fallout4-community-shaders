@@ -1635,6 +1635,7 @@ cbuffer PerFrame_CB12 : register(b12)
 #	endif
 
 #	ifdef SSGI
+#		include "FO4/ForwardPosition.hlsli"
 #		include "FO4/ScreenSpaceGIConsumer.hlsli"
 #	endif
 
@@ -1790,6 +1791,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	ifdef SSGI
 	color = ScreenSpaceGI::ComposeDiffuse(
 				position.xy,
+				FO4Forward::SceneViewPosition(position.xy),
 				float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 				ssgiAlbedo,
 				color,
@@ -2062,8 +2064,17 @@ PS_OUTPUT main(PS_INPUT input)
 		ambientWeighted = mad(litColor, 3.0, materialSecondary);
 	}
 #		ifdef SSGI
+#			if defined(OG)
+	float2 ssgiNDC = float2(uv.x, 1.0 - uv.y) * 2.0 - 1.0;
+#			else
+	float2 ssgiNDC = float2(uv.x * VPOSOffset_row0.z, 1.0 - uv.y * VPOSOffset_row0.w) * 2.0 - 1.0;
+#			endif
+	float4 ssgiPosition = float4(ssgiNDC, linearizedDepth, 1.0);
+	float4 ssgiViewH = float4(dot(reprojRow0, ssgiPosition), dot(reprojRow1, ssgiPosition),
+		dot(reprojRow2, ssgiPosition), dot(reprojRow3, ssgiPosition));
 	ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
 						  input.position.xy,
+						  ssgiViewH.xyz / ssgiViewH.www,
 						  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 						  baseColor,
 						  mad(litColor, 3.0, ssgiEmissive),
@@ -2143,6 +2154,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		ifdef SSGI
 		ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
 							  input.position.xy,
+							  posView,
 							  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 							  baseColor,
 							  mad(litColor, 3.0, ssgiEmissive),
@@ -2218,6 +2230,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		if defined(SSGI) && COMPOSITE_SCENE_BLEND
 		ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
 			input.position.xy,
+			posView,
 			float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 			baseColor,
 			ambientWeighted,
@@ -2692,6 +2705,7 @@ float4 main(PSInput input) : SV_Target0
 		// Specular stays outside SSGI, as upstream.
 		color = ScreenSpaceGI::ComposeDiffuse(
 					input.position.xy,
+					worldPosition,
 					float3x3(ViewToWorld[0].xyz, ViewToWorld[1].xyz, ViewToWorld[2].xyz),
 					base.xyz,
 					mad(diffuse, base.xyz, ssgiEmissive),
