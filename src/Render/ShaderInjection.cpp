@@ -603,7 +603,6 @@ namespace cs::engine
 				nativeReplacementWrappers;
 			// Bumped on publish, define invalidation and shader reload.
 			std::atomic<std::uint64_t> bindingEpoch{ 0 };
-			std::atomic_flag swapCountersLock = ATOMIC_FLAG_INIT;
 		};
 
 		// The engine tail survives D3D11's lazy dispatch-table replacement.
@@ -628,29 +627,6 @@ namespace cs::engine
 			static Service service;
 			return service;
 		}
-
-		class SwapCountersGuard
-		{
-		public:
-			explicit SwapCountersGuard(Service& a_service) noexcept :
-				_service(a_service)
-			{
-				while (_service.swapCountersLock.test_and_set(
-					std::memory_order_acquire)) {
-				}
-			}
-
-			~SwapCountersGuard()
-			{
-				_service.swapCountersLock.clear(std::memory_order_release);
-			}
-
-			SwapCountersGuard(const SwapCountersGuard&) = delete;
-			SwapCountersGuard& operator=(const SwapCountersGuard&) = delete;
-
-		private:
-			Service& _service;
-		};
 
 		constexpr std::size_t ToIndex(ShaderInjectionTarget a_target)
 		{
@@ -1236,106 +1212,34 @@ namespace cs::engine
 			}
 		}
 
-		void ExecuteComputeDispatch(
+		// The target whose compute binds run before this dispatch; counts misses.
+		const PublishedTarget* RouteComputeDispatch(
 			ID3D11DeviceContext* a_context,
-			UINT a_threadGroupCountX,
-			UINT a_threadGroupCountY,
-			UINT a_threadGroupCountZ) noexcept
+			const PublishedPlan* a_plan,
+			ComputeBinding& a_owner) noexcept
 		{
-			Tally(g_computeBridgeCalls);
-			if (!a_context) {
-				g_computeContextRejections.fetch_add(
-					1, std::memory_order_relaxed);
-				return;
+			if (a_context != g_computeDispatchContext.load(std::memory_order_acquire)) {
+				Tally(g_computeContextRejections);
+				return nullptr;
 			}
-
-			if (a_context != g_computeDispatchContext.load(
-								 std::memory_order_acquire)) {
-				g_computeContextRejections.fetch_add(
-					1, std::memory_order_relaxed);
-				a_context->Dispatch(
-					a_threadGroupCountX,
-					a_threadGroupCountY,
-					a_threadGroupCountZ);
-				return;
+			if (!a_plan) {
+				Tally(g_computeShaderRejections);
+				return nullptr;
 			}
-
-			const auto plan =
-				GetService().published.load(std::memory_order_acquire);
-			if (!plan) {
-				g_computeShaderRejections.fetch_add(
-					1, std::memory_order_relaxed);
-				a_context->Dispatch(
-					a_threadGroupCountX,
-					a_threadGroupCountY,
-					a_threadGroupCountZ);
-				return;
-			}
-
-			const auto owner = std::exchange(t_computeBound, {});
-			if (owner.target == ShaderInjectionTarget::kCount) {
-				g_computeShaderRejections.fetch_add(
-					1, std::memory_order_relaxed);
-				a_context->Dispatch(
-					a_threadGroupCountX,
-					a_threadGroupCountY,
-					a_threadGroupCountZ);
-				return;
-			}
-			const auto* target =
-				FindPublishedTarget(*plan, owner.target);
+			a_owner = std::exchange(t_computeBound, {});
+			const auto* target = a_owner.target == ShaderInjectionTarget::kCount ? nullptr : FindPublishedTarget(*a_plan, a_owner.target);
 			if (!target) {
-				g_computeShaderRejections.fetch_add(
-					1, std::memory_order_relaxed);
-				a_context->Dispatch(
-					a_threadGroupCountX,
-					a_threadGroupCountY,
-					a_threadGroupCountZ);
-				return;
+				Tally(g_computeShaderRejections);
+				return nullptr;
 			}
-
-			g_computeMatchingDispatches.fetch_add(
-				1, std::memory_order_relaxed);
-			const bool hasFeatureBindings =
-				(target->contributedStages & ShaderStageBit(ShaderStage::kCompute)) != 0;
-			if (hasFeatureBindings) {
-				if (owner.target !=
-						ShaderInjectionTarget::kDfTiledLighting ||
-					!render::IsDeferredLightsActive()) {
-					g_computePhaseRejections.fetch_add(
-						1, std::memory_order_relaxed);
-					a_context->Dispatch(
-						a_threadGroupCountX,
-						a_threadGroupCountY,
-						a_threadGroupCountZ);
-					return;
-				}
-				if (!render::IsSharedDataReady()) {
-					g_computePhaseRejections.fetch_add(
-						1, std::memory_order_relaxed);
-					a_context->Dispatch(
-						a_threadGroupCountX,
-						a_threadGroupCountY,
-						a_threadGroupCountZ);
-					return;
-				}
-				const ActiveVariantScope variantScope(owner.variant.get());
-				// FO4 rebuilds the native low-slot inputs for each tiled dispatch.
-				ScopedShaderInjectionBindings contributionBindings(ShaderStage::kCompute);
-				DispatchPublishedTarget(
-					*target,
-					ShaderStage::kCompute,
-					a_context);
-				a_context->Dispatch(
-					a_threadGroupCountX,
-					a_threadGroupCountY,
-					a_threadGroupCountZ);
-			} else {
-				a_context->Dispatch(
-					a_threadGroupCountX,
-					a_threadGroupCountY,
-					a_threadGroupCountZ);
+			Tally(g_computeMatchingDispatches);
+			if ((target->contributedStages & ShaderStageBit(ShaderStage::kCompute)) == 0)
+				return nullptr;
+			if (a_owner.target != ShaderInjectionTarget::kDfTiledLighting || !render::IsDeferredLightsActive() || !render::IsSharedDataReady()) {
+				Tally(g_computePhaseRejections);
+				return nullptr;
 			}
+			return target;
 		}
 
 		void STDMETHODCALLTYPE RunComputeShaderDispatchBridge(
@@ -1344,11 +1248,22 @@ namespace cs::engine
 			UINT a_threadGroupCountY,
 			UINT a_threadGroupCountZ) noexcept
 		{
-			ExecuteComputeDispatch(
-				a_context,
-				a_threadGroupCountX,
-				a_threadGroupCountY,
-				a_threadGroupCountZ);
+			Tally(g_computeBridgeCalls);
+			if (!a_context) {
+				Tally(g_computeContextRejections);
+				return;
+			}
+			const auto plan = GetService().published.load(std::memory_order_acquire);
+			ComputeBinding owner;
+			if (const auto* target = RouteComputeDispatch(a_context, plan.get(), owner)) {
+				const ActiveVariantScope variantScope(owner.variant.get());
+				// FO4 rebuilds the native low-slot inputs for each tiled dispatch.
+				ScopedShaderInjectionBindings contributionBindings(ShaderStage::kCompute);
+				DispatchPublishedTarget(*target, ShaderStage::kCompute, a_context);
+				a_context->Dispatch(a_threadGroupCountX, a_threadGroupCountY, a_threadGroupCountZ);
+				return;
+			}
+			a_context->Dispatch(a_threadGroupCountX, a_threadGroupCountY, a_threadGroupCountZ);
 		}
 
 		bool IsRelativeBranchReachable(
@@ -2023,44 +1938,44 @@ namespace cs::engine
 		}
 	}
 
+	void ObserveNativeShader(
+		RE::BSShader* a_shader,
+		bool a_streamIsGood) noexcept
+	{
+		if (!a_shader || !a_streamIsGood)
+			return;
+		try {
+			const auto family = InternShaderFamily(a_shader);
+			GetService().bindingEpoch.fetch_add(1, std::memory_order_release);
+			if (!family)
+				return;
+			ForEachNativeTechnique(
+				*a_shader,
+				*family,
+				[](const NativeVariantKey& a_key, ID3D11ComputeShader* a_compute) {
+					if (a_compute)
+						RecordNativeComputeShader(a_key, a_compute, true);
+					else
+						std::ignore = QueueNativeVariant(a_key);
+				});
+		} catch (const std::exception& e) {
+			CS_LOG_EVERY_MS(
+				L,
+				2000,
+				spdlog::level::warn,
+				"Native shader load prequeue failed: {}.",
+				e.what());
+		} catch (...) {
+			CS_LOG_EVERY_MS(
+				L,
+				2000,
+				spdlog::level::warn,
+				"Native shader load prequeue failed.");
+		}
+	}
+
 	namespace
 	{
-		void ObserveNativeShaderImpl(
-			RE::BSShader* a_shader,
-			bool a_streamIsGood) noexcept
-		{
-			if (!a_shader || !a_streamIsGood)
-				return;
-			try {
-				const auto family = InternShaderFamily(a_shader);
-				GetService().bindingEpoch.fetch_add(1, std::memory_order_release);
-				if (!family)
-					return;
-				ForEachNativeTechnique(
-					*a_shader,
-					*family,
-					[](const NativeVariantKey& a_key, ID3D11ComputeShader* a_compute) {
-						if (a_compute)
-							RecordNativeComputeShader(a_key, a_compute, true);
-						else
-							std::ignore = QueueNativeVariant(a_key);
-					});
-			} catch (const std::exception& e) {
-				CS_LOG_EVERY_MS(
-					L,
-					2000,
-					spdlog::level::warn,
-					"Native shader load prequeue failed: {}.",
-					e.what());
-			} catch (...) {
-				CS_LOG_EVERY_MS(
-					L,
-					2000,
-					spdlog::level::warn,
-					"Native shader load prequeue failed.");
-			}
-		}
-
 		struct BindingKey
 		{
 			const void* vertex = nullptr;
@@ -2280,8 +2195,7 @@ namespace cs::engine
 			const bool hasFeatureBindings =
 				(target->contributedStages & ShaderStageBit(ShaderStage::kCompute)) != 0;
 			if (hasFeatureBindings && (owner->target != ShaderInjectionTarget::kDfTiledLighting || !render::IsDeferredLightsActive() || !ComputeDispatchBridgeInstalled())) {
-				g_computePhaseRejections.fetch_add(
-					1, std::memory_order_relaxed);
+				Tally(g_computePhaseRejections);
 				return a_nativeCompute;
 			}
 
@@ -2318,13 +2232,6 @@ namespace cs::engine
 				"Native compute descriptor routing failed.");
 		}
 		return a_nativeCompute;
-	}
-
-	void ObserveNativeShader(
-		RE::BSShader* a_shader,
-		bool a_streamIsGood) noexcept
-	{
-		ObserveNativeShaderImpl(a_shader, a_streamIsGood);
 	}
 
 	void ObserveNativeComputeOwner(
@@ -2545,19 +2452,10 @@ namespace cs::engine
 				runtime.contributors.load(std::memory_order_relaxed);
 			snapshot.defines = runtime.defines;
 			snapshot.publicationError = runtime.publicationError;
-			{
-				SwapCountersGuard counterGuard(service);
-				snapshot.matches =
-					runtime.matches.load(std::memory_order_relaxed);
-				snapshot.substitutions =
-					runtime.substitutions.load(std::memory_order_relaxed);
-				snapshot.passthroughCompileFail =
-					runtime.passthroughCompileFail.load(
-						std::memory_order_relaxed);
-				snapshot.passthroughNotReady =
-					runtime.passthroughNotReady.load(
-						std::memory_order_relaxed);
-			}
+			snapshot.matches = runtime.matches.load(std::memory_order_relaxed);
+			snapshot.substitutions = runtime.substitutions.load(std::memory_order_relaxed);
+			snapshot.passthroughCompileFail = runtime.passthroughCompileFail.load(std::memory_order_relaxed);
+			snapshot.passthroughNotReady = runtime.passthroughNotReady.load(std::memory_order_relaxed);
 			snapshot.dispatches =
 				runtime.dispatches.load(std::memory_order_relaxed);
 			snapshot.draws = runtime.draws.load(std::memory_order_relaxed);
@@ -2578,19 +2476,12 @@ namespace cs::engine
 		const auto plan =
 			service.published.load(std::memory_order_acquire);
 		summary.published = plan ? plan->targets.size() : 0;
-		{
-			SwapCountersGuard counterGuard(service);
-			for (const auto& runtime : service.runtime) {
-				summary.matches += runtime.matches.load(std::memory_order_relaxed);
-				summary.substitutions += runtime.substitutions.load(std::memory_order_relaxed);
-				summary.passthroughCompileFail +=
-					runtime.passthroughCompileFail.load(
-						std::memory_order_relaxed);
-				summary.passthroughNotReady +=
-					runtime.passthroughNotReady.load(
-						std::memory_order_relaxed);
-				summary.dispatches += runtime.dispatches.load(std::memory_order_relaxed);
-			}
+		for (const auto& runtime : service.runtime) {
+			summary.matches += runtime.matches.load(std::memory_order_relaxed);
+			summary.substitutions += runtime.substitutions.load(std::memory_order_relaxed);
+			summary.passthroughCompileFail += runtime.passthroughCompileFail.load(std::memory_order_relaxed);
+			summary.passthroughNotReady += runtime.passthroughNotReady.load(std::memory_order_relaxed);
+			summary.dispatches += runtime.dispatches.load(std::memory_order_relaxed);
 		}
 		summary.computeBridge = GetComputeDispatchBridgeStatus();
 		{
