@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LogThrottle.h"
 #include "Menu/DebugViewSelection.h"
 
 #include <DearModdingUI/Client.h>
@@ -89,7 +90,7 @@ namespace cs
 			ImageImportFailure importFailure{
 				ImageImportFailure::kNone
 			};
-			std::optional<DMUI_Result> loggedFailure;
+			log::ChangeLatch<DMUI_Result> loggedFailure;
 			dmui::ImageResource image;
 		};
 
@@ -116,7 +117,7 @@ namespace cs
 		debug_view::SelectionState _debugViews;
 		StartupLoadSnapshot _startupLoads;
 		std::unordered_map<std::string, DebugImage> _debugImages;
-		std::unordered_map<std::string, DMUI_Result> _hostCallFailures;
+		std::unordered_map<std::string, log::ChangeLatch<DMUI_Result>> _hostCallFailures;
 		dmui::DialogSession _dialog;
 		std::atomic<ClearRequest> _clearRequested{ ClearRequest::kNone };
 		std::uint64_t _hostFrameSerial{};

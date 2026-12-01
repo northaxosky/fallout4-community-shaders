@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem>
 #include <format>
 #include <ranges>
@@ -53,22 +54,18 @@ namespace
 			L->warn("Failed to save shader ownership: {}", saved.error);
 	}
 
-	const std::array kLogLevelOptions{
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::trace, "Trace", "trace" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::debug, "Debug", "debug" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::info, "Info", "info" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::warn, "Warn", "warn" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::err, "Error", "error" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::critical, "Critical", "critical" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::off, "Off", "off" }
-	};
+	// Keys are the TOML level names; labels capitalize them.
+	const auto kLogLevelOptions = [] {
+		std::array<dmui::ChoiceOption<spdlog::level::level_enum>, spdlog::level::n_levels> options;
+		for (std::size_t index = 0; index < options.size(); ++index) {
+			const auto level = static_cast<spdlog::level::level_enum>(index);
+			std::string key(cs::log::LevelToString(level));
+			auto label = key;
+			label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(label.front())));
+			options[index] = { level, std::move(label), std::move(key) };
+		}
+		return options;
+	}();
 
 	void OpenFileLocation(dmui::Client& a_client, const std::filesystem::path& a_file)
 	{
@@ -360,15 +357,14 @@ namespace cs
 			querySucceeded = imageInfo.has_value();
 			if (!querySucceeded) {
 				const auto result = a_client.LastResult();
-				if (!cached.loggedFailure || *cached.loggedFailure != result) {
+				if (cached.loggedFailure.Update(result)) {
 					L->warn(
 						"Debug image query failed for {}: {}",
 						a_feature.GetName(),
 						DMUI_ResultToString(result));
-					cached.loggedFailure = result;
 				}
 			} else {
-				cached.loggedFailure.reset();
+				cached.loggedFailure.Reset();
 			}
 		}
 		if (ShouldImportImage(
@@ -379,7 +375,7 @@ namespace cs
 				imageInfo && imageInfo->status == DMUI_IMAGE_STATUS_READY,
 				_hostFrameSerial >= cached.retryAfterFrame)) {
 			const auto previousFailure =
-				sourceChanged ? std::optional<DMUI_Result>{} : cached.loggedFailure;
+				sourceChanged ? log::ChangeLatch<DMUI_Result>{} : cached.loggedFailure;
 			cached = {};
 			cached.loggedFailure = previousFailure;
 			auto imported = a_client.ImportD3D11Image(
@@ -396,7 +392,7 @@ namespace cs
 						ImageImportFailure::kPermanent :
 						ImageImportFailure::kTransient;
 				cached.retryAfterFrame = _hostFrameSerial + kImageRetryFrames;
-				if (!cached.loggedFailure || *cached.loggedFailure != result) {
+				if (cached.loggedFailure.Update(result)) {
 					D3D11_SHADER_RESOURCE_VIEW_DESC descriptor{};
 					texture.texture->GetDesc(&descriptor);
 					winrt::com_ptr<ID3D11Device> sourceDevice;
@@ -412,7 +408,6 @@ namespace cs
 						static_cast<unsigned>(descriptor.ViewDimension),
 						static_cast<const void*>(sourceDevice.get()),
 						static_cast<const void*>(cs::engine::GetDevice()));
-					cached.loggedFailure = result;
 				}
 				dmui::ui::TextDisabled(
 					"Preview unavailable. See FO4CommunityShaders.log.");
@@ -1149,21 +1144,15 @@ namespace cs
 		bool a_succeeded,
 		std::string_view a_operation)
 	{
-		const std::string operation(a_operation);
+		std::string operation(a_operation);
 		if (a_succeeded) {
 			_hostCallFailures.erase(operation);
 			return true;
 		}
 
 		const auto result = a_client.LastResult();
-		const auto previous = _hostCallFailures.find(operation);
-		if (previous == _hostCallFailures.end() || previous->second != result) {
-			L->warn(
-				"DearModdingUI {} failed: {}",
-				a_operation,
-				DMUI_ResultToString(result));
-			_hostCallFailures.insert_or_assign(operation, result);
-		}
+		if (_hostCallFailures[std::move(operation)].Update(result))
+			L->warn("DearModdingUI {} failed: {}", a_operation, DMUI_ResultToString(result));
 		return false;
 	}
 

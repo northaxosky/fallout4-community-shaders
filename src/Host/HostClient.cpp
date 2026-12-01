@@ -321,7 +321,7 @@ namespace cs::host
 			return false;
 		}
 		SetHotkeyEnabled(a_channel);
-		return !a_channel.enableFailure;
+		return !a_channel.enableFailure.Latched();
 	}
 
 	bool HostClient::RegisterHotkeys()
@@ -646,9 +646,9 @@ namespace cs::host
 				if (wantsMemory)
 					videoMemory = _client.QueryVideoMemory();
 				if (!wantsMemory) {
-					_videoMemoryFailure.reset();
+					_videoMemoryFailure.Reset();
 				} else if (videoMemory) {
-					_videoMemoryFailure.reset();
+					_videoMemoryFailure.Reset();
 				} else {
 					LogFailureOnce("video-memory query", _videoMemoryFailure);
 				}
@@ -746,7 +746,7 @@ namespace cs::host
 			const bool released = _client.ReleaseFrame(a_overlay.page->handle);
 			a_overlay.demand.Complete(demandAction, released);
 			if (released)
-				a_overlay.demandFailure.reset();
+				a_overlay.demandFailure.Reset();
 			else
 				LogFailureOnce(
 					std::format("{} frame release", a_name),
@@ -763,12 +763,12 @@ namespace cs::host
 				a_overlay.configurationFailure);
 			return;
 		}
-		a_overlay.configurationFailure.reset();
+		a_overlay.configurationFailure.Reset();
 		if (demandAction == FrameDemandAction::kRequest) {
 			const bool requested = _client.RequestFrame(a_overlay.page->handle);
 			a_overlay.demand.Complete(demandAction, requested);
 			if (requested)
-				a_overlay.demandFailure.reset();
+				a_overlay.demandFailure.Reset();
 			else
 				LogFailureOnce(
 					std::format("{} frame request", a_name),
@@ -792,10 +792,8 @@ namespace cs::host
 			const auto snapshot = std::format(
 				"query-error:{}",
 				_client.LastResult());
-			if (snapshot != a_channel.bindingSnapshot) {
-				a_channel.bindingSnapshot = snapshot;
+			if (a_channel.binding.Update(snapshot))
 				LogFailure(std::format("query {} hotkey", a_channel.name));
-			}
 			return;
 		}
 
@@ -803,9 +801,8 @@ namespace cs::host
 			"{}:{}",
 			binding->state,
 			binding->chord);
-		if (snapshot == a_channel.bindingSnapshot)
+		if (!a_channel.binding.Update(snapshot))
 			return;
-		a_channel.bindingSnapshot = snapshot;
 		switch (binding->state) {
 		case DMUI_HOTKEY_BINDING_BOUND:
 			L->info("{} hotkey bound to {}", a_channel.name, binding->chord);
@@ -839,18 +836,17 @@ namespace cs::host
 		if (a_channel.appliedEnabled == wanted)
 			return;
 		if (_client.SetHotkeyActionEnabled(*a_channel.handle, wanted)) {
-			a_channel.enableFailure.reset();
+			a_channel.enableFailure.Reset();
 			a_channel.appliedEnabled = wanted;
 			return;
 		}
 
 		const auto result = _client.LastResult();
-		if (!a_channel.enableFailure || *a_channel.enableFailure != result) {
+		if (a_channel.enableFailure.Update(result)) {
 			L->warn(
 				"DearModdingUI failed to update {} hotkey enablement: {}",
 				a_channel.name,
 				DMUI_ResultToString(result));
-			a_channel.enableFailure = result;
 		}
 	}
 
@@ -977,15 +973,10 @@ namespace cs::host
 
 	void HostClient::LogFailureOnce(
 		std::string_view a_operation,
-		std::optional<DMUI_Result>& a_lastResult) const noexcept
+		log::ChangeLatch<DMUI_Result>& a_failure) const noexcept
 	{
 		const auto result = _client.LastResult();
-		if (a_lastResult && *a_lastResult == result)
-			return;
-		L->warn(
-			"DearModdingUI {} failed: {}",
-			a_operation,
-			DMUI_ResultToString(result));
-		a_lastResult = result;
+		if (a_failure.Update(result))
+			L->warn("DearModdingUI {} failed: {}", a_operation, DMUI_ResultToString(result));
 	}
 }
