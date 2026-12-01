@@ -245,6 +245,13 @@ TextureCube<float3> CubeMapTex : register(t32);
 #		define WATER_POW(x, power) pow(x, power)
 #	endif
 
+// FO4: live water-only bias tames ripple normal aliasing under TAA.
+#	if defined(WATER_EFFECTS)
+#		define SAMPLE_WATER_NORMAL(tex, samp, uv) tex.SampleBias(samp, uv, SharedData::MipBias + FO4SharedData::WaterNormalMipBias)
+#	else
+#		define SAMPLE_WATER_NORMAL(tex, samp, uv) SAMPLE_MATERIAL(tex, samp, uv)
+#	endif
+
 cbuffer PerGeometry : register(b0)
 {
 	float4 perGeometry[8];
@@ -388,10 +395,10 @@ float WaterDistanceBlendFactor(float distanceFactor)
 
 float3 blendedNormal(float2 uv0, float2 uv1, float2 uv2, float fade)
 {
-	float3 detail0 = unpackNormal(SAMPLE_MATERIAL(texture4, sampler4, uv0).xy);
+	float3 detail0 = unpackNormal(SAMPLE_WATER_NORMAL(texture4, sampler4, uv0).xy);
 	float3 normal = lerp(float3(0.0, 0.0, 1.0), detail0, perMaterial[9].x);
-	float3 detail1 = unpackNormal(SAMPLE_MATERIAL(texture5, sampler5, uv1).xy);
-	float3 detail2 = unpackNormal(SAMPLE_MATERIAL(texture6, sampler6, uv2).xy);
+	float3 detail1 = unpackNormal(SAMPLE_WATER_NORMAL(texture5, sampler5, uv1).xy);
+	float3 detail2 = unpackNormal(SAMPLE_WATER_NORMAL(texture6, sampler6, uv2).xy);
 	detail1 = detail1 * perMaterial[9].y;
 	detail2 = detail2 * perMaterial[9].z;
 	normal = detail1 * fade + normal;
@@ -644,7 +651,7 @@ float4 main(PS_INPUT input) : SV_Target0
 
 float4 main(PS_INPUT input) : SV_Target0
 {
-	float3 normal = unpackNormal(SAMPLE_MATERIAL(texture4, sampler4, input.normalUv01.xy).xy);
+	float3 normal = unpackNormal(SAMPLE_WATER_NORMAL(texture4, sampler4, input.normalUv01.xy).xy);
 	normal = lerp(float3(0.0, 0.0, 1.0), lerp(float3(0.0, 0.0, 1.0), normal, perMaterial[9].x), perMaterial[11].y);
 	normal = normalize(normal);
 
@@ -856,7 +863,7 @@ PS_OUTPUT_SSLR main(PS_INPUT input)
 	float3 start = startClip.xyz / startClip.w;
 	float3 startScreen = start * float3(0.5, -0.5, 1.0) + float3(0.5, 0.5, 0.0);
 
-	float3 normal = unpackNormal(SAMPLE_MATERIAL(texture4, sampler4, input.normalUv01.xy).xy);
+	float3 normal = unpackNormal(SAMPLE_WATER_NORMAL(texture4, sampler4, input.normalUv01.xy).xy);
 	normal = lerp(float3(0.0, 0.0, 1.0), lerp(float3(0.0, 0.0, 1.0), normal, perMaterial[9].x), 0.5 * perMaterial[11].y);
 	normal = normalize(normal);
 #		elif defined(BSWATER_RAY_UNDERWATER)

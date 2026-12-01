@@ -24,7 +24,7 @@ namespace FO4SharedData
 		uint EnabledLODBlending;
 		uint EnabledLightLimitFix;
 		uint EnabledMotionVectorFixes;
-		uint pad1;
+		float WaterNormalMipBias;
 		float4 SunDiscDirection;
 		float4 SunGlareColor;
 		uint VanillaPBREnable;

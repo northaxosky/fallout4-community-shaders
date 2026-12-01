@@ -17,6 +17,7 @@
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Menu/Section.h"
+#include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/Engine.h"
@@ -91,6 +92,18 @@ namespace cs::features
 		else if (a_view == "water_submersion")
 			visualization = DebugVisualization::kSubmersion;
 		_debugVisualization.store(visualization, std::memory_order_release);
+	}
+
+	bool WaterEffects::Configure(const toml::table& a_config, std::string& a_error)
+	{
+		return _live.Configure(a_config, a_error);
+	}
+
+	void WaterEffects::DrawSettings()
+	{
+		settings::SettingsEdit edit{ *this };
+		const auto field = edit.Bind(_live);
+		field(&Settings::normalMipBias, { .format = "%.1f" });
 	}
 
 	void WaterEffects::Load()
@@ -330,6 +343,7 @@ namespace cs::features
 	void WaterEffects::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
 	{
 		a_fo4.EnabledWaterEffects = _injectionsOperational.load(std::memory_order_acquire) ? 1u : 0u;
+		a_fo4.WaterNormalMipBias = a_fo4.EnabledWaterEffects ? _settings.normalMipBias : 0.0f;
 	}
 
 	FullscreenDebugData WaterEffects::GetFullscreenDebugData() const noexcept

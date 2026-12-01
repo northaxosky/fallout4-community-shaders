@@ -4,6 +4,7 @@
 #include "FeatureCategories.h"
 #include "Render/FullscreenPass.h"
 #include "ShaderDefines.h"
+#include "WaterEffectsSettings.h"
 
 #include <array>
 #include <atomic>
@@ -47,7 +48,9 @@ namespace cs::features
 			return "Projects animated water caustics onto submerged surfaces lit by the sun and adds parallax depth to water normals.";
 		}
 
+		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
+		void DrawSettings() override;
 		void Prepass() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 
@@ -58,7 +61,11 @@ namespace cs::features
 		void SetDebugView(std::string_view a_view) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
+		using Settings = water_effects::Settings;
+
 	private:
+		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
+
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		WaterEffects() = default;
 
@@ -88,6 +95,9 @@ namespace cs::features
 		cs::render::FullscreenPass _debugPass;
 		std::array<winrt::com_ptr<ID3D11PixelShader>, 2> _debugPS;
 		bool _debugFrameReady = false;
+
+		settings::LiveSettings<water_effects::kSchema> _live;
+		const Settings& _settings = _live.Get();
 
 		mutable std::mutex _validationMutex;
 		std::string _validationDetail;
