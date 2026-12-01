@@ -23,7 +23,6 @@ namespace cs::features
 		bool SupportsEnableToggle() const override { return false; }
 		bool IsInFeatureList() const override { return false; }
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
-		bool Configure(const toml::table&, std::string&) override;
 		void Load() override;
 		void OnDataLoaded() override;
 		void OnRuntimeQuarantined(std::string_view, std::string_view) noexcept override;

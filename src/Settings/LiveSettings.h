@@ -72,6 +72,8 @@ namespace cs::settings
 	public:
 		virtual ~LiveSettingsAccess() = default;
 
+		// Boot seed: live, next-launch and draft start stored.
+		virtual bool Configure(const toml::table& a_featureTable, std::string& a_error) = 0;
 		virtual SchemaView Schema() const = 0;
 		// Live immediate fields.
 		virtual toml::table Snapshot() const = 0;
@@ -143,8 +145,7 @@ namespace cs::settings
 			shared = _hooks.shared;
 		}
 
-		// Boot seed: live, next-launch and draft start stored.
-		bool Configure(const toml::table& a_featureTable, std::string& a_error)
+		bool Configure(const toml::table& a_featureTable, std::string& a_error) override
 		{
 			Settings candidate{};
 			if (!Parse(kSchema, a_featureTable, candidate, a_error))

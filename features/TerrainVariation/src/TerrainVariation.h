@@ -24,7 +24,6 @@ namespace cs::features
 			return "Stochastic texture sampling that breaks up terrain tiling.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void DrawSettings() override;
 		bool ProducesTelemetry() const override { return true; }

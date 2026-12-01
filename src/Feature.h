@@ -91,7 +91,11 @@ namespace cs
 		bool IsSuspended() const noexcept { return _suspended.load(std::memory_order_acquire); }
 
 		// Configure must remain side-effect-free.
-		virtual bool Configure(const toml::table&, std::string&) { return true; }
+		virtual bool Configure(const toml::table& a_table, std::string& a_error)
+		{
+			auto* live = GetLiveSettings();
+			return !live || live->Configure(a_table, a_error);
+		}
 		virtual void Load() {}
 		virtual ActivationResult Activate();
 		virtual void OnDataLoaded() {}

@@ -118,11 +118,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool CloudShadows::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void CloudShadows::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& registration) {

@@ -21,7 +21,6 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override { return "Parallax occlusion mapping for objects and terrain."; }
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void DrawSettings() override;
 		bool ProducesTelemetry() const override { return true; }

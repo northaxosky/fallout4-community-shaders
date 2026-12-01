@@ -30,7 +30,6 @@ namespace cs::features
 		std::string_view GetDisplayName() const override { return "Subsurface Scattering"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override { return "Screen-space subsurface scattering for skin."; }
-		bool Configure(const toml::table&, std::string&) override;
 		void Load() override;
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;

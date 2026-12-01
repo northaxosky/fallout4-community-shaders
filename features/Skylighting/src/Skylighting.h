@@ -42,7 +42,6 @@ namespace cs::features
 			return "Simulates realistic ambient lighting by calculating sky occlusion and directional lighting, providing more accurate and natural illumination in outdoor environments.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void OnDataLoaded() override;
 		void OnRuntimeQuarantined(std::string_view a_phase, std::string_view a_reason) noexcept override;

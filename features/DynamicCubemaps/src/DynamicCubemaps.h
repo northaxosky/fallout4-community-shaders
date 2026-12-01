@@ -55,7 +55,6 @@ namespace cs::features
 			return "Real-time environment mapping and reflections.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void Prepass() override;
 		void OnEnabledChanged(bool a_enabled) noexcept override;

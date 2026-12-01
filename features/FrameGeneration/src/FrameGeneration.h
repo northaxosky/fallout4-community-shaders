@@ -27,7 +27,6 @@ namespace cs::features
 		{
 			return "Frame generation for a smoother experience.";
 		}
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void DrawSettings() override;
 		bool HasDebugUI() const override { return true; }

@@ -24,7 +24,6 @@ namespace cs::features
 			return "LOD terrain and object brightness and gamma matching.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void DrawSettings() override;
 		bool ProducesTelemetry() const override { return true; }

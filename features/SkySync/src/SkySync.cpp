@@ -130,11 +130,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool SkySync::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void SkySync::Load()
 	{
 		static bool updateInstalled = false;

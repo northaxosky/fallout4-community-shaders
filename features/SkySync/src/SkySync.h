@@ -43,7 +43,6 @@ namespace cs::features
 			return "Synchronizes godrays and shadows with the actual sun and moon positions in the sky.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void OnDataLoaded() override;
 		void DrawSettings() override;

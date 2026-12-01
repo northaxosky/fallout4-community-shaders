@@ -38,7 +38,6 @@ namespace cs::features
 			return "DLSS, FSR 3, and FSR 4 super resolution with independently selected frame generation.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		bool ValidateShaderInjections(std::string& a_error) override;

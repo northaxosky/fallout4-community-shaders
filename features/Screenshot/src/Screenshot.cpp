@@ -97,11 +97,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool Screenshot::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void Screenshot::Load()
 	{
 		if (!engine::RegisterPreInterface(*this, [this] { OnPreInterface(); }) ||

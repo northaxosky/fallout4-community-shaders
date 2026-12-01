@@ -35,11 +35,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool VanillaPBR::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void VanillaPBR::Load()
 	{
 		if (!engine::RegisterFeatureShaderBindings(*this, [this](engine::ShaderReplacementRegistration& registration) {

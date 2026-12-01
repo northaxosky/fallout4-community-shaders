@@ -33,7 +33,6 @@ namespace cs::features
 			return "HDR10 output for HDR displays with configurable paper white and peak brightness.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void WriteSharedFrameData(render::SharedDataCB& a_shared) override;
 		void DrawSettings() override;

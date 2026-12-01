@@ -45,11 +45,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool LODBlending::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void LODBlending::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {

@@ -58,7 +58,6 @@ namespace cs::features
 			return "Asynchronous PNG screenshots with HDR10 output, aspect crops and clipboard copy.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void DrawSettings() override;
 
