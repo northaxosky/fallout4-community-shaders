@@ -84,16 +84,6 @@ namespace cs::features
 		return kDebugViews;
 	}
 
-	void WaterEffects::SetDebugView(std::string_view a_view) noexcept
-	{
-		auto visualization = DebugVisualization::kOff;
-		if (a_view == "water_caustics")
-			visualization = DebugVisualization::kCaustics;
-		else if (a_view == "water_submersion")
-			visualization = DebugVisualization::kSubmersion;
-		_debugVisualization.store(visualization, std::memory_order_release);
-	}
-
 	bool WaterEffects::Configure(const toml::table& a_config, std::string& a_error)
 	{
 		return _live.Configure(a_config, a_error);
@@ -257,7 +247,7 @@ namespace cs::features
 	{
 		_debugFrameReady = false;
 		cs::render::InvalidateFullscreenDebugData();
-		const auto mode = _debugVisualization.load(std::memory_order_acquire);
+		const auto mode = Visualization();
 		if (!CanBind() || mode == DebugVisualization::kOff ||
 			!_debugResourcesReady.load(std::memory_order_acquire))
 			return;
@@ -351,7 +341,7 @@ namespace cs::features
 		if (!CanBind() || !_debugFrameReady || !texture)
 			return {};
 		return { .owner = FullscreenDebugOwner::WaterEffects,
-			.mode = static_cast<std::uint32_t>(_debugVisualization.load(std::memory_order_acquire)),
+			.mode = static_cast<std::uint32_t>(Visualization()),
 			.texture = texture };
 	}
 
@@ -372,7 +362,7 @@ namespace cs::features
 			.Field(
 				"debug_mode",
 				DebugVisualizationName(
-					_debugVisualization.load(std::memory_order_relaxed)))
+					Visualization()))
 			.Field(
 				"render_callbacks_ready",
 				_renderCallbacksReady.load(std::memory_order_relaxed))

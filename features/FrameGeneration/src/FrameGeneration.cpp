@@ -442,10 +442,9 @@ namespace cs::features
 		return views;
 	}
 
-	void FrameGeneration::SetDebugView(std::string_view a_view) noexcept
+	void FrameGeneration::OnDebugViewSelected(std::uint32_t) noexcept
 	{
-		render::TemporalPipeline::Get().Renderer().SetFrameGenerationDebugView(
-			a_view);
+		render::TemporalPipeline::Get().Renderer().SetFrameGenerationDebugView(GetDebugView());
 	}
 
 	FeatureDebugTexture FrameGeneration::GetDebugTexture(render::FrameGenerationDebugResource a_view) const

@@ -58,7 +58,6 @@ namespace cs::features
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
 		using Settings = water_effects::Settings;
@@ -79,9 +78,7 @@ namespace cs::features
 
 		bool CanBind() const noexcept;
 
-		std::atomic<DebugVisualization> _debugVisualization{
-			DebugVisualization::kOff
-		};
+		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView()); }
 		std::atomic_bool _renderCallbacksReady{ false };
 		std::atomic_bool _resourcesReady{ false };
 		std::atomic_bool _debugResourcesReady{ false };

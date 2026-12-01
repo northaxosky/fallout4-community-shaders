@@ -52,7 +52,6 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&) override;
@@ -128,9 +127,7 @@ namespace cs::features
 
 		static std::string ResolveWorldspaceEditorId();
 
-		std::atomic<DebugVisualization> _debugVisualization{
-			DebugVisualization::kOff
-		};
+		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView()); }
 
 		std::atomic_bool _started{ false };
 		std::atomic_bool _renderCallbacksReady{ false };

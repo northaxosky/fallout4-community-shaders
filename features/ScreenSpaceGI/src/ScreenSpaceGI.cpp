@@ -476,11 +476,10 @@ namespace cs::features
 															} } };
 		return views;
 	}
-	void ScreenSpaceGI::SetDebugView(std::string_view a_view) noexcept { _preview = a_view == "occlusion"; }
 	FeatureDebugTexture ScreenSpaceGI::GetOcclusionDebugTexture() const
 	{
 		FeatureDebugTexture result{ .unavailableText = "Buffer not allocated." };
-		if (_preview && _resourcesReady) {
+		if (GetDebugView() && _resourcesReady) {
 			result.texture = _textures.aoOutput->srv.get();
 			result.width = _width;
 			result.height = _height;

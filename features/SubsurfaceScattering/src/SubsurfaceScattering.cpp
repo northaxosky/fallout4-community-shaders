@@ -350,7 +350,7 @@ namespace cs::features
 			constexpr float kClear[4]{};
 			context->ClearUnorderedAccessViewFloat(t.mask->uav.get(), kClear);
 			// Keeps the preview free of stale texels beyond the rect.
-			if (_preview == Preview::kDiffuse)
+			if (SelectedPreview() == Preview::kDiffuse)
 				context->ClearUnorderedAccessViewFloat(t.diffuseNoAlbedo->uav.get(), kClear);
 			pass.Run(_prepare.get(), { normals, material, albedo, rawDepth, profile },
 				{ t.mask->uav.get(), t.normal->uav.get(), t.albedo->uav.get() }, width, height, 8, "SubsurfaceScattering::Prepare");
@@ -389,17 +389,10 @@ namespace cs::features
 		return views;
 	}
 
-	void SubsurfaceScattering::SetDebugView(std::string_view a_view) noexcept
-	{
-		_preview = a_view == "mask"    ? Preview::kMask :
-		           a_view == "diffuse" ? Preview::kDiffuse :
-		                                 Preview::kNone;
-	}
-
 	FeatureDebugTexture SubsurfaceScattering::GetDebugTexture(Preview a_view) const
 	{
 		FeatureDebugTexture result{ .unavailableText = "Buffer not allocated." };
-		if (_preview == a_view && _resourcesReady) {
+		if (SelectedPreview() == a_view && _resourcesReady) {
 			result.texture = (a_view == Preview::kMask ? _textures.mask : _textures.diffuseNoAlbedo)->srv.get();
 			result.width = _textures.width;
 			result.height = _textures.height;

@@ -27,18 +27,9 @@ namespace cs::render
 		return views;
 	}
 
-	void TemporalRenderer::SetDebugView(std::string_view a_view) noexcept
+	void TemporalRenderer::SetDebugView(std::uint32_t a_view) noexcept
 	{
-		DebugView view = DebugView::kOff;
-		if (a_view == "render_subrect") {
-			view = DebugView::kRenderSubrect;
-		} else if (a_view == "render_proxy") {
-			view = DebugView::kProxy;
-		} else if (a_view == "motion_vectors") {
-			view = DebugView::kMotionVectors;
-		} else if (a_view == "provider_output") {
-			view = DebugView::kProviderOutput;
-		}
+		const auto view = static_cast<DebugView>(a_view);
 		const auto previous = _debugView.exchange(view, std::memory_order_acq_rel);
 		if (previous != view) {
 			_superResolutionDebugSnapshot.request.Reset();
@@ -208,19 +199,9 @@ namespace cs::render
 			"Upscaling debug snapshot");
 	}
 
-	void TemporalRenderer::SetFrameGenerationDebugView(
-		std::string_view a_view) noexcept
+	void TemporalRenderer::SetFrameGenerationDebugView(std::uint32_t a_view) noexcept
 	{
-		FrameGenerationDebugResource view = FrameGenerationDebugResource::kOff;
-		if (a_view == "hudless_color") {
-			view = FrameGenerationDebugResource::kHudless;
-		} else if (a_view == "final_color") {
-			view = FrameGenerationDebugResource::kFinal;
-		} else if (a_view == "conditioned_depth") {
-			view = FrameGenerationDebugResource::kDepth;
-		} else if (a_view == "conditioned_motion") {
-			view = FrameGenerationDebugResource::kMotion;
-		}
+		const auto view = a_view ? static_cast<FrameGenerationDebugResource>(a_view - 1) : FrameGenerationDebugResource::kOff;
 		const auto previous =
 			_frameGenerationDebugView.exchange(view, std::memory_order_acq_rel);
 		if (previous != view) {

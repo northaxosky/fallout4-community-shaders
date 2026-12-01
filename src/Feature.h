@@ -147,7 +147,10 @@ namespace cs
 		virtual void DrawDebug() {}
 
 		virtual std::span<const FeatureDebugView> GetDebugViews() const noexcept { return {}; }
-		virtual void SetDebugView(std::string_view) noexcept {}
+		// Selected GetDebugViews() index plus one; zero while none is selected.
+		std::uint32_t GetDebugView() const noexcept { return _debugView.load(std::memory_order_acquire); }
+		// Runs after every host selection, with the view it replaced.
+		virtual void OnDebugViewSelected(std::uint32_t) noexcept {}
 		// Render thread only; the texture is borrowed until the next render callback.
 		virtual FullscreenDebugData GetFullscreenDebugData() const noexcept { return {}; }
 
@@ -245,6 +248,7 @@ namespace cs
 		bool _loaded = false;
 		std::atomic_bool _enabled{ true };
 		std::atomic_bool _suspended{ false };
+		std::atomic_uint32_t _debugView{ 0 };
 		std::string _loadFailureReason;
 	};
 

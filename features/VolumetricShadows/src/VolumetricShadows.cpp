@@ -252,7 +252,7 @@ namespace cs::features
 
 	void VolumetricShadows::RenderDebugPreview(ID3D11DeviceContext* a_context)
 	{
-		const auto cascade = _debugCascade.load(std::memory_order_acquire);
+		const auto cascade = SelectedCascade();
 		if (cascade == DebugCascade::kNone || !a_context || !_previewCS)
 			return;
 		const std::size_t mip = CascadeMip(cascade);
@@ -295,21 +295,16 @@ namespace cs::features
 		return views;
 	}
 
-	void VolumetricShadows::SetDebugView(std::string_view a_view) noexcept
+	void VolumetricShadows::OnDebugViewSelected(std::uint32_t) noexcept
 	{
 		for (auto& preview : _preview)
 			preview.Invalidate();
-		_debugCascade.store(
-			a_view == "cascade_0" ? DebugCascade::kCascade0 :
-			a_view == "cascade_1" ? DebugCascade::kCascade1 :
-									DebugCascade::kNone,
-			std::memory_order_release);
 	}
 
 	FeatureDebugTexture VolumetricShadows::GetCascadeDebugTexture(DebugCascade a_cascade) const
 	{
 		FeatureDebugTexture texture{ .unavailableText = "Shadow map not allocated." };
-		if (_debugCascade.load(std::memory_order_acquire) != a_cascade || !_map.texture)
+		if (SelectedCascade() != a_cascade || !_map.texture)
 			return texture;
 		return _preview[CascadeMip(a_cascade)].GetDebugTexture("Shadow map preview not populated.");
 	}

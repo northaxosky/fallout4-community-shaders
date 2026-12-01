@@ -42,11 +42,13 @@ namespace cs::render
 		void ApplyConfiguration(const temporal::UpscalingSettings&, bool) noexcept;
 		void CollectTelemetry(cs::telemetry::Sink&) const;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept;
-		void SetDebugView(std::string_view) noexcept;
+		// GetDebugViews() index plus one; zero turns the view off.
+		void SetDebugView(std::uint32_t) noexcept;
 		void RefreshDebugSnapshot() noexcept;
 		[[nodiscard]] bool HasDebugSnapshotSelection() const noexcept;
 		[[nodiscard]] bool DebugSnapshotPending() const noexcept;
-		void SetFrameGenerationDebugView(std::string_view) noexcept;
+		// FrameGeneration::GetDebugViews() index plus one; zero turns the view off.
+		void SetFrameGenerationDebugView(std::uint32_t) noexcept;
 		[[nodiscard]] FeatureDebugTexture GetFrameGenerationDebugTexture(
 			FrameGenerationDebugResource) const;
 		void RefreshFrameGenerationDebugSnapshot() noexcept;
@@ -452,6 +454,7 @@ namespace cs::render
 		std::atomic_bool _spatialFallbackPreflightReady{ false };
 		std::atomic_bool _resolveSeamSeen{ false };
 
+		// GetDebugViews() order.
 		enum class DebugView : std::uint8_t
 		{
 			kOff,

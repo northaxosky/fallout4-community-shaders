@@ -24,7 +24,6 @@ namespace cs::features
 		void DrawSettings() override;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(telemetry::Sink&) const override;
@@ -33,7 +32,6 @@ namespace cs::features
 		bool ValidateInjectionPrerequisites(std::string&) override;
 		settings::LiveSettings<vanilla_pbr::kSchema> _live;
 		const vanilla_pbr::Settings& _settings = _live.Get();
-		std::atomic_uint32_t _debugMode{ 0 };
 		std::atomic_bool _directEnabled{ false }, _liveEnvironmentEnabled{ false }, _liveEnvironmentReady{ false };
 		vanilla_pbr::BlurMatch _blurMatch;
 		std::atomic_bool _blurMatchCreated{ false };

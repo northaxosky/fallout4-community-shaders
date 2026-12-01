@@ -153,30 +153,17 @@ namespace cs::features
 		return views;
 	}
 
-	void DynamicCubemaps::SetDebugView(std::string_view a_view) noexcept
+	void DynamicCubemaps::OnDebugViewSelected(std::uint32_t a_previous) noexcept
 	{
-		DebugVisualization visualization = DebugVisualization::kOff;
-		if (a_view == "capture_input") {
-			visualization = DebugVisualization::kCaptureInput;
-		} else if (a_view == "filtered_reflections") {
-			visualization = DebugVisualization::kFilteredReflections;
-		} else if (a_view == "direction_cube") {
-			visualization = DebugVisualization::kDirectionCube;
-		} else if (a_view == "engine_cube") {
-			visualization = DebugVisualization::kEngineCube;
-		}
-		const auto previous = _debugVisualization.exchange(
-			visualization, std::memory_order_acq_rel);
-		if (previous != visualization) {
+		if (a_previous != GetDebugView())
 			_preview.Invalidate();
-		}
 	}
 
 	FullscreenDebugData DynamicCubemaps::GetFullscreenDebugData() const noexcept
 	{
 		if (!Operational())
 			return {};
-		switch (_debugVisualization.load(std::memory_order_acquire)) {
+		switch (Visualization()) {
 		case DebugVisualization::kDirectionCube:
 			return { .owner = FullscreenDebugOwner::DynamicCubemaps,
 				.mode = DynamicCubemapsDebugMode::DirectionCube };
@@ -191,7 +178,7 @@ namespace cs::features
 	FeatureDebugTexture DynamicCubemaps::GetCubemapDebugTexture() const
 	{
 		const auto visualization =
-			_debugVisualization.load(std::memory_order_acquire);
+			Visualization();
 		if ((visualization != DebugVisualization::kCaptureInput &&
 				visualization != DebugVisualization::kFilteredReflections) ||
 			!_resourcesReady.load(std::memory_order_acquire)) {
@@ -286,7 +273,7 @@ namespace cs::features
 			GetEnvironmentSRV(), GetReflectionsSRV(), GetSharpReflectionsSRV()
 		};
 		if (Operational() &&
-			_debugVisualization.load(std::memory_order_acquire) ==
+			Visualization() ==
 				DebugVisualization::kEngineCube) {
 			resources[1] = cs::engine::GetSkyReflectionCubeSRV();
 		}
@@ -316,7 +303,7 @@ namespace cs::features
 
 	ID3D11ShaderResourceView* DynamicCubemaps::GetSharpReflectionsSRV() const noexcept
 	{
-		if (_debugVisualization.load(std::memory_order_acquire) == DebugVisualization::kEngineCube)
+		if (Visualization() == DebugVisualization::kEngineCube)
 			return nullptr;
 		return PublishedSRV(_activeReflections.load(std::memory_order_acquire) && !cs::engine::IsInterior(), true);
 	}
@@ -694,7 +681,7 @@ namespace cs::features
 					nullptr,
 				cs::engine::GetSkyReflectionCubeSRV()
 			};
-			if (_debugVisualization.load(std::memory_order_acquire) ==
+			if (Visualization() ==
 				DebugVisualization::kEngineCube) {
 				views[0] = cs::engine::GetSkyReflectionCubeSRV();
 			}
@@ -1146,7 +1133,7 @@ namespace cs::features
 	void DynamicCubemaps::RenderCubemapPreview()
 	{
 		const auto visualization =
-			_debugVisualization.load(std::memory_order_acquire);
+			Visualization();
 		if (visualization != DebugVisualization::kCaptureInput &&
 			visualization != DebugVisualization::kFilteredReflections) {
 			return;
@@ -1250,7 +1237,7 @@ namespace cs::features
 			.Field(
 				"debug_visualization",
 				DebugVisualizationName(
-					_debugVisualization.load(std::memory_order_relaxed)))
+					Visualization()))
 			.Field(
 				"repeat_callbacks",
 				static_cast<std::int64_t>(

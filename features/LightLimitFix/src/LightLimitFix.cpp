@@ -56,7 +56,6 @@ namespace cs::features
 			LocalShadows localShadows;
 			buffer::CachedConstantBuffer<StrictLightDataCB> strict;
 			std::atomic<bool> gridBuilt{ false };
-			std::atomic<std::uint32_t> debugView{ 0 };
 			std::atomic<std::uint64_t> clusterDispatches{ 0 }, clusterSkips{ 0 };
 			std::atomic<std::uint32_t> clusterLights{ 0 }, clusterShadowLights{ 0 }, clusterConeLights{ 0 }, clusterStrictLights{ 0 };
 			std::atomic<std::uint32_t> clusterDropped{ 0 }, clusterX{ 0 }, clusterY{ 0 }, clusterZ{ 0 };
@@ -545,18 +544,13 @@ namespace cs::features
 	{
 		return kDebugViews;
 	}
-	void LightLimitFix::SetDebugView(std::string_view a_view) noexcept
-	{
-		const auto it = std::ranges::find(kDebugViews, a_view, &FeatureDebugView::id);
-		g_state.debugView.store(it == kDebugViews.end() ? 0u : static_cast<std::uint32_t>(it - kDebugViews.begin()) + 1, std::memory_order_release);
-	}
 	FullscreenDebugData LightLimitFix::GetFullscreenDebugData() const noexcept
 	{
-		return { .owner = FullscreenDebugOwner::LightLimitFix, .mode = g_state.debugView.load(std::memory_order_acquire) };
+		return { .owner = FullscreenDebugOwner::LightLimitFix, .mode = GetDebugView() };
 	}
 	void LightLimitFix::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4)
 	{
-		const auto view = g_state.debugView.load(std::memory_order_acquire);
+		const auto view = GetDebugView();
 		a_feature.lightLimitFixSettings.EnableLightsVisualisation = view != 0 ? 1u : 0u;
 		a_feature.lightLimitFixSettings.LightsVisualisationMode = view != 0 ? kClusteredLightsMode : 0u;
 		a_fo4.EnabledLightLimitFix = Enabled() && g_state.gridBuilt.load() ? 1u : 0u;

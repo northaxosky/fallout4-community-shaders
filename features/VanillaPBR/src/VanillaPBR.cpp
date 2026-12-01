@@ -137,19 +137,9 @@ namespace cs::features
 	}
 
 	std::span<const FeatureDebugView> VanillaPBR::GetDebugViews() const noexcept { return kDebugViews; }
-	void VanillaPBR::SetDebugView(std::string_view a_view) noexcept
-	{
-		_debugMode = a_view == "live"           ? 1u :
-		             a_view == "authored"       ? 2u :
-		             a_view == "environment"    ? 3u :
-		             a_view == "live-lod"       ? 4u :
-		             a_view == "live-light"     ? 5u :
-		             a_view == "live-occlusion" ? 6u :
-		                                          0u;
-	}
 	FullscreenDebugData VanillaPBR::GetFullscreenDebugData() const noexcept
 	{
-		return { .owner = FullscreenDebugOwner::VanillaPBR, .mode = _debugMode.load() };
+		return { .owner = FullscreenDebugOwner::VanillaPBR, .mode = GetDebugView() };
 	}
 	void VanillaPBR::CollectTelemetry(telemetry::Sink& a_sink) const
 	{

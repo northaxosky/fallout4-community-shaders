@@ -98,6 +98,7 @@ namespace cs::render
 		std::string failure;
 	};
 
+	// FrameGeneration::GetDebugViews() order.
 	enum class FrameGenerationDebugResource : std::uint8_t
 	{
 		kHudless,

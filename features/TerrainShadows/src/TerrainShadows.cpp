@@ -161,16 +161,6 @@ namespace cs::features
 		return kDebugViews;
 	}
 
-	void TerrainShadows::SetDebugView(std::string_view a_view) noexcept
-	{
-		DebugVisualization visualization = DebugVisualization::kOff;
-		if (a_view == "shadow_term")
-			visualization = DebugVisualization::kShadowTerm;
-		else if (a_view == "heightmap")
-			visualization = DebugVisualization::kHeightmap;
-		_debugVisualization.store(visualization, std::memory_order_release);
-	}
-
 	void TerrainShadows::OnEnabledChanged(bool a_enabled) noexcept
 	{
 		// The shadow field is stale after a disabled gap.
@@ -958,7 +948,7 @@ namespace cs::features
 	FullscreenDebugData TerrainShadows::GetFullscreenDebugData() const noexcept
 	{
 		const auto visualization =
-			_debugVisualization.load(std::memory_order_acquire);
+			Visualization();
 		const bool heightmap =
 			visualization == DebugVisualization::kHeightmap;
 		if (!_injectionsOperational.load(std::memory_order_acquire) || !IsEnabled() || !_mapLoaded.load(std::memory_order_acquire) || !_shadowResourcesReady.load(std::memory_order_acquire) || (!heightmap && !_shadowPopulated.load(std::memory_order_acquire)) || (heightmap ? (!_heightTexture || !_heightTexture->srv) : (!_shadowTexture || !_shadowTexture->srv))) {
@@ -1061,7 +1051,7 @@ namespace cs::features
 			.Field(
 				"debug_visualization",
 				DebugVisualizationName(
-					_debugVisualization.load(std::memory_order_relaxed)))
+					Visualization()))
 			.Field(
 				"debug_depth_missing",
 				static_cast<std::int64_t>(

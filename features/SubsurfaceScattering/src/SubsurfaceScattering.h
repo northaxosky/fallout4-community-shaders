@@ -39,7 +39,6 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view) noexcept override;
 		using Settings = subsurface_scattering::Settings;
 
 	private:
@@ -111,7 +110,7 @@ namespace cs::features
 		std::optional<NativeSnapshot> _native;
 		std::atomic_bool _resourcesReady{ false }, _failed{ false };
 		std::atomic_bool _unsupported{ false }, _produced{ false };
-		std::atomic<Preview> _preview{ Preview::kNone };
+		Preview SelectedPreview() const noexcept { return static_cast<Preview>(GetDebugView()); }
 		std::atomic_bool _nativeApplied{ false };
 		std::atomic_uint32_t _dispatches{ 0 }, _skippedFrames{ 0 };
 		std::atomic_uint32_t _skinFrame{ UINT32_MAX }, _skinRectPixels{ 0 };

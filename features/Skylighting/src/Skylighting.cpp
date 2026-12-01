@@ -354,23 +354,13 @@ namespace cs::features
 		return views;
 	}
 
-	void Skylighting::SetDebugView(std::string_view a_view) noexcept
-	{
-		_debugPreviewEnabled.store(a_view == "occlusion_depth", std::memory_order_release);
-		_debugVisualization.store(
-			a_view == "probe_diffuse_visibility" ? DebugVisualization::kDiffuse :
-			a_view == "probe_up_visibility"      ? DebugVisualization::kUp :
-												   DebugVisualization::kOff,
-			std::memory_order_release);
-	}
-
 	FullscreenDebugData Skylighting::GetFullscreenDebugData() const noexcept
 	{
 		auto* texture = cs::render::GetFullscreenDebugTargetSRV();
 		if (!_debugFrameReady || !texture)
 			return {};
 		return { .owner = FullscreenDebugOwner::Skylighting,
-			.mode = static_cast<std::uint32_t>(_debugVisualization.load(std::memory_order_acquire)),
+			.mode = static_cast<std::uint32_t>(Visualization()),
 			.texture = texture };
 	}
 
@@ -378,7 +368,7 @@ namespace cs::features
 	{
 		_debugFrameReady = false;
 		cs::render::InvalidateFullscreenDebugData();
-		const auto mode = _debugVisualization.load(std::memory_order_acquire);
+		const auto mode = Visualization();
 		if (mode == DebugVisualization::kOff || !IsEnabled() || !_injectionsOperational.load(std::memory_order_acquire) || !_probesReady.load(std::memory_order_acquire))
 			return;
 		auto* shader = _debugCompute[mode == DebugVisualization::kUp ? 1 : 0].get();
@@ -408,7 +398,7 @@ namespace cs::features
 	FeatureDebugTexture Skylighting::GetOcclusionDebugTexture() const
 	{
 		FeatureDebugTexture texture{ .unavailableText = "Occlusion depth not allocated." };
-		if (!_debugPreviewEnabled.load(std::memory_order_acquire) || !_occlusionMap.Ready())
+		if (GetDebugView() != 1 || !_occlusionMap.Ready())
 			return texture;
 		texture.texture = _occlusionMap.Target().depthSRV;
 		texture.width = cs::engine::kOcclusionMapSize;

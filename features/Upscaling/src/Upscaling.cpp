@@ -390,9 +390,9 @@ namespace cs::features
 	{
 		return render::TemporalPipeline::Get().Renderer().GetDebugViews();
 	}
-	void Upscaling::SetDebugView(std::string_view a_view) noexcept
+	void Upscaling::OnDebugViewSelected(std::uint32_t) noexcept
 	{
-		render::TemporalPipeline::Get().Renderer().SetDebugView(a_view);
+		render::TemporalPipeline::Get().Renderer().SetDebugView(GetDebugView());
 	}
 
 	namespace

@@ -35,7 +35,6 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view) noexcept override;
 		using Settings = ssgi_settings::Settings;
 
 	private:
@@ -83,7 +82,7 @@ namespace cs::features
 		DirectX::XMFLOAT4X4 _previousViewInverse{};
 		std::optional<bool> _vanillaSSAOSnapshot;
 		std::atomic_bool _resourcesReady{ false }, _produced{ false };
-		std::atomic_bool _recompile{ true }, _queuedReset{ true }, _preview{ false };
+		std::atomic_bool _recompile{ true }, _queuedReset{ true };
 		std::atomic_bool _tiled{ false }, _cameraReady{ false }, _failed{ false };
 		std::atomic_bool _tiledAvailable{ false }, _motionAvailable{ false }, _historyUsed{ false };
 		std::atomic_bool _vanillaSSAOApplied{ false };

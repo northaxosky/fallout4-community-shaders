@@ -55,7 +55,6 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
 		// Packs b6; repeated packs within a frame must not advance the grid again.
@@ -179,8 +178,8 @@ namespace cs::features
 		cs::engine::OcclusionDepthMap _occlusionMap;
 		// Top-down depth: which probes share a receiver's side of a roof.
 		cs::engine::OcclusionDepthMap _zenithMap;
-		std::atomic_bool _debugPreviewEnabled{ false };
-		std::atomic<DebugVisualization> _debugVisualization{ DebugVisualization::kOff };
+		// View 1 is the occlusion depth preview; the probe views follow it.
+		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView() > 1 ? GetDebugView() - 1 : 0); }
 
 		static constexpr std::array<std::uint32_t, 3> kProbeArrayDims{ 256, 256, 128 };
 		std::unique_ptr<cs::buffer::Texture3D> _texProbeArray;

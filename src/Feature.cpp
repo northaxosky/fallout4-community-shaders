@@ -473,7 +473,7 @@ namespace cs
 		std::span<const FeatureDebugSelection> a_selections)
 	{
 		render::CheckFrameBoundary("FeatureManager::ApplyDebugViews");
-		std::unordered_map<Feature*, std::string_view> selected;
+		std::unordered_map<Feature*, std::uint32_t> selected;
 		Feature* fullscreen = nullptr;
 		auto healthy = GetAll();
 		for (const auto& selection : a_selections) {
@@ -493,7 +493,7 @@ namespace cs
 					return false;
 				fullscreen = *featureIt;
 			}
-			selected.emplace(*featureIt, selection.view);
+			selected.emplace(*featureIt, static_cast<std::uint32_t>(viewIt - views.begin()) + 1);
 		}
 
 		_fullscreenDebugFeature.store(nullptr, std::memory_order_release);
@@ -502,10 +502,9 @@ namespace cs
 			if (!feature)
 				continue;
 			const auto selection = selected.find(feature);
-			feature->SetDebugView(
-				selection == selected.end() ?
-					std::string_view{} :
-					selection->second);
+			const auto previous = feature->_debugView.exchange(
+				selection == selected.end() ? 0 : selection->second, std::memory_order_acq_rel);
+			feature->OnDebugViewSelected(previous);
 			for (const auto target : feature->SetFullscreenDebugSelected(feature == fullscreen)) {
 				if (std::ranges::find(changedTargets, target) == changedTargets.end())
 					changedTargets.push_back(target);

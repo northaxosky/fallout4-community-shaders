@@ -101,20 +101,13 @@ namespace cs::features
 		return views;
 	}
 
-	void ScreenSpaceShadows::SetDebugView(std::string_view a_view) noexcept
-	{
-		_debugPreviewEnabled.store(
-			a_view == "shadow_mask",
-			std::memory_order_release);
-	}
-
 	FeatureDebugTexture
 	ScreenSpaceShadows::GetShadowMaskDebugTexture() const
 	{
 		FeatureDebugTexture texture{
 			.unavailableText = "Mask not allocated."
 		};
-		if (!_debugPreviewEnabled.load(std::memory_order_acquire) || !_maskTexture || !_maskTexture->srv || _allocWidth == 0 || _allocHeight == 0) {
+		if (!GetDebugView() || !_maskTexture || !_maskTexture->srv || _allocWidth == 0 || _allocHeight == 0) {
 			return texture;
 		}
 		texture.texture = _maskTexture->srv.get();

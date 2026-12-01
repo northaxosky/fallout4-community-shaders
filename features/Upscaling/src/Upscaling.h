@@ -43,7 +43,7 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
+		void OnDebugViewSelected(std::uint32_t) noexcept override;
 		void OnRuntimeQuarantined(std::string_view a_phase, std::string_view a_reason) noexcept override;
 
 	private:

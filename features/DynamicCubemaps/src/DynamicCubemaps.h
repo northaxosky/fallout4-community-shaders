@@ -33,13 +33,14 @@ namespace cs::features
 		public ShaderFeature<dc::kShaderDefines>
 	{
 	public:
+		// GetDebugViews() order.
 		enum class DebugVisualization : std::uint32_t
 		{
 			kOff,
-			kCaptureInput,
-			kFilteredReflections,
 			kDirectionCube,
-			kEngineCube
+			kEngineCube,
+			kCaptureInput,
+			kFilteredReflections
 		};
 
 		using Settings = dynamic_cubemaps::Settings;
@@ -64,7 +65,7 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
+		void OnDebugViewSelected(std::uint32_t a_previous) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
@@ -208,9 +209,7 @@ namespace cs::features
 		std::atomic_uint64_t _compressionDispatchCount{ 0 };
 		std::atomic_uint64_t _previewDispatchCount{ 0 };
 		std::atomic_uint64_t _repeatCallbacks{ 0 };
-		std::atomic<DebugVisualization> _debugVisualization{
-			DebugVisualization::kOff
-		};
+		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView()); }
 		settings::LiveSettings<dynamic_cubemaps::kSchema> _live{ { .finalize = [this](const Settings&) { PublishSettings(); } } };
 		const Settings& _settings = _live.Get();
 
