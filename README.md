@@ -68,7 +68,8 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Subsurface Scattering** | Separable or Burley scattering for skin, replacing the vanilla skin blur. |
 | **Skylighting** | Scales ambient light and reflections by how much sky a surface can see. |
 | **Light Limit Fix** | Smoke, fire, glow, rain and water receive every nearby light, with portal-strict lights bound to rooms and a clustered light count debug view; physically based inverse-square falloff for lights authored in [light TOML files](features/LightLimitFix/README.md), with converting unauthored lights opt-in. |
-| **Dynamic Cubemaps** | Reflections that respond to the surrounding scene. |
+| **Vanilla PBR** | GGX highlights for vanilla materials; with Dynamic Cubemaps, reflective surfaces reflect the live world. |
+| **Dynamic Cubemaps** | Water reflections that respond to the surrounding scene, and the live environment for Vanilla PBR and Image Based Lighting. |
 | **Image Based Lighting** | Ambient light and fog tint from environment and sky cubemaps; requires Dynamic Cubemaps. |
 | **Water Effects** | Water parallax and sunlight caustics on submerged surfaces. |
 | **Unified Water** | Distant water matches near water; placed water keeps vanilla distance rendering. |
@@ -76,6 +77,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Upscaling** | TAA, FSR 3/4, and DLSS. |
 | **Frame Generation** | FSR 3/4, DLSS, and supported Multi Frame Generation modes. |
 | **HDR Display** | HDR10 output with configurable paper white and peak brightness; needs borderless windowed mode and Windows HDR on at launch. |
+| **Screenshot** | PNG and HDR PNG captures with optional aspect-ratio crops, interface-free capture and copy to clipboard. |
 | **Performance Overlay** | FPS, frame-time, and latency graphs, plus per-feature GPU timings. |
 | **CS Editor** | Weather picker, weather lock, time controls, and per-weather feature overrides. |
 | **RenderDoc** | In-game frame capture for debugging. |

@@ -1,44 +1,70 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
-- Upscaling: on OG 1.10.163, depth of field, dynamic cubemap reflections, water screen-space reflections, subsurface scattering and skylighting are now correct across the whole screen.
-- Motion Vector Fixes: grass swaying in wind now has motion vectors.
-- Upscaling: FSR 3 ghosts less on fire, smoke and particles; DLSS and FSR ghost less on water.
-- Frame Generation: turning it on or off, or changing its method, now applies at the next launch.
+### Highlights
+
+- Three new features: HDR Display for native HDR10 output that works with DLSS, FSR, frame generation and ReShade; Vanilla PBR for GGX highlights and live-world reflections on vanilla materials; and Screenshot for PNG and HDR PNG captures.
+- Conflicting mods now turn off only the features they overlap instead of all of Community Shaders, listed under Home > Compatibility; Isotope 1.4.0 and later runs alongside with Hosted Presentation on.
+- Upscaling: DLSS and FSR upscale before the tonemap as in Skyrim CS, and without frame generation input latency and video memory use are lower.
+- Skylighting: sky light no longer leaks under roofs, and the sky occlusion capture costs much less CPU.
+
+### Changes
+
+- HDR Display: new feature ported from Skyrim CS; outputs HDR10 with paper white, peak brightness and interface brightness settings, and works with DLSS, FSR, frame generation, ReShade (whose effects get the HDR scene) and screenshots. It needs borderless windowed mode and Windows HDR on at launch, then follows Windows HDR while playing; on first launch Enable HDR matches Windows HDR.
+- Vanilla PBR: new feature; vanilla materials get GGX highlights, and with Dynamic Cubemaps reflective surfaces reflect the live world, keeping their authored strength, blur and metal tint.
+- Dynamic Cubemaps, Image Based Lighting: reflective surfaces keep their authored reflections; `material_reflections` is removed, and Vanilla PBR's Live Environment replaces it.
+- Screenshot: new feature ported from Skyrim CS; Print Screen saves a PNG, or an HDR PNG while HDR Display outputs HDR, with optional aspect-ratio crops, capture without the interface and copy to clipboard.
+- Compatibility: a conflicting mod turns off only the features it overlaps instead of all of Community Shaders, and Home > Compatibility lists what was found. Standalone Motion Vector Fixes and Dynamic Cubemaps F4 turn off their CS counterparts (and Image Based Lighting); standalone Upscaling (doodlum's, or jarari's Upscaling Custom, which is no longer exempt), standalone Frame Generation and Isotope turn off HDR Display, Upscaling, Frame Generation and RenderDoc; RenoDX turns off HDR Display; standalone Cloud Shadows (Asciim0v), like ENB, turns every feature off.
+- Compatibility: Isotope 1.4.0 and later runs alongside HDR Display, Upscaling, Frame Generation and RenderDoc when its Hosted Presentation setting is on; its HDR follows HDR Display's Enable HDR.
+- Compatibility: features no longer fail to load when another mod hooks the same engine calls.
+- Upscaling: DLSS and FSR now upscale before the tonemap, as in Skyrim CS, so the tonemap and post effects such as depth of field run at output resolution.
 - Upscaling: lower input latency and less video memory without frame generation.
+- Frame Generation: turning it on or off, or changing its method, now applies at the next launch.
 - Upscaling: the DLSS preset defaults to K, which costs less at Performance and Ultra Performance; "NVIDIA default" restores NVIDIA's per-mode choice.
-- HDR Display: HDR output needs Windows HDR on at launch and turns off while Windows HDR is off.
-- Dynamic Cubemaps: `material_reflections` is removed; Vanilla PBR's Live Environment replaces it.
-- Vanilla PBR: new feature. GGX direct specular for vanilla materials; envmapped surfaces reflect the live world through vanilla's envmap formula, keeping authored strength, blur and metal tint, lit by ambient light only.
+- Upscaling: FSR 3 ghosts less on fire, smoke and particles; DLSS and FSR ghost less on water; TAA no longer shimmers on plants under nearby water.
+- Upscaling: on OG 1.10.163, depth of field, dynamic cubemap reflections, water screen-space reflections, subsurface scattering and skylighting are now correct across the whole screen.
+- Upscaling/Frame Generation: FSR and DLSS no longer turn off when video memory use exceeds the budget.
+- Upscaling: with DLSS or FSR, lens flares no longer show through objects drawn late in the frame.
+- Upscaling: the sky's dither pattern now changes every frame, so TAA, DLSS and FSR smooth it out instead of leaving a fixed grid.
+- Lighting: meshes with broken normals no longer cause flickering black boxes, most visible with DLSS or FSR.
+- Motion Vector Fixes: grass swaying in wind now has motion vectors.
+- Screen Space GI, Skylighting, Dynamic Cubemaps: their history restarts after camera cuts, such as dialogue or VATS, and teleports instead of smearing the previous view.
+- Skylighting: sky light no longer leaks under roofs, awnings and overpasses.
+- Skylighting: weapons and other objects held by actors no longer occlude the sky.
+- Skylighting: the sky occlusion capture costs much less CPU in dense exteriors.
+- Skylighting: once its probes settle and the camera stays put, the sky occlusion capture runs every 8th frame instead of every frame (Still Capture Interval; 1 restores every frame).
+- Skylighting, Image Based Lighting: the deferred composite costs less GPU time.
+- Image Based Lighting: sky ambient no longer flickers when the player jumps, most visible on buildings at night.
+- Dynamic Cubemaps: sky reflections and ambient no longer drop out for a few frames when a frame skips the sky update.
+- Dynamic Cubemaps, Image Based Lighting: sky reflections now show distant land below the horizon too, and reflections of distant trees shimmer less.
+- Dynamic Cubemaps: costs less GPU time while no water is on screen.
+- Dynamic Cubemaps: screen-space reflections look vanilla again while the feature is switched off.
+- Water: with Dynamic Cubemaps, screen-space reflections on water use Skyrim CS's tracer and now work on OG 1.10.163.
+- Water: Skylighting applies with Dynamic Cubemaps on, and water under bridges, docks and roofs no longer reflects open sky in the distance.
+- Water: reflection strength stays vanilla until Dynamic Cubemaps' cubes are ready.
+- Water Effects: Water Normal Mip Bias (default 1) samples distant ripple normals from lower mips, reducing glitter with TAA, DLSS and FSR.
+- Unified Water: interiors with a view of the outside no longer draw distant water tiles.
+- Light Limit Fix: shadow-casting lights can shadow smoke, fire, other effects and water (`enable_local_shadows`, off by default).
+- Light Limit Fix: negative lights now darken effects and water instead of being skipped.
+- Light Limit Fix: effects and water keep their lights after the resolution increases.
+- Light Limit Fix: lights return to their vanilla radius while its shaders are off.
+- Screen Space GI: changing Slices or Steps no longer resets the denoiser history or changes ambient occlusion strength.
+- Screen Space GI: half and quarter resolution upsampling is smooth in flat areas instead of blocky and cheaper, and normals line up at those resolutions.
+- Screen Space GI: stray over-dark ambient occlusion pixels are gone, indirect light and ambient occlusion trail less while turning or moving, and both cost slightly less, ambient occlusion alone most.
+- Screen Space GI: HQ Specular IL no longer over-brightens, and nearby geometry now occludes it.
+- Subsurface Scattering: costs less GPU time; it processes only the part of the screen with skin and skips frames where only first-person skin is drawn.
+- Screen Space Shadows: contact shadows also darken the sun's soft rim lighting, and stale contact shadows no longer show when the shadow mask cannot be bound.
+- Terrain Shadows: shadows update to the new sun position after waiting, sleeping or fast travel.
 - Sky Sync: a dark flat quad no longer covers the view when the sun is below eye level, e.g. at night with the alternate sun path.
+- Sky Sync: shadow caster swaps finish their fade when crossing exterior cells, and the alternate sun path stays continuous across midnight.
+- Shader ownership: turning off custom shaders or a shader target in Advanced suspends the features that need them and resumes them when turned back on, instead of failing them until restart.
+- Settings: saving keeps hand edits to the TOML made while the game runs, and a broken TOML is never overwritten.
+- Presets: preset keys must match feature config keys exactly; older presets with lowercase keys no longer load.
 - Performance Overlay: profiler rows are self time, and A/B results read Frame-capped at the refresh rate or with frame generation.
 - Performance Overlay: "Measure CS cost" alternates custom shaders on and off and reports their frame-time cost.
-- Upscaling/Frame Generation: FSR and DLSS no longer turn off when video memory use exceeds the budget.
-- Skylighting: sky light no longer leaks under roofs, awnings and overpasses.
-- Skylighting: once its probes settle and the camera stays put, the sky occlusion capture runs every 8th frame instead of every frame (Still Capture Interval; 1 restores every frame).
-- Sky Sync: shadow caster swaps finish their fade when crossing exterior cells, and the alternate sun path stays continuous across midnight.
-- Profiling: the Profiling page holds the Performance Overlay settings; the overlay can hide chosen pass groups, and switched-off features' passes read 0.
-- Remote Control: `communityshaders.devflags` lists, sets and resets named runtime switches for candidate code paths.
-- Image Based Lighting: sky ambient no longer flickers when the player jumps, most visible on buildings at night.
-- Water: screen-space reflections now work on OG 1.10.163 with Dynamic Cubemaps.
-- Water: Skylighting applies with Dynamic Cubemaps on.
-- Dynamic Cubemaps: sky reflections and ambient no longer drop out for a few frames when a frame skips the sky update.
-- Lighting: meshes with broken normals no longer cause flickering black boxes, most visible with DLSS or FSR.
-- Settings: saving keeps hand edits to the TOML made while the game runs, and a broken TOML is never overwritten.
-- HDR Display: paper white stays below peak brightness when set by a preset or Remote Control.
-- Presets: preset keys must match feature config keys exactly; older presets with lowercase keys no longer load.
-- Light Limit Fix: lights return to their vanilla radius while its shaders are off.
-- Screen Space Shadows: stale contact shadows no longer show when the shadow mask cannot be bound.
-- Dynamic Cubemaps: screen-space reflections look vanilla again while the feature is switched off.
-- Water: reflection strength stays vanilla until Dynamic Cubemaps' cubes are ready.
-- Screen Space GI: changing Slices or Steps no longer resets the denoiser history.
-- Screen Space GI: half and quarter resolution upsampling is smooth in flat areas instead of blocky and cheaper, and normals line up at those resolutions.
-- Screen Space GI: stray over-dark ambient occlusion pixels are gone, and indirect lighting is slightly cheaper.
-- Screen Space GI: ambient occlusion strength no longer varies with Slices.
-- Screen Space GI: HQ Specular IL no longer over-brightens, and nearby geometry now occludes it.
-- Screen Space GI: indirect light and ambient occlusion trail less while turning or moving.
-- Compatibility: Isotope 1.4.0 and later runs alongside HDR Display, Upscaling, Frame Generation and RenderDoc when its Hosted Presentation setting is on; its HDR follows HDR Display's Enable HDR.
+- Profiling: the Profiling page holds the Performance Overlay settings; the overlay can hide chosen pass groups, switched-off features' passes read 0, and Upscaling and Frame Generation's Direct3D 12 passes are timed.
+- Remote Control: `communityshaders.perf` measures Community Shaders' cost or compares any live setting with an error bar, screenshots save through the Screenshot feature, and `communityshaders.devflags` lists, sets and resets named runtime switches for candidate code paths.
 
 ## 0.5.1
 
