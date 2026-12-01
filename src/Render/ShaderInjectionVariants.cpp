@@ -1,0 +1,700 @@
+#include "Render/ShaderInjection.h"
+#include "RE/B/BSComputeShader.h"
+
+#include "Log.h"
+#include "LogThrottle.h"
+#include "Render/Engine.h"
+#include "Render/NativeShaderFamily.h"
+#include "Render/ShaderCompileGate.h"
+#include "Render/ShaderFamilyDescriptor.h"
+#include "Render/ShaderInjectionInternal.h"
+#include "Render/ShaderVariantCompilation.h"
+#include "Utils/ShaderInclude.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <thread>
+#include <type_traits>
+#include <utility>
+
+#include <REX/TScopeExit.h>
+
+namespace cs::engine
+{
+	using namespace injection;
+
+	namespace
+	{
+		auto* L = cs::log::Get("cs.render.shaderinjection");
+
+		std::optional<ShaderInjectionTarget> ResolveNativeShaderTarget(
+			const RE::BSShader& a_shader)
+		{
+			const auto* name = a_shader.GetFxpFilename();
+			return ResolveGraphicsShaderTarget(
+				static_cast<RE::BSShaderManager::ShaderEnum>(a_shader.shaderType),
+				name ? name : "");
+		}
+
+		std::optional<NativeShaderFamilyContext>
+		ResolveNativeShaderFamilyContext(RE::BSShader* a_shader)
+		{
+			if (!a_shader)
+				return std::nullopt;
+			const auto target = ResolveNativeShaderTarget(*a_shader);
+			if (!target)
+				return std::nullopt;
+			const auto nativeName = a_shader->GetFxpFilename();
+
+			NativeShaderFamilyContext result{
+				.target = *target,
+				.nativeName = nativeName ? nativeName : ""
+			};
+			if (*target != ShaderInjectionTarget::kImageSpace)
+				return result;
+
+			const auto* imagespace = static_cast<const RE::BSImagespaceShader*>(a_shader);
+			const char* sourceGroup = imagespace->GetSourcePrefix();
+			const char* className = imagespace->GetShaderClassName();
+			const auto emitted = native::GetImageSpaceMacros(a_shader);
+			if (!sourceGroup || !className || !emitted)
+				return std::nullopt;
+			result.nativeClassName = className;
+			result.nativeSourceGroup = sourceGroup;
+			for (std::size_t index = 0;
+				index < emitted->count;
+				++index) {
+				result.nativeMacros.insert_or_assign(
+					emitted->values[index].first,
+					emitted->values[index].second);
+			}
+			return result;
+		}
+
+		// Rebuilds the shader's family; reload is the only event that changes it.
+		std::shared_ptr<const NativeShaderFamilyContext> InternShaderFamily(RE::BSShader* a_shader)
+		{
+			std::shared_ptr<const NativeShaderFamilyContext> family;
+			if (auto built = ResolveNativeShaderFamilyContext(a_shader))
+				family = std::make_shared<const NativeShaderFamilyContext>(std::move(*built));
+			auto& service = GetService();
+			std::scoped_lock lock(service.nativeVariantMutex);
+			service.shaderFamilies.insert_or_assign(a_shader, family);
+			return family;
+		}
+
+	}
+
+	std::shared_ptr<const NativeShaderFamilyContext> injection::FindShaderFamily(RE::BSShader* a_shader)
+	{
+		if (!a_shader)
+			return nullptr;
+		{
+			auto& service = GetService();
+			std::scoped_lock lock(service.nativeVariantMutex);
+			if (const auto found = service.shaderFamilies.find(a_shader); found != service.shaderFamilies.end())
+				return found->second;
+		}
+		return InternShaderFamily(a_shader);
+	}
+
+	namespace
+	{
+		std::shared_ptr<NativeVariant> FindOrPrepareNativeVariant(
+			const PublishedPlan& a_plan,
+			const PublishedTarget& a_target,
+			const NativeVariantKey& a_key)
+		{
+			auto& service = GetService();
+			const auto descriptor = a_key.View();
+			std::shared_ptr<NativeVariant> candidate;
+			{
+				std::scoped_lock lock(service.nativeVariantMutex);
+				const auto entry = service.nativeVariants.find(a_key);
+				if (entry != service.nativeVariants.end())
+					return entry->second;
+				const std::string sourceName(ResolveShaderSourceName(descriptor));
+				const auto [source, inserted] = service.shaderSourceAvailability.try_emplace(
+					sourceName, false);
+				if (inserted)
+					source->second = IsShaderSourceAvailable(util::kDefaultShaderRoot, sourceName);
+				if (!source->second)
+					return nullptr;
+				candidate = std::make_shared<NativeVariant>();
+				candidate->target = a_key.family.target;
+				candidate->stage = a_key.stage;
+				service.nativeVariants.emplace(a_key, candidate);
+			}
+			const REX::TScopeExit settle{ [variant = candidate.get()]() noexcept {
+				variant->settled.store(true, std::memory_order_release);
+			} };
+
+			auto family = BuildShaderFamilyCompilationDescriptor(descriptor);
+			if (!family) {
+				bool reportUnsupported = false;
+				if (IsValidTarget(descriptor.target)) {
+					std::scoped_lock lock(service.nativeVariantMutex);
+					const auto entry = service.nativeVariants.find(a_key);
+					// An invalidated candidate must not consume the new generation's notice.
+					if (entry != service.nativeVariants.end() && entry->second == candidate) {
+						reportUnsupported = !std::exchange(
+							service.unsupportedNativeVariantReported[ToIndex(descriptor.target)],
+							true);
+					}
+				}
+				if (reportUnsupported) {
+					L->info(
+						"{}: native variants without a reconstruction stay stock (first: {}, stage {}, descriptor {:#010x})",
+						kTargets[ToIndex(descriptor.target)].name,
+						descriptor.nativeName,
+						static_cast<unsigned>(descriptor.stage),
+						descriptor.descriptor);
+				}
+				return candidate;
+			}
+
+			std::string error;
+			const auto* metadata =
+				GetShaderInjectionTarget(descriptor.target);
+			if (!metadata) {
+				return candidate;
+			}
+			auto effective = BuildEffectiveShaderCompileRequest(
+				*metadata,
+				descriptor.stage,
+				*family,
+				a_target.contributions,
+				a_plan.runtime,
+				&error);
+			if (!effective) {
+				L->error(
+					"Native descriptor compile request rejected for '{}/{}/{:#010x}': {}",
+					metadata->name,
+					ShaderStageName(descriptor.stage),
+					descriptor.descriptor,
+					error);
+				return candidate;
+			}
+
+			ShaderVariantCompilationRequest request;
+			request.device = a_plan.device;
+			request.sourcePath = std::filesystem::path(util::kDefaultShaderRoot) / effective->sourcePath;
+			request.entryPoint = effective->entryPoint;
+			request.profile = effective->profile;
+			request.stage = descriptor.stage;
+			request.familyId =
+				static_cast<std::uint32_t>(descriptor.target);
+			request.descriptor = descriptor.descriptor;
+			request.owner =
+				!descriptor.nativeClassName.empty() ?
+					std::string(descriptor.nativeClassName) :
+					std::string(descriptor.nativeName);
+			if (!descriptor.nativeSourceGroup.empty()) {
+				request.owner += "|";
+				request.owner += descriptor.nativeSourceGroup;
+			}
+			request.defines.reserve(effective->defines.size());
+			for (const auto& define : effective->defines)
+				request.defines.push_back(define);
+
+			auto compilation =
+				a_plan.compilationCache->Request(std::move(request));
+			if (!compilation) {
+				L->error(
+					"Native descriptor compile failed for '{}/{}/{:#010x}': {}",
+					metadata->name,
+					ShaderStageName(descriptor.stage),
+					descriptor.descriptor,
+					"compilation cache rejected request");
+				service.runtime[ToIndex(descriptor.target)]
+					.passthroughCompileFail.fetch_add(
+						1, std::memory_order_relaxed);
+				return candidate;
+			}
+
+			{
+				std::scoped_lock lock(candidate->mutex);
+				candidate->compilation = std::move(compilation);
+				candidate->effectiveDefines =
+					std::move(effective->defines);
+			}
+			return candidate;
+		}
+
+		bool QueueNativeVariant(const NativeVariantKey& a_key)
+		{
+			// Background mode compiles on first draw, not at shader load.
+			if (!ShaderCompileBlocksPlay())
+				return false;
+			if (!IsValidTarget(a_key.family.target))
+				return false;
+			const auto plan =
+				GetService().published.load(std::memory_order_acquire);
+			if (!plan)
+				return false;
+			const auto* target =
+				FindPublishedTarget(*plan, a_key.family.target);
+			if (!target)
+				return false;
+			return static_cast<bool>(
+				FindOrPrepareNativeVariant(*plan, *target, a_key));
+		}
+
+		template <class TShader>
+		TShader* AcquireNativeReplacement(
+			const PublishedPlan& a_plan,
+			const PublishedTarget& a_target,
+			const NativeVariantKey& a_key,
+			AcquireOutcome* a_outcome = nullptr)
+		{
+			AcquireOutcome local;
+			auto& outcome = a_outcome ? *a_outcome : local;
+			outcome = {};
+			outcome.variant = FindOrPrepareNativeVariant(
+				a_plan, a_target, a_key);
+			const auto& variant = outcome.variant;
+			if (!variant)
+				return nullptr;
+			// Read before the compilation so a concurrently prepared one is visible.
+			const bool settled = variant->settled.load(std::memory_order_acquire);
+			std::shared_ptr<ShaderVariantCompilationHandle> compilation;
+			{
+				std::scoped_lock lock(variant->mutex);
+				compilation = variant->compilation;
+			}
+			if (!settled)
+				outcome.pending = { variant, compilation };
+			if (!compilation)
+				return nullptr;
+			auto shader = compilation->Acquire();
+			if (!shader) {
+				auto& runtime =
+					GetService().runtime[ToIndex(a_key.family.target)];
+				if (compilation->GetState() == ShaderVariantCompilationState::kFailed) {
+					if (!variant->failureObserved.exchange(
+							true, std::memory_order_relaxed)) {
+						runtime.passthroughCompileFail.fetch_add(
+							1, std::memory_order_relaxed);
+					}
+				} else {
+					outcome.pending = { variant, compilation };
+					if (!variant->pendingObserved.exchange(
+							true, std::memory_order_relaxed)) {
+						a_plan.compilationCache->Demand(compilation);
+						runtime.passthroughNotReady.fetch_add(
+							1, std::memory_order_relaxed);
+					}
+				}
+				return nullptr;
+			}
+			outcome.pending = {};
+
+			variant->samplers.store(compilation->GetSamplerUse(), std::memory_order_relaxed);
+			return static_cast<TShader*>(shader.detach());
+		}
+
+		template <class TWrapper, class TD3DShader>
+		TWrapper* CacheNativeReplacementWrapper(
+			TWrapper* a_nativeWrapper,
+			TD3DShader* a_replacement)
+		{
+			if (!a_nativeWrapper || !a_replacement)
+				return nullptr;
+
+			auto& service = GetService();
+			std::scoped_lock lock(service.nativeVariantMutex);
+			const NativeReplacementWrapperKey key{
+				.nativeWrapper = a_nativeWrapper,
+				.replacementShader = a_replacement
+			};
+			if (const auto existing =
+					service.nativeReplacementWrappers.find(key);
+				existing != service.nativeReplacementWrappers.end()) {
+				return reinterpret_cast<TWrapper*>(
+					existing->second.storage.get());
+			}
+
+			std::size_t trailingBytecodeSize = 0;
+			if constexpr (
+				std::is_same_v<TWrapper, RE::BSGraphics::VertexShader> || std::is_same_v<
+																			  TWrapper,
+																			  RE::BSGraphics::ComputeShader>) {
+				trailingBytecodeSize = a_nativeWrapper->byteCodeSize;
+			}
+			if (trailingBytecodeSize > std::numeric_limits<std::size_t>::max() - sizeof(TWrapper)) {
+				return nullptr;
+			}
+			auto storage = std::make_unique<std::byte[]>(
+				sizeof(TWrapper) + trailingBytecodeSize);
+			std::memcpy(
+				storage.get(),
+				a_nativeWrapper,
+				sizeof(TWrapper) + trailingBytecodeSize);
+			auto* wrapper =
+				reinterpret_cast<TWrapper*>(storage.get());
+			wrapper->shader =
+				reinterpret_cast<decltype(wrapper->shader)>(
+					a_replacement);
+			winrt::com_ptr<ID3D11DeviceChild> shaderLifetime;
+			if (FAILED(a_replacement->QueryInterface(
+					IID_PPV_ARGS(shaderLifetime.put())))) {
+				return nullptr;
+			}
+			const auto [inserted, unused] =
+				service.nativeReplacementWrappers.emplace(
+					key,
+					NativeReplacementWrapper{
+						.storage = std::move(storage),
+						.shader = std::move(shaderLifetime) });
+			return reinterpret_cast<TWrapper*>(
+				inserted->second.storage.get());
+		}
+
+	}
+
+	void injection::RecordNativeComputeShader(
+		NativeVariantKey a_key,
+		ID3D11ComputeShader* a_shader,
+		bool a_prequeue)
+	{
+		if (!IsValidTarget(a_key.family.target) || !a_shader)
+			return;
+		{
+			auto& service = GetService();
+			std::scoped_lock lock(service.nativeVariantMutex);
+			service.nativeComputeOwners.insert_or_assign(
+				a_shader, a_key);
+		}
+		if (a_prequeue)
+			std::ignore = QueueNativeVariant(a_key);
+	}
+
+	template <class TWrapper, class TD3DShader>
+	TWrapper* injection::AcquireNativeReplacementWrapper(
+		const PublishedPlan& a_plan,
+		const PublishedTarget& a_target,
+		const NativeVariantKey& a_key,
+		TWrapper* a_nativeWrapper,
+		AcquireOutcome* a_outcome)
+	{
+		if (!a_nativeWrapper)
+			return nullptr;
+		auto* replacement = AcquireNativeReplacement<TD3DShader>(
+			a_plan, a_target, a_key, a_outcome);
+		if (!replacement)
+			return nullptr;
+		winrt::com_ptr<TD3DShader> replacementReference;
+		replacementReference.attach(replacement);
+		return CacheNativeReplacementWrapper(
+			a_nativeWrapper, replacementReference.get());
+	}
+
+	template RE::BSGraphics::VertexShader* injection::AcquireNativeReplacementWrapper<RE::BSGraphics::VertexShader, ID3D11VertexShader>(
+		const PublishedPlan&, const PublishedTarget&, const NativeVariantKey&, RE::BSGraphics::VertexShader*, AcquireOutcome*);
+	template RE::BSGraphics::PixelShader* injection::AcquireNativeReplacementWrapper<RE::BSGraphics::PixelShader, ID3D11PixelShader>(
+		const PublishedPlan&, const PublishedTarget&, const NativeVariantKey&, RE::BSGraphics::PixelShader*, AcquireOutcome*);
+	template RE::BSGraphics::ComputeShader* injection::AcquireNativeReplacementWrapper<RE::BSGraphics::ComputeShader, ID3D11ComputeShader>(
+		const PublishedPlan&, const PublishedTarget&, const NativeVariantKey&, RE::BSGraphics::ComputeShader*, AcquireOutcome*);
+
+	bool PrepareShaderInjectionVariants(std::span<const ShaderFamilyDescriptor> a_variants,
+		std::string& a_error)
+	{
+		const auto plan = GetService().published.load(std::memory_order_acquire);
+		if (!plan) {
+			a_error = "Shader variants requested before injection publication";
+			return false;
+		}
+		std::vector<std::shared_ptr<ShaderVariantCompilationHandle>> handles;
+		for (const auto& descriptor : a_variants) {
+			const auto* target = FindPublishedTarget(*plan, descriptor.target);
+			const auto variant = target ?
+			                         FindOrPrepareNativeVariant(*plan, *target, NativeVariantKey::From(descriptor)) :
+			                         nullptr;
+			if (!variant) {
+				a_error = "Required shader variant has no published route";
+				return false;
+			}
+			std::scoped_lock lock(variant->mutex);
+			if (!variant->compilation) {
+				a_error = "Required shader variant has no compilation";
+				return false;
+			}
+			handles.push_back(variant->compilation);
+		}
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+		for (const auto& handle : handles) {
+			while (handle->GetState() == ShaderVariantCompilationState::kPending &&
+				   std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			if (handle->GetState() != ShaderVariantCompilationState::kReady) {
+				a_error = handle->GetState() == ShaderVariantCompilationState::kFailed ?
+				              handle->GetError() :
+				              "Required shader compilation timed out";
+				return false;
+			}
+		}
+		a_error.clear();
+		return true;
+	}
+
+	bool injection::NativePixelForcesEarlyDepthStencil(
+		const RE::BSGraphics::PixelShader* a_nativePixel) noexcept
+	{
+		if (!a_nativePixel || !a_nativePixel->shader)
+			return false;
+		auto& service = GetService();
+		std::scoped_lock lock(service.nativeVariantMutex);
+		const auto metadata = service.nativeShaderMetadata.find(
+			reinterpret_cast<ID3D11DeviceChild*>(
+				a_nativePixel->shader));
+		return metadata != service.nativeShaderMetadata.end() && metadata->second.forceEarlyDepthStencil;
+	}
+
+	namespace
+	{
+		// Each loaded technique of a shader; compute entries carry their object.
+		template <class TVisit>
+		void ForEachNativeTechnique(
+			const RE::BSShader& a_shader,
+			const NativeShaderFamilyContext& a_family,
+			TVisit&& a_visit)
+		{
+			const auto supportedStages = SupportedStages(a_family.target);
+			if ((supportedStages & ShaderStageBit(ShaderStage::kVertex)) != 0) {
+				for (auto* entry : a_shader.GetVertexShaders()) {
+					if (entry && entry->shader)
+						a_visit(NativeVariantKey{ a_family, ShaderStage::kVertex, entry->id }, nullptr);
+				}
+			}
+			if ((supportedStages & ShaderStageBit(ShaderStage::kPixel)) != 0) {
+				for (auto* entry : a_shader.GetPixelShaders()) {
+					if (entry && entry->shader) {
+						a_visit(
+							NativeVariantKey{ a_family, ShaderStage::kPixel, entry->id, NativePixelForcesEarlyDepthStencil(entry) },
+							nullptr);
+					}
+				}
+			}
+			if ((supportedStages & ShaderStageBit(ShaderStage::kCompute)) != 0) {
+				for (auto* entry : a_shader.GetComputeShaders()) {
+					if (entry && entry->shader) {
+						a_visit(
+							NativeVariantKey{ a_family, ShaderStage::kCompute, entry->id },
+							reinterpret_cast<ID3D11ComputeShader*>(entry->shader));
+					}
+				}
+			}
+		}
+
+		void PrewarmVariants(std::span<const ShaderInjectionTarget> a_targets, bool a_all)
+		{
+			auto& service = GetService();
+			const auto plan = service.published.load(std::memory_order_acquire);
+			if (!plan)
+				return;
+			std::array<std::size_t, static_cast<std::size_t>(ShaderInjectionTarget::kCount)> perTarget{};
+			std::size_t total = 0;
+			const auto prewarm = [&](const NativeVariantKey& a_key) {
+				const auto targetId = a_key.family.target;
+				if ((!a_all && std::ranges::find(a_targets, targetId) == a_targets.end()) ||
+					(SupportedStages(targetId) & ShaderStageBit(a_key.stage)) == 0)
+					return;
+				const auto* target = FindPublishedTarget(*plan, targetId);
+				if (!target || target->contributions.empty())
+					return;
+				const auto variant = FindOrPrepareNativeVariant(*plan, *target, a_key);
+				if (!variant)
+					return;
+				std::scoped_lock lock(variant->mutex);
+				if (variant->compilation) {
+					++perTarget[ToIndex(targetId)];
+					++total;
+				}
+			};
+			std::vector<std::pair<const RE::BSShader*, std::shared_ptr<const NativeShaderFamilyContext>>> families;
+			std::vector<NativeVariantKey> computeKeys;
+			{
+				std::scoped_lock lock(service.nativeVariantMutex);
+				for (const auto& [shader, family] : service.shaderFamilies) {
+					if (family)
+						families.emplace_back(shader, family);
+				}
+				for (const auto& owner : service.nativeComputeOwners)
+					computeKeys.push_back(owner.second);
+			}
+			for (const auto& [shader, family] : families) {
+				// Compute entries are covered by their recorded owners below.
+				ForEachNativeTechnique(*shader, *family, [&](const NativeVariantKey& a_key, ID3D11ComputeShader* a_compute) {
+					if (!a_compute)
+						prewarm(a_key);
+				});
+			}
+			for (const auto& key : computeKeys)
+				prewarm(key);
+			std::string breakdown;
+			for (const auto& metadata : kTargets) {
+				if (const auto count = perTarget[ToIndex(metadata.id)]) {
+					breakdown += std::format("{}{}={}", breakdown.empty() ? "" : ", ", metadata.name, count);
+				}
+			}
+			L->info("Shader prewarm: {} variants queued ({})", total, breakdown.empty() ? "none" : breakdown);
+		}
+	}
+
+	void RebuildShaderInjectionVariants(std::span<const ShaderInjectionTarget> a_targets)
+	{
+		if (a_targets.empty())
+			return;
+		auto& service = GetService();
+		{
+			std::scoped_lock lock(service.nativeVariantMutex);
+			std::erase_if(service.nativeVariants, [a_targets](const auto& a_entry) {
+				return std::ranges::find(a_targets, a_entry.first.family.target) != a_targets.end();
+			});
+			service.bindingEpoch.fetch_add(1, std::memory_order_release);
+		}
+		PrewarmVariants(a_targets, false);
+	}
+
+	void ResetShaderInjectionVariants()
+	{
+		auto& service = GetService();
+		const auto plan =
+			service.published.load(std::memory_order_acquire);
+		if (!plan || !plan->compilationCache)
+			return;
+
+		plan->compilationCache->Invalidate();
+		{
+			std::scoped_lock lock(service.nativeVariantMutex);
+			service.nativeVariants.clear();
+			service.shaderSourceAvailability.clear();
+			service.unsupportedNativeVariantReported.fill(false);
+			service.bindingEpoch.fetch_add(1, std::memory_order_release);
+		}
+		PrewarmVariants({}, true);
+	}
+
+	void StopNativeShaderVariantCompilations() noexcept
+	{
+		const auto plan =
+			GetService().published.load(std::memory_order_acquire);
+		if (plan && plan->compilationCache)
+			plan->compilationCache->Stop();
+	}
+
+	void ObserveNativeShader(
+		RE::BSShader* a_shader,
+		bool a_streamIsGood) noexcept
+	{
+		if (!a_shader || !a_streamIsGood)
+			return;
+		try {
+			const auto family = InternShaderFamily(a_shader);
+			GetService().bindingEpoch.fetch_add(1, std::memory_order_release);
+			if (!family)
+				return;
+			ForEachNativeTechnique(
+				*a_shader,
+				*family,
+				[](const NativeVariantKey& a_key, ID3D11ComputeShader* a_compute) {
+					if (a_compute)
+						RecordNativeComputeShader(a_key, a_compute, true);
+					else
+						std::ignore = QueueNativeVariant(a_key);
+				});
+		} catch (const std::exception& e) {
+			CS_LOG_EVERY_MS(
+				L,
+				2000,
+				spdlog::level::warn,
+				"Native shader load prequeue failed: {}.",
+				e.what());
+		} catch (...) {
+			CS_LOG_EVERY_MS(
+				L,
+				2000,
+				spdlog::level::warn,
+				"Native shader load prequeue failed.");
+		}
+	}
+
+	namespace
+	{
+		thread_local unsigned g_observationBypassDepth = 0;
+		std::mutex g_creationHookMutex;
+
+		void ObserveNativePixelShaderBytecode(
+			const void* a_bytecode,
+			std::size_t a_bytecodeLength,
+			ID3D11DeviceChild* a_shader) noexcept
+		{
+			if (!a_bytecode || a_bytecodeLength == 0 || !a_shader) {
+				return;
+			}
+			winrt::com_ptr<ID3D11ShaderReflection> reflection;
+			if (FAILED(D3DReflect(
+					a_bytecode,
+					a_bytecodeLength,
+					IID_PPV_ARGS(reflection.put())))) {
+				return;
+			}
+			Service::NativeShaderMetadata metadata;
+			metadata.forceEarlyDepthStencil =
+				(reflection->GetRequiresFlags() & D3D_SHADER_REQUIRES_EARLY_DEPTH_STENCIL) != 0;
+			auto& service = GetService();
+			std::scoped_lock lock(service.nativeVariantMutex);
+			service.nativeShaderMetadata.insert_or_assign(a_shader, metadata);
+		}
+
+		struct CreatePixelShaderHook
+		{
+			static HRESULT STDMETHODCALLTYPE thunk(
+				ID3D11Device* a_this,
+				const void* a_bytecode,
+				SIZE_T a_bytecodeLength,
+				ID3D11ClassLinkage* a_linkage,
+				ID3D11PixelShader** a_out)
+			{
+				const auto result = func(
+					a_this, a_bytecode, a_bytecodeLength, a_linkage, a_out);
+				if (SUCCEEDED(result) && a_out && *a_out && g_observationBypassDepth == 0)
+					ObserveNativePixelShaderBytecode(a_bytecode, a_bytecodeLength, *a_out);
+				return result;
+			}
+
+			static inline decltype(&thunk) func = nullptr;
+		};
+	}
+
+	void InstallNativeShaderCreationHooks(ID3D11Device* a_device)
+	{
+		if (!a_device)
+			return;
+		std::scoped_lock lock(g_creationHookMutex);
+		if (!CreatePixelShaderHook::func)
+			stl::detour_vfunc<15, CreatePixelShaderHook>(a_device);
+	}
+
+	ScopedNativeShaderObservationBypass::ScopedNativeShaderObservationBypass() noexcept
+	{
+		++g_observationBypassDepth;
+	}
+
+	ScopedNativeShaderObservationBypass::~ScopedNativeShaderObservationBypass() noexcept
+	{
+		--g_observationBypassDepth;
+	}
+}
