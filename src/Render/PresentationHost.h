@@ -59,8 +59,8 @@ namespace cs::render
 		// Encodes with the compose pass; false unless the HDR container is active.
 		[[nodiscard]] bool ComposeToTarget(ID3D11ShaderResourceView& a_scene, ID3D11ShaderResourceView* a_interface,
 			ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept;
-		[[nodiscard]] temporal::PresentInputRetirementDiagnostics
-		GetInputRetirementDiagnostics() const noexcept;
+		[[nodiscard]] const temporal::PresentInputRetirementDiagnostics&
+		GetInputRetirementDiagnostics() const noexcept { return _retirementDiagnostics; }
 
 		void SetOutwardD3D11Device(ID3D11Device* a_device) noexcept;
 		void FailFrame(const char* a_reason) noexcept;
@@ -141,6 +141,7 @@ namespace cs::render
 		winrt::com_ptr<ID3D11Device> _chainDevice11;
 		winrt::com_ptr<ID3D12Device> _captureDevice12;
 		TemporalPresentationCallbacks _callbacks;
+		temporal::PresentInputRetirementDiagnostics _retirementDiagnostics;
 		std::unique_ptr<IPresenter> _presenter;
 		// Non-owning: the presenter above, when it is the frame-generation one.
 		D3D12FrameGenPresenter* _frameGeneration = nullptr;

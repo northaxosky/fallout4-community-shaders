@@ -1831,7 +1831,6 @@ namespace cs::render
 							  0;
 		bool ready = false;
 		bool active = false;
-		temporal::PresentInputRetirementDiagnostics retirementDiagnostics;
 		{
 			std::scoped_lock lock(_impl->mutex);
 			const auto& configuration = _impl->topology.Effective();
@@ -1841,7 +1840,6 @@ namespace cs::render
 				configuration.frameGenerationEnabled &&
 				_impl->frameGenerationEnabled.load(std::memory_order_acquire);
 			ready = _impl->host.IsFrameGenerationReady();
-			retirementDiagnostics = _impl->host.GetInputRetirementDiagnostics();
 			const auto& frame = _impl->frames[_impl->currentFrameSlot];
 			active = temporal::IsFrameGenerationActive(
 				configured, effective, ready, _impl->latency.Frame(),
@@ -1880,9 +1878,14 @@ namespace cs::render
 			.cameraFovDegrees =
 				static_cast<double>(fov) * 180.0 /
 				std::numbers::pi,
-			.cpuTiming = cpuTimings,
-			.inputRetirement = retirementDiagnostics
+			.cpuTiming = cpuTimings
 		};
+	}
+
+	const temporal::PresentInputRetirementDiagnostics&
+	TemporalPipeline::GetInputRetirementDiagnostics() const noexcept
+	{
+		return _impl->host.GetInputRetirementDiagnostics();
 	}
 
 	temporal::FrameGenerationCapabilities

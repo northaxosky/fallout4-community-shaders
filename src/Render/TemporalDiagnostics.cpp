@@ -651,7 +651,6 @@ namespace cs::render
 				render::TemporalPipeline::Get()
 					.IsSuperResolutionRuntimeReady(
 						render::temporal::SuperResolutionMethod::kFSR4))
-			.Field("fsr_provider", std::string_view{ "streamline_d3d12" })
 			.Field("upscaling_active", IsUpscalingActive())
 			.Field("dynamic_resolution_available", renderTargetManager != nullptr)
 			.Field("proxies_ready", dynamicResolution.HasProxies())
@@ -661,12 +660,6 @@ namespace cs::render
 			.Field("render_height", static_cast<std::int64_t>(renderHeight))
 			.Field("active_width", static_cast<std::int64_t>(resolution.render.width))
 			.Field("active_height", static_cast<std::int64_t>(resolution.render.height))
-			.Field(
-				"input_color_format",
-				static_cast<std::int64_t>(DXGI_FORMAT_R11G11B10_FLOAT))
-			.Field("input_transfer", std::string_view{ "linear" })
-			.Field("input_color_stage", std::string_view{ "pre_tonemap" })
-			.Field("input_lut_baked", false)
 			.Field("dynamic_width_ratio", static_cast<double>(resolution.widthRatio))
 			.Field("dynamic_height_ratio", static_cast<double>(resolution.heightRatio))
 			.Field("scale_published", _resolutionScalePublished)

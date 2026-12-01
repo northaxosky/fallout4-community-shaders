@@ -53,7 +53,7 @@ namespace cs::features
 		struct RetirementCounterField
 		{
 			std::string_view name;
-			std::uint64_t render::temporal::PresentInputRetirementDiagnostics::* value;
+			std::atomic_uint64_t render::temporal::PresentInputRetirementDiagnostics::* value;
 		};
 
 		constexpr std::array kRetirementCounterFields{
@@ -153,22 +153,13 @@ namespace cs::features
 			using render::temporal::FrameGenerationMethod;
 			const std::string_view mode = a_method == FrameGenerationMethod::kDLSSG ? "presenting_queue_order" : a_method == FrameGenerationMethod::kFSR3 || a_method == FrameGenerationMethod::kFSR4 ? "vendor_completion_fence" :
 			                                                                                                                                                                                            "none";
-			a_sink
-				.Field("input_retirement_mode", mode)
-				.Field("input_retirement_source_queue",
-					std::string_view{ "dedicated_retirement_queue" })
-				.Field("input_retirement_signal_point",
-					std::string_view{
-						"post_vendor_dependency_or_presenting_queue_bridge" });
+			a_sink.Field("input_retirement_mode", mode);
 			for (const auto& field : kRetirementCounterFields) {
-				a_sink.Field(field.name, a_diagnostics.*field.value);
+				a_sink.Field(field.name, (a_diagnostics.*field.value).load(std::memory_order_relaxed));
 			}
-			a_sink.Field("input_retirement_last_slot", a_diagnostics.lastSlot)
+			a_sink.Field("input_retirement_last_slot", a_diagnostics.lastSlot.load(std::memory_order_relaxed))
 				.Field("input_retirement_last_acquire_queued_gpu_wait",
-					a_diagnostics.lastAcquireQueuedGpuWait)
-				.Field("input_retirement_cpu_waits", a_diagnostics.globalDrainAttempts)
-				.Field("input_retirement_no_reuse_before_complete",
-					a_diagnostics.violations == 0);
+					a_diagnostics.lastAcquireQueuedGpuWait.load(std::memory_order_relaxed));
 		}
 	}  // namespace
 
@@ -235,8 +226,6 @@ namespace cs::features
 			.Field("effective_dlssg_dynamic_target_fps",
 				status.effective.frameGenerationConfiguration
 					.dynamicTargetFrameRate)
-			.Field("provider_transport",
-				std::string_view{ "streamline_d3d12" })
 			.Field("proxy_installed", status.session.proxyInstalled)
 			.Field("ready", diagnostics.ready)
 			.Field("active", diagnostics.active)
@@ -245,8 +234,6 @@ namespace cs::features
 			.Field("input_color_format",
 				static_cast<std::int64_t>(diagnostics.inputColor.resourceFormat))
 			.Field("input_transfer", TransferName(diagnostics.inputColor.transfer))
-			.Field("input_color_stage", std::string_view{ "post_tonemap_lut" })
-			.Field("input_lut_baked", true)
 			.Field("last_alpha_conditioned", diagnostics.alphaConditioned)
 			.Field("alpha_conditioned_captures", diagnostics.conditionedCaptures)
 			.Field("raw_captures", diagnostics.rawCaptures)
@@ -333,19 +320,12 @@ namespace cs::features
 			.Field("failure", status.failure);
 		fidelityFxCapabilities.fsr4FrameGeneration.CollectTelemetry(a_sink, "fsr4_mlfg_", true);
 		a_sink.Field("cpu_phase_timings_available", diagnostics.cpuTiming.available)
-			.Field("cpu_phase_timing_units", std::string_view{ "milliseconds" })
-			.Field("cpu_phase_timing_window_capacity",
-				render::FrameGenerationCpuTimingCollector<>::kCapacity)
-			.Field("cpu_phase_timings_are_gpu_execution", false)
-			.Field("copy_record_cpu_is_gpu_copy_cost", false)
 			.Field("last_fg_frame_time_input_available",
 				diagnostics.cpuTiming.frameTimeInputAvailable)
 			.Field("last_fg_frame_time_input_ms",
-				diagnostics.cpuTiming.lastFrameTimeInputMilliseconds)
-			.Field("sdk_present_cpu_excludes_test", true)
-			.Field("sdk_present_cpu_includes_retries", true);
+				diagnostics.cpuTiming.lastFrameTimeInputMilliseconds);
 		PublishRetirementDiagnostics(
-			a_sink, diagnostics.inputRetirement, status.effective.frameGeneration);
+			a_sink, pipeline.GetInputRetirementDiagnostics(), status.effective.frameGeneration);
 		PublishCpuTimings(a_sink, diagnostics.cpuTiming);
 	}
 

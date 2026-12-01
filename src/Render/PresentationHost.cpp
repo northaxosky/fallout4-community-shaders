@@ -84,7 +84,7 @@ namespace cs::render
 			if (a_provider) {
 				std::unique_ptr<D3D12FrameGenPresenter> presenter;
 				const auto created = D3D12FrameGenPresenter::Create(
-					a_bridge, *a_provider, _callbacks, request, _hdrContainer, presenter);
+					a_bridge, *a_provider, _callbacks, _retirementDiagnostics, request, _hdrContainer, presenter);
 				if (created.Succeeded()) {
 					_frameGeneration = presenter.get();
 					_presenter = std::move(presenter);
@@ -305,12 +305,6 @@ namespace cs::render
 	SharedD3D11D3D12Texture* PresentationHost::GetMotionTexture() const noexcept
 	{
 		return _frameGeneration ? _frameGeneration->GetMotionTexture() : nullptr;
-	}
-
-	temporal::PresentInputRetirementDiagnostics
-	PresentationHost::GetInputRetirementDiagnostics() const noexcept
-	{
-		return _frameGeneration ? _frameGeneration->GetInputRetirementDiagnostics() : temporal::PresentInputRetirementDiagnostics{};
 	}
 
 	void PresentationHost::SetOutwardD3D11Device(ID3D11Device* a_device) noexcept

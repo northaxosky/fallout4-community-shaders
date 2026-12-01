@@ -129,7 +129,6 @@ namespace cs::render
 		std::int64_t cameraFrameDelta = 0;
 		double cameraFovDegrees = 0.0;
 		FrameGenerationCpuTimingCollector<>::Snapshot cpuTiming;
-		temporal::PresentInputRetirementDiagnostics inputRetirement;
 	};
 
 	struct FrameGenerationDebugTexture
@@ -237,6 +236,9 @@ namespace cs::render
 			bool a_includeLiveEngineState = true) const noexcept;
 		[[nodiscard]] temporal::FrameGenerationCapabilities
 		GetFrameGenerationCapabilities() const noexcept;
+		// Static lifetime: the host owns it.
+		[[nodiscard]] const temporal::PresentInputRetirementDiagnostics&
+		GetInputRetirementDiagnostics() const noexcept;
 		[[nodiscard]] temporal::FidelityFXCapabilities
 		GetFidelityFXCapabilities() const noexcept;
 		[[nodiscard]] FrameGenerationCaptureResources

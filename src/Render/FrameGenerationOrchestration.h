@@ -148,60 +148,9 @@ namespace cs::render::temporal
 		std::uint64_t queueIdentity = 0;
 	};
 
+	// Cumulative across presenters; telemetry reads it in place.
 	struct PresentInputRetirementDiagnostics
 	{
-		std::uint64_t acquisitions = 0;
-		std::uint64_t immediateAcquisitions = 0;
-		std::uint64_t gpuWaits = 0;
-		std::uint64_t globalDrainAttempts = 0;
-		std::uint64_t globalDrainFailures = 0;
-		std::uint64_t waitFailures = 0;
-		std::uint64_t signals = 0;
-		std::uint64_t signalFailures = 0;
-		std::uint64_t violations = 0;
-		std::uint64_t resizeDrains = 0;
-		std::uint64_t teardownDrains = 0;
-		std::uint64_t lastRealFrame = 0;
-		std::uint64_t lastResourceGeneration = 0;
-		std::uint64_t lastRequiredFence = 0;
-		std::uint64_t lastCompletedFence = 0;
-		std::uint64_t waitCpuMicroseconds = 0;
-		std::uint32_t lastSlot = 0;
-		bool lastAcquireQueuedGpuWait = false;
-	};
-
-	struct AtomicPresentInputRetirementDiagnostics
-	{
-		[[nodiscard]] PresentInputRetirementDiagnostics Snapshot() const noexcept
-		{
-			return { .acquisitions = acquisitions.load(std::memory_order_relaxed),
-				.immediateAcquisitions =
-					immediateAcquisitions.load(std::memory_order_relaxed),
-				.gpuWaits = gpuWaits.load(std::memory_order_relaxed),
-				.globalDrainAttempts =
-					globalDrainAttempts.load(std::memory_order_relaxed),
-				.globalDrainFailures =
-					globalDrainFailures.load(std::memory_order_relaxed),
-				.waitFailures = waitFailures.load(std::memory_order_relaxed),
-				.signals = signals.load(std::memory_order_relaxed),
-				.signalFailures = signalFailures.load(std::memory_order_relaxed),
-				.violations = violations.load(std::memory_order_relaxed),
-				.resizeDrains = resizeDrains.load(std::memory_order_relaxed),
-				.teardownDrains = teardownDrains.load(std::memory_order_relaxed),
-				.lastRealFrame = lastRealFrame.load(std::memory_order_relaxed),
-				.lastResourceGeneration =
-					lastResourceGeneration.load(std::memory_order_relaxed),
-				.lastRequiredFence =
-					lastRequiredFence.load(std::memory_order_relaxed),
-				.lastCompletedFence =
-					lastCompletedFence.load(std::memory_order_relaxed),
-				.waitCpuMicroseconds =
-					waitCpuMicroseconds.load(std::memory_order_relaxed),
-				.lastSlot = lastSlot.load(std::memory_order_relaxed),
-				.lastAcquireQueuedGpuWait =
-					lastAcquireQueuedGpuWait.load(std::memory_order_relaxed) };
-		}
-
 		std::atomic_uint64_t acquisitions{ 0 };
 		std::atomic_uint64_t immediateAcquisitions{ 0 };
 		std::atomic_uint64_t gpuWaits{ 0 };

@@ -42,9 +42,10 @@ namespace cs::render
 
 	D3D12FrameGenPresenter::D3D12FrameGenPresenter(InteropBridge& a_bridge,
 		temporal::IFrameGenerationProvider& a_provider,
-		const TemporalPresentationCallbacks& a_callbacks, bool a_hdrContainer) noexcept :
+		const TemporalPresentationCallbacks& a_callbacks, temporal::PresentInputRetirementDiagnostics& a_retirement,
+		bool a_hdrContainer) noexcept :
 		_bridge(a_bridge),
-		_provider(a_provider), _callbacks(a_callbacks), _hdrContainer(a_hdrContainer)
+		_provider(a_provider), _callbacks(a_callbacks), _retirementDiagnostics(a_retirement), _hdrContainer(a_hdrContainer)
 	{}
 
 	D3D12FrameGenPresenter::~D3D12FrameGenPresenter()
@@ -69,8 +70,8 @@ namespace cs::render
 
 	temporal::ProviderResult D3D12FrameGenPresenter::Create(InteropBridge& a_bridge,
 		temporal::IFrameGenerationProvider& a_provider,
-		const TemporalPresentationCallbacks& a_callbacks, const ChainRequest& a_request,
-		bool a_hdrContainer, std::unique_ptr<D3D12FrameGenPresenter>& a_presenter) noexcept
+		const TemporalPresentationCallbacks& a_callbacks, temporal::PresentInputRetirementDiagnostics& a_retirement,
+		const ChainRequest& a_request, bool a_hdrContainer, std::unique_ptr<D3D12FrameGenPresenter>& a_presenter) noexcept
 	{
 		using temporal::FailureDomain;
 		using temporal::ProviderResult;
@@ -78,7 +79,7 @@ namespace cs::render
 			return ProviderResult::Fail("The interop bridge is unavailable.", FailureDomain::kTransport);
 		}
 		std::unique_ptr<D3D12FrameGenPresenter> presenter{
-			new D3D12FrameGenPresenter(a_bridge, a_provider, a_callbacks, a_hdrContainer)
+			new D3D12FrameGenPresenter(a_bridge, a_provider, a_callbacks, a_retirement, a_hdrContainer)
 		};
 		ProviderResult failure{ .code = temporal::ProviderResultCode::kSuccess };
 		try {
