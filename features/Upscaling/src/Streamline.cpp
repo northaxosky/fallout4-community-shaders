@@ -247,6 +247,61 @@ namespace cs::features
 			return "the provider reported an unknown unavailable reason";
 		}
 
+		// Fields both FSR 4 capability queries report; versions are per query.
+		template <class Capabilities>
+		render::temporal::FidelityFXAlgorithmCapability ToCapability(
+			sl::Result a_result, const Capabilities& a_capabilities) noexcept
+		{
+			render::temporal::FidelityFXAlgorithmCapability capability;
+			capability.availability = ClassifyCapability(a_result, a_capabilities.available);
+			capability.unavailableReason = static_cast<std::uint32_t>(a_capabilities.unavailableReason);
+			capability.windows11OrGreater = a_capabilities.windows11OrGreater == sl::Boolean::eTrue;
+			capability.shaderModelMajor = a_capabilities.shaderModelMajor;
+			capability.shaderModelMinor = a_capabilities.shaderModelMinor;
+			capability.d3d12RuntimeSource = static_cast<std::uint32_t>(a_capabilities.d3d12RuntimeSource);
+			capability.d3d12CoreVersionMajor = a_capabilities.d3d12CoreVersionMajor;
+			capability.d3d12CoreVersionMinor = a_capabilities.d3d12CoreVersionMinor;
+			capability.d3d12CoreVersionPatch = a_capabilities.d3d12CoreVersionPatch;
+			capability.d3d12CoreVersionRevision = a_capabilities.d3d12CoreVersionRevision;
+			capability.requestedD3D12SDKVersion = a_capabilities.requestedD3D12SDKVersion;
+			return capability;
+		}
+
+		// Shared FSR 4 validation; transport adds the swapchain version.
+		render::temporal::ProviderResult ValidateFSR4Capability(
+			const render::temporal::FidelityFXAlgorithmCapability& a_capability,
+			std::string_view a_name,
+			render::temporal::FailureDomain a_domain,
+			bool a_transport)
+		{
+			using render::temporal::ProviderResultCode;
+			if (a_capability.availability == render::temporal::CapabilityAvailability::kUnknown) {
+				return {
+					.code = ProviderResultCode::kUnavailable,
+					.message = std::format("{} capability could not be queried from the loaded Streamline provider.", a_name),
+					.failureDomain = render::temporal::FailureDomain::kStreamline
+				};
+			}
+			if (a_capability.IsAvailable())
+				return { .code = ProviderResultCode::kSuccess };
+			const auto transport = a_transport ?
+			                           std::format(", swapchain {}.{}.{}", a_capability.transportVersionMajor, a_capability.transportVersionMinor, a_capability.transportVersionPatch) :
+			                           std::string{};
+			return {
+				.code = ProviderResultCode::kUnavailable,
+				.message = std::format(
+					"{} is unavailable because {} (reason {}, provider {}.{}.{}{}).",
+					a_name,
+					FSRUnavailableReasonText(static_cast<sl::FSRUnavailableReason>(a_capability.unavailableReason)),
+					a_capability.unavailableReason,
+					a_capability.versionMajor,
+					a_capability.versionMinor,
+					a_capability.versionPatch,
+					transport),
+				.failureDomain = a_domain
+			};
+		}
+
 		constexpr UINT NVIDIA_VENDOR_ID = 0x10DE;
 
 		void LoggingCallback(sl::LogType type, const char* msg)
@@ -502,14 +557,8 @@ namespace cs::features
 		_dlssGAvailability.store(
 			render::temporal::CapabilityAvailability::kUnknown,
 			std::memory_order_release);
-		_fsr4SrAvailability.store(
-			render::temporal::CapabilityAvailability::kUnknown,
-			std::memory_order_release);
-		_fsr4FgAvailability.store(
-			render::temporal::CapabilityAvailability::kUnknown,
-			std::memory_order_release);
-		_fsr4SrRuntimeDiagnostics.Reset();
-		_fsr4FgRuntimeDiagnostics.Reset();
+		std::scoped_lock lock(_fidelityFxMutex);
+		_fidelityFx = {};
 	}
 
 	void Streamline::CheckFeatures(IDXGIAdapter* a_adapter)
@@ -720,56 +769,26 @@ namespace cs::features
 			sl::FSRCapabilities capabilities{};
 			const auto result = slFSRGetCapabilities(
 				sl::FSRAlgorithm::eFSR4, capabilities);
-			_fsr4SrUnavailableReason.store(
-				static_cast<std::uint32_t>(
-					capabilities.unavailableReason),
-				std::memory_order_relaxed);
-			_fsr4SrVersionMajor.store(
-				capabilities.providerVersionMajor,
-				std::memory_order_relaxed);
-			_fsr4SrVersionMinor.store(
-				capabilities.providerVersionMinor,
-				std::memory_order_relaxed);
-			_fsr4SrVersionPatch.store(
-				capabilities.providerVersionPatch,
-				std::memory_order_relaxed);
-			_fsr4SrRuntimeDiagnostics.Store(capabilities);
-			_fsr4SrAvailability.store(
-				ClassifyCapability(
-					result, capabilities.available),
-				std::memory_order_release);
+			auto capability = ToCapability(result, capabilities);
+			capability.versionMajor = capabilities.providerVersionMajor;
+			capability.versionMinor = capabilities.providerVersionMinor;
+			capability.versionPatch = capabilities.providerVersionPatch;
+			std::scoped_lock lock(_fidelityFxMutex);
+			_fidelityFx.fsr4SuperResolution = capability;
 		}
 		if (featureFSRG && slFSRGGetCapabilities) {
 			sl::FSRGCapabilities capabilities{};
 			const auto result = slFSRGGetCapabilities(
 				sl::FSRGAlgorithm::eFSR4, capabilities);
-			_fsr4FgUnavailableReason.store(
-				static_cast<std::uint32_t>(
-					capabilities.unavailableReason),
-				std::memory_order_relaxed);
-			_fsr4FgVersionMajor.store(
-				capabilities.frameGenerationVersionMajor,
-				std::memory_order_relaxed);
-			_fsr4FgVersionMinor.store(
-				capabilities.frameGenerationVersionMinor,
-				std::memory_order_relaxed);
-			_fsr4FgVersionPatch.store(
-				capabilities.frameGenerationVersionPatch,
-				std::memory_order_relaxed);
-			_fsr4SwapchainVersionMajor.store(
-				capabilities.swapchainVersionMajor,
-				std::memory_order_relaxed);
-			_fsr4SwapchainVersionMinor.store(
-				capabilities.swapchainVersionMinor,
-				std::memory_order_relaxed);
-			_fsr4SwapchainVersionPatch.store(
-				capabilities.swapchainVersionPatch,
-				std::memory_order_relaxed);
-			_fsr4FgRuntimeDiagnostics.Store(capabilities);
-			_fsr4FgAvailability.store(
-				ClassifyCapability(
-					result, capabilities.available),
-				std::memory_order_release);
+			auto capability = ToCapability(result, capabilities);
+			capability.versionMajor = capabilities.frameGenerationVersionMajor;
+			capability.versionMinor = capabilities.frameGenerationVersionMinor;
+			capability.versionPatch = capabilities.frameGenerationVersionPatch;
+			capability.transportVersionMajor = capabilities.swapchainVersionMajor;
+			capability.transportVersionMinor = capabilities.swapchainVersionMinor;
+			capability.transportVersionPatch = capabilities.swapchainVersionPatch;
+			std::scoped_lock lock(_fidelityFxMutex);
+			_fidelityFx.fsr4FrameGeneration = capability;
 		}
 	}
 
@@ -1836,35 +1855,7 @@ namespace cs::features
 						   .failureDomain = FailureDomain::kStreamline
 					   };
 		}
-		const auto capability =
-			GetFidelityFXCapabilities().fsr4SuperResolution;
-		if (capability.availability ==
-			render::temporal::CapabilityAvailability::kUnknown) {
-			return {
-				.code = ProviderResultCode::kUnavailable,
-				.message =
-					"FSR 4 capability could not be queried from the "
-					"loaded Streamline provider.",
-				.failureDomain = FailureDomain::kStreamline
-			};
-		}
-		if (!capability.IsAvailable()) {
-			return {
-				.code = ProviderResultCode::kUnavailable,
-				.message = std::format(
-					"FSR 4 super resolution is unavailable because {} "
-					"(reason {}, provider {}.{}.{}).",
-					FSRUnavailableReasonText(
-						static_cast<sl::FSRUnavailableReason>(
-							capability.unavailableReason)),
-					capability.unavailableReason,
-					capability.versionMajor,
-					capability.versionMinor,
-					capability.versionPatch),
-				.failureDomain = FailureDomain::kSuperResolution
-			};
-		}
-		return { .code = ProviderResultCode::kSuccess };
+		return ValidateFSR4Capability(GetFidelityFXCapabilities().fsr4SuperResolution, "FSR 4 super resolution", FailureDomain::kSuperResolution, false);
 	}
 
 	render::temporal::ProviderResult Streamline::ValidateFSRGAlgorithm(
@@ -1885,83 +1876,14 @@ namespace cs::features
 						   .failureDomain = FailureDomain::kStreamline
 					   };
 		}
-		const auto capability =
-			GetFidelityFXCapabilities().fsr4FrameGeneration;
-		if (capability.availability ==
-			render::temporal::CapabilityAvailability::kUnknown) {
-			return {
-				.code = ProviderResultCode::kUnavailable,
-				.message =
-					"FSR 4 ML frame-generation capability could not "
-					"be queried from the loaded Streamline provider.",
-				.failureDomain = FailureDomain::kStreamline
-			};
-		}
-		if (!capability.IsAvailable()) {
-			return {
-				.code = ProviderResultCode::kUnavailable,
-				.message = std::format(
-					"FSR 4 ML frame generation is unavailable because "
-					"{} (reason {}, provider {}.{}.{}, swapchain "
-					"{}.{}.{}).",
-					FSRUnavailableReasonText(
-						static_cast<sl::FSRUnavailableReason>(
-							capability.unavailableReason)),
-					capability.unavailableReason,
-					capability.versionMajor,
-					capability.versionMinor,
-					capability.versionPatch,
-					capability.transportVersionMajor,
-					capability.transportVersionMinor,
-					capability.transportVersionPatch),
-				.failureDomain = FailureDomain::kFrameGeneration
-			};
-		}
-		return { .code = ProviderResultCode::kSuccess };
+		return ValidateFSR4Capability(GetFidelityFXCapabilities().fsr4FrameGeneration, "FSR 4 ML frame generation", FailureDomain::kFrameGeneration, true);
 	}
 
 	render::temporal::FidelityFXCapabilities
 	Streamline::GetFidelityFXCapabilities() const noexcept
 	{
-		render::temporal::FidelityFXCapabilities result;
-		result.fsr4SuperResolution = {
-			.availability = _fsr4SrAvailability.load(
-				std::memory_order_acquire),
-			.unavailableReason = _fsr4SrUnavailableReason.load(
-				std::memory_order_relaxed),
-			.versionMajor = _fsr4SrVersionMajor.load(
-				std::memory_order_relaxed),
-			.versionMinor = _fsr4SrVersionMinor.load(
-				std::memory_order_relaxed),
-			.versionPatch = _fsr4SrVersionPatch.load(
-				std::memory_order_relaxed)
-		};
-		_fsr4SrRuntimeDiagnostics.Load(
-			result.fsr4SuperResolution);
-		result.fsr4FrameGeneration = {
-			.availability = _fsr4FgAvailability.load(
-				std::memory_order_acquire),
-			.unavailableReason = _fsr4FgUnavailableReason.load(
-				std::memory_order_relaxed),
-			.versionMajor = _fsr4FgVersionMajor.load(
-				std::memory_order_relaxed),
-			.versionMinor = _fsr4FgVersionMinor.load(
-				std::memory_order_relaxed),
-			.versionPatch = _fsr4FgVersionPatch.load(
-				std::memory_order_relaxed),
-			.transportVersionMajor =
-				_fsr4SwapchainVersionMajor.load(
-					std::memory_order_relaxed),
-			.transportVersionMinor =
-				_fsr4SwapchainVersionMinor.load(
-					std::memory_order_relaxed),
-			.transportVersionPatch =
-				_fsr4SwapchainVersionPatch.load(
-					std::memory_order_relaxed)
-		};
-		_fsr4FgRuntimeDiagnostics.Load(
-			result.fsr4FrameGeneration);
-		return result;
+		std::scoped_lock lock(_fidelityFxMutex);
+		return _fidelityFx;
 	}
 
 	bool Streamline::CheckFSRGCompletionCapability(

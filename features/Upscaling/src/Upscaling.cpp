@@ -346,45 +346,7 @@ namespace cs::features
 			.Field("reflex_simulation_to_present_us", latency.simulationToPresentUs)
 			.Field("reflex_gpu_frame_time_us", latency.gpuFrameTimeUs)
 			.Field("latency_pauses", status.latency.pauses);
-		a_sink
-			.Field("fsr4_capability",
-				static_cast<std::uint8_t>(
-					capabilities.fsr4SuperResolution
-						.availability))
-			.Field("fsr4_unavailable_reason",
-				capabilities.fsr4SuperResolution
-					.unavailableReason)
-			.Field("fsr4_provider_version_major",
-				capabilities.fsr4SuperResolution.versionMajor)
-			.Field("fsr4_provider_version_minor",
-				capabilities.fsr4SuperResolution.versionMinor)
-			.Field("fsr4_provider_version_patch",
-				capabilities.fsr4SuperResolution.versionPatch)
-			.Field("fsr4_windows_11_or_greater",
-				capabilities.fsr4SuperResolution
-					.windows11OrGreater)
-			.Field("fsr4_shader_model_major",
-				capabilities.fsr4SuperResolution.shaderModelMajor)
-			.Field("fsr4_shader_model_minor",
-				capabilities.fsr4SuperResolution.shaderModelMinor)
-			.Field("fsr4_d3d12_runtime_source",
-				capabilities.fsr4SuperResolution
-					.d3d12RuntimeSource)
-			.Field("fsr4_d3d12_core_version_major",
-				capabilities.fsr4SuperResolution
-					.d3d12CoreVersionMajor)
-			.Field("fsr4_d3d12_core_version_minor",
-				capabilities.fsr4SuperResolution
-					.d3d12CoreVersionMinor)
-			.Field("fsr4_d3d12_core_version_patch",
-				capabilities.fsr4SuperResolution
-					.d3d12CoreVersionPatch)
-			.Field("fsr4_d3d12_core_version_revision",
-				capabilities.fsr4SuperResolution
-					.d3d12CoreVersionRevision)
-			.Field("fsr4_requested_d3d12_sdk_version",
-				capabilities.fsr4SuperResolution
-					.requestedD3D12SDKVersion);
+		capabilities.fsr4SuperResolution.CollectTelemetry(a_sink, "fsr4_", false);
 	}
 	std::span<const FeatureDebugView> Upscaling::GetDebugViews() const noexcept
 	{

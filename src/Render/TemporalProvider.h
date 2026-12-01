@@ -598,6 +598,32 @@ namespace cs::render::temporal
 		{
 			return availability == CapabilityAvailability::kSupported;
 		}
+
+		// Publishes every field under a_prefix; transport adds the swapchain version.
+		template <class Sink>
+		void CollectTelemetry(Sink& a_sink, std::string_view a_prefix, bool a_transport) const
+		{
+			const auto key = [&](std::string_view a_name) { return std::string(a_prefix).append(a_name); };
+			a_sink.Field(key("capability"), static_cast<std::uint8_t>(availability))
+				.Field(key("unavailable_reason"), unavailableReason)
+				.Field(key("provider_version_major"), versionMajor)
+				.Field(key("provider_version_minor"), versionMinor)
+				.Field(key("provider_version_patch"), versionPatch);
+			if (a_transport) {
+				a_sink.Field(key("swapchain_version_major"), transportVersionMajor)
+					.Field(key("swapchain_version_minor"), transportVersionMinor)
+					.Field(key("swapchain_version_patch"), transportVersionPatch);
+			}
+			a_sink.Field(key("windows_11_or_greater"), windows11OrGreater)
+				.Field(key("shader_model_major"), shaderModelMajor)
+				.Field(key("shader_model_minor"), shaderModelMinor)
+				.Field(key("d3d12_runtime_source"), d3d12RuntimeSource)
+				.Field(key("d3d12_core_version_major"), d3d12CoreVersionMajor)
+				.Field(key("d3d12_core_version_minor"), d3d12CoreVersionMinor)
+				.Field(key("d3d12_core_version_patch"), d3d12CoreVersionPatch)
+				.Field(key("d3d12_core_version_revision"), d3d12CoreVersionRevision)
+				.Field(key("requested_d3d12_sdk_version"), requestedD3D12SDKVersion);
+		}
 	};
 
 	struct FidelityFXCapabilities

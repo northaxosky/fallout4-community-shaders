@@ -295,58 +295,6 @@ namespace cs::features
 					status.effective.frameGenerationConfiguration
 							.dynamicTargetFrameRate > 0.0f &&
 					diagnostics.capabilities.vsyncEnabled)
-			.Field("fsr4_mlfg_capability",
-				static_cast<std::uint8_t>(
-					fidelityFxCapabilities.fsr4FrameGeneration
-						.availability))
-			.Field("fsr4_mlfg_unavailable_reason",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.unavailableReason)
-			.Field("fsr4_mlfg_provider_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionMajor)
-			.Field("fsr4_mlfg_provider_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionMinor)
-			.Field("fsr4_mlfg_provider_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionPatch)
-			.Field("fsr4_mlfg_swapchain_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionMajor)
-			.Field("fsr4_mlfg_swapchain_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionMinor)
-			.Field("fsr4_mlfg_swapchain_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionPatch)
-			.Field("fsr4_mlfg_windows_11_or_greater",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.windows11OrGreater)
-			.Field("fsr4_mlfg_shader_model_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.shaderModelMajor)
-			.Field("fsr4_mlfg_shader_model_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.shaderModelMinor)
-			.Field("fsr4_mlfg_d3d12_runtime_source",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12RuntimeSource)
-			.Field("fsr4_mlfg_d3d12_core_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionMajor)
-			.Field("fsr4_mlfg_d3d12_core_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionMinor)
-			.Field("fsr4_mlfg_d3d12_core_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionPatch)
-			.Field("fsr4_mlfg_d3d12_core_version_revision",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionRevision)
-			.Field("fsr4_mlfg_requested_d3d12_sdk_version",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.requestedD3D12SDKVersion)
 			.Field("dlssg_provider_status",
 				diagnostics.capabilities.providerStatus)
 			.Field("dlssg_device_generation",
@@ -383,6 +331,7 @@ namespace cs::features
 			.Field("trace_entries", status.traceEntryCount)
 			.Field("pending_restart", status.pending.required)
 			.Field("failure", status.failure);
+		fidelityFxCapabilities.fsr4FrameGeneration.CollectTelemetry(a_sink, "fsr4_mlfg_", true);
 		a_sink.Field("cpu_phase_timings_available", diagnostics.cpuTiming.available)
 			.Field("cpu_phase_timing_units", std::string_view{ "milliseconds" })
 			.Field("cpu_phase_timing_window_capacity",
