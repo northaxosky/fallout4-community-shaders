@@ -34,8 +34,6 @@ namespace cs::render
 		[[nodiscard]] bool DrawsToProxy(ID3D11DeviceContext& a_context) const noexcept;
 
 	private:
-		InterfaceLayer();
-
 		void RestoreFrameTarget(ID3D11DeviceContext& a_context);
 
 		engine::RenderTargetSwap _sceneSwap;
@@ -43,6 +41,6 @@ namespace cs::render
 		bool _blendTouched = false;  // Render thread only.
 		std::atomic<ID3D11RenderTargetView*> _proxyTarget{ nullptr };
 
-		engine::DerivedBlendStates _translations;
+		DerivedBlendStateCache _translations{ "InterfaceLayer/Blend" };
 	};
 }

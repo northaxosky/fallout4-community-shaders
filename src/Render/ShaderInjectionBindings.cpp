@@ -209,9 +209,10 @@ namespace cs::engine
 		RecordShaderInjectionD3DBinds();
 	}
 
-	void CaptureShaderInjectionBlendState(ID3D11DeviceContext* a_context) noexcept
+	bool CaptureShaderInjectionBlendState(ID3D11DeviceContext* a_context) noexcept
 	{
 		CaptureBindings(a_context, ShaderResourceType::kBlendState, 0, 1);
+		return t_bindings != nullptr;
 	}
 
 	void CaptureShaderInjectionRenderTargets(ID3D11DeviceContext* a_context) noexcept
@@ -249,6 +250,8 @@ namespace cs::engine
 			t_drawMetrics.frameBindings = GetFrameBindingMetrics();
 			g_completedDrawMetrics = t_drawMetrics;
 		}
+		for (auto& runtime : GetService().runtime)
+			runtime.frameNativeDraws.store(0, std::memory_order_relaxed);
 		const bool collect = telemetry::pump::Enabled();
 		g_collectMetrics.store(collect, std::memory_order_relaxed);
 		t_drawMetrics = { .frame = a_frame };
@@ -414,6 +417,8 @@ namespace cs::engine
 			if (render::forward_draw::Covers(a_target.id))
 				render::forward_draw::BindDescriptor(a_context);
 			DispatchPublishedTarget(a_target, ShaderStage::kPixel, a_context);
+			for (const auto& finalize : GetService().finalizers[ToIndex(a_target.id)])
+				render::RunRenderCallback(nullptr, kTargets[ToIndex(a_target.id)].name, [&] { finalize(a_context); });
 			t_samplerMask = previousMask;
 		}
 
@@ -585,6 +590,8 @@ namespace cs::engine
 		if (!entry.family || !ShaderEnabled(entry.target)) {
 			if (miss)
 				Tally(t_drawMetrics.bindResolveMisses);
+			if (entry.family && native.pixel)
+				service.runtime[ToIndex(entry.target)].frameNativeDraws.fetch_add(1, std::memory_order_relaxed);
 			t_bound = nullptr;
 			return native;
 		}
@@ -598,6 +605,8 @@ namespace cs::engine
 		auto& runtime = service.runtime[ToIndex(entry.target)];
 		Tally(runtime.matches, entry.matches);
 		Tally(runtime.substitutions, (entry.replaced.vertex != native.vertex) + (entry.replaced.pixel != native.pixel));
+		if (native.pixel && entry.replaced.pixel == native.pixel)
+			runtime.frameNativeDraws.fetch_add(1, std::memory_order_relaxed);
 		return entry.replaced;
 	}
 

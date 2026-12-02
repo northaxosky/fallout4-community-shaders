@@ -60,16 +60,6 @@ namespace cs::render
 			}
 		}
 
-		bool TranslateBlendDesc(D3D11_BLEND_DESC& a_desc)
-		{
-			bool changed = false;
-			for (auto& target : a_desc.RenderTarget) {
-				if (!TranslateTarget(target, changed))
-					L->warn("A blend state depends on the destination color and is drawn unchanged on the interface layer.");
-			}
-			return changed;
-		}
-
 		// ShaderFlags::DIRTY_BLEND_STATE, with the engine's last-draw compare defeated.
 		void InvalidateEngineBlendState() noexcept
 		{
@@ -80,9 +70,6 @@ namespace cs::render
 			context->lastDrawCallShadowState.stateUpdateFlags = UINT32_MAX;
 		}
 	}
-
-	InterfaceLayer::InterfaceLayer() :
-		_translations(&TranslateBlendDesc, "InterfaceLayer/Blend") {}
 
 	InterfaceLayer& InterfaceLayer::Get() noexcept
 	{
@@ -187,6 +174,15 @@ namespace cs::render
 
 	ID3D11BlendState* InterfaceLayer::Translate(ID3D11BlendState* a_state)
 	{
-		return _translations.Get(a_state);
+		return _translations.Resolve(a_state, 0, [a_state](D3D11_BLEND_DESC desc) -> std::optional<D3D11_BLEND_DESC> {
+			bool changed = false;
+			for (auto& target : desc.RenderTarget) {
+				if (!TranslateTarget(target, changed)) {
+					L->warn("Blend state {} depends on the destination color and is drawn unchanged on the interface layer.",
+						static_cast<const void*>(a_state));
+				}
+			}
+			return changed ? std::optional{ desc } : std::nullopt;
+		});
 	}
 }

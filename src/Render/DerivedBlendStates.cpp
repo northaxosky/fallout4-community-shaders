@@ -3,37 +3,65 @@
 #include "Log.h"
 #include "Render/Annotation.h"
 
-namespace cs::engine
+#include <format>
+
+namespace cs::render
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.render.derivedblendstates");
+		auto* L = cs::log::Get("cs.render.derivedblend");
 	}
 
-	ID3D11BlendState* DerivedBlendStates::Get(ID3D11BlendState* a_source)
+	DerivedBlendStateCache::Entry DerivedBlendStateCache::Create(
+		ID3D11BlendState* a_source, const D3D11_BLEND_DESC& a_sourceDesc, const std::optional<D3D11_BLEND_DESC>& a_derived)
 	{
-		const std::scoped_lock lock{ _lock };
-		auto found = _entries.find(a_source);
-		if (found == _entries.end())
-			found = _entries.emplace(a_source, Build(a_source)).first;
-		auto* derived = found->second.derived.get();
-		return derived ? derived : a_source;
-	}
-
-	DerivedBlendStates::Entry DerivedBlendStates::Build(ID3D11BlendState* a_source) const
-	{
-		Entry result;
-		result.source.copy_from(a_source);
-		D3D11_BLEND_DESC desc{};
-		a_source->GetDesc(&desc);
-		if (!_mutate(desc))
-			return result;
+		Entry entry;
+		entry.source.copy_from(a_source);
+		entry.description = DescribeBlendState(a_sourceDesc);
+		if (!a_derived)
+			return entry;
 		winrt::com_ptr<ID3D11Device> device;
 		a_source->GetDevice(device.put());
-		if (FAILED(device->CreateBlendState(&desc, result.derived.put())))
+		if (FAILED(device->CreateBlendState(&*a_derived, entry.derived.put()))) {
 			L->error("{}: could not derive a blend state from {}.", _name, static_cast<const void*>(a_source));
-		else
-			cs::render::annotation::SetName(result.derived.get(), _name);
-		return result;
+			return entry;
+		}
+		// D3D11 returns the same object for an identical descriptor.
+		if (entry.derived.get() == a_source) {
+			entry.derived = nullptr;
+		} else {
+			_derivedStates.insert(entry.derived.get());
+			annotation::SetName(entry.derived.get(), _name);
+		}
+		return entry;
+	}
+
+	bool DerivedBlendStateCache::IsDerived(ID3D11BlendState* a_state) const
+	{
+		const std::scoped_lock lock{ _lock };
+		return _derivedStates.contains(a_state);
+	}
+
+	std::vector<DerivedBlendStateCache::Census> DerivedBlendStateCache::TakeCensus() const
+	{
+		const std::scoped_lock lock{ _lock };
+		std::vector<Census> census;
+		census.reserve(_entries.size());
+		for (const auto& [key, entry] : _entries)
+			census.push_back({ entry.description, key.policy, entry.derived != nullptr, entry.uses });
+		return census;
+	}
+
+	std::string DescribeBlendState(const D3D11_BLEND_DESC& a_desc)
+	{
+		auto text = std::format("independent={} a2c={}", a_desc.IndependentBlendEnable != FALSE, a_desc.AlphaToCoverageEnable != FALSE);
+		const int targets = a_desc.IndependentBlendEnable ? 8 : 1;
+		for (int slot = 0; slot < targets; ++slot) {
+			const auto& target = a_desc.RenderTarget[slot];
+			text += std::format(" rt{}=mask{:X}", slot, target.RenderTargetWriteMask);
+			if (target.BlendEnable)
+				text += std::format(",blend{}/{}", static_cast<int>(target.SrcBlend), static_cast<int>(target.DestBlend));
+		}
+		return text;
 	}
 }
