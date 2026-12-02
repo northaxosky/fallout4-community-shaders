@@ -1673,6 +1673,7 @@ float2 goboUV = float2(omniUV.x,
 		float fadeFactor = 1.0 - dist4 * dist4;
 		shadow = fadeFactor * (shadow - 1.0) + 1.0;
 
+		FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 		shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 		float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -2471,6 +2472,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	float3 albedoPremult = albedoSample.w * albedoSample.xyz;
 #	endif
 
+			FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -3473,6 +3475,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 			float shadow = ComputeDirectionalShadow(posView, linearizedDepth);
 
+			FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));

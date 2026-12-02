@@ -14,6 +14,7 @@
 - Unified Water: a failed water cache generation now shows an on-screen message.
 - Subsurface Scattering: with `bScreenSpaceSubsurfaceScattering=0` in `Fallout4Prefs.ini`, first-person skin is no longer blurred.
 - Vanilla PBR: envmapped materials no longer keep a previous envmap's reflection blur and metal tint after moving between interiors and exteriors.
+- Skylighting: foliage and other back-lit surfaces in shadow no longer catch sunlight through their soft, rim and back lobes.
 
 ## 0.6.0
 
