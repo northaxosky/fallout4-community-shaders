@@ -111,8 +111,8 @@ namespace cs::host
 
 		bool RegisterPages();
 		bool RegisterActionsAndObservers();
-		bool RegisterHotkeys();
-		bool RegisterHotkey(
+		void RegisterHotkeys();
+		void RegisterHotkey(
 			HotkeyChannel& a_channel,
 			const char* a_id,
 			const char* a_displayName,

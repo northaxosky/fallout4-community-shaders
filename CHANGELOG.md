@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Menu: an empty or unrecognized hotkey setting no longer disables the whole menu; that hotkey starts unbound instead.
+
 ## 0.6.0
 
 ### Highlights
