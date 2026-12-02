@@ -1,19 +1,20 @@
 <#
 .SYNOPSIS
-	Formats tracked C++ and HLSL sources with the pinned clang-format.
+	Formats tracked and untracked C++ and HLSL sources with the pinned clang-format.
 
 .DESCRIPTION
 	Installs the pinned clang-format wheel into build/tools on first use and applies the
-	repository .clang-format to every tracked C, C++ and HLSL source outside extern/.
+	repository .clang-format to every non-ignored C, C++ and HLSL source outside extern/.
 
 .PARAMETER Check
 	Report unformatted files and fail instead of rewriting them.
 
 .PARAMETER Path
-	Limit the run to these tracked files (repository-relative or absolute).
+	Limit the run to these source files (repository-relative or absolute); fail on any other.
 
 .PARAMETER Changed
-	Limit the run to files changed against origin/main, including the working tree.
+	Limit the run to files changed against origin/main, including the working tree and
+	untracked files.
 #>
 [CmdletBinding()]
 param(
@@ -36,12 +37,14 @@ if (-not (Test-Path $executable)) {
 Push-Location $root
 try {
 	$selected = @($Path -split ',' | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetRelativePath($root, (Resolve-Path -LiteralPath $_).Path).Replace('\', '/') })
-	$files = @(git ls-files '*.h' '*.hpp' '*.c' '*.cpp' '*.hlsl' '*.hlsli' ':!:extern/**' ':!:include/**' | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+	$files = @(git ls-files --cached --others --exclude-standard '*.h' '*.hpp' '*.c' '*.cpp' '*.hlsl' '*.hlsli' ':!:extern/**' ':!:include/**' | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+	$unmatched = @($selected | Where-Object { $_ -notin $files })
+	if ($unmatched) { throw "Not formattable sources:`n$($unmatched -join "`n")" }
 	if ($selected) {
 		$files = @($files | Where-Object { $_ -in $selected })
 	}
 	if ($Changed) {
-		$changedFiles = @(git diff --name-only (git merge-base origin/main HEAD))
+		$changedFiles = @(git diff --name-only (git merge-base origin/main HEAD)) + @(git ls-files --others --exclude-standard)
 		$files = @($files | Where-Object { $_ -in $changedFiles })
 	}
 	$mode = $Check ? @('--dry-run', '--Werror') : @('-i')
