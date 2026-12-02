@@ -111,7 +111,6 @@ namespace cs::render
 		{ "TerrainBlendingMaskTexture" } };
 	inline constexpr SlotBlock kTerrainBlendingReplaySlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TerrainBlendingDraw" } };
-	inline constexpr SlotBlock kVanillaPbrLiveLODSlot{ SlotKind::kTexture, kSlotPixel, true, 42, { "LiveLODTexture" } };
 	// Stock DFComposite's probe cube.
 	inline constexpr SlotBlock kVanillaPbrAuthoredCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 8, { "g_tIblProbeCube" } };
 	inline constexpr SlotBlock kVolumetricShadowsMapSlot{ SlotKind::kTexture, kSlotPixel, true, 18, { "SharedShadowMap" } };
@@ -131,6 +130,10 @@ namespace cs::render
 		{ "SkylightingProbeCoverage", "SkylightingZenithDepth" } };
 	inline constexpr SlotBlock kTerrainShadowsHeightSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 60,
 		{ "ShadowHeightTexture" } };
+	inline constexpr SlotBlock kVanillaPbrLiveLODSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "LiveLODTexture" } };
+	// The prepass MRT2 envmap slot, for the light passes only.
+	inline constexpr SlotBlock kVanillaPbrEnvironmentSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 43,
+		{ "EnvironmentGBufferTexture" } };
 
 	// Compute, by owner.
 	inline constexpr SlotBlock kLlfTiledSlot{ SlotKind::kTexture, kSlotCompute, false, 8, { "LightLimitFixLights" } };
@@ -151,6 +154,7 @@ namespace cs::render
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrLiveLODSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kIblSHSlot, &kSsgiConsumerSlot,
-		&kSkylightingProbeSlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kLlfTiledSlot
+		&kSkylightingProbeSlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kVanillaPbrEnvironmentSlot,
+		&kLlfTiledSlot
 	};
 }

@@ -38,11 +38,14 @@ namespace cs::features
 	void VanillaPBR::Load()
 	{
 		if (!engine::RegisterFeatureShaderBindings(*this, [this](engine::ShaderReplacementRegistration& registration) {
-				if (registration.targetId == engine::ShaderInjectionTarget::kBsdfComposite)
+				using Target = engine::ShaderInjectionTarget;
+				if (registration.targetId == Target::kBsdfComposite)
 					registration.bind = [this](ID3D11DeviceContext* a_context) {
-						if (_blurMatchActive && engine::ActiveCompositeHasLiveEnvironment())
+						if (_blurMatchActive && engine::ActiveCompositeHasVanillaPbrEnvironment())
 							_blurMatch.CaptureAuthored(a_context);
 					};
+				else if (registration.targetId == Target::kBsdfLight || registration.targetId == Target::kDfTiledLighting)
+					registration.bind = [this](ID3D11DeviceContext* a_context) { BindDirectInputs(a_context); };
 			})) {
 			FailLoad("Vanilla PBR shader contribution registration failed.");
 			return;
@@ -68,15 +71,24 @@ namespace cs::features
 		if (_releaseBlurMatch.exchange(false, std::memory_order_acq_rel))
 			_blurMatch.Release();
 		// Unbound first: the table is rewritten as a compute output.
-		ID3D11ShaderResourceView* table = nullptr;
-		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrLiveLODSlot, 1, &table);
-		_blurMatchActive = IsEnabled() && _liveEnvironmentEnabled.load() && _liveEnvironmentReady.load() &&
-		                   _blurMatchCreated.load(std::memory_order_acquire);
+		_table = nullptr;
+		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrLiveLODSlot, 1, &_table);
+		_blurMatchActive = IsEnabled() && _blurMatchCreated.load(std::memory_order_acquire);
 		if (!_blurMatchActive)
 			return;
-		table = _blurMatch.Update(context, DynamicCubemaps::GetSingleton()->GetSharpReflectionsSRV(),
-			DynamicCubemaps::GetSingleton()->GetReflectionsGeneration());
-		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrLiveLODSlot, 1, &table);
+		auto* cubemaps = DynamicCubemaps::GetSingleton();
+		const bool live = _liveEnvironmentEnabled.load() && _liveEnvironmentReady.load();
+		_table = _blurMatch.Update(context, live ? cubemaps->GetSharpReflectionsSRV() : nullptr, cubemaps->GetReflectionsGeneration());
+		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrLiveLODSlot, 1, &_table);
+	}
+
+	void VanillaPBR::BindDirectInputs(ID3D11DeviceContext* a_context) const
+	{
+		using RE::BSGraphics::RenderTargetID;
+		// The light passes run after the prepass, so the target is no longer an RTV.
+		auto* environment = _table ? engine::GetRenderTargetSRV(RenderTargetID::kGBufferEnvironment) : nullptr;
+		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrLiveLODSlot.first, 1, &_table);
+		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrEnvironmentSlot.first, 1, &environment);
 	}
 
 	bool VanillaPBR::ValidateInjectionPrerequisites(std::string& a_error)

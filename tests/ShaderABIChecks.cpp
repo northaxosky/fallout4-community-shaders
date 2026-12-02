@@ -628,6 +628,13 @@ namespace
 		if (BindPoint(composite.Get(), "VanillaPBR::LiveLODTexture") != cs::render::kVanillaPbrLiveLODSlot ||
 			BindPoint(composite.Get(), "g_tIblProbeCube") != cs::render::kVanillaPbrAuthoredCubeSlot)
 			return "DFComposite: ABI slot mismatch";
+		// Direct light reads the table and the envmap slot the host binds.
+		const auto tiled = Reflect(a_root, "DFTiledLighting.hlsl", { { "FO4CS_SUBSTRATE", "1" }, { "DFTILEDLIGHTING_VARIANT", "1" }, { "VANILLA_PBR", "1" }, { "CSHADER", "1" } }, "cs_5_0", error);
+		if (!tiled)
+			return error;
+		if (BindPoint(tiled.Get(), "VanillaPBR::LiveLODTexture") != cs::render::kVanillaPbrLiveLODSlot ||
+			BindPoint(tiled.Get(), "VanillaPBR::EnvironmentGBufferTexture") != cs::render::kVanillaPbrEnvironmentSlot)
+			return "DFTiledLighting: ABI slot mismatch";
 		const auto detail = Reflect(a_root, "FO4/VanillaPBR/BlurDetailCS.hlsl", vpbr::kBlurMatchShaderDefines, "cs_5_0", error);
 		if (!detail)
 			return error;

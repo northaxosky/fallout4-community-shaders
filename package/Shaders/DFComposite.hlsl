@@ -82,9 +82,6 @@ namespace VanillaPBR
 			screenReflection * nativeLight * nativeAO, screenWeight);
 	}
 
-	// FO4: live LOD per authored slot (row) and mip, matched to its baked blur.
-	Texture2D<float> LiveLODTexture : register(t42);
-
 	// No sharper than the authored cube: its matched blur floors the live LOD.
 	float LiveLOD(float lod, float slice, uint probeWidth, uint probeLevels, uint liveWidth, uint liveLevels)
 	{
@@ -109,11 +106,7 @@ namespace VanillaPBR
 		color = 0.0;
 		uint liveWidth, liveHeight, liveLevels;
 		DynamicCubemaps::SharpReflectionsTexture.GetDimensions(0, liveWidth, liveHeight, liveLevels);
-		uint tableWidth, tableHeight;
-		LiveLODTexture.GetDimensions(tableWidth, tableHeight);
-		// Rows end in the authored average RGB, then the live luminance.
-		int3 averages = int3(int(tableWidth) - 4, int(slice), 0);
-		float liveLuminance = LiveLODTexture.Load(averages + int3(3, 0, 0));
+		float liveLuminance = LiveLuminance(int(slice));
 		// An unbound or unready table reads zero: average per pixel instead.
 		[branch] if (!(liveLuminance > 1e-4))
 		{
@@ -135,8 +128,7 @@ namespace VanillaPBR
 		// FO4: native sites pass the antipodal ray; the live cube stores true ones.
 		float3 live = DynamicCubemaps::SharpReflectionsTexture.SampleLevel(
 			probeSampler, -direction, LiveLOD(lod, slice, probeWidth, probeLevels, liveWidth, liveLevels));
-		float3 probeAverage = float3(LiveLODTexture.Load(averages), LiveLODTexture.Load(averages + int3(1, 0, 0)),
-			LiveLODTexture.Load(averages + int3(2, 0, 0)));
+		float3 probeAverage = AuthoredAverage(int(slice));
 		[branch] if (!any(probeAverage > 0.0))
 			probeAverage = NativeProbeAverage(probe, probeSampler, slice);
 		float probeLuminance = Color::RGBToLuminance(probeAverage);

@@ -65,6 +65,8 @@ float3 FaceCenter(Texture2DArray<float4> faces, uint slice, uint mips)
 // Lowest fractional live mip with this detail; flatter maps to the last.
 float EquivalentLOD(float ratio)
 {
+	if (LiveMips == 0)
+		return 0.0;
 	float highest = 0.0;
 	for (uint mip = 0; mip + 1 < LiveMips; ++mip) {
 		float a = LiveDetail[mip];
@@ -82,10 +84,14 @@ float EquivalentLOD(float ratio)
 	const uint mip = threadId.y;
 	if (slot == 0 && mip < LiveMips)
 		LiveDetail[mip] = Measure(LiveTarget, mip).ratio;
+	// Without a live cube, zero luminance reads as unready.
 	if (slot == 0 && mip == 0) {
 		float luminance = 0.0;
-		[unroll] for (uint face = 0; face < 6; ++face)
-			luminance += Color::RGBToLuminance(FaceCenter(LiveFaces, face, LiveMips));
+		[branch] if (LiveMips > 0)
+		{
+			[unroll] for (uint face = 0; face < 6; ++face)
+				luminance += Color::RGBToLuminance(FaceCenter(LiveFaces, face, LiveMips));
+		}
 		LiveLuminance = luminance / 6.0;
 	}
 	const bool ready = slot < SlotCount && mip < AuthoredMips &&

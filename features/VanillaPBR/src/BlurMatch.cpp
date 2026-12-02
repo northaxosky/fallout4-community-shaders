@@ -80,7 +80,7 @@ namespace cs::features::vanilla_pbr
 			DX::ThrowIfFailed(a_device->CreateUnorderedAccessView(_table.get(), nullptr, _tableUAV.put()));
 			render::annotation::SetName(_table.get(), "VanillaPBR/LiveLOD.Texture");
 		} catch (const std::exception& e) {
-			a_log.warn("Live reflection blur matching unavailable: {}", e.what());
+			a_log.warn("Authored envmap table unavailable: {}", e.what());
 			return false;
 		}
 		_created = true;
@@ -173,7 +173,7 @@ namespace cs::features::vanilla_pbr
 					_slotMips.fill(0);
 					_cursor = 0;
 					_authoredSlots.store(_slotCount, std::memory_order_relaxed);
-					_log->info("Live reflection blur matching profiles {} authored cubes of {} mips.", _slotCount, _authored.mips);
+					_log->info("Authored envmaps adopted: {} cubes of {} mips.", _slotCount, _authored.mips);
 				}
 			}
 			if (std::exchange(_liveGeneration, a_generation) != a_generation) {
@@ -189,7 +189,8 @@ namespace cs::features::vanilla_pbr
 			ID3D11SamplerState* sampler = render::GetLinearClampSampler();
 			a_context->CSSetSamplers(0, 1, &sampler);
 
-			if (_slotCount) {
+			// Detail only feeds the live match; averages need no profile.
+			if (_slotCount && live) {
 				BlurDetailCB jobs;
 				const std::uint32_t total = _slotCount * _authored.mips;
 				const std::uint32_t count = std::min(kAuthoredJobsPerFrame, total);
@@ -225,18 +226,21 @@ namespace cs::features::vanilla_pbr
 			const bool liveReady = live && live->profiledMips == FullMask(live->source.mips);
 			_profiledSlots.store(profiled, std::memory_order_relaxed);
 			_liveReady.store(liveReady, std::memory_order_relaxed);
-			if (!liveReady || !_slotCount)
+			if (!_slotCount)
 				return nullptr;
 
-			match.LiveTarget = _liveTarget;
-			match.LiveMips = live->source.mips;
+			// Without live, zero live mips leave the authored averages only.
+			if (liveReady) {
+				match.LiveTarget = _liveTarget;
+				match.LiveMips = live->source.mips;
+			}
 			match.AuthoredMips = _authored.mips;
 			match.SlotCount = _slotCount;
 			DX::ThrowIfFailed(engine::WriteDiscard(a_context, _matchCB.get(), match));
 			ID3D11Buffer* buffer = _matchCB.get();
 			// Output first, so the partials leave u0 before binding as input.
 			ID3D11UnorderedAccessView* table = _tableUAV.get();
-			ID3D11ShaderResourceView* inputs[]{ _partialsSRV.get(), _authored.faces.get(), live->source.faces.get() };
+			ID3D11ShaderResourceView* inputs[]{ _partialsSRV.get(), _authored.faces.get(), liveReady ? live->source.faces.get() : nullptr };
 			a_context->CSSetConstantBuffers(0, 1, &buffer);
 			a_context->CSSetUnorderedAccessViews(0, 1, &table, nullptr);
 			a_context->CSSetShaderResources(0, 3, inputs);
@@ -245,10 +249,10 @@ namespace cs::features::vanilla_pbr
 			return _tableSRV.get();
 		} catch (const std::exception& e) {
 			_created = false;
-			_log->error("Live reflection blur matching stopped: {}", e.what());
+			_log->error("Authored envmap table stopped: {}", e.what());
 		} catch (...) {
 			_created = false;
-			_log->error("Live reflection blur matching stopped.");
+			_log->error("Authored envmap table stopped.");
 		}
 		return nullptr;
 	}
