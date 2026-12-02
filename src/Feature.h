@@ -462,7 +462,7 @@ namespace cs
 		std::string _ownershipSummary;
 	};
 
-	// A static instance registers T; registration order is lifecycle order.
+	// A static instance registers T; kAllFeatureKeys order is lifecycle order.
 	template <class T>
 	struct AutoRegister
 	{
