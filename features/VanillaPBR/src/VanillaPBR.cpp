@@ -132,13 +132,8 @@ namespace cs::features
 			field(&Settings::BaseF0Multiplier);
 			field(&Settings::MinF0, { .help = "Minimum dielectric F0." });
 			field(&Settings::LiveEnvironment, { .help = "Envmapped materials reflect the live Dynamic Cubemaps world through vanilla's envmap formula instead of their authored cubemap." });
-			constexpr std::array splitModes{
-				dmui::ChoiceOption<SplitMode>{ SplitMode::kDirect, "Direct", "direct" },
-				dmui::ChoiceOption<SplitMode>{ SplitMode::kReflections, "Reflections", "reflections" },
-				dmui::ChoiceOption<SplitMode>{ SplitMode::kCombined, "Combined", "combined" }
-			};
 			field(&Settings::SplitScreen, { .help = "Native on the left; selected Vanilla PBR paths on the right." });
-			field.Choice(&Settings::splitMode, splitModes, { .help = "Choose which feature paths use the split-screen side; Reflections is the live environment." });
+			field.Choice(&Settings::splitMode, { .help = "Choose which feature paths use the split-screen side; Reflections is the live environment." });
 			field(&Settings::SplitPosition);
 		}
 	}

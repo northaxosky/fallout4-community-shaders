@@ -1050,14 +1050,7 @@ namespace cs::features
 			field(&Settings::enabledSSR, { .label = "Enable Screen Space Reflections" });
 		if (const ui::Section section{ "dynamic-cubemaps-engine-cube", "Engine Reflection Cube" }; section) {
 			field(&Settings::engineCubeLod, { .label = "Engine Cube LOD" });
-			using dynamic_cubemaps::EngineCubeSize;
-			static constexpr std::array kSizes{
-				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k256, "256", "256", true },
-				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k512, "512", "512", true },
-				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k1024, "1024", "1024", true },
-				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k2048, "2048", "2048", true }
-			};
-			field.Choice(&Settings::engineCubeSize, kSizes, { .label = "Engine Cube Size" });
+			field.Choice(&Settings::engineCubeSize, { .label = "Engine Cube Size" });
 		}
 	}
 
