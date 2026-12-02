@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "World/Weather.h"
 
+#include "RE/B/BSMultiBoundNode.h"
 #include "RE/S/Sky.h"
 #include "RE/T/TESWeather.h"
 
@@ -45,6 +46,13 @@ namespace cs::engine
 				ForceWeather_Hook::func(a_sky, a_weather, a_override);
 			else
 				a_sky->ForceWeather(a_weather, a_override);
+			// FO4: Clouds::Update rebuilds cloud passes itself; only the aurora is stale.
+			// aurora3d clears on attach; freeing a pending load needs an unbound queue.
+			if (a_sky->auroraRoot) {
+				if (a_sky->root)
+					a_sky->root->DetachChild(a_sky->auroraRoot.get());
+				a_sky->auroraRoot.reset();
+			}
 		}
 
 		// Overrides expire on a stale stamp; mid-transition it drives the blend.
