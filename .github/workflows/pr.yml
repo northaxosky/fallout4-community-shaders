@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A superseded main push finishing last would prune the newer dev release.
+concurrency:
+  group: ${{ github.event_name == 'push' && format('{0}-{1}', github.workflow, github.ref) || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     name: Lint
