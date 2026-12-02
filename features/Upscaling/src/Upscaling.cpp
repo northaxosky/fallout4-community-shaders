@@ -1,4 +1,5 @@
 #include "Upscaling.h"
+#include "Render/RayReconstruction.h"
 
 #include <algorithm>
 #include <array>
@@ -179,6 +180,16 @@ namespace cs::features
 						dmui::ChoiceOption<std::uint32_t>{ 4, "M", "m" }
 					};
 					field.Choice(&Settings::presetDLSS, presets, { .label = "DLSS preset" });
+					if (render::temporal::ray_reconstruction::IsSupported()) {
+						static const std::array rrPresets{
+							dmui::ChoiceOption<std::uint32_t>{ 0, "NVIDIA default", "default" },
+							dmui::ChoiceOption<std::uint32_t>{ 1, "D", "d" },
+							dmui::ChoiceOption<std::uint32_t>{ 2, "E", "e" },
+							dmui::ChoiceOption<std::uint32_t>{ 3, "F", "f" }
+						};
+						field.Choice(&Settings::presetDLSSRR, rrPresets,
+							{ .label = "Ray Reconstruction preset", .help = "Used while Path Tracing's denoiser is DLSS Ray Reconstruction." });
+					}
 				}
 			}
 
