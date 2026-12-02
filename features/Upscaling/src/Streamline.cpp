@@ -1526,8 +1526,7 @@ namespace cs::features
 			nullptr,
 			nullptr,
 			a_request.uiColorAndAlpha.state);
-		const bool tagUi = a_request.uiMode == render::temporal::UiCompositionMode::kHudlessAndPremultipliedLayer &&
-		                   a_request.uiColorAndAlpha.resource;
+		const bool tagUi = a_request.uiColorAndAlpha.resource != nullptr;
 		const sl::ResourceTag tags[]{
 			{ &depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &renderExtent },
 			{ &motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &renderExtent },

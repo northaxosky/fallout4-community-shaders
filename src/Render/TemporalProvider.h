@@ -408,13 +408,6 @@ namespace cs::render::temporal
 		[[nodiscard]] virtual ProviderResult DestroyAfterDrain() noexcept = 0;
 	};
 
-	enum class UiCompositionMode : std::uint8_t
-	{
-		kFinalColorOnly,
-		kHudlessAndFinal,
-		kHudlessAndPremultipliedLayer
-	};
-
 	enum class LatencyMarker : std::uint8_t
 	{
 		kInputSample,
@@ -648,7 +641,7 @@ namespace cs::render::temporal
 		D3D12GpuView depth;
 		D3D12GpuView motionVectors;
 		D3D12GpuView hudlessColor;
-		D3D12GpuView finalColor;
+		// Null unless a premultiplied UI layer is composited separately.
 		D3D12GpuView uiColorAndAlpha;
 		std::uint64_t realFrame = 0;
 		std::uint32_t renderWidth = 0;
@@ -662,7 +655,6 @@ namespace cs::render::temporal
 		float peakLuminanceNits = 0.0f;
 		bool enabled = false;
 		bool resetHistory = false;
-		UiCompositionMode uiMode = UiCompositionMode::kFinalColorOnly;
 		FrameGenerationConfiguration configuration;
 		ColorContract color;
 		FrameGenerationCamera camera;

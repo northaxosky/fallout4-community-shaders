@@ -680,21 +680,15 @@ namespace cs::render
 					.resource = _buffers.hudless[_frameSlot]->resource12.get(),
 					.state = D3D12_RESOURCE_STATE_COMMON
 				};
-				request.finalColor = temporal::D3D12GpuView{
-					.resource = (hdrFrameGenerationBackBuffer ? hdrFrameGenerationBackBuffer : a_frame.proxy)->resource12.get(),
-					.state = D3D12_RESOURCE_STATE_COMMON
-				};
 				request.outputWidth = _chain.desc.Width;
 				request.outputHeight = _chain.desc.Height;
 				request.enabled = requested;
-				request.uiMode = temporal::UiCompositionMode::kHudlessAndFinal;
 				if (hdrFrameGenerationBackBuffer) {
 					request.peakLuminanceNits = a_frame.hdr.peakNits;
 					request.uiColorAndAlpha = temporal::D3D12GpuView{
 						.resource = _buffers.ui[_frameSlot]->resource12.get(),
 						.state = D3D12_RESOURCE_STATE_COMMON
 					};
-					request.uiMode = temporal::UiCompositionMode::kHudlessAndPremultipliedLayer;
 					request.color = temporal::ContainerContract(a_frame.hdr.enabled);
 				}
 				pipeline.RecordFrameGenerationFrameTimeInput(
