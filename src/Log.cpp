@@ -3,7 +3,6 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
-#include "Utils/CSUtil.h"
 
 #include <algorithm>
 #include <array>
@@ -132,7 +131,7 @@ namespace cs::log
 
 	std::optional<spdlog::level::level_enum> LevelFromString(std::string_view a_level)
 	{
-		const auto lowered = util::ToLowerAscii(a_level);
+		const auto lowered = REX::STR::TO_LOWER(a_level);
 		// from_str maps unknown names to off.
 		const auto level = spdlog::level::from_str(lowered);
 		if (level == spdlog::level::off && lowered != "off")

@@ -93,7 +93,7 @@ namespace
 			"LPT9",
 		} };
 		for (const auto& r : kReserved) {
-			if (cs::util::EqualsIgnoreCase(a_name, r))
+			if (REX::STR::IEQUALS(a_name, r))
 				return true;
 		}
 		return false;
@@ -135,7 +135,7 @@ namespace cs
 		id.reserve(2 + a_name.size());
 		id.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(a_scope))));
 		id.push_back(':');
-		id.append(cs::util::ToLowerAscii(a_name));
+		id.append(REX::STR::TO_LOWER(a_name));
 		return id;
 	}
 
@@ -160,7 +160,7 @@ namespace cs
 		for (std::size_t i = 0; i < _entries.size(); ++i) {
 			for (std::size_t j = i + 1; j < _entries.size(); ++j) {
 				if (_entries[i].builtin != _entries[j].builtin &&
-					cs::util::EqualsIgnoreCase(_entries[i].name, _entries[j].name)) {
+					REX::STR::IEQUALS(_entries[i].name, _entries[j].name)) {
 					L->warn("preset name '{}' exists as both builtin and user; bare-name lookups prefer the user copy",
 						_entries[i].name);
 				}
@@ -170,13 +170,13 @@ namespace cs
 		std::sort(_entries.begin(), _entries.end(), [](const PresetMeta& a, const PresetMeta& b) {
 			if (a.builtin != b.builtin)
 				return a.builtin;
-			return cs::util::ToLowerAscii(a.name) < cs::util::ToLowerAscii(b.name);
+			return REX::STR::TO_LOWER(a.name) < REX::STR::TO_LOWER(b.name);
 		});
 	}
 
 	const PresetMeta* PresetManager::FindByIdentity(std::string_view a_identity) const
 	{
-		const std::string needle = cs::util::ToLowerAscii(a_identity);
+		const std::string needle = REX::STR::TO_LOWER(a_identity);
 		for (const auto& e : _entries) {
 			if (e.identity == needle)
 				return &e;
@@ -189,7 +189,7 @@ namespace cs
 		const PresetMeta* builtinHit = nullptr;
 		const PresetMeta* userHit = nullptr;
 		for (const auto& e : _entries) {
-			if (cs::util::EqualsIgnoreCase(e.name, a_name)) {
+			if (REX::STR::IEQUALS(e.name, a_name)) {
 				if (e.builtin)
 					builtinHit = &e;
 				else
@@ -480,7 +480,7 @@ namespace cs
 			L->warn("preset.{}; using preset defaults", error);
 			return;
 		}
-		activeIdentity = cs::util::ToLowerAscii(preset.active);
+		activeIdentity = REX::STR::TO_LOWER(preset.active);
 		autoLoadOnBoot = preset.autoLoadOnBoot;
 	}
 
@@ -545,7 +545,7 @@ namespace cs
 				return false;
 			}
 		}
-		if (cs::util::EqualsIgnoreCase(a_name, "Builtin")) {
+		if (REX::STR::IEQUALS(a_name, "Builtin")) {
 			a_err = "'Builtin' is reserved";
 			return false;
 		}
@@ -554,7 +554,7 @@ namespace cs
 			return false;
 		}
 		for (const auto& e : a_existing) {
-			if (cs::util::EqualsIgnoreCase(e.name, a_name)) {
+			if (REX::STR::IEQUALS(e.name, a_name)) {
 				a_err = "a preset named '" + std::string(a_name) + "' already exists";
 				return false;
 			}

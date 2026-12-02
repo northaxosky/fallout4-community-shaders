@@ -86,13 +86,7 @@ namespace cs
 			return _log;
 		}
 
-		const auto featureName = GetName();
-		std::string loggerName = "cs.feature.";
-		loggerName.reserve(loggerName.size() + featureName.size());
-		for (const char c : featureName) {
-			loggerName.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c);
-		}
-
+		const auto loggerName = "cs.feature." + REX::STR::TO_LOWER(GetName());
 		_log = cs::log::Get(loggerName.c_str());
 		return _log;
 	}

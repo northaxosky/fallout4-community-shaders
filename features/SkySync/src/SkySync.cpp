@@ -7,7 +7,6 @@
 #include "Menu/SettingsEdit.h"
 #include "Render/HookRegistry.h"
 #include "Telemetry/Telemetry.h"
-#include "Utils/CSUtil.h"
 #include "World/CelestialTransition.h"
 #include "World/Moon.h"
 #include "World/Sky.h"
@@ -586,7 +585,7 @@ namespace cs::features
 	bool SkySync::IsListed(const std::vector<std::string>& a_list, std::string_view a_editorID)
 	{
 		// Editor IDs are case-insensitive in the engine
-		return !a_editorID.empty() && std::ranges::any_of(a_list, [a_editorID](const std::string& a_listed) { return util::EqualsIgnoreCase(a_listed, a_editorID); });
+		return !a_editorID.empty() && std::ranges::any_of(a_list, [a_editorID](const std::string& a_listed) { return REX::STR::IEQUALS(a_listed, a_editorID); });
 	}
 
 	bool SkySync::IsWorldspaceListed(const RE::TESWorldSpace* a_worldspace) const

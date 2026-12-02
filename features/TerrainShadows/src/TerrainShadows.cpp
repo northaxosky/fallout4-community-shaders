@@ -102,10 +102,10 @@ namespace cs::features::terrain_shadows
 		if (fields.size() != (xlodgen ? 9u : 10u))
 			return std::nullopt;
 		if (xlodgen) {
-			if (!cs::util::EqualsIgnoreCase(fields[1], "Terrain") || !cs::util::EqualsIgnoreCase(fields[2], "HeightMap")) {
+			if (!REX::STR::IEQUALS(fields[1], "Terrain") || !REX::STR::IEQUALS(fields[2], "HeightMap")) {
 				return std::nullopt;
 			}
-		} else if (!cs::util::EqualsIgnoreCase(fields[1], "HeightMap")) {
+		} else if (!REX::STR::IEQUALS(fields[1], "HeightMap")) {
 			return std::nullopt;
 		}
 
@@ -542,7 +542,7 @@ namespace cs::features
 		if (!std::filesystem::is_regular_file(a_path, ec) || ec)
 			return;
 		const auto extension = a_path.extension().string();
-		if (!util::EqualsIgnoreCase(extension, ".dds"))
+		if (!REX::STR::IEQUALS(extension, ".dds"))
 			return;
 
 		const auto stem = a_path.stem().string();
