@@ -7,6 +7,7 @@
 - Light Limit Fix: lights that appear while custom shaders are off, such as during a Performance Overlay A/B run, get inverse-square falloff once they are back on.
 - Dynamic Cubemaps, Image Based Lighting: sky reflections and ambient no longer drop out for a few frames after a long camera jump, such as a VATS kill cam or `player.setpos`.
 - Light Limit Fix: with local shadows on, smoke and water behind wall and ceiling lamps no longer light up.
+- Cloud Shadows: after a load or leaving an interior, the previous sky's cloud shadows no longer flash on the ground for a few frames.
 
 ## 0.6.0
 

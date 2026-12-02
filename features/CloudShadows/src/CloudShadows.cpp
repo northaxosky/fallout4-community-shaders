@@ -384,9 +384,11 @@ namespace cs::features
 		if (IsEnabled() && _injectionsOperational.load(std::memory_order_acquire) && EnsureCube(context))
 			ClearWithoutClouds(context);
 		// Disabled, the opacity is zero and the lookup multiplies by one.
-		ID3D11ShaderResourceView* const cube = _cubeSRV.get();
+		// FO4: cube validity is upstream's capture-age gate; null reads unshadowed.
+		ID3D11ShaderResourceView* const cube = cs::engine::GetSkyReflectionCubeSRV() ? _cubeSRV.get() : nullptr;
 		cs::engine::BindFrameShaderResources(context, cs::engine::ShaderStage::kPixel, cs::render::kCloudShadowsSlot, 1, &cube);
-		_counters.framesBound.fetch_add(1, std::memory_order_relaxed);
+		if (cube)
+			_counters.framesBound.fetch_add(1, std::memory_order_relaxed);
 		RenderDebugPreview(context);
 	}
 
