@@ -156,10 +156,19 @@ namespace cs::engine::injection
 		}
 	};
 
+	// A native wrapper copy that points at a replacement shader.
+	struct NativeReplacementWrapper
+	{
+		std::unique_ptr<std::byte[]> storage;
+		winrt::com_ptr<ID3D11DeviceChild> shader;
+	};
+
 	struct NativeVariant
 	{
 		mutable std::mutex mutex;
 		std::shared_ptr<ShaderVariantCompilationHandle> compilation;
+		// Keyed by native wrapper; freed only when the variant retires.
+		std::unordered_map<const void*, NativeReplacementWrapper> wrappers;
 		ShaderInjectionDefines effectiveDefines;
 		ShaderInjectionTarget target = ShaderInjectionTarget::kCount;
 		ShaderStage stage = ShaderStage::kPixel;
@@ -171,34 +180,6 @@ namespace cs::engine::injection
 		// Render thread: PS sampler slots its last engine-flush dispatch bound.
 		std::uint16_t samplerRequests = 0;
 		static_assert(std::atomic<util::ShaderSamplerUse>::is_always_lock_free);
-	};
-
-	struct NativeReplacementWrapperKey
-	{
-		const void* nativeWrapper = nullptr;
-		const void* replacementShader = nullptr;
-
-		bool operator==(
-			const NativeReplacementWrapperKey&) const = default;
-	};
-
-	struct NativeReplacementWrapperKeyHash
-	{
-		std::size_t operator()(
-			const NativeReplacementWrapperKey& a_key) const noexcept
-		{
-			auto value = std::hash<const void*>{}(
-				a_key.nativeWrapper);
-			value = value * 131U + std::hash<const void*>{}(
-									   a_key.replacementShader);
-			return value;
-		}
-	};
-
-	struct NativeReplacementWrapper
-	{
-		std::unique_ptr<std::byte[]> storage;
-		winrt::com_ptr<ID3D11DeviceChild> shader;
 	};
 
 	struct Service
@@ -240,11 +221,8 @@ namespace cs::engine::injection
 			nativeShaderMetadata;
 		std::unordered_map<ID3D11ComputeShader*, NativeVariantKey>
 			nativeComputeOwners;
-		std::unordered_map<
-			NativeReplacementWrapperKey,
-			NativeReplacementWrapper,
-			NativeReplacementWrapperKeyHash>
-			nativeReplacementWrappers;
+		// Dropped variants the engine may still reference until the next boundary.
+		std::vector<std::shared_ptr<NativeVariant>> retiredVariants;
 		// Bumped on publish, define invalidation and shader reload.
 		std::atomic<std::uint64_t> bindingEpoch{ 0 };
 	};
