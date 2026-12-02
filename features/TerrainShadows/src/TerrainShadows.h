@@ -92,7 +92,6 @@ namespace cs::features
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&) override;
-		ID3D11ShaderResourceView* GetShadowHeightSRV() const;
 
 	private:
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
@@ -175,16 +174,12 @@ namespace cs::features
 
 		std::atomic_uint32_t _sourceWidth{ 0 };
 		std::atomic_uint32_t _sourceHeight{ 0 };
-		std::atomic_uint32_t _effectiveWidth{ 0 };
-		std::atomic_uint32_t _effectiveHeight{ 0 };
 		std::atomic_uint64_t _allocatedBytes{ 0 };
 		std::atomic_uint64_t _dispatches{ 0 };
 		std::atomic_uint64_t _updates{ 0 };
 		std::atomic_uint64_t _fullRefreshes{ 0 };
 		std::atomic_uint64_t _prepassRuns{ 0 };
 		std::atomic_size_t _discoveredMaps{ 0 };
-
-		std::atomic_uint64_t _debugDepthMissing{ 0 };
 
 		std::atomic_uint64_t _shadowStatSamples{ 0 };
 		std::atomic<double> _shadowStatBelow99Pct{ 0.0 };

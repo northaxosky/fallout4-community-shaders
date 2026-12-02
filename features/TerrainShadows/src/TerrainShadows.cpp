@@ -155,26 +155,6 @@ namespace cs::features::terrain_shadows
 		return metadata;
 	}
 
-	struct VramCost
-	{
-		std::uint64_t heightBytes = 0;
-		std::uint64_t shadowBytes = 0;
-		std::uint64_t totalBytes = 0;
-	};
-
-	[[nodiscard]] inline VramCost ComputeVramCost(
-		std::uint32_t a_width,
-		std::uint32_t a_height) noexcept
-	{
-		const auto pixels =
-			static_cast<std::uint64_t>(a_width) * static_cast<std::uint64_t>(a_height);
-		VramCost cost;
-		cost.heightBytes = pixels * 2u;
-		cost.shadowBytes = pixels * 4u;
-		cost.totalBytes = cost.heightBytes + cost.shadowBytes;
-		return cost;
-	}
-
 	[[nodiscard]] inline double BytesToMiB(std::uint64_t a_bytes) noexcept
 	{
 		return static_cast<double>(a_bytes) / (1024.0 * 1024.0);
@@ -536,8 +516,8 @@ namespace cs::features
 		_started.store(true, std::memory_order_release);
 
 		L->info(
-			"Terrain shadows installed: hooks=post_deferred_prepass+deferred_lights+"
-			"deferred_composite, consumers=BSDFLight+BSDFComposite t{}/s{}+host debug, "
+			"Terrain shadows installed: hooks=post_deferred_prepass, "
+			"consumers=BSDFLight+BSDFComposite t{}/s{}+host debug, "
 			"enabled={}, debug_views=shadow_term+heightmap.",
 			cs::render::kTerrainShadowsHeightSlot.first,
 			cs::render::kLinearClampSamplerSlot.first,
@@ -809,8 +789,6 @@ namespace cs::features
 		_shadowUpdateIndex = 0;
 		_slicesSinceRebuild = 0;
 		_allocatedBytes.store(0, std::memory_order_relaxed);
-		_effectiveWidth.store(0, std::memory_order_relaxed);
-		_effectiveHeight.store(0, std::memory_order_relaxed);
 		_sourceWidth.store(0, std::memory_order_relaxed);
 		_sourceHeight.store(0, std::memory_order_relaxed);
 	}
@@ -847,8 +825,6 @@ namespace cs::features
 
 		const auto sourceWidth = static_cast<std::uint32_t>(metadata.width);
 		const auto sourceHeight = static_cast<std::uint32_t>(metadata.height);
-		const auto effectiveWidth = sourceWidth;
-		const auto effectiveHeight = sourceHeight;
 
 		const auto* mip0 = loaded.GetImage(0, 0, 0);
 		if (!mip0) {
@@ -858,7 +834,7 @@ namespace cs::features
 		const auto percentileRange = metadata.format == DXGI_FORMAT_R16_UNORM ?
 		                                 ts::ComputeHeightPercentileRange(
 											 mip0->pixels, mip0->rowPitch,
-											 effectiveWidth, effectiveHeight,
+											 sourceWidth, sourceHeight,
 											 a_record.metadata.pos0[2], a_record.metadata.pos1[2]) :
 		                                 ts::HeightPercentileRange{ a_record.metadata.pos0[2], a_record.metadata.pos1[2] };
 
@@ -899,8 +875,8 @@ namespace cs::features
 			"TerrainShadows/HeightMap.SRV");
 
 		D3D11_TEXTURE2D_DESC shadowDesc{};
-		shadowDesc.Width = effectiveWidth;
-		shadowDesc.Height = effectiveHeight;
+		shadowDesc.Width = sourceWidth;
+		shadowDesc.Height = sourceHeight;
 		shadowDesc.MipLevels = 1;
 		shadowDesc.ArraySize = 1;
 		shadowDesc.Format = DXGI_FORMAT_R16G16_UNORM;
@@ -942,32 +918,27 @@ namespace cs::features
 		_plan = {};
 		_debugHeightRange = { percentileRange.p01, percentileRange.p99 };
 
-		auto cost = ts::ComputeVramCost(effectiveWidth, effectiveHeight);
-		cost.heightBytes = 0;
+		std::uint64_t heightBytes = 0;
 		for (std::size_t index = 0; index < loaded.GetImageCount(); ++index)
-			cost.heightBytes += loaded.GetImages()[index].slicePitch;
-		cost.totalBytes = cost.heightBytes + cost.shadowBytes;
+			heightBytes += loaded.GetImages()[index].slicePitch;
+		const auto shadowBytes = static_cast<std::uint64_t>(sourceWidth) * sourceHeight * 4u;
 		_sourceWidth.store(sourceWidth, std::memory_order_relaxed);
 		_sourceHeight.store(sourceHeight, std::memory_order_relaxed);
-		_effectiveWidth.store(effectiveWidth, std::memory_order_relaxed);
-		_effectiveHeight.store(effectiveHeight, std::memory_order_relaxed);
-		_allocatedBytes.store(cost.totalBytes, std::memory_order_relaxed);
+		_allocatedBytes.store(heightBytes + shadowBytes, std::memory_order_relaxed);
 		_mapLoaded.store(true, std::memory_order_release);
 		_shadowResourcesReady.store(true, std::memory_order_release);
 
 		L->info(
-			"Loaded {} heightmap for '{}': source={}x{}, effective={}x{}, "
+			"Loaded {} heightmap for '{}': source={}x{}, "
 			"height={:.2f} MiB, "
 			"shadow={:.2f} MiB, total={:.2f} MiB.",
 			ts::SourceName(a_record.metadata.source),
 			a_record.metadata.worldspace,
 			sourceWidth,
 			sourceHeight,
-			effectiveWidth,
-			effectiveHeight,
-			ts::BytesToMiB(cost.heightBytes),
-			ts::BytesToMiB(cost.shadowBytes),
-			ts::BytesToMiB(cost.totalBytes));
+			ts::BytesToMiB(heightBytes),
+			ts::BytesToMiB(shadowBytes),
+			ts::BytesToMiB(heightBytes + shadowBytes));
 		return true;
 	}
 
@@ -1281,7 +1252,7 @@ namespace cs::features
 	void TerrainShadows::Prepass()
 	{
 		if (auto* context = GetImmediateContext()) {
-			auto* srv = GetShadowHeightSRV();
+			auto* srv = IsShadowFieldReady() ? _shadowTexture->srv.get() : nullptr;
 			cs::engine::BindFrameShaderResources(context, cs::engine::ShaderStage::kPixel, cs::render::kTerrainShadowsHeightSlot.first, 1, &srv);
 		}
 	}
@@ -1323,12 +1294,6 @@ namespace cs::features
 			a_feature.terraOccSettings = BuildActiveFeatureBlock();
 	}
 
-	ID3D11ShaderResourceView* TerrainShadows::GetShadowHeightSRV() const
-	{
-		// FO4: volumetric scattering consumes the same validated terrain field as materials.
-		return IsShadowFieldReady() ? _shadowTexture->srv.get() : nullptr;
-	}
-
 	void TerrainShadows::PublishStatus(
 		const std::string& a_worldspace,
 		std::string_view a_detail,
@@ -1368,10 +1333,6 @@ namespace cs::features
 				"source",
 				_sourceWidth.load(std::memory_order_relaxed),
 				_sourceHeight.load(std::memory_order_relaxed))
-			.Dimensions(
-				"effective",
-				_effectiveWidth.load(std::memory_order_relaxed),
-				_effectiveHeight.load(std::memory_order_relaxed))
 			.Field(
 				"allocated_mib",
 				ts::BytesToMiB(_allocatedBytes.load(std::memory_order_relaxed)))
@@ -1393,10 +1354,6 @@ namespace cs::features
 				"debug_visualization",
 				DebugVisualizationName(
 					Visualization()))
-			.Field(
-				"debug_depth_missing",
-				static_cast<std::int64_t>(
-					_debugDepthMissing.load(std::memory_order_relaxed)))
 			.Field(
 				"shadow_samples",
 				static_cast<std::int64_t>(
