@@ -67,26 +67,21 @@ namespace cs::engine
 	}
 
 	template <class Callback>
-	static bool RegisterLightingRenderPasses(std::vector<Entry<Callback>>& a_list, const char* a_label, Callback a_callback, HookPriority a_priority, Feature* a_owner)
+	static bool RegisterLightingRenderPasses(std::vector<Entry<Callback>>& a_list, const char* a_label, Callback a_callback, HookPriority a_priority, Feature& a_owner)
 	{
 		if (!RenderHookRegistrationAllowed(a_label) || !EnsureInstalled())
 			return false;
-		InsertByPriority(a_list, Entry<Callback>{ a_priority, a_callback, a_owner });
+		InsertByPriority(a_list, Entry<Callback>{ a_priority, a_callback, &a_owner });
 		return true;
-	}
-
-	bool RegisterPreLightingRenderPasses(PreLightingRenderPassesCallback a_callback, HookPriority a_priority)
-	{
-		return RegisterLightingRenderPasses(g_pre, "PreLightingRenderPasses", a_callback, a_priority, nullptr);
 	}
 
 	bool RegisterPreLightingRenderPasses(Feature& a_owner, PreLightingRenderPassesCallback a_callback, HookPriority a_priority)
 	{
-		return RegisterLightingRenderPasses(g_pre, "PreLightingRenderPasses", a_callback, a_priority, &a_owner);
+		return RegisterLightingRenderPasses(g_pre, "PreLightingRenderPasses", a_callback, a_priority, a_owner);
 	}
 
 	bool RegisterPostLightingRenderPasses(Feature& a_owner, PostLightingRenderPassesCallback a_callback, HookPriority a_priority)
 	{
-		return RegisterLightingRenderPasses(g_post, "PostLightingRenderPasses", a_callback, a_priority, &a_owner);
+		return RegisterLightingRenderPasses(g_post, "PostLightingRenderPasses", a_callback, a_priority, a_owner);
 	}
 }
