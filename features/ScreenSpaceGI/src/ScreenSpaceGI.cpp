@@ -45,14 +45,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool ScreenSpaceGI::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		if (!_live.Configure(a_config, a_error))
-			return false;
-		_recompile = true;
-		return true;
-	}
-
 	void ScreenSpaceGI::OnSettingsChanged(const Settings& a_previous)
 	{
 		// Only these fields change the shaders or history.
