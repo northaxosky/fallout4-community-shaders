@@ -96,8 +96,8 @@ Valid("unknown_blocks", s => Textures(s, Rock + "color.dds", Rock + "n.dds", rma
         s.FuzzOverride = new TruePbrFuzzOverride();
     });
 
-// Warns only: a texture outside pbr\ may replace a vanilla one.
-Valid("outside_pbr", s => Textures(s, @"architecture\rock_d.dds", Rock + "n.dds", rmaos: Rock + "rmaos.dds"));
+// Vanilla base color and normal are fine; a PBR-only map outside pbr\ warns.
+Valid("outside_pbr", s => Textures(s, @"architecture\rock_d.dds", @"architecture\rock_n.dds", rmaos: @"architecture\rock_s.dds"));
 
 // Each invalid file breaks exactly one rule; the reference validator names it.
 Invalid("layout_2", s => { s.Layout = 2; });

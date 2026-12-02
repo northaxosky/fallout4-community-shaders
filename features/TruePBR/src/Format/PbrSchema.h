@@ -141,15 +141,16 @@ namespace cs::features::true_pbr
 		std::string_view label;
 		bool required;
 		std::uint32_t requiredByFeature;  // feature mask, or 0
+		bool pbrOnly;                     // no vanilla map exists, so it lives in pbr
 	};
 
 	inline constexpr std::array kTextureSlots{
-		PbrTextureSlot{ "baseColor", "Base Color", true, 0 },
-		PbrTextureSlot{ "normal", "Normal", true, 0 },
-		PbrTextureSlot{ "emissive", "Emissive", false, 0 },
-		PbrTextureSlot{ "displacement", "Displacement", false, feature::kInterlayerParallax },
-		PbrTextureSlot{ "rmaos", "RMAOS", true, 0 },
-		PbrTextureSlot{ "features0", "Features 0", false, 0 },
-		PbrTextureSlot{ "features1", "Features 1", false, feature::kCoatNormal }
+		PbrTextureSlot{ "baseColor", "Base Color", true, 0, false },
+		PbrTextureSlot{ "normal", "Normal", true, 0, false },
+		PbrTextureSlot{ "emissive", "Emissive", false, 0, false },
+		PbrTextureSlot{ "displacement", "Displacement", false, feature::kInterlayerParallax, true },
+		PbrTextureSlot{ "rmaos", "RMAOS", true, 0, true },
+		PbrTextureSlot{ "features0", "Features 0", false, 0, true },
+		PbrTextureSlot{ "features1", "Features 1", false, feature::kCoatNormal, true }
 	};
 }

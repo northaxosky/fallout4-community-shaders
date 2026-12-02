@@ -85,8 +85,8 @@ namespace cs::features::true_pbr
 					const auto owner = std::ranges::find_if(kFeatures, [&](const PbrFeature& a_feature) { return a_feature.mask == info.requiredByFeature; });
 					errors.push_back(std::format("{} texture is required by {}.", info.label, owner->label));
 				}
-			} else if (!UnderPbr(path)) {
-				result.warnings.push_back(std::format("{} texture is not under pbr\\ and may replace a vanilla texture.", info.label));
+			} else if (info.pbrOnly && !UnderPbr(path)) {
+				result.warnings.push_back(std::format("{} texture is not under pbr\\; vanilla has no such map.", info.label));
 			}
 		}
 
