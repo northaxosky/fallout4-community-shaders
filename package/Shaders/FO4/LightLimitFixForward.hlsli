@@ -1,6 +1,7 @@
 #ifndef FO4_LIGHT_LIMIT_FIX_FORWARD_HLSLI
 #define FO4_LIGHT_LIMIT_FIX_FORWARD_HLSLI
 
+#include "FO4/FO4ShaderData.hlsli"
 #include "FO4/LightLimitFixConsumer.hlsli"
 #include "FO4/LinearSampler.hlsli"
 #include "FO4/Permutation.hlsli"
@@ -119,7 +120,7 @@ namespace FO4LightLimitFix
 			float attenuation = GetAttenuation(light, distance, 1.0 - x * x);
 			float3 towardLight = normalize(lightDirection);
 			float3 H = normalize(towardLight - viewDirection);
-			float3 lightColor = GetLinearColor(light.color, light.lightFlags) * pow(saturate(dot(H, normal)), specularPower) * light.fade * attenuation;
+			float3 lightColor = GetLinearColor(light.color, light.lightFlags) * GuardedPow(saturate(dot(H, normal)), specularPower) * light.fade * attenuation;
 			// Water lights only with its narrow specular lobe, which a lamp's reflection fills on a few pixels: the local
 			// shadow (a filtered cube map lookup) is only read where the lobe adds something.
 			[branch] if (HasLocalShadow(light) && max(lightColor.x, max(lightColor.y, lightColor.z)) > 1e-4)

@@ -238,9 +238,9 @@ TextureCube<float3> CubeMapTex : register(t32);
 #		include "Skylighting/Skylighting.hlsli"
 #	endif
 
-// pow(0, 0) is NaN at zero power; potentially include in Shader Fixes feature.
-#	if defined(WATER_EFFECTS) || defined(UNIFIED_WATER)
-#		define WATER_POW(x, power) ((power) > 0.0 ? pow(x, power) : 1.0)
+// FO4: owned variants guard data-driven exponents; stock keeps its bytes.
+#	ifdef FO4CS_SUBSTRATE
+#		define WATER_POW(x, power) GuardedPow(x, power)
 #	else
 #		define WATER_POW(x, power) pow(x, power)
 #	endif
