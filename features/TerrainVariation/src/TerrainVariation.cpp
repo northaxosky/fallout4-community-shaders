@@ -15,9 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include <toml++/toml.hpp>
-
-#include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Engine.h"
@@ -41,8 +38,6 @@ namespace cs::features
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.terrainvariation");
-
 		// FO4: only natural folders tile seamlessly; man-made ones and the atlas don't.
 		constexpr std::array<std::string_view, 5> kNaturalFolders{
 			"landscape/rocks/", "landscape/dlc06rocks/", "landscape/ground/", "landscape/trees/", "landscape/dirtcliffs/"

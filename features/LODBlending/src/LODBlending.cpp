@@ -7,32 +7,18 @@
 #include <type_traits>
 #include <utility>
 
-#include <toml++/toml.hpp>
-
-#include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
-#include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ObjectLOD.h"
-#include "Render/RenderHooks.h"
-#include "Render/ShaderInjection.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
-
-#include "RE/B/BSGeometry.h"
-#include "RE/B/BSRenderPass.h"
-#include "RE/B/BSShaderProperty.h"
-#include "RE/M/Main.h"
-#include "RE/N/NiNode.h"
 
 namespace cs::features
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.lodblending");
-
 		bool ClassifyObjectLOD(cs::engine::PrepassDrawContext& a_draw) noexcept
 		{
 			return a_draw.InObjectLOD();
