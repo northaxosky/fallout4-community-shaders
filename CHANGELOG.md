@@ -16,6 +16,7 @@
 - Vanilla PBR: envmapped materials no longer keep a previous envmap's reflection blur and metal tint after moving between interiors and exteriors.
 - Skylighting: foliage and other back-lit surfaces in shadow no longer catch sunlight through their soft, rim and back lobes.
 - CS Editor: an instant change between two weathers with sky effects, such as radiation storms, shows the new weather's effect instead of keeping the old one.
+- Terrain Variation: mesh support also covers meshes that share a texture with the landscape surface, including mod landscape textures outside the vanilla folders.
 
 ## 0.6.0
 
