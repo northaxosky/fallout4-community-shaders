@@ -1653,6 +1653,8 @@ float2 goboUV = float2(omniUV.x,
 		float posViewLen = rsqrt(posViewLenSq);
 		float3 viewDirNeg = -posView * posViewLen;
 
+		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
+
 #	ifdef AMBIENT
 		FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
 		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
@@ -1662,7 +1664,6 @@ float2 goboUV = float2(omniUV.x,
 		bool isMaterial1 = (abs(matSample.w * 255.0 - 1.0) < 0.25);
 #	endif
 
-		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 		float slice = SplitDistances_row0.y;
 
 		float shadow = ComputeCascadeShadow(posView, slice);
@@ -2330,13 +2331,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float posViewLen = rsqrt(posViewLenSq);
 		float3 viewDirNeg = -posView * posViewLen;
 
+		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
+
 #	ifdef AMBIENT
 		FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
 		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
 		float3 ambientSpecular = 0.0;
 #	endif
 
-		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 #	ifdef FO4_DS2_TIGHT_AMBIENT_IGNORE
 		bool isMaterial1 = (abs(matSample.w * 255.0 - 1.0) < 0.25);
 #	endif
@@ -3458,13 +3460,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float posViewLen = rsqrt(posViewLenSq);
 			float3 viewDirNeg = -posView * posViewLen;
 
+			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
+
 #	ifdef AMBIENT
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
 			float3 ambientSpecular = 0.0;
 #	endif
 
-			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 #	ifdef FO4_DS3_HOISTED_VIEW_LOG
 			float NdotV_view = saturate(dot(normalView, viewDirNeg));
 			float ambientFresLog = log2(1.0 - NdotV_view);
@@ -5171,13 +5174,13 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float3 viewDirNeg = -posView * posViewLen;
 #	endif
 
+			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
+
 #	ifdef AMBIENT
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
 			float3 ambientSpecular = 0.0;
 #	endif
-
-			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 
 #	ifdef FO4_UNSHADOWED_AMBIENT_ROUGHNESS
 			float NdotV_raw = dot(normalView, viewDirNeg);
