@@ -7,7 +7,6 @@ namespace Permutation
 	namespace ExtraFlags
 	{
 		static const uint InWorld = (1 << 0);
-		static const uint SuppressExternalEmittance = (1 << 5);
 	}
 
 	cbuffer PerShader : register(b8)

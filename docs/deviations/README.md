@@ -26,6 +26,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Divergence | Water refraction samples the offset texel | Shore blend falls back to the mask-accepted sample above the water plane | Stock reads the unmasked texel, fringing first-person hands and weapons into water |
 | Forced | Effect lighting reads `input.WorldPosition` and `ExtraFlags` | Position rebuilt from `SV_POSITION` and depth; `InWorld` is published per draw in a b8 descriptor | FO4 `BSEffect` PS has no world position or per-draw flags |
 | Forced | Skyrim point-light term in `Effect.hlsl` | FO4's four-light term stays for draws outside the world or without a built light grid; world draws replace it with the clustered term | FO4 `PerGeometry` layout |
+| Pending | Interior effects with external emittance but no source take scene light (`SuppressExternalEmittance`) | Not applied | FO4's `SetExternalEmittanceRecurse` path has no producer for the flag yet |
 | Pending | Interior Sun | Compiled out | Feature not ported |
 | Divergence | Stock shader families | Effect, DistantTree and Sky are replaced for feature consumers; Utility, Particle, BloodSplatter and Lighting stay stock | No current feature consumes the stock ones |
 | Forced | Startup shader compilation blocks the main thread at `kDataLoaded` | The main menu holds Continue, Load and New Game behind a spinner until compilation ends; loads that bypass the menu are not held | FO4 presents on the main thread, so blocking it freezes the window |

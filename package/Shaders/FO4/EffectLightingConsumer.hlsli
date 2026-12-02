@@ -57,10 +57,6 @@ namespace FO4EffectLighting
 
 		float3 color = dLightColor * Color::EffectLightingScale;
 		const float3 sceneAmbientColor = ShadowSampling::GetAmbientLighting(worldPosition);
-		bool suppressExternalEmittance = SharedData::InInterior && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SuppressExternalEmittance);
-		if (suppressExternalEmittance) {
-			color = sceneAmbientColor + ShadowSampling::GetDirectionalLighting();
-		}
 
 #		if defined(SKYLIGHTING)
 		float skylightingDiffuse = 1.0;
@@ -114,10 +110,6 @@ namespace FO4EffectLighting
 		static const float rcpSampleCount = 1.0 / float(sampleCount);
 
 		float noise = Random::InterleavedGradientNoise(screenPosition.xy, SharedData::FrameCount);
-		float noiseTransform = noise * 2.0 - 1.0;
-		float2 rotation;
-		sincos(Math::TAU * noise, rotation.y, rotation.x);
-		float2x2 rotationMatrix = float2x2(rotation.x, rotation.y, -rotation.y, rotation.x);
 
 		// Enough for sky statics
 		float maxDistance = max(0, SharedData::GetScreenDepth(FO4Depth::ProjectionDepth(depth)));
