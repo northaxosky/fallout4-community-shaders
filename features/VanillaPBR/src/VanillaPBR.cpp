@@ -50,6 +50,8 @@ namespace cs::features
 			FailLoad("Vanilla PBR shader contribution registration failed.");
 			return;
 		}
+		if (!vanilla_pbr::BlurMatch::InstallSlotTracking())
+			Log()->warn("Envmap slot tracking unavailable; a reused slot keeps its old blur until re-profiled.");
 	}
 
 	void VanillaPBR::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
@@ -72,14 +74,14 @@ namespace cs::features
 			_blurMatch.Release();
 		// Unbound first: the table is rewritten as a compute output.
 		_table = nullptr;
-		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrLiveLODSlot, 1, &_table);
+		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrEnvmapTableSlot, 1, &_table);
 		_blurMatchActive = IsEnabled() && _blurMatchCreated.load(std::memory_order_acquire);
 		if (!_blurMatchActive)
 			return;
 		auto* cubemaps = DynamicCubemaps::GetSingleton();
 		const bool live = _liveEnvironmentEnabled.load() && _liveEnvironmentReady.load();
 		_table = _blurMatch.Update(context, live ? cubemaps->GetSharpReflectionsSRV() : nullptr, cubemaps->GetReflectionsGeneration());
-		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrLiveLODSlot, 1, &_table);
+		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrEnvmapTableSlot, 1, &_table);
 	}
 
 	void VanillaPBR::BindDirectInputs(ID3D11DeviceContext* a_context) const
@@ -87,7 +89,7 @@ namespace cs::features
 		using RE::BSGraphics::RenderTargetID;
 		// The light passes run after the prepass, so the target is no longer an RTV.
 		auto* environment = _table ? engine::GetRenderTargetSRV(RenderTargetID::kGBufferEnvironment) : nullptr;
-		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrLiveLODSlot.first, 1, &_table);
+		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrEnvmapTableSlot.first, 1, &_table);
 		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrEnvironmentSlot.first, 1, &environment);
 	}
 

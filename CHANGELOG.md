@@ -13,6 +13,7 @@
 - Dynamic Cubemaps: water reflections no longer show an outdated cube for a few frames when water comes back into view.
 - Unified Water: a failed water cache generation now shows an on-screen message.
 - Subsurface Scattering: with `bScreenSpaceSubsurfaceScattering=0` in `Fallout4Prefs.ini`, first-person skin is no longer blurred.
+- Vanilla PBR: envmapped materials no longer keep a previous envmap's reflection blur and metal tint after moving between interiors and exteriors.
 
 ## 0.6.0
 

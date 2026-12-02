@@ -8,8 +8,8 @@
 
 namespace VanillaPBR
 {
-	// FO4: live LOD per authored slot (row) and mip, matched to its baked blur.
-	Texture2D<float> LiveLODTexture : register(t42);
+	// FO4: a row per authored slot: matched live LOD per mip, then RowTail.
+	Texture2D<float> EnvmapTableTexture : register(t42);
 	// FO4: prepass MRT2; .y holds the envmap slot id.
 	Texture2D<float4> EnvironmentGBufferTexture : register(t43);
 
@@ -101,8 +101,8 @@ namespace VanillaPBR
 	float RowTail(int slot, int column)
 	{
 		uint tableWidth, tableHeight;
-		LiveLODTexture.GetDimensions(tableWidth, tableHeight);
-		return LiveLODTexture.Load(int3(int(tableWidth) - 4 + column, slot, 0));
+		EnvmapTableTexture.GetDimensions(tableWidth, tableHeight);
+		return EnvmapTableTexture.Load(int3(int(tableWidth) - 4 + column, slot, 0));
 	}
 
 	// An unbound or unready table, or a slot past it, reads zero.

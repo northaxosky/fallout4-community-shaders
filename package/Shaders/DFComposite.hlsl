@@ -90,7 +90,7 @@ namespace VanillaPBR
 		int2 texel = int2(mip, slice);
 		int next = min(texel.x + 1, int(probeLevels) - 1);
 		// Unprofiled slots and an unbound table read zero: resolution only.
-		float matched = lerp(LiveLODTexture.Load(int3(texel, 0)), LiveLODTexture.Load(int3(next, texel.y, 0)), frac(mip));
+		float matched = lerp(EnvmapTableTexture.Load(int3(texel, 0)), EnvmapTableTexture.Load(int3(next, texel.y, 0)), frac(mip));
 		float lastMip = float(liveLevels - 1);
 		float chosen = clamp(max(resolutionLOD, matched), 0.0, lastMip);
 #	ifdef VANILLA_PBR_FULLSCREEN_DEBUG
