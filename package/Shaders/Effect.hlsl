@@ -5,6 +5,10 @@
 #		include "FO4/ForwardPosition.hlsli"
 #		include "FO4/LightLimitFixForward.hlsli"
 #	endif
+// FO4: only lit or shadowed variants move the test; stock keeps its clip order.
+#	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW))
+#		define FO4_EFFECT_EARLY_ALPHA_TEST
+#	endif
 #	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
 #		define WEATHER
 #	endif
@@ -199,6 +203,28 @@ float3 GetLightingColor(float3 msPosition
 	return color;
 }
 #	endif
+
+// FO4: macros keep the stock clip tokens, so stock bytes stay identical.
+#	if defined(GRAYSCALE_TO_ALPHA)
+#		define FO4_EFFECT_ALPHA_TEST_SCALE
+#	elif defined(PIPBOY_SCREEN) && defined(ENVMAP)
+#		define FO4_EFFECT_ALPHA_TEST_SCALE alphaTest *= PropertyColor.w;
+#	else
+#		define FO4_EFFECT_ALPHA_TEST_SCALE \
+			alphaTest = PropertyColor.w;    \
+			alphaTest *= baseColor.w;
+#	endif
+#	define FO4_EFFECT_ALPHA_TEST_REF                            \
+		float alphaTest = baseColor.w;                           \
+		FO4_EFFECT_ALPHA_TEST_SCALE alphaTest -= AlphaTestRef.x; \
+		clip(alphaTest);
+#	if defined(TEXTURE) && !defined(PARTICLE_DISTORTION)
+#		define FO4_EFFECT_BASE_TEXTURE_ALPHA baseTexColor.w
+#	else
+#		define FO4_EFFECT_BASE_TEXTURE_ALPHA TexBaseSampler.Sample(SampBaseSampler, input.TexCoord0.xy).w
+#	endif
+#	define FO4_EFFECT_ALPHA_TEST_TEXTURE \
+		[branch] if (AlphaTestRef.y < 1.0) { clip(AlphaTestRef.y - FO4_EFFECT_BASE_TEXTURE_ALPHA); }
 
 PSOutput main(PSInput input)
 {
@@ -756,6 +782,12 @@ PSOutput main(PSInput input)
 #			endif
 #		endif
 
+#		if defined(FO4_EFFECT_EARLY_ALPHA_TEST)
+	// Light only pixels that survive the alpha test.
+	FO4_EFFECT_ALPHA_TEST_REF
+	FO4_EFFECT_ALPHA_TEST_TEXTURE
+#		endif
+
 #		if defined(MEMBRANE)
 	float3 lightColor = baseColor.xyz;
 	float alpha = baseColor.w;
@@ -819,18 +851,8 @@ PSOutput main(PSInput input)
 	output.Color = finalColor;
 #		endif
 
-#		if !defined(MEMBRANE)
-	float alphaTest = baseColor.w;
-#			if !defined(GRAYSCALE_TO_ALPHA)
-#				if defined(PIPBOY_SCREEN) && defined(ENVMAP)
-	alphaTest *= PropertyColor.w;
-#				else
-	alphaTest = PropertyColor.w;
-	alphaTest *= baseColor.w;
-#				endif
-#			endif
-	alphaTest -= AlphaTestRef.x;
-	clip(alphaTest);
+#		if !defined(MEMBRANE) && !defined(FO4_EFFECT_EARLY_ALPHA_TEST)
+	FO4_EFFECT_ALPHA_TEST_REF
 #		endif
 #		if defined(PIPBOY_SCREEN)
 	float4 pipboyColor;
@@ -860,15 +882,9 @@ PSOutput main(PSInput input)
 		scalePipboyColor ? scaledPipboyColor : pipboyColor;
 	finalColor.w *= PipboyParams.z;
 #		endif
-	[branch] if (AlphaTestRef.y < 1.0)
-	{
-#		if defined(TEXTURE) && !defined(PARTICLE_DISTORTION)
-		clip(AlphaTestRef.y - baseTexColor.w);
-#		else
-		clip(AlphaTestRef.y -
-			 TexBaseSampler.Sample(SampBaseSampler, input.TexCoord0.xy).w);
+#		if !defined(FO4_EFFECT_EARLY_ALPHA_TEST)
+	FO4_EFFECT_ALPHA_TEST_TEXTURE
 #		endif
-	}
 #		if defined(PREMULTIPLY_ALPHA)
 #			if defined(PIPBOY_SCREEN)
 	finalColor.xyz *= finalColor.w;
