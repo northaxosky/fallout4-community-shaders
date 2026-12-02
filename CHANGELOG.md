@@ -18,6 +18,7 @@
 - CS Editor: an instant change between two weathers with sky effects, such as radiation storms, shows the new weather's effect instead of keeping the old one.
 - Terrain Variation: mesh support also covers meshes that share a texture with the landscape surface, including mod landscape textures outside the vanilla folders.
 - Subsurface Scattering: skin on a mesh with a fixed or empty bound is no longer left unblurred.
+- Cloud Shadows: lit effects such as smoke and mist take cloud shadows from the sun.
 
 ## 0.6.0
 

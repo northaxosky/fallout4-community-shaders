@@ -35,7 +35,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 |---|---|---|---|---|---|---|---|
 | Atmosphere and Fog | Port | View-atmosphere froxel substrate (settings, preparation, local-shadow inputs) that Exponential Height Fog and Physical Sky read | — | NS | H | L | Med |
 | [CS Editor](deviations/CSEditor.md) | Port | Weather picker, lock, time controls, weather panels and per-weather feature overrides; template/imagespace/godray editors, light editor and shell pending | N/A: Skyrim VL noise fields | Pt | H | L | High |
-| [Cloud Shadows](deviations/CloudShadows.md) | Mixed | Layer-cube producer, DFLight directional receivers, Water sun specular; cloud self-shadowing pending | Ext: Effect/particle sun term. N/A: legacy VL consumer, BSParticleShader (never drawn) | Pt | H | L | High |
+| [Cloud Shadows](deviations/CloudShadows.md) | Mixed | Layer-cube producer, DFLight directional receivers, Water sun specular, lit Effect sun term; cloud self-shadowing pending | Ext: particle sun term. N/A: legacy VL consumer, BSParticleShader (never drawn) | Pt | H | L | High |
 | [Dynamic Cubemaps](deviations/DynamicCubemaps.md) | Mixed | Capture/filter/inference, water, Vanilla PBR environment source, Skylighting/IBL-specular providers, Creator tool | Ext: authored sentinel/reflectance selection, FO4 material workflow | Pt | H | S/M | High |
 | Effects11 | Port | `.fx` host and effect chain, color correction, editor, weather/light controls, volumetric rays, water shore fade/sun specular | N/A: ENB preset/binary compatibility | NS | H | L | Med |
 | Exponential Height Fog | Port | Analytic height fog; volumetric fog (froxel in-scatter with transmittance from sun cascades, Terrain/Cloud Shadows, Skylighting, local lights); needs Atmosphere and Fog | — | NS | H | L | Med |
@@ -110,10 +110,9 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
   Grass Collision contact field replaces that call as a translation point and never stacks on it.
 - **Wetness Effects.** Unclassified. FO4 renders native rain wetness; a port needs a film target (extension
   slice) and Dynamic Cubemaps reflections.
-- **Shadow receivers.** FO4 Effect LIGHTING carries
-  the weather Effect Lighting colour, not sun light, and its PS has no world position; FO4 water has no
-  refraction sun term; particles draw through Effect PARTICLES routes. Upstream's Effect/particle shadow
-  consumers therefore need an FO4 sun term (extension); water takes shadows on its sun specular only.
+- **Shadow receivers.** FO4 water has no refraction sun term; particles draw through Effect PARTICLES routes,
+  so upstream's particle shadow consumer needs an FO4 sun term (extension); water takes shadows on its sun
+  specular only.
 - **Effects11.** Replaces ENB's enbeffect role natively; no ENB preset/binary compatibility is kept. Attach at
   FO4's HDR-to-LDR tonemap inside the identified imagespace range (RE); ColorCorrection can ship first.
 
@@ -141,4 +140,4 @@ Ordered by user value over effort, respecting dependencies.
 
 Not planned: DC authored reflectance/material workflow; LLF vanilla glow-card particle lights. Candidates: TruePBR
 full materials; Extended Materials complex materials (envmask-alpha height, RGB metal/colour); Grass Optimizations renderer;
-Terrain Helper ESP; Cloud Shadows Effect/particle sun term; Skin RFAOS; blended hair.
+Terrain Helper ESP; Cloud Shadows particle sun term; Skin RFAOS; blended hair.
