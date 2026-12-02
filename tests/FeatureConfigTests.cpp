@@ -343,7 +343,7 @@ namespace
 		}
 	}
 
-	void TestLightAuthoring()
+	void TestLightAuthoring(const std::filesystem::path& a_directory)
 	{
 		using namespace cs::features::light_limit_fix;
 		std::vector<LightDefinition> definitions;
@@ -384,6 +384,17 @@ size = nan
 			CHECK(!ParseLightDefinitions(toml::parse(invalid), definitions, error));
 			CHECK(definitions.size() == 2);
 		}
+
+		// A bad document is rejected alone; the rest still load.
+		std::filesystem::create_directories(a_directory);
+		WriteFile(a_directory / "a.toml", "[[lights]]\nplugin = \"Test.esm\"\nform_id = 0x800\n");
+		WriteFile(a_directory / "b.toml", "[[lights]]\nplugin = \"Test.esm\"\nform_id = 0x801\nradius = 300\n");
+		WriteFile(a_directory / "c.toml", "[[lights]\n");
+		WriteFile(a_directory / "d.toml", "[[references]]\nplugin = \"Test.esm\"\nform_id = 0x802\n");
+		LightDocuments documents;
+		CHECK(LoadLightDefinitions(a_directory, documents, error));
+		CHECK(documents.definitions.size() == 2);
+		CHECK(documents.rejected.size() == 2);
 	}
 }
 
@@ -400,7 +411,7 @@ int main()
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestWeatherProfiles(registry, directory / "weather.toml");
-		TestLightAuthoring();
+		TestLightAuthoring(directory / "Lights");
 	} catch (const std::exception& error) {
 		std::cerr << "Unexpected exception: " << error.what() << '\n';
 		++cs::tests::failures;

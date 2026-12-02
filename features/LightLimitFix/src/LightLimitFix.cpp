@@ -60,7 +60,7 @@ namespace cs::features
 			std::atomic<std::uint32_t> clusterLights{ 0 }, clusterShadowLights{ 0 }, clusterConeLights{ 0 }, clusterStrictLights{ 0 };
 			std::atomic<std::uint32_t> clusterDropped{ 0 }, clusterX{ 0 }, clusterY{ 0 }, clusterZ{ 0 };
 			std::atomic<bool> resources{ false }, hooks{ false }, dataLoaded{ false };
-			std::atomic<std::uint64_t> authored{ 0 }, created{ 0 }, removed{ 0 };
+			std::atomic<std::uint64_t> rejectedDocuments{ 0 }, authored{ 0 }, created{ 0 }, removed{ 0 };
 			std::atomic<std::uint64_t> removedLights{ 0 }, orphaned{ 0 };
 			std::atomic<std::uint64_t> derived{ 0 }, keptNative{ 0 };
 			std::atomic<std::uint64_t> appended{ 0 }, uploads{ 0 }, rasterDraws{ 0 }, luminance{ 0 }, uploadFailures{ 0 };
@@ -423,10 +423,15 @@ namespace cs::features
 	void LightLimitFix::Load()
 	{
 		std::string error;
-		if (!LoadLightDefinitions(kDirectory, g_state.definitions, error)) {
+		LightDocuments documents;
+		if (!LoadLightDefinitions(kDirectory, documents, error)) {
 			FailLoad(error);
 			return;
 		}
+		for (const auto& rejection : documents.rejected)
+			Log()->warn("Rejected LLF light document {}", rejection);
+		g_state.rejectedDocuments = documents.rejected.size();
+		g_state.definitions = std::move(documents.definitions);
 		render::forward_draw::Subscribe(this, "LLF strict lights", &OnForwardDraw);
 		if (!engine::RegisterFeatureShaderBindings(*this, [](engine::ShaderReplacementRegistration& registration) {
 				switch (registration.targetId) {
@@ -634,11 +639,20 @@ namespace cs::features
 			field(&Settings::localShadowFilterScale, { .label = "Shadow Filter Scale" });
 		}
 	}
+	std::string LightLimitFix::GetStartupNotice() const
+	{
+		const auto rejected = g_state.rejectedDocuments.load();
+		if (!rejected)
+			return {};
+		return std::format("{} Lights\\*.toml file{} rejected; see FO4CommunityShaders.log.",
+			rejected, rejected == 1 ? "" : "s");
+	}
 	void LightLimitFix::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink.Field("injection_operational", IsInjectionOperational() && g_state.resources.load() &&
 												  g_state.hooks.load() && g_state.dataLoaded.load())
 			.Field("hooks_installed", g_state.hooks.load())
+			.Field("rejected_documents", g_state.rejectedDocuments.load())
 			.Field("authored_definitions", g_state.authored.load())
 			.Field("created_lights", g_state.created.load())
 			.Field("derived_lights", g_state.derived.load())

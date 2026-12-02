@@ -86,7 +86,7 @@ namespace cs::features::light_limit_fix
 	}
 
 	bool LoadLightDefinitions(const std::filesystem::path& a_directory,
-		std::vector<LightDefinition>& a_definitions, std::string& a_error)
+		LightDocuments& a_documents, std::string& a_error)
 	{
 		std::error_code ec;
 		const bool exists = std::filesystem::exists(a_directory, ec);
@@ -95,7 +95,7 @@ namespace cs::features::light_limit_fix
 			return false;
 		}
 		if (!exists) {
-			a_definitions.clear();
+			a_documents = {};
 			return true;
 		}
 		std::vector<std::filesystem::path> files;
@@ -107,19 +107,20 @@ namespace cs::features::light_limit_fix
 			return false;
 		}
 		std::ranges::sort(files);
-		std::vector<LightDefinition> candidate;
+		LightDocuments candidate;
 		for (const auto& path : files) {
 			const auto document = feature_config::LoadFile(path);
 			std::vector<LightDefinition> entries;
+			std::string error;
 			if (document.status != feature_config::FileLoadStatus::kParsed ||
-				!ParseLightDefinitions(document.table, entries, a_error)) {
-				a_error = path.string() + ": " +
-				          (document.error.empty() ? a_error : document.error);
-				return false;
+				!ParseLightDefinitions(document.table, entries, error)) {
+				candidate.rejected.push_back(path.string() + ": " +
+											 (document.error.empty() ? error : document.error));
+				continue;
 			}
-			candidate.insert(candidate.end(), entries.begin(), entries.end());
+			candidate.definitions.insert(candidate.definitions.end(), entries.begin(), entries.end());
 		}
-		a_definitions = std::move(candidate);
+		a_documents = std::move(candidate);
 		return true;
 	}
 }

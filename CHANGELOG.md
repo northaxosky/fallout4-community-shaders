@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Menu: an empty or unrecognized hotkey setting no longer disables the whole menu; that hotkey starts unbound instead.
+- Light Limit Fix: an invalid `Lights\*.toml` file is now skipped with a warning instead of turning off the whole feature.
 
 ## 0.6.0
 

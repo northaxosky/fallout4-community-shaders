@@ -37,6 +37,7 @@ namespace cs::features
 		bool DeriveUnauthoredLights() const noexcept { return _settings.deriveUnauthoredLights; }
 		light_limit_fix::LocalShadowConfig GetLocalShadowConfig() const noexcept;
 		void DrawFailLoadMessage() override { DrawSettings(); }
+		std::string GetStartupNotice() const override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 
