@@ -8,6 +8,7 @@
 - Dynamic Cubemaps, Image Based Lighting: sky reflections and ambient no longer drop out for a few frames after a long camera jump, such as a VATS kill cam or `player.setpos`.
 - Light Limit Fix: with local shadows on, smoke and water behind wall and ceiling lamps no longer light up.
 - Cloud Shadows: after a load or leaving an interior, the previous sky's cloud shadows no longer flash on the ground for a few frames.
+- Sky Sync: at dawn after a moonless night, light and shadows no longer come from overhead before swinging to the sun.
 
 ## 0.6.0
 

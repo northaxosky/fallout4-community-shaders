@@ -708,7 +708,8 @@ namespace cs::features
 			source = target;
 			target = best;
 			startDir = currentDir;
-			startIntensityFactor = intensityFactor;
+			// The zenith casts no light, so there is nothing to fade out while leaving it
+			startIntensityFactor = source == Caster::kZenith ? 0.0f : intensityFactor;
 			startCasterFade = casterFade;
 			fadeTimer = 0.0f;
 			transitioning = true;
