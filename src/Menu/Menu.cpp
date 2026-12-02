@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsLayout.h"
+#include "Render/FrameDispatcher.h"
 #include "Render/ShaderCacheClear.h"
 #include "RenderDoc.h"
 #include "Settings/FeatureConfig.h"
@@ -136,10 +137,8 @@ namespace cs
 				return std::nullopt;
 			});
 		} else {
-			StartDialog(a_client, descriptor, [this](std::string_view) -> std::optional<std::string> {
-				std::string error;
-				if (!ClearShaderCache(error))
-					return error;
+			StartDialog(a_client, descriptor, [](std::string_view) -> std::optional<std::string> {
+				render::PostToFrame(&ClearShaderCache);
 				return std::nullopt;
 			});
 		}
@@ -169,7 +168,7 @@ namespace cs
 		}
 	}
 
-	bool Menu::ClearShaderCache(std::string& a_error)
+	void Menu::ClearShaderCache()
 	{
 		const auto cleared = engine::ClearShaderCache(engine::ShaderCacheScope::kMemoryAndDisk);
 		if (!cleared.succeeded) {
@@ -178,12 +177,10 @@ namespace cs
 				"Failed to clear the shader cache (see log)",
 				4.0,
 				DMUI_STATUS_SEVERITY_ERROR);
-			a_error = "Failed to clear the shader cache; see the log.";
-			return false;
+			return;
 		}
 		L->info("Cleared {} shader cache entries from '{}'", cleared.removed, cleared.root.string());
 		ShowToast("Shader cache cleared", 2.5);
-		return true;
 	}
 
 	void Menu::RequestClearShaderCache() noexcept
