@@ -714,19 +714,6 @@ namespace cs::engine
 			ShaderInjectionDefines& a_defines,
 			const ShaderFamilyDescriptor& a_descriptor)
 		{
-			switch (a_descriptor.stage) {
-			case ShaderStage::kVertex:
-				Define(a_defines, "VSHADER");
-				break;
-			case ShaderStage::kPixel:
-				Define(a_defines, "PSHADER");
-				break;
-			case ShaderStage::kCompute:
-				Define(a_defines, "CSHADER");
-				break;
-			default:
-				break;
-			}
 			std::string_view define;
 			switch (a_descriptor.target) {
 			case ShaderInjectionTarget::kDeferredPrepass:

@@ -42,6 +42,12 @@ namespace cs::engine
 			return t_bindings ? t_bindings->GetStage() : ShaderStage::kPixel;
 		}
 
+		void RecordShaderInjectionD3DBinds(std::uint32_t a_count = 1) noexcept
+		{
+			if (t_bindings && ActiveBindingStage() == ShaderStage::kPixel)
+				Tally(t_drawMetrics.d3dBinds, a_count);
+		}
+
 		// Engine-facts: PS shadow state owns t0-t15/s0-s15 and b0-b2/b12/b13 only.
 		constexpr bool EngineOwnsPixelSlot(ShaderResourceType a_type, UINT a_slot) noexcept
 		{
@@ -256,12 +262,6 @@ namespace cs::engine
 		ReleaseSamplerOverrides(GetEngineShadowState());
 		t_committedOutputs.reset();
 		t_drawFrameStarted = true;
-	}
-
-	void RecordShaderInjectionD3DBinds(std::uint32_t a_count) noexcept
-	{
-		if (t_bindings && ActiveBindingStage() == ShaderStage::kPixel)
-			Tally(t_drawMetrics.d3dBinds, a_count);
 	}
 
 	ScopedShaderInjectionBindings::ScopedShaderInjectionBindings(ShaderStage a_stage) noexcept :

@@ -288,7 +288,7 @@ namespace cs::engine
 
 		private:
 			DrawRoute _previous;
-			ScopedPixelShaderInjectionBindings _bindings;
+			ScopedShaderInjectionBindings _bindings;
 		};
 
 		template <DrawRoute Route, auto Draw, class = decltype(Draw)>

@@ -53,14 +53,12 @@ namespace cs::engine::injection
 		std::atomic<std::uint64_t> passthroughNotReady{ 0 };
 		std::atomic<std::uint64_t> dispatches{ 0 };
 		std::atomic<std::uint64_t> draws{ 0 };
-		ShaderInjectionDefines defines;
 		std::string publicationError;
 	};
 
 	struct FrozenTarget
 	{
 		const ShaderInjectionTargetMetadata* metadata = nullptr;
-		ShaderInjectionDefines defines;
 		std::vector<ShaderReplacementRegistration> contributions;
 		struct Bind
 		{

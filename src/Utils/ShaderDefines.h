@@ -18,9 +18,9 @@ namespace cs::util
 			{ "vs_5_0", "VSHADER" },
 			{ "hs_5_0", "HULLSHADER" },
 			{ "ds_5_0", "DOMAINSHADER" },
-			{ "cs_4_0", "COMPUTESHADER" },
-			{ "cs_5_0", "COMPUTESHADER" },
-			{ "cs_5_1", "COMPUTESHADER" }
+			{ "cs_4_0", "CSHADER" },
+			{ "cs_5_0", "CSHADER" },
+			{ "cs_5_1", "CSHADER" }
 		};
 		for (const auto& [profile, name] : stages) {
 			if (a_programType.size() == std::strlen(profile) &&
