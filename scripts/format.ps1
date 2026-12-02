@@ -35,7 +35,11 @@ if (-not (Test-Path $executable)) {
 }
 
 Push-Location $root
+$process = [Diagnostics.Process]::GetCurrentProcess()
+$priority = $process.PriorityClass
 try {
+	# clang-format children inherit the class, so a running game keeps priority.
+	if ($IsWindows) { $process.PriorityClass = 'BelowNormal' }
 	$selected = @($Path -split ',' | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetRelativePath($root, (Resolve-Path -LiteralPath $_).Path).Replace('\', '/') })
 	$files = @(git ls-files --cached --others --exclude-standard '*.h' '*.hpp' '*.c' '*.cpp' '*.hlsl' '*.hlsli' ':!:extern/**' ':!:include/**' | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
 	$unmatched = @($selected | Where-Object { $_ -notin $files })
@@ -57,4 +61,5 @@ try {
 	if ($failed) { throw "Sources are not clang-formatted; run scripts/format.ps1:`n$($failed -join "`n")" }
 } finally {
 	Pop-Location
+	if ($IsWindows) { $process.PriorityClass = $priority }
 }
