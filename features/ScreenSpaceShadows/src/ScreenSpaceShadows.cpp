@@ -313,12 +313,28 @@ namespace cs::features
 			_maskTexture.reset();
 			_pointBorderSampler = nullptr;
 			_raymarchCS = nullptr;
+			_raymarchPending.reset();
 			_whiteFallbackSRV = nullptr;
 			_allocWidth = 0;
 			_allocHeight = 0;
-			_lastCompiledSampleCount = 0;
+			_requestedSampleCount = 0;
 			_whiteFallbackExtent = {};
 			_whiteFallbackFailedExtent.reset();
+			// Sample counts track resolution; variants compile off-thread.
+			_raymarchCompiler = engine::CreateAsyncShaderVariantCompilationCache([](engine::ShaderVariantCompilationRequest a_request) {
+				const auto& sampleCount = a_request.defines.front().second;
+				const std::vector<std::pair<const char*, const char*>> defines{
+					{ "SAMPLE_COUNT", sampleCount.c_str() },
+					// FO4: upstream's R32_FLOAT declaration also serves canonical depth.
+					{ "TERRAIN_BLENDING", "" }
+				};
+				engine::ShaderVariantCompilationOutput output;
+				const auto shader = cs::util::CompileComputeShader("ScreenSpaceShadows/Raymarch.CS", kRaymarchPath, defines);
+				output.shader.copy_from(shader.get());
+				if (!shader)
+					output.error = "compile failed; see the shader log";
+				return output;
+			});
 		}
 		render::Extent required;
 		render::Extent allocation;
@@ -415,22 +431,28 @@ namespace cs::features
 
 	ID3D11ComputeShader* ScreenSpaceShadows::GetComputeRaymarch()
 	{
+		if (!_raymarchCompiler)
+			return nullptr;
 		const auto scaledSampleCount = GetScaledSampleCount();
-		if (scaledSampleCount != _lastCompiledSampleCount) {
-			_lastCompiledSampleCount = scaledSampleCount;
-			_raymarchCS = nullptr;
-		}
-
-		if (!_raymarchCS) {
-			const auto sampleCount = std::to_string(scaledSampleCount);
-			const std::vector<std::pair<const char*, const char*>> defines{
-				{ "SAMPLE_COUNT", sampleCount.c_str() },
-				// FO4: upstream's R32_FLOAT declaration also serves canonical depth.
-				{ "TERRAIN_BLENDING", "" }
+		if (scaledSampleCount != _requestedSampleCount) {
+			_requestedSampleCount = scaledSampleCount;
+			engine::ShaderVariantCompilationRequest request{
+				.sourcePath = kRaymarchPath,
+				.profile = "cs_5_0",
+				.stage = engine::ShaderStage::kCompute,
+				.defines = { { "SAMPLE_COUNT", std::to_string(scaledSampleCount) } }
 			};
-			_raymarchCS = cs::util::CompileComputeShader("ScreenSpaceShadows/Raymarch.CS", kRaymarchPath, defines);
-			if (_raymarchCS)
+			_raymarchPending = _raymarchCompiler->Request(std::move(request));
+		}
+		// The previous count keeps drawing until its replacement compiles.
+		if (_raymarchPending && _raymarchPending->GetState() != engine::ShaderVariantCompilationState::kPending) {
+			if (const auto shader = _raymarchPending->Acquire()) {
+				_raymarchCS = shader.try_as<ID3D11ComputeShader>();
 				L->info("Compiled raymarch shader with {} samples.", scaledSampleCount);
+			} else {
+				L->error("Raymarch shader with {} samples failed: {}", scaledSampleCount, _raymarchPending->GetError());
+			}
+			_raymarchPending.reset();
 		}
 		return _raymarchCS.get();
 	}
