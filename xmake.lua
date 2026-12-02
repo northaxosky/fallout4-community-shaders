@@ -96,8 +96,6 @@ task("release-info", function()
     }
 end)
 
-add_repositories("fo4cs-repository xmake")
-
 -- vcpkg 2026.10.16; xmake's default baseline moves with each xmake release
 add_requireconfs("vcpkg::*", {
     configs = { baseline = "9eec002df1cd109f8f104cd966a763daf9751489" }
@@ -369,6 +367,7 @@ target("FeatureConfigTests", function()
         add_includedirs("features/" .. feature .. "/src")
     end
     add_packages("spdlog", "vcpkg::tomlplusplus")
+    add_tests("FeatureConfig")
 end)
 
 target("AgilityBootstrapTests", function()
@@ -523,12 +522,5 @@ target("ShaderCacheTests", function()
         "src/Utils/ShaderCache/SourceCompile.h"
     )
     add_syslinks("bcrypt", "d3dcompiler", "d3d11", "version")
-end)
-
-target("FeatureConfigTests", function()
-    add_tests("FeatureConfig")
-end)
-
-target("ShaderCacheTests", function()
     add_tests("ShaderCache")
 end)
