@@ -25,4 +25,5 @@
 
 ## Upstream bugs
 
+- `Water.hlsl` `GetWaterSpecularColor`: interiors return the cube before SSR, dropping valid hits; FO4 blends SSR.
 - `CaptureCommon.hlsli` `SampleCapture`: bilinear depth can blend foreground/background or projection partitions into a nonexistent surface.
