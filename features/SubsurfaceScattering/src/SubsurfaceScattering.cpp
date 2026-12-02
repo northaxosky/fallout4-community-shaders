@@ -222,8 +222,9 @@ namespace cs::features
 
 	void SubsurfaceScattering::UpdateConsumer(bool a_produced)
 	{
-		const ConsumerCB data{ a_produced, {} };
-		if (_consumerData && _consumerData->Produced == data.Produced)
+		// Forcing the native flag on must not blur skin the user's INI left unblurred.
+		const ConsumerCB data{ .Produced = a_produced, .NativeDisabled = _native && !_native->screenSpaceSubsurfaceScattering };
+		if (_consumerData == data)
 			return;
 		_consumer->Update(data);
 		_consumerData = data;
