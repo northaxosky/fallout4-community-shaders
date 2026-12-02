@@ -72,10 +72,14 @@ namespace cs::features
 		thread_local RE::BSLight* g_createdLight = nullptr;
 		thread_local LightData g_rasterData{};
 
+		// Capture outlives shader-ownership suspension so resume needs no scene walk.
+		bool Capturing()
+		{
+			return g_state.dataLoaded.load() && LightLimitFix::GetSingleton()->IsActive();
+		}
 		bool Enabled()
 		{
-			return LightLimitFix::GetSingleton()->IsInjectionOperational() && g_state.dataLoaded.load() &&
-			       LightLimitFix::GetSingleton()->IsActive();
+			return LightLimitFix::GetSingleton()->IsInjectionOperational() && Capturing();
 		}
 		void ResolveLocalShadow(RE::BSShadowLight& a_light, LightData& a_data)
 		{
@@ -113,7 +117,7 @@ namespace cs::features
 				auto* light = func(a_form, a_reference, a_root, a_dynamic, a_radius,
 					a_requester, a_outLight, a_scale, a_unknown);
 				auto* wrapper = std::exchange(g_createdLight, previous);
-				if (!light || !a_form || !a_root || !Enabled())
+				if (!light || !a_form || !a_root || !Capturing())
 					return light;
 				const bool derive = LightLimitFix::GetSingleton()->DeriveUnauthoredLights();
 				// GetFade locks the reference's ExtraDataList; keep it outside our mutex.
@@ -167,7 +171,10 @@ namespace cs::features
 				}
 				const auto& data = g_state.sidecar.CaptureAuthoredLight(*light, *a_form,
 					referenceID, authored, radius, shadow, intensityScale, fromDerivation);
-				if (IsInverseSquare(data.shaderData))
+				// While suspended, keep the native radius; CullLight applies ours on resume.
+				if (!Enabled())
+					g_state.sidecar.RestoreNativeRadius(*light);
+				else if (IsInverseSquare(data.shaderData))
 					light->SetRadius(data.shaderData.radius);
 				++g_state.created;
 				return light;

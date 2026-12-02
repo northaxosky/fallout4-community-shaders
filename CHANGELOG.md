@@ -4,6 +4,7 @@
 
 - Menu: an empty or unrecognized hotkey setting no longer disables the whole menu; that hotkey starts unbound instead.
 - Light Limit Fix: an invalid `Lights\*.toml` file is now skipped with a warning instead of turning off the whole feature.
+- Light Limit Fix: lights that appear while custom shaders are off, such as during a Performance Overlay A/B run, get inverse-square falloff once they are back on.
 
 ## 0.6.0
 
