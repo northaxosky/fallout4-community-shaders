@@ -142,7 +142,7 @@
 #	endif
 
 // FO4: the engine never draws instanced terrain, so it stays stock.
-#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && LAND_LOD_BLEND && !INSTANCED) || (defined(LOD_BLENDING) && LOD_LANDSCAPE && !BONE_TINTING))
+#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && LAND_LOD_BLEND && !INSTANCED) || (LOD_LANDSCAPE && !BONE_TINTING))
 #		define TERRAIN_VARIATION_LOD
 #	endif
 
@@ -980,9 +980,7 @@ struct PS_OUTPUT
 #	else
 	float4 albedoSample = 1.0;
 #	endif
-#	if defined(LOD_BLENDING)
-#		if LOD_LANDSCAPE && !BONE_TINTING
-#			if defined(TERRAIN_VARIATION)
+#	if defined(TERRAIN_VARIATION) && LOD_LANDSCAPE && !BONE_TINTING
 		// FO4: prepass albedo is raw, so the DiffuseToWorking result is unused.
 		[branch] if (FO4SharedData::EnabledTerrainVariation != 0 && SharedData::terrainVariationSettings.enableLODTerrainTilingFix)
 		{
@@ -990,7 +988,9 @@ struct PS_OUTPUT
 			StochasticSampleLOD(screenNoise, g_tAlbedo, g_sAlbedo, uv, sampledLodColor);
 			albedoSample.xyz = sampledLodColor.rgb;
 		}
-#			endif
+#	endif
+#	if defined(LOD_BLENDING)
+#		if LOD_LANDSCAPE && !BONE_TINTING
 		// FO4: maps Skyrim's LODLANDSCAPE onto the prepass LOD terrain variant.
 		if (FO4SharedData::EnabledLODBlending != 0)
 			albedoSample.xyz = pow(abs(albedoSample.xyz), SharedData::lodBlendingSettings.LODTerrainGamma) * SharedData::lodBlendingSettings.LODTerrainBrightness;
