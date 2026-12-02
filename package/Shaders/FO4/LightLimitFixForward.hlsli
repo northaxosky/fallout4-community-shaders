@@ -42,10 +42,10 @@ namespace FO4LightLimitFix
 		return (light.lightFlags & LightLimitFix::LightFlags::LocalShadow) != 0;
 	}
 
-	// FO4: DFLight fades its shadow term to zero toward the local shadow distance.
+	// FO4: match DFLight's distance fade and dark HALFOMNI back half.
 	float GetLocalShadow(LightLimitFix::Light light, float3 viewPosition, float3 worldPosition, float3 towardLight, float noise)
 	{
-		float shadow = LightLimitFix::GetLocalShadowWithLightFade(LinearSampler, light.localShadowIndex, worldPosition, FrameBuffer::CameraPosAdjust.xyz, towardLight, false, noise);
+		float shadow = LightLimitFix::GetLocalShadowWithLightFade(LinearSampler, light.localShadowIndex, worldPosition, FrameBuffer::CameraPosAdjust.xyz, towardLight, false, noise, 0.0);
 		float distanceFade = saturate(dot(viewPosition, viewPosition) / LightLimitFix::LocalShadows[light.localShadowIndex].Params2.z);
 		distanceFade *= distanceFade;
 		distanceFade *= distanceFade;

@@ -12,6 +12,7 @@
 | Forced | Local shadow matrix is the engine light transform | Spot clip matrix is rescaled to span its cache slice; hemisphere and omni matrices are used as published | The engine bakes the map's viewport scale and offset into the spot matrix |
 | Divergence | Local shadow cache resolution defaults to the engine shadow map size | Defaults to 1024; no engine option | FO4 maps are distance-scaled corners of one 4096 slice |
 | Divergence | Local shadow fades only by its fade-in | Also fades to zero toward the local shadow distance, like FO4's deferred shadow term | Native shadow-casting lights vanish at that distance |
+| Divergence | Effects and water behind a hemisphere local shadow stay lit | Dark | FO4's deferred HALFOMNI shadow term darkens that half |
 | Forced | Room index from the owning node's ancestors | Room is the owning fade node's direct parent | Engine association rule |
 | Pending | First-person effects lit from their own depth | Lit at background depth | Needs a view-space reconstruction |
 | N/A | Particle lights | | FO4 has no particle lights |
