@@ -556,10 +556,6 @@ namespace cs::features
 	{
 		return kDebugViews;
 	}
-	FullscreenDebugData LightLimitFix::GetFullscreenDebugData() const noexcept
-	{
-		return { .owner = FullscreenDebugOwner::LightLimitFix, .mode = GetDebugView() };
-	}
 	void LightLimitFix::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4)
 	{
 		const auto view = GetDebugView();
