@@ -19,7 +19,7 @@ namespace cs::shader_cache
 {
 	namespace
 	{
-		std::atomic<bool> g_debugCompile{ false };
+		std::atomic<DebugCompile> g_debugCompile{ DebugCompile::kOff };
 
 		constexpr std::string_view kRecipeSchema = "FO4CS.shader-recipe";
 		constexpr std::uint32_t kRecipeSchemaVersion = 1;
@@ -132,18 +132,21 @@ namespace cs::shader_cache
 		return bytes;
 	}
 
-	void SetDebugCompile(bool a_enabled) noexcept
+	void SetDebugCompile(DebugCompile a_mode) noexcept
 	{
-		g_debugCompile.store(a_enabled, std::memory_order_relaxed);
+		g_debugCompile.store(a_mode, std::memory_order_relaxed);
 	}
 
 	void ApplyDebugCompile(ShaderRecipe& a_recipe)
 	{
-		if (!g_debugCompile.load(std::memory_order_relaxed))
+		const auto mode = g_debugCompile.load(std::memory_order_relaxed);
+		if (mode == DebugCompile::kOff)
 			return;
-		constexpr std::uint32_t optimizationMask = D3DCOMPILE_OPTIMIZATION_LEVEL0 | D3DCOMPILE_OPTIMIZATION_LEVEL2 | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-		a_recipe.flags1 = (a_recipe.flags1 & ~optimizationMask) | D3DCOMPILE_DEBUG;
-		a_recipe.defines.emplace_back("D3DCOMPILE_SKIP_OPTIMIZATION", "");
+		if (mode == DebugCompile::kUnoptimized) {
+			constexpr std::uint32_t optimizationMask = D3DCOMPILE_OPTIMIZATION_LEVEL0 | D3DCOMPILE_OPTIMIZATION_LEVEL2 | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+			a_recipe.flags1 = (a_recipe.flags1 & ~optimizationMask) | D3DCOMPILE_SKIP_OPTIMIZATION;
+		}
+		a_recipe.flags1 |= D3DCOMPILE_DEBUG;
 		a_recipe.defines.emplace_back("D3DCOMPILE_DEBUG", "");
 	}
 
