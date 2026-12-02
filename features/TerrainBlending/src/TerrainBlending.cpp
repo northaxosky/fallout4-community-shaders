@@ -217,7 +217,8 @@ namespace cs::features
 		const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
 		if (!camera)
 			return nullptr;
-		const RE::NiPoint3 eye{ camera->PosAdjust.x, camera->PosAdjust.y, camera->PosAdjust.z };
+		const auto origin = cs::engine::CameraWorldOrigin(*camera);
+		const RE::NiPoint3 eye{ origin.x, origin.y, origin.z };
 		const auto& bound = a_geometry.worldBound;
 		if (bound.center.GetDistance(eye) - bound.fRadius > kOffsetRange)
 			return nullptr;
