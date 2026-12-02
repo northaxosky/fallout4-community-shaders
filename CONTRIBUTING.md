@@ -41,14 +41,15 @@ host translations belong under `Shaders\FO4\` or in a minimal shared seam commit
 ## Stage SDK runtimes
 
 SDK runtime binaries are staged, not committed. Run the staging script after cloning,
-whenever `scripts\sdk-manifest.psd1` changes, and to pick up a newer Streamline build:
+whenever `scripts\sdk-manifest.psd1` changes, and after `extern\Streamline` moves:
 
 ```powershell
 pwsh scripts\fetch-sdks.ps1
 ```
 
-Streamline comes from the latest `northaxosky/Streamline` release, which that fork
-publishes on every `main` push. `extern\Streamline` supplies only the headers.
+Streamline comes from the `northaxosky/Streamline` release tagged with the short SHA of the
+`extern\Streamline` pin; that fork releases every `main` push. The script records the commit in
+the staged folder's `.sdk-stamp.json`, and the build fails when it differs from the pin.
 The script also stages the OG-era `d3dcompiler_47.dll` (6.3.9600.16384) into
 `build\tools\` for the OG stock identity test; it is never packaged.
 

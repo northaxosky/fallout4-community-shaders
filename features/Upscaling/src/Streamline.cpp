@@ -733,7 +733,6 @@ namespace cs::features
 				"slFSRGQuiesce",
 				(void*&)slFSRGQuiesce);
 		}
-		// Missing in older sl.common builds; the host then skips both calls.
 		slGetFeatureFunction(
 			sl::kFeatureCommon,
 			"slCommonFrameEnd",
@@ -742,6 +741,9 @@ namespace cs::features
 			sl::kFeatureCommon,
 			"slCommonResize",
 			(void*&)slCommonResize);
+		// Only a sl.common older than extern\Streamline lacks them; presents then leak.
+		if (!slCommonFrameEnd || !slCommonResize)
+			L->error("sl.common lacks slCommonFrameEnd/slCommonResize; its runtime does not match extern\\Streamline, run scripts\\fetch-sdks.ps1");
 		if (featurePCL) {
 			slGetFeatureFunction(
 				sl::kFeaturePCL,
