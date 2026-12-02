@@ -176,17 +176,8 @@ namespace cs::features
 		if (!_graphGate.ShouldSample(++_hostTick))
 			return;
 
-		const float oldFrame = _history.GetData()[_history.GetHeadIdx()];
 		_history.Push(_frameMs);
 		const auto samples = _history.GetData();
-		if (_frameMs > _maxFrameMs)
-			_maxFrameMs = _frameMs;
-		else if (_frameMs < _minFrameMs)
-			_minFrameMs = _frameMs;
-		else if (oldFrame == _minFrameMs)
-			_minFrameMs = *std::ranges::min_element(samples);
-		else if (oldFrame == _maxFrameMs)
-			_maxFrameMs = *std::ranges::max_element(samples);
 		_averageMs = std::accumulate(samples.begin(), samples.end(), 0.0f) / static_cast<float>(samples.size());
 		float variance{};
 		for (float sample : samples) {
@@ -544,8 +535,6 @@ namespace cs::features
 		ResetFrameStats();
 		_graphMin = 0.0f;
 		_graphMax = 50.0f;
-		_minFrameMs = 1000.0f;
-		_maxFrameMs = 0.0f;
 	}
 
 	void PerformanceOverlay::CollectTelemetry(cs::telemetry::Sink& a_sink) const

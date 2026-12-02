@@ -576,11 +576,6 @@ namespace cs::features
 		return kPerformanceWarning;
 	}
 
-	void RenderDoc::DrawOverlay()
-	{
-		ApplyPendingComments();
-	}
-
 	void RenderDoc::OnFrameBoundary()
 	{
 		ApplyPendingComments();

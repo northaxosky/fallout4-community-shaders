@@ -11,6 +11,7 @@
 - Sky Sync: at dawn after a moonless night, light and shadows no longer come from overhead before swinging to the sun.
 - Sky Sync: lightning holds light and shadows overhead for the whole flash instead of pulling them partway.
 - Dynamic Cubemaps: water reflections no longer show an outdated cube for a few frames when water comes back into view.
+- Unified Water: a failed water cache generation now shows an on-screen message.
 
 ## 0.6.0
 

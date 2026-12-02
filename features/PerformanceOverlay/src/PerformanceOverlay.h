@@ -69,7 +69,6 @@ namespace cs::features
 		float _frameMs{}, _fps{}, _displayMs{}, _displayFps{};
 		float _postDisplayMs{}, _postDisplayFps{}, _updateTimer{};
 		float _graphMin{}, _graphMax = 50.0f;
-		float _minFrameMs = 1000.0f, _maxFrameMs{};
 		float _averageMs{}, _refreshHz{};
 		// Both sums decay with wall time, so smoothing is frame-rate independent.
 		double _smoothTimeSumMs{}, _smoothFrameWeight{};
