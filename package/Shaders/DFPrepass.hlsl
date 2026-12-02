@@ -1942,9 +1942,8 @@ cbuffer PerSkin_CB9 : register(b9)
 };
 #	endif
 
-// A terrain patch arrives either as a structured quad the instance indexes or as plain attributes.
+// A structured terrain patch is a quad the instance indexes.
 #	define STRUCTURED_TERRAIN (LANDSCAPE && INSTANCED)
-#	define ATTRIBUTE_TERRAIN (LANDSCAPE && !INSTANCED)
 
 // A terrain call spends its LOD axis on the patch fade, so only a non-terrain call drops height.
 #	define LOD_HEIGHT_DROP (LOD_LANDSCAPE && !LANDSCAPE)

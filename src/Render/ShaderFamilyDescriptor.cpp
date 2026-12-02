@@ -397,8 +397,6 @@ namespace cs::engine
 				Define(a_defines, "SPOT");
 			if ((d & 0x20000U) != 0)
 				Define(a_defines, "AMBIENT");
-			if ((d & 0x20000U) != 0 && family == Family::kDirSplits2)
-				Define(a_defines, "AMBIENT_IBL_IN_LIGHT");
 			switch (family) {
 			case Family::kDirSplits1:
 			case Family::kShadowOnly:
@@ -416,10 +414,6 @@ namespace cs::engine
 				Define(a_defines, "DIRSPLITS", "2");
 				break;
 			}
-			if (family == Family::kDeferred)
-				Define(a_defines, "LIGHT_TYPE", "3");
-			else if (family == Family::kDirSplits2 || family == Family::kShadowOnly)
-				Define(a_defines, "LIGHT_TYPE", "1");
 			return true;
 		}
 

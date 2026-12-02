@@ -12,10 +12,7 @@ SamplerState SampColorSampler : register(s14);
 namespace WaterEffects
 {
 #ifndef WATER_EFFECTS_FULLSCREEN_DEBUG
-	float3 GetCausticsMultFromViewPosition(
-		float3 viewPosition,
-		float4 viewToWorldRow0, float4 viewToWorldRow1, float4 viewToWorldRow2,
-		float4 cameraPosAdjust, float2 pixelPos)
+	float3 GetCausticsMultFromViewPosition(float3 viewPosition, float2 pixelPos)
 	{
 		[branch] if (FO4SharedData::EnabledWaterEffects == 0) return 1.0.xxx;
 		uint2 dimensions;
@@ -28,10 +25,7 @@ namespace WaterEffects
 		return ComputeCaustics(SharedData::GetWaterData(position), position, pixelPos);
 	}
 
-	bool TryGetDebugColorFromViewPosition(
-		float3 viewPosition,
-		float4 viewToWorldRow0, float4 viewToWorldRow1, float4 viewToWorldRow2,
-		float4 cameraPosAdjust, out float4 color)
+	bool TryGetDebugColorFromViewPosition(float3 viewPosition, out float4 color)
 	{
 		color = 0.0;
 		return false;
@@ -51,23 +45,13 @@ namespace WaterEffects
 		return true;
 	}
 
-	bool TryGetDebugColorFromViewPosition(
-		float3 viewPosition,
-		float4 viewToWorldRow0, float4 viewToWorldRow1, float4 viewToWorldRow2,
-		float4 cameraPosAdjust,
-		out float4 color)
+	bool TryGetDebugColorFromViewPosition(float3 viewPosition, out float4 color)
 	{
 		float2 uv = FrameBuffer::ViewToUV(viewPosition) * FrameBuffer::DynamicResolutionParams1.xy;
 		return TryGetDebugColor(uv * SharedData::BufferDim.xy, color);
 	}
 
-	bool TryGetDebugColorFromScreenPosition(
-		float2 pixelPosition,
-		float4 viewToWorldRow0, float4 viewToWorldRow1, float4 viewToWorldRow2,
-		float4 cameraPosAdjust,
-		float4 farReprojRow0, float4 farReprojRow1, float4 farReprojRow2, float4 farReprojRow3,
-		float4 nearReprojRow0, float4 nearReprojRow1, float4 nearReprojRow2, float4 nearReprojRow3,
-		out float4 color)
+	bool TryGetDebugColorFromScreenPosition(float2 pixelPosition, out float4 color)
 	{
 		return TryGetDebugColor(pixelPosition, color);
 	}

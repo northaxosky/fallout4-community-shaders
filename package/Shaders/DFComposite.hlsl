@@ -370,13 +370,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 #	ifdef WATER_EFFECTS
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			positionView,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(positionView, waterDebugColor)) {
 		output.color = waterDebugColor;
 		return output;
 	}
@@ -719,13 +713,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 #	ifdef WATER_EFFECTS
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			positionView,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(positionView, waterDebugColor)) {
 		output.color = waterDebugColor;
 		return output;
 	}
@@ -1202,13 +1190,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #		endif
 #		ifdef WATER_EFFECTS
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			terrainViewPosition,
-			ViewToWorld[0],
-			ViewToWorld[1],
-			ViewToWorld[2],
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(terrainViewPosition, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #		endif
@@ -1482,13 +1464,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 #	endif
 #	ifdef WATER_EFFECTS
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			pos.xyz,
-			ViewToWorld[0],
-			ViewToWorld[1],
-			ViewToWorld[2],
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(pos.xyz, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #	endif
@@ -1676,21 +1652,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	endif
 #	ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromScreenPosition(
-			position.xy,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			ClipToView_row0,
-			ClipToView_row1,
-			ClipToView_row2,
-			ClipToView_row3,
-			FirstPersonClipToView_row0,
-			FirstPersonClipToView_row1,
-			FirstPersonClipToView_row2,
-			FirstPersonClipToView_row3,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromScreenPosition(position.xy, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #	endif
@@ -1997,13 +1959,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		endif
 #		ifdef WATER_EFFECTS
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			terrainViewPosition,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(terrainViewPosition, waterDebugColor)) {
 		output.color = waterDebugColor;
 		return output;
 	}
@@ -2306,21 +2262,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 #	ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromScreenPosition(
-			input.position.xy,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			ClipToView_row0,
-			ClipToView_row1,
-			ClipToView_row2,
-			ClipToView_row3,
-			FirstPersonClipToView_row0,
-			FirstPersonClipToView_row1,
-			FirstPersonClipToView_row2,
-			FirstPersonClipToView_row3,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromScreenPosition(input.position.xy, waterDebugColor)) {
 		output.color = waterDebugColor;
 		return output;
 	}
@@ -2377,21 +2319,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 #	ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromScreenPosition(
-			input.position.xy,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			ClipToView_row0,
-			ClipToView_row1,
-			ClipToView_row2,
-			ClipToView_row3,
-			FirstPersonClipToView_row0,
-			FirstPersonClipToView_row1,
-			FirstPersonClipToView_row2,
-			FirstPersonClipToView_row3,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromScreenPosition(input.position.xy, waterDebugColor)) {
 		output.color = waterDebugColor;
 		return output;
 	}
@@ -2573,13 +2501,7 @@ float4 main(PSInput input) : SV_Target0
 #		endif
 #		ifdef WATER_EFFECTS
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			terrainViewPosition,
-			ViewToWorld[0],
-			ViewToWorld[1],
-			ViewToWorld[2],
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(terrainViewPosition, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #		endif
@@ -2922,21 +2844,7 @@ float4 main(PS_INPUT input) : SV_Target0
 #		endif
 #		ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromScreenPosition(
-			input.position.xy,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			ClipToView_row0,
-			ClipToView_row1,
-			ClipToView_row2,
-			ClipToView_row3,
-			FirstPersonClipToView_row0,
-			FirstPersonClipToView_row1,
-			FirstPersonClipToView_row2,
-			FirstPersonClipToView_row3,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromScreenPosition(input.position.xy, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #		endif
@@ -2995,21 +2903,7 @@ float4 main(PS_INPUT input) : SV_Target0
 #		endif
 #		ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromScreenPosition(
-			input.position.xy,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			ClipToView_row0,
-			ClipToView_row1,
-			ClipToView_row2,
-			ClipToView_row3,
-			FirstPersonClipToView_row0,
-			FirstPersonClipToView_row1,
-			FirstPersonClipToView_row2,
-			FirstPersonClipToView_row3,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromScreenPosition(input.position.xy, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #		endif
@@ -3074,21 +2968,7 @@ float4 main(PS_INPUT input) : SV_Target0
 #		endif
 #		ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromScreenPosition(
-			input.position.xy,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			ClipToView_row0,
-			ClipToView_row1,
-			ClipToView_row2,
-			ClipToView_row3,
-			FirstPersonClipToView_row0,
-			FirstPersonClipToView_row1,
-			FirstPersonClipToView_row2,
-			FirstPersonClipToView_row3,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromScreenPosition(input.position.xy, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #		endif
@@ -3151,21 +3031,7 @@ float4 main(PS_INPUT input) : SV_Target0
 #		endif
 #		ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromScreenPosition(
-			input.position.xy,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			ClipToView_row0,
-			ClipToView_row1,
-			ClipToView_row2,
-			ClipToView_row3,
-			FirstPersonClipToView_row0,
-			FirstPersonClipToView_row1,
-			FirstPersonClipToView_row2,
-			FirstPersonClipToView_row3,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromScreenPosition(input.position.xy, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #		endif
@@ -3351,13 +3217,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #		endif
 #		ifdef WATER_EFFECTS
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			terrainReconstructed.xyz,
-			ViewToWorld[0],
-			ViewToWorld[1],
-			ViewToWorld[2],
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(terrainReconstructed.xyz, waterDebugColor)) {
 		return waterDebugColor;
 	}
 #		endif
@@ -3668,13 +3528,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 #	ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			reconstructedPosition.xyz,
-			ViewToWorld[0],
-			ViewToWorld[1],
-			ViewToWorld[2],
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(reconstructedPosition.xyz, waterDebugColor)) {
 		output.color = waterDebugColor;
 		output.normal = 0.0;
 		output.material = 0.0;
@@ -3998,13 +3852,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 #	ifdef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float4 waterDebugColor;
-	if (WaterEffects::TryGetDebugColorFromViewPosition(
-			reconstructedPosition.xyz,
-			ViewToWorld[0],
-			ViewToWorld[1],
-			ViewToWorld[2],
-			PosAdjust,
-			waterDebugColor)) {
+	if (WaterEffects::TryGetDebugColorFromViewPosition(reconstructedPosition.xyz, waterDebugColor)) {
 		output.color = waterDebugColor;
 		output.normal = 0.0;
 		output.material = 0.0;
