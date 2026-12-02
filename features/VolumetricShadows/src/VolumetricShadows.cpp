@@ -1,5 +1,6 @@
 #include "VolumetricShadows.h"
 #include "Render/SharedDataLayout.h"
+#include "Render/SubstrateSlots.h"
 
 #include <d3d11.h>
 
@@ -82,7 +83,6 @@ namespace cs::features
 			FailLoad("Volumetric Shadows needs the main sun shadow render hook");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	bool VolumetricShadows::ValidateInjectionPrerequisites(std::string& a_error)
@@ -252,7 +252,7 @@ namespace cs::features
 
 	void VolumetricShadows::RenderDebugPreview(ID3D11DeviceContext* a_context)
 	{
-		const auto cascade = _debugCascade.load(std::memory_order_acquire);
+		const auto cascade = SelectedCascade();
 		if (cascade == DebugCascade::kNone || !a_context || !_previewCS)
 			return;
 		const std::size_t mip = CascadeMip(cascade);
@@ -270,8 +270,8 @@ namespace cs::features
 			return;
 		ID3D11ShaderResourceView* const map = _map.srv.get();
 		ID3D11ShaderResourceView* const lights = cs::engine::GetSunShadowLightsSRV<2>();
-		cs::engine::BindInjectionShaderResources(a_context, volumetric_shadows_shader::kSharedShadowMapSlot, 1, &map);
-		cs::engine::BindInjectionShaderResources(a_context, volumetric_shadows_shader::kShadowLightsSlot, 1, &lights);
+		cs::engine::BindInjectionShaderResources(a_context, cs::render::kVolumetricShadowsMapSlot, 1, &map);
+		cs::engine::BindInjectionShaderResources(a_context, cs::render::kVolumetricShadowsLightsSlot, 1, &lights);
 		(a_target == cs::engine::ShaderInjectionTarget::kBsWater   ? _counters.waterDraws :
 			a_target == cs::engine::ShaderInjectionTarget::kEffect ? _counters.effectDraws :
 																	 _counters.lightDraws)
@@ -295,21 +295,16 @@ namespace cs::features
 		return views;
 	}
 
-	void VolumetricShadows::SetDebugView(std::string_view a_view) noexcept
+	void VolumetricShadows::OnDebugViewSelected(std::uint32_t) noexcept
 	{
 		for (auto& preview : _preview)
 			preview.Invalidate();
-		_debugCascade.store(
-			a_view == "cascade_0" ? DebugCascade::kCascade0 :
-			a_view == "cascade_1" ? DebugCascade::kCascade1 :
-									DebugCascade::kNone,
-			std::memory_order_release);
 	}
 
 	FeatureDebugTexture VolumetricShadows::GetCascadeDebugTexture(DebugCascade a_cascade) const
 	{
 		FeatureDebugTexture texture{ .unavailableText = "Shadow map not allocated." };
-		if (_debugCascade.load(std::memory_order_acquire) != a_cascade || !_map.texture)
+		if (SelectedCascade() != a_cascade || !_map.texture)
 			return texture;
 		return _preview[CascadeMip(a_cascade)].GetDebugTexture("Shadow map preview not populated.");
 	}
@@ -337,15 +332,11 @@ namespace cs::features
 			.Field("dflight_draws_bound", count(_counters.lightDraws))
 			.Field("water_draws_bound", count(_counters.waterDraws))
 			.Field("effect_draws_bound", count(_counters.effectDraws));
-		cs::render::profiling::CollectPassTimings(a_sink, "VolumetricShadows::");
+		cs::render::profiling::CollectPassTimings(a_sink, *this);
 	}
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(VolumetricShadows::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<VolumetricShadows> _autoRegister;
 	}
 }

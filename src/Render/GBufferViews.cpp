@@ -11,12 +11,12 @@ namespace cs::engine
 	void BindGBufferViews(ID3D11DeviceContext* a_context) noexcept
 	{
 		using enum RE::BSGraphics::RenderTargetID;
-		const std::array<ID3D11ShaderResourceView*, render::kGBufferViewCount> views{
+		const std::array<ID3D11ShaderResourceView*, render::kGBufferViewSlot.count> views{
 			GetRenderTargetSRV(kGBufferAlbedoSpecular),
 			GetRenderTargetSRV(kGBufferNormal),
 			GetRenderTargetSRV(kGBufferAmbient),
 			GetRenderTargetSRV(kGBufferEmissive)
 		};
-		BindInjectionShaderResources(a_context, render::kGBufferAlbedoSlot, render::kGBufferViewCount, views.data());
+		BindInjectionShaderResources(a_context, render::kGBufferViewSlot.first, render::kGBufferViewSlot.count, views.data());
 	}
 }

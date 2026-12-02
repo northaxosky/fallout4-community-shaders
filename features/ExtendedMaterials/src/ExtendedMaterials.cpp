@@ -21,7 +21,6 @@
 #include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
-#include "Settings/SettingsPersistence.h"
 #include "Telemetry/Telemetry.h"
 
 #include "RE/B/BSLightingShaderMaterialBase.h"
@@ -73,21 +72,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool ExtendedMaterials::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		auto candidate = _settings;
-		if (!settings::Parse(extended_materials::kSchema, a_config, candidate, a_error))
-			return false;
-		_settings = candidate;
-		_liveSettings = settings::BindLiveSettings(extended_materials::kSchema, _settings);
-		return true;
-	}
-
-	bool ExtendedMaterials::SaveSettings()
-	{
-		return settings::SaveDelta(extended_materials::kSchema, GetConfigKey(), _settings, *L);
-	}
-
 	bool ExtendedMaterials::ShadowsActive() const noexcept
 	{
 		return _injectionsOperational.load(std::memory_order_acquire) && IsEnabled() && _settings.EnableShadows &&
@@ -108,20 +92,13 @@ namespace cs::features
 			FailLoad("Extended Materials prepass draw classifier installation failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void ExtendedMaterials::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink
-			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed));
+			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassDrawFlag::kExtendedMaterials, "eligible");
-	}
-
-	std::string_view ExtendedMaterials::GetRegistrationFailureMessage() const
-	{
-		return "shader contributions did not all register";
 	}
 
 	bool ExtendedMaterials::ValidateInjectionPrerequisites(std::string& a_error)
@@ -144,7 +121,7 @@ namespace cs::features
 	void ExtendedMaterials::DrawSettings()
 	{
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(extended_materials::kSchema, _settings);
+		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "extended-materials-parallax", "Parallax" }; section) {
 			field(&Settings::EnableParallax);
 			field(&Settings::EnableTerrain);
@@ -155,18 +132,8 @@ namespace cs::features
 			field(&Settings::EnableShadows);
 	}
 
-	void ExtendedMaterials::RestoreDefaultSettings()
-	{
-		_settings = Settings{};
-		SaveSettings();
-	}
-
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(ExtendedMaterials::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<ExtendedMaterials> _autoRegister;
 	}
 }

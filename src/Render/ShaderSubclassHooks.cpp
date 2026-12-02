@@ -11,6 +11,7 @@
 #include "Render/ShaderHookSupport.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SkyReflectionCube.h"
+#include "Utils/CSUtil.h"
 
 #include <Windows.h>
 
@@ -59,7 +60,8 @@ namespace cs::engine
 					.vertexShaderId = a_vertexShaderId,
 					.pixelShaderId = a_pixelShaderId
 				};
-				const ThreadLocalPointerScope scope(t_activeBeginTechnique, &active);
+				// Nested engine calls on one thread unwind to the outer technique.
+				const util::ScopedValue scope{ t_activeBeginTechnique, &active };
 				const bool result = func(
 					a_shader,
 					a_vertexShaderId,

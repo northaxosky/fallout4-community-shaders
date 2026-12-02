@@ -7,7 +7,6 @@
 #include "FO4/AmbientConsumer.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
-#include "FO4/ViewPosition.hlsli"
 
 namespace ScreenSpaceGI
 {
@@ -25,7 +24,7 @@ namespace ScreenSpaceGI
 	}
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:46-56,123-180.
-	float3 ComposeDiffuse(float2 screenPosition, float3x3 viewToWorld,
+	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
 		float3 albedo, float3 diffuseColor, float vertexAOStore)
 	{
 		[branch] if (!Enabled) return diffuseColor;
@@ -42,11 +41,11 @@ namespace ScreenSpaceGI
 		float3 ssgiIl = max(0, Color::YCoCgToRGB(float3(ssgiIlY, ssgiIlCoCg)));
 		// FO4: native HDR/albedo are linear; convert once at the upstream colour boundary.
 		// FO4: upstream exports the indirect diffuse weight on PBR pixels.
-		FO4_TRUE_PBR_EXPORTED_ALBEDO(albedo, screenPosition, normalVS, FO4GBuffer::GetViewPosition(screenPosition));
+		FO4_TRUE_PBR_EXPORTED_ALBEDO(albedo, screenPosition, normalVS, viewPosition);
 		float3 linAlbedo = albedo;
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
 		// FO4: native diffuse folds in powered DALC without an upstream Masks.z channel.
-		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(screenPosition, normalVS, normalWS, albedo, vertexAO);
+		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, albedo, vertexAO);
 		diffuseColor = FO4Ambient::SplitOcclusion(diffuseColor, directionalAmbientColor, multiBounceSSGIAo, sqrt(multiBounceSSGIAo));
 		diffuseColor += ssgiIl * linAlbedo;
 		return diffuseColor;

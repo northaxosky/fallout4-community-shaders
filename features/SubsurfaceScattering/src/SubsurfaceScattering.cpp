@@ -3,7 +3,6 @@
 #include <DearModdingUI/Client.h>
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <span>
 
 #include "Log.h"
@@ -19,12 +18,12 @@
 #include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassLane.h"
 #include "Render/PrepassTechnique.h"
+#include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
-#include "Render/ShaderObservers.h"
 #include "Render/SharedData.h"
+#include "Render/SubstrateSlots.h"
 #include "Render/TemporalRenderer.h"
-#include "Settings/SettingsPersistence.h"
 #include "SkinProfile.h"
 #include "SubsurfaceScatteringKernel.h"
 #include "Telemetry/Telemetry.h"
@@ -56,21 +55,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool SubsurfaceScattering::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		auto candidate = _settings;
-		if (!settings::Parse(sss::kSchema, a_config, candidate, a_error))
-			return false;
-		_settings = candidate;
-		_liveSettings = settings::BindLiveSettings(sss::kSchema, _settings);
-		return true;
-	}
-
-	bool SubsurfaceScattering::SaveSettings()
-	{
-		return settings::SaveDelta(sss::kSchema, GetConfigKey(), _settings, *L);
-	}
-
 	void SubsurfaceScattering::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
@@ -88,13 +72,10 @@ namespace cs::features
 			FailLoad("Subsurface Scattering render hooks could not register.");
 			return;
 		}
-		try {
-			cs::engine::ObserveShaderTechnique(cs::engine::ShaderInjectionTarget::kDeferredPrepass, { &OnPrepassTechnique });
-		} catch (const std::exception& e) {
-			FailLoad(std::format("Subsurface Scattering skin-draw hook failed: {}", e.what()));
+		if (!cs::engine::RegisterPostLightingRenderPasses(*this, &OnLightingRenderPasses)) {
+			FailLoad("Subsurface Scattering skin bounds hook could not register.");
 			return;
 		}
-		_registrationsReady = true;
 	}
 
 	void SubsurfaceScattering::OnDataLoaded()
@@ -118,7 +99,7 @@ namespace cs::features
 
 	void SubsurfaceScattering::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!_registrationsReady || !a_device)
+		if (!a_device)
 			return;
 		try {
 			_constants = std::make_unique<cs::buffer::ConstantBuffer>(cs::buffer::ConstantBufferDesc<sss::Constants>());
@@ -183,7 +164,7 @@ namespace cs::features
 		_kernelsBuilt = true;
 	}
 
-	void SubsurfaceScattering::UpdateConstants(const cs::engine::WorldCameraRecord& a_camera)
+	void SubsurfaceScattering::UpdateConstants(const cs::engine::WorldCameraRecord& a_camera, const cs::render::PixelRect& a_rect)
 	{
 		const auto& s = _settings;
 		UpdateKernels();
@@ -198,6 +179,7 @@ namespace cs::features
 		                        static_cast<std::uint32_t>(sss::kPostScatter);
 		_data.MeanFreePathBase = { s.meanFreePathBase[0], s.meanFreePathBase[1], s.meanFreePathBase[2], s.meanFreePathBase[3] };
 		_data.MeanFreePathHuman = { s.meanFreePathHuman[0], s.meanFreePathHuman[1], s.meanFreePathHuman[2], s.meanFreePathHuman[3] };
+		_data.DispatchOrigin = { a_rect.x0, a_rect.y0 };
 		_constants->Update(_data);
 	}
 
@@ -247,41 +229,82 @@ namespace cs::features
 		_consumerData = data;
 	}
 
-	void SubsurfaceScattering::OnPrepassTechnique(RE::BSShader*, std::uint32_t a_technique) noexcept
+	void SubsurfaceScattering::OnLightingRenderPasses(const cs::engine::LightingRenderPassesCall& a_call, const RE::BSShaderProperty::RenderPassArray* a_passes) noexcept
 	{
 		namespace pt = cs::engine::prepass_technique;
-		if (!(a_technique & (pt::kSkinTint | pt::kFace)))
-			return;
 		auto* self = GetSingleton();
+		const auto* accumulator = a_call.accumulator;
+		if (!a_passes || !a_call.geometry || !accumulator || accumulator->renderMode != RE::BSShaderManager::etRenderMode::kDeferredGBuffer || !self->CanRun())
+			return;
+		static const auto prepassVtable = REL::Relocation<std::uintptr_t>{ RE::VTABLE::BSDFPrePassShader[0] }.address();
+		// FO4: skin replays from command buffers; bound it from the pass list.
+		bool skin = false;
+		for (const auto* pass = a_passes->passList; pass && !skin; pass = pass->propertyNext)
+			skin = pass->passEnum != UINT32_MAX && (pass->passEnum & (pt::kSkinTint | pt::kFace)) && pass->shader &&
+			       *reinterpret_cast<const std::uintptr_t*>(pass->shader) == prepassVtable;
+		if (!skin)
+			return;
 		self->_skinFrame.store(cs::engine::GetFrameCount(), std::memory_order_relaxed);
-		self->_skinBuckets.fetch_add(1, std::memory_order_relaxed);
+		// FO4: Prepare masks out first-person skin, so it never needs a dispatch.
+		if (accumulator->firstPerson || !cs::engine::IsWorldAccumulator(accumulator))
+			return;
+		const auto index = self->_skinBoundCount.fetch_add(1, std::memory_order_relaxed);
+		if (index < kMaxSkinBounds) {
+			const auto& bound = a_call.geometry->worldBound;
+			self->_skinBounds[index] = { { bound.center.x, bound.center.y, bound.center.z }, bound.fRadius };
+		}
+	}
+
+	render::PixelRect SubsurfaceScattering::ResolveSkinRect()
+	{
+		// Overflow keeps counting, so a full buffer widens to the whole frame.
+		const auto count = _skinBoundCount.exchange(0, std::memory_order_relaxed);
+		if (!count)
+			return {};
+		const auto extent = cs::render::GetRenderResolution().render;
+		const auto full = cs::render::PixelRect::Full(extent);
+		const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
+		if (!camera || !extent.IsValid() || count > kMaxSkinBounds)
+			return full;
+		// Separable taps reach 6 blur radii in world units past the skin.
+		const float reach = _settings.ssMode == sss::kSeparable ? 6.0f * (std::max)(_settings.baseProfileBlurRadius, _settings.humanProfileBlurRadius) : 0.0f;
+		cs::render::PixelRect rect;
+		for (std::uint32_t i = 0; i < count; ++i) {
+			const auto& bound = _skinBounds[i];
+			const auto projected = cs::engine::ProjectSphereToPixelRect(*camera, bound.center, bound.radius + reach, extent);
+			if (!projected)
+				return full;
+			rect.Union(*projected);
+		}
+		return rect;
 	}
 
 	void SubsurfaceScattering::OnPreDeferredComposite()
 	{
 		_produced = false;
+		_skinRect = ResolveSkinRect();
+		_skinRectPixels.store(_skinRect.Width() * _skinRect.Height(), std::memory_order_relaxed);
 		auto* context = cs::engine::GetImmediateContext();
 		if (!context || !_consumer)
 			return;
 		// Every frame starts on the stock blur; the dispatch opts out of it.
 		UpdateConsumer(false);
 		auto* cb = _consumer->CB();
-		cs::engine::BindFrameConstantBuffers(context, cs::engine::ShaderStage::kPixel, kConsumerSlot, 1, &cb);
+		cs::engine::BindFrameConstantBuffers(context, cs::engine::ShaderStage::kPixel, cs::render::kSssConsumerSlot.first, 1, &cb);
 	}
 
 	void SubsurfaceScattering::OnPreSecondDeferredComposite()
 	{
 		auto* context = cs::engine::GetImmediateContext();
-		auto* manager = cs::engine::GetRenderTargetManager();
-		if (!CanRun() || !context || !manager || !_consumer ||
+		if (!CanRun() || !context || !_consumer ||
 			!_prepare || !_extract || !_extractBurley || !_horizontal || !_vertical || !_burley)
 			return;
 		// Upstream dispatches only on frames that drew skin.
-		if (!SkinDrawnThisFrame()) {
+		if (_skinRect.IsEmpty()) {
 			_skippedFrames.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
-		const auto camera = cs::engine::GetWorldCameraRecord();
+		const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
 		auto* depth = cs::render::GetCanonicalSceneDepthSRV();
 		// FO4: raw depth marks first-person pixels, which canonical depth cannot.
 		auto* rawDepth = cs::engine::GetSceneDepthSRV();
@@ -297,30 +320,36 @@ namespace cs::features
 			!cs::render::IsSharedDataReady() || !EnsureResources(colorTexture))
 			return;
 		auto& t = _textures;
-		const UINT width = static_cast<UINT>(std::floor(t.width * manager->GetDynamicWidthRatio()));
-		const UINT height = static_cast<UINT>(std::floor(t.height * manager->GetDynamicHeightRatio()));
-		if (!width || !height)
-			return;
+		const UINT width = _skinRect.Width();
+		const UINT height = _skinRect.Height();
 		try {
-			UpdateConstants(*camera);
+			UpdateConstants(*camera, _skinRect);
 			// FO4: the main copy is the second composite's t10; blur it in place.
 			cs::engine::ComputeOMScope scope(context, 8, 2, 6, 2);
 			cs::render::ScopedComputeSharedDataBinding substrate(context);
 			auto* sampler = cs::render::GetPointClampSampler();
 			context->CSSetSamplers(0, 1, &sampler);
 			auto* constants = _constants->CB();
-			context->CSSetConstantBuffers(kConstantsSlot, 1, &constants);
+			context->CSSetConstantBuffers(cs::render::kSssConstantsSlot.first, 1, &constants);
 			ComputePasses pass(context);
 			cs::render::annotation::ScopedEvent dispatch("SubsurfaceScattering::Dispatch", false);
+			const bool separable = _settings.ssMode == sss::kSeparable;
+			// Separable reads albedo off skin; Prepare writes it only under the mask.
+			auto* scatterAlbedo = separable ? albedo : t.albedo->srv.get();
 			const auto scatter = [&](ID3D11ComputeShader* a_shader, ID3D11ShaderResourceView* a_input,
 									 ID3D11UnorderedAccessView* a_output, const char* a_name) {
-				pass.Run(a_shader, { a_input, depth, t.mask->srv.get(), t.albedo->srv.get(), t.normal->srv.get() },
+				pass.Run(a_shader, { a_input, depth, t.mask->srv.get(), scatterAlbedo, t.normal->srv.get() },
 					{ a_output }, width, height, 8, a_name);
 			};
+			// The passes below touch only the rect; the mask must read zero beyond it.
+			constexpr float kClear[4]{};
+			context->ClearUnorderedAccessViewFloat(t.mask->uav.get(), kClear);
+			// Keeps the preview free of stale texels beyond the rect.
+			if (SelectedPreview() == Preview::kDiffuse)
+				context->ClearUnorderedAccessViewFloat(t.diffuseNoAlbedo->uav.get(), kClear);
 			pass.Run(_prepare.get(), { normals, material, albedo, rawDepth, profile },
 				{ t.mask->uav.get(), t.normal->uav.get(), t.albedo->uav.get() }, width, height, 8, "SubsurfaceScattering::Prepare");
-			const bool separable = _settings.ssMode == sss::kSeparable;
-			pass.Run(separable ? _extract.get() : _extractBurley.get(), { color, nullptr, separable ? nullptr : t.mask->srv.get(), t.albedo->srv.get() },
+			pass.Run(separable ? _extract.get() : _extractBurley.get(), { color, nullptr, separable ? nullptr : t.mask->srv.get(), scatterAlbedo },
 				{ t.diffuseNoAlbedo->uav.get() }, width, height, 8, "SubsurfaceScattering::DiffuseExtraction");
 			if (separable) {
 				scatter(_horizontal.get(), t.diffuseNoAlbedo->srv.get(), t.horizontal->uav.get(), "SubsurfaceScattering::HorizontalBlur");
@@ -355,17 +384,10 @@ namespace cs::features
 		return views;
 	}
 
-	void SubsurfaceScattering::SetDebugView(std::string_view a_view) noexcept
-	{
-		_preview = a_view == "mask"    ? Preview::kMask :
-		           a_view == "diffuse" ? Preview::kDiffuse :
-		                                 Preview::kNone;
-	}
-
 	FeatureDebugTexture SubsurfaceScattering::GetDebugTexture(Preview a_view) const
 	{
 		FeatureDebugTexture result{ .unavailableText = "Buffer not allocated." };
-		if (_preview == a_view && _resourcesReady) {
+		if (SelectedPreview() == a_view && _resourcesReady) {
 			result.texture = (a_view == Preview::kMask ? _textures.mask : _textures.diffuseNoAlbedo)->srv.get();
 			result.width = _textures.width;
 			result.height = _textures.height;
@@ -375,18 +397,18 @@ namespace cs::features
 
 	void SubsurfaceScattering::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
-		a_sink.Field("hooks_registered", _registrationsReady.load()).Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("typed_uav_unsupported", _unsupported.load()).Field("produced", _produced.load()).Field("dispatches", static_cast<std::int64_t>(_dispatches.load())).Field("skin_drawn", _skinFrame.load(std::memory_order_relaxed) == cs::engine::GetFrameCount()).Field("skin_buckets", static_cast<std::int64_t>(_skinBuckets.load(std::memory_order_relaxed))).Field("skipped_frames", static_cast<std::int64_t>(_skippedFrames.load(std::memory_order_relaxed))).Field("mode", _lastMode.load() == sss::kSeparable ? "separable" : "burley").Field("native_controls_applied", _nativeApplied.load()).Dimensions("working", _textures.width, _textures.height);
-		cs::render::profiling::CollectPassTimings(a_sink, "SubsurfaceScattering::");
+		a_sink.Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("typed_uav_unsupported", _unsupported.load()).Field("produced", _produced.load()).Field("dispatches", static_cast<std::int64_t>(_dispatches.load())).Field("skin_drawn", SkinDrawnThisFrame()).Field("world_skin_drawn", _skinRectPixels.load(std::memory_order_relaxed) != 0).Field("skin_rect_pixels", static_cast<std::int64_t>(_skinRectPixels.load(std::memory_order_relaxed))).Field("skipped_frames", static_cast<std::int64_t>(_skippedFrames.load(std::memory_order_relaxed))).Field("mode", _lastMode.load() == sss::kSeparable ? "separable" : "burley").Field("native_controls_applied", _nativeApplied.load()).Dimensions("working", _textures.width, _textures.height);
+		cs::render::profiling::CollectPassTimings(a_sink, *this);
 	}
 
 	void SubsurfaceScattering::DrawSettings()
 	{
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(sss::kSchema, _settings);
+		const auto field = edit.Bind(_live);
 		// The mean free path member splits into a color and a distance field.
 		const auto meanFreePath = [&](settings::Color4 Settings::* a_member) {
-			auto& value = _settings.*a_member;
-			const Settings defaultSettings{};
+			auto& value = field.Values().*a_member;
+			const Settings defaultSettings = _live.DefaultSettings();
 			const auto& defaults = defaultSettings.*a_member;
 			const std::string key(sss::kSchema.Find(a_member).key);
 			settings::Float3 color{ value[0], value[1], value[2] };
@@ -404,7 +426,7 @@ namespace cs::features
 				dmui::ChoiceOption<int>{ sss::kBurley, "Burley", "burley" }
 			};
 			field.Choice(&Settings::ssMode, modes, { .label = "Mode" });
-			if (_settings.ssMode == sss::kSeparable) {
+			if (_live.Draft().ssMode == sss::kSeparable) {
 				static const std::array scatter{
 					dmui::ChoiceOption<int>{ sss::kPreScatter, "Pre-scatter", "pre" },
 					dmui::ChoiceOption<int>{ sss::kPostScatter, "Post-scatter", "post" },
@@ -415,7 +437,7 @@ namespace cs::features
 				field(&Settings::burleySamples, { .label = "Burley Samples" });
 			}
 		}
-		if (_settings.ssMode == sss::kSeparable) {
+		if (_live.Draft().ssMode == sss::kSeparable) {
 			if (const ui::Section section{ "sss-base-profile", "Base Profile" }; section) {
 				field(&Settings::baseProfileBlurRadius, { .label = "Blur Radius", .format = "%.2f" });
 				field(&Settings::baseProfileThickness, { .label = "Thickness", .format = "%.2f" });
@@ -436,23 +458,13 @@ namespace cs::features
 		}
 		if (const ui::Section section{ "sss-character-light", "Character Light" }; section) {
 			field(&Settings::enableCharacterLighting, { .label = "Enable Character Lighting" });
-			if (_settings.enableCharacterLighting)
+			if (_live.Draft().enableCharacterLighting)
 				field(&Settings::characterLightingStrength, { .label = "Strength", .format = "%.2f" });
 		}
 	}
 
-	void SubsurfaceScattering::RestoreDefaultSettings()
-	{
-		_settings = Settings{};
-		SaveSettings();
-	}
-
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { cs::FeatureManager::Get().Register(SubsurfaceScattering::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<SubsurfaceScattering> _autoRegister;
 	}
 }

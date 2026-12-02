@@ -8,6 +8,7 @@
 #include "Render/RenderHooks.h"
 #include "Render/ShaderHookSupport.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/CSUtil.h"
 
 #include <array>
 #include <atomic>
@@ -224,7 +225,7 @@ namespace cs::engine
 				}
 				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kImmediate);
 				{
-					const ThreadLocalPointerScope scope(t_prepassLane, &request);
+					const util::ScopedValue scope{ t_prepassLane, &request };
 					func(a_self, a_pass);
 				}
 				BindRecordTextures(request);
@@ -290,7 +291,7 @@ namespace cs::engine
 					g_laneKeptImmediate.fetch_add(1, std::memory_order_relaxed);
 					return nullptr;
 				}
-				const ThreadLocalPointerScope scope(t_prepassLane, &request);
+				const util::ScopedValue scope{ t_prepassLane, &request };
 				return func(a_self, a_pass);
 			}
 

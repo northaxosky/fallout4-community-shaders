@@ -4,7 +4,7 @@ namespace cs::render
 {
 	using namespace renderer_detail;
 
-	TemporalRenderer::ResourceConfiguration TemporalRenderer::GetResourceConfiguration(UpscaleMethod a_method) const noexcept
+	TemporalRenderer::ResourceConfiguration TemporalRenderer::GetResourceConfiguration(temporal::UpscaleMethod a_method) const noexcept
 	{
 		const auto* state = cs::engine::GetGraphicsState();
 		const auto [width, height] = GetRenderSize();
@@ -18,7 +18,7 @@ namespace cs::render
 		};
 	}
 
-	bool TemporalRenderer::CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod)
+	bool TemporalRenderer::CreateUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod)
 	{
 		L->debug("Creating texture resources for method {} ({})",
 			static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod));
@@ -97,6 +97,12 @@ namespace cs::render
 		if (!reactiveMaskTexture) {
 			reactiveMaskTexture = createTexture(
 				maskDesc, "Upscaling/ReactiveMask");
+			// Only FSR 3 writes it; DLSS and FSR 4 read zero.
+			auto* context = cs::engine::GetImmediateContext();
+			if (reactiveMaskTexture && reactiveMaskTexture->uav && context) {
+				const float zero[4]{};
+				context->ClearUnorderedAccessViewFloat(reactiveMaskTexture->uav.get(), zero);
+			}
 		}
 		if (!transparencyCompositionMaskTexture) {
 			transparencyCompositionMaskTexture = createTexture(
@@ -133,7 +139,7 @@ namespace cs::render
 		return ready;
 	}
 
-	bool TemporalRenderer::HasRequiredResources(UpscaleMethod a_upscalemethod) const noexcept
+	bool TemporalRenderer::HasRequiredResources(temporal::UpscaleMethod a_upscalemethod) const noexcept
 	{
 		if (!IsExternalUpscaler(a_upscalemethod)) {
 			return true;
@@ -166,8 +172,8 @@ namespace cs::render
 			return false;
 		}
 
-		if (a_upscalemethod == UpscaleMethod::kFSR3 ||
-			a_upscalemethod == UpscaleMethod::kFSR4) {
+		if (a_upscalemethod == temporal::UpscaleMethod::kFSR3 ||
+			a_upscalemethod == temporal::UpscaleMethod::kFSR4) {
 			return render::TemporalPipeline::Get()
 			           .IsSuperResolutionRuntimeReady(a_upscalemethod) &&
 			       sharpenerTexture &&
@@ -197,7 +203,7 @@ namespace cs::render
 				   sceneColorDesc.Format);
 	}
 
-	void TemporalRenderer::DestroyUpscalingTextureResources(UpscaleMethod a_upscalemethod)
+	void TemporalRenderer::DestroyUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod)
 	{
 		_resourceConfiguration.reset();
 		L->debug("Destroying texture resources for method {} ({})",
@@ -224,6 +230,8 @@ namespace cs::render
 		pipboyMaskCopy.reset();
 		vatsMaskFull.reset();
 		motionVectorSourceCopy.reset();
+		preAlphaSceneCopy.reset();
+		_preAlphaSceneFrame.reset();
 	}
 
 	bool TemporalRenderer::EnsureShaderReadableCopy(
@@ -267,12 +275,12 @@ namespace cs::render
 		return a_copy->srv != nullptr;
 	}
 
-	bool TemporalRenderer::CheckResources(UpscaleMethod a_upscalemethod)
+	bool TemporalRenderer::CheckResources(temporal::UpscaleMethod a_upscalemethod)
 	{
 		const auto configuration = GetResourceConfiguration(a_upscalemethod);
 		const auto previousUpscaleMode = _resourceConfiguration ?
 		                                     _resourceConfiguration->method :
-		                                     UpscaleMethod::kTAA;
+		                                     temporal::UpscaleMethod::kTAA;
 		const auto previousQualityMode = _resourceConfiguration ?
 		                                     _resourceConfiguration->size.qualityMode :
 		                                     std::numeric_limits<std::uint32_t>::max();
@@ -320,11 +328,11 @@ namespace cs::render
 			cs::util::ShaderDefines defines = { { "DEPTH_OUTPUT", "1" } };
 
 			switch (upscaleMethod) {
-			case UpscaleMethod::kDLSS:
+			case temporal::UpscaleMethod::kDLSS:
 				defines.push_back({ "DLSS", "" });
 				break;
-			case UpscaleMethod::kFSR3:
-			case UpscaleMethod::kFSR4:
+			case temporal::UpscaleMethod::kFSR3:
+			case temporal::UpscaleMethod::kFSR4:
 				defines.push_back({ "FSR", "" });
 				break;
 			default:
@@ -334,6 +342,24 @@ namespace cs::render
 			encodeTexturesCS[methodIndex] = cs::util::CompileComputeShader(std::format("Upscaling/EncodeTextures[{}].CS", methodIndex), kEncodeTexturesPath, defines);
 		}
 		return encodeTexturesCS[methodIndex].get();
+	}
+
+	ID3D11ComputeShader* TemporalRenderer::GetReactiveMaskCS()
+	{
+		if (!reactiveMaskCS) {
+			L->debug("Compiling ReactiveMaskCS.hlsl");
+			reactiveMaskCS = cs::util::CompileComputeShader("Upscaling/ReactiveMask.CS", kReactiveMaskPath);
+		}
+		return reactiveMaskCS.get();
+	}
+
+	ID3D11ComputeShader* TemporalRenderer::GetSanitizeColorCS()
+	{
+		if (!sanitizeColorCS) {
+			L->debug("Compiling SanitizeColorCS.hlsl");
+			sanitizeColorCS = cs::util::CompileComputeShader("Upscaling/SanitizeColor.CS", kSanitizeColorPath);
+		}
+		return sanitizeColorCS.get();
 	}
 
 	ID3D11PixelShader* TemporalRenderer::GetDepthRefractionUpscalePS()
@@ -443,7 +469,7 @@ namespace cs::render
 			resourcesReady && PreflightExternalResolve(method);
 		_spatialFallbackPreflightReady.store(ok, std::memory_order_release);
 
-		if (IsFrameGenerationDx12PathActive() && !_copyDepthForFrameGenerationCS) {
+		if (render::TemporalPipeline::Get().IsFrameGenerationPresenterActive() && !_copyDepthForFrameGenerationCS) {
 			_copyDepthForFrameGenerationCS = cs::util::CompileComputeShader("Upscaling/CopyDepthForFrameGeneration.CS", kCopyDepthForFrameGenerationPath);
 			if (!_copyDepthForFrameGenerationCS) {
 				render::TemporalPipeline::Get().FailFrameGenerationFrame(
@@ -455,10 +481,6 @@ namespace cs::render
 		_resourcesReady.store(ok, std::memory_order_release);
 		if (ok) {
 			_renderSize.CommitRequested();
-			resolutionScale = {
-				_renderSize.WidthRatio(),
-				_renderSize.HeightRatio()
-			};
 			L->info("Created upscaling resources after render-target creation");
 		} else if (IsExternalUpscaler(method)) {
 			if (!sizeResult.Succeeded()) {
@@ -482,13 +504,10 @@ namespace cs::render
 
 	void TemporalRenderer::InvalidateEngineDerivedResources()
 	{
-		render::TemporalPipeline::Get().AdvanceEngineResourceGeneration();
 		InvalidateFirstPersonAlphaState();
 		dynamicResolution.Release();
-		_superResolutionDebugSnapshot.request.Invalidate();
-		ResetDebugSnapshotResources();
-		_frameGenerationDebugSnapshot.request.Invalidate();
-		ResetFrameGenerationDebugSnapshotResources();
+		_superResolutionSnapshot.Invalidate();
+		_frameGenerationSnapshot.Invalidate();
 		// Restore native ratios/offsets and clear the latch so a later non-driving frame can't strand a sub-rect.
 		RestoreNativeFrameState();
 		_resourcesReady.store(false, std::memory_order_release);
@@ -520,10 +539,6 @@ namespace cs::render
 		recreated = recreated && PreflightExternalResolve(method);
 		if (recreated) {
 			_renderSize.CommitRequested();
-			resolutionScale = {
-				_renderSize.WidthRatio(),
-				_renderSize.HeightRatio()
-			};
 		} else {
 			if (IsExternalUpscaler(method)) {
 				if (!sizeResult.Succeeded()) {

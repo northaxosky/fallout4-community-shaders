@@ -19,7 +19,6 @@
 #include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
-#include "Settings/SettingsPersistence.h"
 #include "Telemetry/Telemetry.h"
 
 #include "RE/B/BSGeometry.h"
@@ -46,21 +45,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool LODBlending::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		auto candidate = _settings;
-		if (!settings::Parse(lod_blending::kSchema, a_config, candidate, a_error))
-			return false;
-		_settings = candidate;
-		_liveSettings = settings::BindLiveSettings(lod_blending::kSchema, _settings);
-		return true;
-	}
-
-	bool LODBlending::SaveSettings()
-	{
-		return settings::SaveDelta(lod_blending::kSchema, GetConfigKey(), _settings, *L);
-	}
-
 	void LODBlending::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
@@ -71,20 +55,13 @@ namespace cs::features
 			FailLoad("LOD Blending prepass draw classifier installation failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void LODBlending::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink
-			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed));
+			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassDrawFlag::kObjectLOD, "lod");
-	}
-
-	std::string_view LODBlending::GetRegistrationFailureMessage() const
-	{
-		return "shader contributions did not all register";
 	}
 
 	bool LODBlending::ValidateInjectionPrerequisites(std::string& a_error)
@@ -109,7 +86,7 @@ namespace cs::features
 	void LODBlending::DrawSettings()
 	{
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(lod_blending::kSchema, _settings);
+		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "lod-brightness", "Brightness" }; section) {
 			field(&Settings::LODTerrainBrightness, { .format = "%.2f" });
 			field(&Settings::LODObjectBrightness, { .format = "%.2f" });
@@ -122,18 +99,8 @@ namespace cs::features
 			field(&Settings::DisableTerrainVertexColors);
 	}
 
-	void LODBlending::RestoreDefaultSettings()
-	{
-		_settings = Settings{};
-		SaveSettings();
-	}
-
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(LODBlending::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<LODBlending> _autoRegister;
 	}
 }

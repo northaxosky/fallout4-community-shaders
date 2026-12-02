@@ -6,7 +6,7 @@ set_config("commonlib_xbyak", true)
 includes("extern/CommonLibF4")
 
 local plugin_name = "FO4CommunityShaders"
-local plugin_version = "0.5.1"
+local plugin_version = "0.6.0"
 local plugin_version_major, plugin_version_minor, plugin_version_patch =
     plugin_version:match("^(%d+)%.(%d+)%.(%d+)$")
 
@@ -290,6 +290,7 @@ target(plugin_name, function()
         "extern/RenderDoc/include",
         "extern/ReShade/include",
         "extern/Streamline/include",
+        "extern/Streamline/external/nvapi",
         "extern/bethesda-devbench/include"
     )
 
@@ -306,6 +307,9 @@ target(plugin_name, function()
         add_packages("vcpkg::tracy")
         add_defines("TRACY_SUPPORT", "TRACY_ENABLE")
     end
+
+    add_linkdirs("extern/Streamline/external/nvapi/amd64")
+    add_links("nvapi64")
 
     add_syslinks(
         "bcrypt",
@@ -375,7 +379,7 @@ target("FeatureConfigTests", function()
     for _, feature in ipairs(features) do
         add_includedirs("features/" .. feature .. "/src")
     end
-    add_packages("vcpkg::tomlplusplus")
+    add_packages("spdlog", "vcpkg::tomlplusplus")
 end)
 
 target("AgilityBootstrapTests", function()

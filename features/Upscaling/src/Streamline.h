@@ -10,6 +10,7 @@
 #pragma warning(push)
 #pragma warning(disable: 4471)
 #include <sl.h>
+#include <sl_common.h>
 #include <sl_consts.h>
 #include <sl_dlss.h>
 #include <sl_dlss_g.h>
@@ -63,6 +64,8 @@ namespace cs::features
 		PFun_slReflexGetState* slReflexGetState{};
 		PFun_slReflexSleep* slReflexSleep{};
 		PFun_slReflexSetOptions* slReflexSetOptions{};
+		sl::PFun_slCommonFrameEnd* slCommonFrameEnd{};
+		sl::PFun_slCommonResize* slCommonResize{};
 
 		PFun_slDLSSSetOptions* slDLSSSetOptions{};
 		PFun_slDLSSGetOptimalSettings* slDLSSGetOptimalSettings{};
@@ -84,7 +87,8 @@ namespace cs::features
 			bool a_loadDlss,
 			bool a_loadFsr,
 			bool a_loadDlssG,
-			bool a_loadFsrG);
+			bool a_loadFsrG,
+			bool a_loadReflex);
 
 		bool PrepareD3D12Device(ID3D12Device** a_device);
 		bool GetNativeD3D12Device(
@@ -190,10 +194,9 @@ namespace cs::features
 			const render::temporal::FrameGenerationRequest& a_request);
 		bool CheckFSRGCompletionCapability(
 			sl::FSRGAlgorithm a_algorithm) noexcept;
-		bool PollFSRGState(
-			sl::FSRGAlgorithm a_algorithm) noexcept;
+		// The latest Present's host-input completion; empty on failure.
 		[[nodiscard]] std::optional<render::temporal::GpuCompletionDependency>
-		ConsumeFSRGInputCompletionDependency() noexcept;
+		PollFSRGInputCompletion(sl::FSRGAlgorithm a_algorithm) noexcept;
 		[[nodiscard]] render::temporal::ProviderResult
 		DestroyFSRGResources() noexcept;
 		[[nodiscard]] render::temporal::ProviderResult
@@ -236,7 +239,7 @@ namespace cs::features
 			ID3D12GraphicsCommandList* a_commandList = nullptr) noexcept;
 		[[nodiscard]] sl::Result
 		ClearCurrentFrameGenerationTagsChecked() noexcept;
-		bool PollFSRGState(
+		std::optional<render::temporal::GpuCompletionDependency> PollFSRGState(
 			sl::FSRGAlgorithm a_algorithm,
 			bool a_requireSubmittedDependency) noexcept;
 		std::uint32_t _lastFrameToken = UINT32_MAX;
@@ -268,8 +271,6 @@ namespace cs::features
 		std::atomic_uint32_t _reflexGpuFrameTimeUs{ 0 };
 		render::temporal::PresentedFrameAccumulator _dlssGPresentedFrames;
 		render::temporal::PresentedFrameAccumulator _dlssGGeneratedFrames;
-		std::optional<render::temporal::GpuCompletionDependency>
-			_fsrGInputCompletionDependency;
 		sl::DLSSGStatus _dlssGStatus = sl::DLSSGStatus::eOk;
 		bool _dlssGLastStateQuerySucceeded = false;
 		std::atomic<render::temporal::CapabilityAvailability>
@@ -303,128 +304,9 @@ namespace cs::features
 		bool _fsrFeatureRequested = false;
 		bool _fsrGResourcesConfigured = false;
 		bool _fsrGFeatureRequested = false;
-		std::atomic<render::temporal::CapabilityAvailability>
-			_fsr4SrAvailability{
-				render::temporal::CapabilityAvailability::kUnknown
-			};
-		std::atomic_uint32_t _fsr4SrUnavailableReason{ 0 };
-		std::atomic_uint32_t _fsr4SrVersionMajor{ 0 };
-		std::atomic_uint32_t _fsr4SrVersionMinor{ 0 };
-		std::atomic_uint32_t _fsr4SrVersionPatch{ 0 };
-		struct FidelityFXRuntimeDiagnosticsCache
-		{
-			std::atomic_bool windows11OrGreater{ false };
-			std::atomic_uint32_t shaderModelMajor{ 0 };
-			std::atomic_uint32_t shaderModelMinor{ 0 };
-			std::atomic_uint32_t d3d12RuntimeSource{ 0 };
-			std::atomic_uint32_t d3d12CoreVersionMajor{ 0 };
-			std::atomic_uint32_t d3d12CoreVersionMinor{ 0 };
-			std::atomic_uint32_t d3d12CoreVersionPatch{ 0 };
-			std::atomic_uint32_t d3d12CoreVersionRevision{ 0 };
-			std::atomic_uint32_t requestedD3D12SDKVersion{ 0 };
-
-			template <class Capability>
-			void Store(const Capability& a_capability) noexcept
-			{
-				windows11OrGreater.store(
-					a_capability.windows11OrGreater ==
-						sl::Boolean::eTrue,
-					std::memory_order_relaxed);
-				shaderModelMajor.store(
-					a_capability.shaderModelMajor,
-					std::memory_order_relaxed);
-				shaderModelMinor.store(
-					a_capability.shaderModelMinor,
-					std::memory_order_relaxed);
-				d3d12RuntimeSource.store(
-					static_cast<std::uint32_t>(
-						a_capability.d3d12RuntimeSource),
-					std::memory_order_relaxed);
-				d3d12CoreVersionMajor.store(
-					a_capability.d3d12CoreVersionMajor,
-					std::memory_order_relaxed);
-				d3d12CoreVersionMinor.store(
-					a_capability.d3d12CoreVersionMinor,
-					std::memory_order_relaxed);
-				d3d12CoreVersionPatch.store(
-					a_capability.d3d12CoreVersionPatch,
-					std::memory_order_relaxed);
-				d3d12CoreVersionRevision.store(
-					a_capability.d3d12CoreVersionRevision,
-					std::memory_order_relaxed);
-				requestedD3D12SDKVersion.store(
-					a_capability.requestedD3D12SDKVersion,
-					std::memory_order_relaxed);
-			}
-
-			void Reset() noexcept
-			{
-				windows11OrGreater.store(
-					false, std::memory_order_relaxed);
-				shaderModelMajor.store(
-					0, std::memory_order_relaxed);
-				shaderModelMinor.store(
-					0, std::memory_order_relaxed);
-				d3d12RuntimeSource.store(
-					0, std::memory_order_relaxed);
-				d3d12CoreVersionMajor.store(
-					0, std::memory_order_relaxed);
-				d3d12CoreVersionMinor.store(
-					0, std::memory_order_relaxed);
-				d3d12CoreVersionPatch.store(
-					0, std::memory_order_relaxed);
-				d3d12CoreVersionRevision.store(
-					0, std::memory_order_relaxed);
-				requestedD3D12SDKVersion.store(
-					0, std::memory_order_relaxed);
-			}
-
-			void Load(
-				render::temporal::FidelityFXAlgorithmCapability&
-					a_capability) const noexcept
-			{
-				a_capability.windows11OrGreater =
-					windows11OrGreater.load(
-						std::memory_order_relaxed);
-				a_capability.shaderModelMajor =
-					shaderModelMajor.load(
-						std::memory_order_relaxed);
-				a_capability.shaderModelMinor =
-					shaderModelMinor.load(
-						std::memory_order_relaxed);
-				a_capability.d3d12RuntimeSource =
-					d3d12RuntimeSource.load(
-						std::memory_order_relaxed);
-				a_capability.d3d12CoreVersionMajor =
-					d3d12CoreVersionMajor.load(
-						std::memory_order_relaxed);
-				a_capability.d3d12CoreVersionMinor =
-					d3d12CoreVersionMinor.load(
-						std::memory_order_relaxed);
-				a_capability.d3d12CoreVersionPatch =
-					d3d12CoreVersionPatch.load(
-						std::memory_order_relaxed);
-				a_capability.d3d12CoreVersionRevision =
-					d3d12CoreVersionRevision.load(
-						std::memory_order_relaxed);
-				a_capability.requestedD3D12SDKVersion =
-					requestedD3D12SDKVersion.load(
-						std::memory_order_relaxed);
-			}
-		};
-		FidelityFXRuntimeDiagnosticsCache _fsr4SrRuntimeDiagnostics;
-		std::atomic<render::temporal::CapabilityAvailability>
-			_fsr4FgAvailability{
-				render::temporal::CapabilityAvailability::kUnknown
-			};
-		std::atomic_uint32_t _fsr4FgUnavailableReason{ 0 };
-		std::atomic_uint32_t _fsr4FgVersionMajor{ 0 };
-		std::atomic_uint32_t _fsr4FgVersionMinor{ 0 };
-		std::atomic_uint32_t _fsr4FgVersionPatch{ 0 };
-		std::atomic_uint32_t _fsr4SwapchainVersionMajor{ 0 };
-		std::atomic_uint32_t _fsr4SwapchainVersionMinor{ 0 };
-		std::atomic_uint32_t _fsr4SwapchainVersionPatch{ 0 };
-		FidelityFXRuntimeDiagnosticsCache _fsr4FgRuntimeDiagnostics;
+		bool _reflexFeatureRequested = false;
+		mutable std::mutex _fidelityFxMutex;
+		render::temporal::FidelityFXCapabilities _fidelityFx;
 	};
 
 	class StreamlineLatency final : public render::temporal::ILatencyProvider
@@ -434,6 +316,8 @@ namespace cs::features
 			_runtime(a_runtime)
 		{}
 
+		void BindPresentation(const render::temporal::PresentationBinding& a_binding) noexcept override;
+		void UnbindPresentation() noexcept override;
 		[[nodiscard]] render::temporal::ProviderResult
 		Configure(const render::temporal::LatencyOptions& a_options) override;
 		[[nodiscard]] render::temporal::ProviderResult
@@ -447,5 +331,6 @@ namespace cs::features
 
 	private:
 		Streamline& _runtime;
+		std::atomic_bool _presenting{ false };
 	};
 }

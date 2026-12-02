@@ -11,23 +11,24 @@
 [list]
 [*][b]Screen Space GI:[/b] Ambient occlusion and indirect lighting.[/*]
 [*][b]Skylighting:[/b] Ambient light and reflections that respect how much sky a surface can see.[/*]
-[*][b]Image Based Lighting:[/b] Ambient light, reflections, and fog tint from the sky and environment. Requires Dynamic Cubemaps.[/*]
-[*][b]Light Limit Fix:[/b] Effects and water receive every nearby light, with inverse-square falloff for lights authored in Lights TOML files.[/*]
+[*][b]Image Based Lighting:[/b] Ambient light and fog tint from the sky and environment. Requires Dynamic Cubemaps.[/*]
+[*][b]Light Limit Fix:[/b] Effects and water receive every nearby light, with optional shadows from shadow-casting lights and inverse-square falloff for lights authored in Lights TOML files.[/*]
 [*][b]Screen Space Shadows:[/b] Contact shadows and finer shadow detail.[/*]
-[*][b]Sky Sync[/b] [color=#42FA60]NEW[/color][b]:[/b] Sun, moon and godrays follow the bodies in the sky.[/*]
-[*][b]Volumetric Shadows[/b] [color=#42FA60]NEW[/color][b]:[/b] Softer sun rim and back lighting, and sun shadows on water and effects.[/*]
-[*][b]Cloud Shadows[/b] [color=#42FA60]NEW[/color][b]:[/b] Moving clouds shade the landscape and water.[/*]
+[*][b]Sky Sync:[/b] Sun, moon and godrays follow the bodies in the sky.[/*]
+[*][b]Volumetric Shadows:[/b] Softer sun rim and back lighting, and sun shadows on water and effects.[/*]
+[*][b]Cloud Shadows:[/b] Moving clouds shade the landscape and water.[/*]
 [/list]
 [b]● Materials[/b]
 [list]
-[*][b]Subsurface Scattering[/b] [color=#42FA60]NEW[/color][b]:[/b] Realistic skin scattering, replacing the vanilla skin blur.[/*]
-[*][b]Dynamic Cubemaps:[/b] Reflections that respond to the surrounding scene.[/*]
+[*][b]Subsurface Scattering:[/b] Realistic skin scattering, replacing the vanilla skin blur.[/*]
+[*][b]Vanilla PBR[/b] [color=#42FA60]NEW[/color][b]:[/b] GGX highlights on vanilla materials, and reflective surfaces that reflect the world around them. Live reflections require Dynamic Cubemaps.[/*]
+[*][b]Dynamic Cubemaps:[/b] Water reflections that respond to the surrounding scene, and the live environment for Vanilla PBR and Image Based Lighting.[/*]
 [*][b]Extended Materials:[/b] Parallax on objects and terrain, with sun self-shadows.[/*]
 [/list]
 [b]● Landscape & Water[/b]
 [list]
 [*][b]Terrain Shadows:[/b] Long-range shadows cast by distant terrain.[/*]
-[*][b]Terrain Blending[/b] [color=#42FA60]NEW[/color][b]:[/b] Terrain blends into objects that sink into it.[/*]
+[*][b]Terrain Blending:[/b] Terrain blends into objects that sink into it.[/*]
 [*][b]Terrain Variation:[/b] Breaks up repeating terrain textures, including distant LOD.[/*]
 [*][b]LOD Blending:[/b] Matches distant terrain and object brightness to nearby areas.[/*]
 [*][b]Water Effects:[/b] Water parallax and sunlight caustics.[/*]
@@ -37,6 +38,8 @@
 [list]
 [*][b]Upscaling:[/b] TAA, FSR 3/4, and DLSS, with NVIDIA Reflex or experimental AMD Anti-Lag 2.[/*]
 [*][b]Frame Generation:[/b] FSR 3/4 and DLSS, including Multi Frame Generation.[/*]
+[*][b]HDR Display[/b] [color=#42FA60]NEW[/color][b]:[/b] Native HDR10 output with adjustable paper white and peak brightness, working with upscaling, frame generation and ReShade. Needs borderless windowed mode and Windows HDR on at launch.[/*]
+[*][b]Screenshot[/b] [color=#42FA60]NEW[/color][b]:[/b] Print Screen saves PNG or HDR PNG captures, with aspect-ratio crops and an option to leave out the interface.[/*]
 [*][b]Motion Vector Fixes, Performance Overlay, CS Editor:[/b] Motion-data fixes, frame and GPU timing graphs, and weather and time controls.[/*]
 [/list]
 
@@ -56,7 +59,7 @@ When one of these mods is installed, Community Shaders turns off its own feature
 [*][b]Dynamic Cubemaps F4[/b] ► Dynamic Cubemaps and Image Based Lighting off.[/*]
 [*][b]Upscaling[/b] and [b]Upscaling Custom[/b] ► HDR Display, Upscaling, Frame Generation and RenderDoc off.[/*]
 [*][b]Frame Generation[/b] ► HDR Display, Upscaling, Frame Generation and RenderDoc off.[/*]
-[*][b]Isotope[/b] ► HDR Display, Upscaling, Frame Generation and RenderDoc off.[/*]
+[*][b]Isotope[/b] ► HDR Display, Upscaling, Frame Generation and RenderDoc off, unless Isotope 1.4.0+ has Hosted Presentation on.[/*]
 [*][b]RenoDX[/b] ► HDR Display off.[/*]
 [*][b]Cloud Shadows (Asciim0v)[/b] ► Not supported; all features off.[/*]
 [*][b]ENB[/b] ► Not supported; all features off.[/*]
@@ -72,11 +75,11 @@ Every feature ships turned off. Enable them in Dear Modding UI, then restart.
 [b]Why is the first launch slow?[/b]
 Shaders compile once and are cached; the main menu holds loading until they finish. To play while they compile, set [b]background_compilation = true[/b] under [b][shader_cache][/b] in FO4CommunityShaders.toml.
 
-[b]DLSS/FSR or frame generation won't turn on.[/b]
-Use borderless windowed mode; exclusive fullscreen falls back to TAA.
+[b]DLSS/FSR, frame generation or HDR won't turn on.[/b]
+Use borderless windowed mode; exclusive fullscreen falls back to TAA and SDR. HDR Display also needs Windows HDR on when the game starts.
 
 [b]HDR and ReShade?[/b]
-Windows Auto HDR, RTX HDR and ReShade (dxgi.dll) work. RenoDX and Special K HDR do not work with Upscaling or Frame Generation.
+HDR Display gives native HDR10, and ReShade (dxgi.dll) effects get its HDR scene. Windows Auto HDR and RTX HDR also work. RenoDX turns HDR Display off, and RenoDX and Special K HDR do not work with Upscaling or Frame Generation.
 
 [b]Linux / Steam Deck?[/b]
 Place a Windows 10 [b]d3dcompiler_47.dll[/b] next to Fallout4.exe; Proton's own compiler cannot build the shaders.

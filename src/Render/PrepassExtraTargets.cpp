@@ -47,14 +47,17 @@ namespace cs::engine
 		bool g_hooked = false;
 		std::uint64_t g_bindEpoch = UINT64_MAX;
 
-		// FO4: the engine's six G-buffer targets come first.
-		constexpr std::uint32_t kAuxRTVSlot = 6;
 		constexpr std::uint8_t kRedMask = D3D11_COLOR_WRITE_ENABLE_RED;
 		constexpr std::uint8_t kGreenMask = D3D11_COLOR_WRITE_ENABLE_GREEN;
 		constexpr std::uint8_t kBlueMask = D3D11_COLOR_WRITE_ENABLE_BLUE;
 		constexpr std::uint8_t kColorMask = kRedMask | kGreenMask | kBlueMask;
 		// RT3 holds roughness and class; material channels follow it.
 		constexpr std::size_t kMaterialHolderSlot = 3;
+		// MRT4 alpha is 1 - vertexAO, which hair cannot carry.
+		constexpr std::size_t kVertexAOSlot = 4;
+		// Policy bit beside the phase: mask MRT4 alpha for a hair blend.
+		constexpr std::uint32_t kHairPolicy = 1u << 8;
+		constexpr std::uint32_t kPhasePolicyMask = kHairPolicy - 1;
 
 		struct AuxClaim
 		{
@@ -65,10 +68,11 @@ namespace cs::engine
 
 		std::array<AuxClaim, static_cast<std::size_t>(PrepassAuxChannel::kCount)> g_auxClaims;
 		std::optional<PrepassExtraTargetId> g_auxTarget;
+		bool g_vertexAO = false;
 
 		// Render thread only.
 		PrepassExtraWritePhase g_phase = PrepassExtraWritePhase::kNative;
-		render::DerivedBlendStateCache g_blend;
+		render::DerivedBlendStateCache g_blend{ "PrepassExtraTargets/Blend" };
 		std::atomic<std::uint64_t> g_finalizedDraws{ 0 };
 		std::atomic<std::uint64_t> g_derivedBinds{ 0 };
 		std::atomic<std::uint64_t> g_derivedSeenAsSource{ 0 };
@@ -207,7 +211,7 @@ namespace cs::engine
 			return color && (!a_holder.BlendEnable || coverage);
 		}
 
-		std::optional<D3D11_BLEND_DESC> DeriveBlend(D3D11_BLEND_DESC a_desc, PrepassExtraWritePhase a_phase)
+		std::optional<D3D11_BLEND_DESC> DeriveBlend(D3D11_BLEND_DESC a_desc, PrepassExtraWritePhase a_phase, bool a_hair)
 		{
 			const auto expand = [&a_desc] {
 				if (a_desc.IndependentBlendEnable)
@@ -249,6 +253,12 @@ namespace cs::engine
 					a_desc.RenderTarget[entry.target.rtvSlot] = wanted;
 					changed = true;
 				}
+				// Stock blends coverage into MRT4 alpha; hair keeps the value beneath.
+				if (a_hair && (effective(kVertexAOSlot).RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_ALPHA)) {
+					expand();
+					a_desc.RenderTarget[kVertexAOSlot].RenderTargetWriteMask &= static_cast<std::uint8_t>(~D3D11_COLOR_WRITE_ENABLE_ALPHA);
+					changed = true;
+				}
 				return changed ? std::optional{ a_desc } : std::nullopt;
 			}
 			expand();
@@ -269,7 +279,7 @@ namespace cs::engine
 			return a_desc;
 		}
 
-		void BindBlend(ID3D11DeviceContext* a_context)
+		void BindBlend(ID3D11DeviceContext* a_context, bool a_hair)
 		{
 			ID3D11BlendState* raw = nullptr;
 			FLOAT factor[4]{};
@@ -286,8 +296,9 @@ namespace cs::engine
 				return;
 			}
 			const auto phase = g_phase;
-			auto* const target = g_blend.Resolve(bound.get(), static_cast<std::uint32_t>(phase), [phase](const D3D11_BLEND_DESC& a_desc) {
-				return DeriveBlend(a_desc, phase);
+			const auto policy = static_cast<std::uint32_t>(phase) | (a_hair ? kHairPolicy : 0);
+			auto* const target = g_blend.Resolve(bound.get(), policy, [phase, a_hair](const D3D11_BLEND_DESC& a_desc) {
+				return DeriveBlend(a_desc, phase, a_hair);
 			});
 			if (target == bound.get())
 				return;
@@ -299,14 +310,26 @@ namespace cs::engine
 			g_derivedBinds.fetch_add(1, std::memory_order_relaxed);
 		}
 
+		// The define is compile-time, so a disabled feature still needs the mask.
+		bool HairKeepsVertexAO() noexcept
+		{
+			constexpr auto kTarget = ShaderInjectionTarget::kDeferredPrepass;
+			return g_vertexAO && g_phase == PrepassExtraWritePhase::kNative &&
+			       ActiveShaderInjectionVariantHasDefine(kTarget, "BLEND") &&
+			       ActiveShaderInjectionVariantHasDefine(kTarget, "HAIR");
+		}
+
 		// Runs last so no contribution can overwrite the target writes.
 		void FinalizeTargets(ID3D11DeviceContext* a_context)
 		{
-			if (ReadyRenderTargetCount() == 0)
+			const bool targets = ReadyRenderTargetCount() != 0;
+			const bool hair = HairKeepsVertexAO();
+			if (!targets && !hair)
 				return;
-			BindTargets(a_context);
+			if (targets)
+				BindTargets(a_context);
 			g_finalizedDraws.fetch_add(1, std::memory_order_relaxed);
-			BindBlend(a_context);
+			BindBlend(a_context, hair);
 		}
 
 		void PublishTargets()
@@ -334,6 +357,16 @@ namespace cs::engine
 
 	namespace
 	{
+		bool EnsureHooked()
+		{
+			if (!g_hooked) {
+				g_hooked = RegisterPreDeferredPrePass(&BeginPrepass, kBeginPriority) &&
+				           RegisterPostDeferredPrePass(&PublishTargets) &&
+				           RegisterShaderInjectionFinalizer(ShaderInjectionTarget::kDeferredPrepass, &FinalizeTargets);
+			}
+			return g_hooked;
+		}
+
 		std::optional<PrepassExtraTargetId> AddEntry(Feature* a_owner, PrepassExtraTarget a_target)
 		{
 			if (a_target.rtvSlot >= kMaxRenderTargets || !a_target.active ||
@@ -341,14 +374,8 @@ namespace cs::engine
 				L->error("Prepass target {} has an invalid or taken render target slot {}.", a_target.name, a_target.rtvSlot);
 				return std::nullopt;
 			}
-			if (!g_hooked) {
-				if (!RegisterPreDeferredPrePass(&BeginPrepass, kBeginPriority) ||
-					!RegisterPostDeferredPrePass(&PublishTargets) ||
-					!RegisterShaderInjectionFinalizer(ShaderInjectionTarget::kDeferredPrepass, &FinalizeTargets)) {
-					return std::nullopt;
-				}
-				g_hooked = true;
-			}
+			if (!EnsureHooked())
+				return std::nullopt;
 			g_entries.push_back({ .owner = a_owner, .target = std::move(a_target) });
 			return g_entries.size() - 1;
 		}
@@ -381,10 +408,10 @@ namespace cs::engine
 		}
 		if (!g_auxTarget) {
 			g_auxTarget = AddEntry(nullptr, { .name = "PrepassExtraTargets/Aux",
-												.rtvSlot = kAuxRTVSlot,
+												.rtvSlot = render::kPrepassAuxTargetSlot,
 												.format = DXGI_FORMAT_R8G8B8A8_UNORM,
 												.clear = { 1, 0, 1, 0 },
-												.publishSlot = render::kPrepassAuxSlot,
+												.publishSlot = render::kPrepassAuxSlot.first,
 												.publishStages = ShaderStageBit(ShaderStage::kPixel) | ShaderStageBit(ShaderStage::kCompute),
 												.active = &EvaluateAuxClaims,
 												// Terrain blends shadow and material AO like color; no skin.
@@ -395,6 +422,14 @@ namespace cs::engine
 				return false;
 		}
 		claim = { &a_owner, std::move(a_active) };
+		return true;
+	}
+
+	bool RegisterPrepassVertexAO()
+	{
+		if (!EnsureHooked())
+			return false;
+		g_vertexAO = true;
 		return true;
 	}
 
@@ -427,7 +462,7 @@ namespace cs::engine
 			.Field("cache_entries", census.size());
 		std::size_t index = 0;
 		for (const auto& entry : census) {
-			a_sink.Field(std::format("state_{}", index++), std::format("phase={} derived={} uses={} {}", kPhaseNames[entry.policy], entry.derived, entry.uses, entry.description));
+			a_sink.Field(std::format("state_{}", index++), std::format("phase={} hair={} derived={} uses={} {}", kPhaseNames[entry.policy & kPhasePolicyMask], (entry.policy & kHairPolicy) != 0, entry.derived, entry.uses, entry.description));
 		}
 	}
 

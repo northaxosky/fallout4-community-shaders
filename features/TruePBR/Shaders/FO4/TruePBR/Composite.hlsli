@@ -2,9 +2,9 @@
 #define FO4_TRUE_PBR_COMPOSITE_HLSLI
 
 #include "FO4/AmbientConsumer.hlsli"
+#include "FO4/ForwardPosition.hlsli"
 #include "FO4/GBuffer.hlsli"
 #include "FO4/TruePBR/Lighting.hlsli"
-#include "FO4/ViewPosition.hlsli"
 #ifdef SSGI
 #	include "FO4/ScreenSpaceGIConsumer.hlsli"
 #endif
@@ -20,7 +20,7 @@ namespace FO4TruePBR
 		const int3 texel = int3(int2(a_pixelPosition), 0);
 		const Surface surface = Decode(a_pixelPosition, FO4GBufferViews::Material.Load(texel));
 		const float3 normalView = FO4GBuffer::DecodeViewNormal(FO4GBufferViews::Normal.Load(texel).xy);
-		const float3 viewPosition = FO4GBuffer::GetViewPosition(a_pixelPosition);
+		const float3 viewPosition = FO4Forward::SceneViewPosition(a_pixelPosition);
 		const float3 viewDirection = normalize(-viewPosition);
 		const float3 base = FO4GBufferViews::Albedo.Load(texel).xyz;
 		const float vertexAOStore = FO4GBufferViews::Emissive.Load(texel).w;
@@ -37,7 +37,7 @@ namespace FO4TruePBR
 
 		const float3 diffuseAlbedo = lobes.diffuse;
 		const float3 normalWorld = normalize(FrameBuffer::ViewToWorld(normalView, false));
-		const float3 ambient = FO4Ambient::DiffuseAlbedo(a_pixelPosition, normalView, normalWorld, diffuseAlbedo, 1.0 - vertexAOStore);
+		const float3 ambient = FO4Ambient::DiffuseAlbedo(viewPosition, normalWorld, diffuseAlbedo, 1.0 - vertexAOStore);
 		float3 color = FO4Ambient::SplitOcclusion(a_color, ambient, MultiBounceAO(diffuseAlbedo, ssao), 1.0);
 
 #ifdef DYNAMIC_CUBEMAPS

@@ -20,7 +20,6 @@ namespace cs
 	public:
 		static PresetManager& Get();
 
-		// Deduplicate within each preset scope.
 		void Refresh();
 
 		const std::vector<PresetMeta>& List() const { return _entries; }
@@ -28,7 +27,6 @@ namespace cs
 		// Identity is scope prefix plus lowercase name.
 		const PresetMeta* FindByIdentity(std::string_view a_identity) const;
 
-		// Marker payloads may use bare names.
 		const PresetMeta* FindByName(std::string_view a_name) const;
 
 		// Failures preserve live state and prevent preset persistence.
@@ -40,9 +38,17 @@ namespace cs
 			std::string& a_err,
 			bool a_allowOverwrite = false);
 
+		// Validates a_name, writes a new user preset and makes it active.
+		bool SaveAs(std::string_view a_name, std::string& a_err);
+
+		// Rewrites a user preset from live settings and keeps it active.
+		bool Overwrite(const PresetMeta& a_meta, std::string& a_err);
+
 		bool Delete(const PresetMeta& a_meta, std::string& a_err) const;
 
-		// Smoke markers override active-preset auto-loading.
+		void Select(const PresetMeta& a_meta);
+		void ClearActive();
+
 		void ResolveAndApplyBootPreset();
 
 		std::string activeIdentity;  // Survives Refresh().

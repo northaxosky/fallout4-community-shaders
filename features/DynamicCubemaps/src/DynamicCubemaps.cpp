@@ -23,6 +23,7 @@
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBuffer.h"
+#include "Render/FrameState.h"
 #include "Render/RenderHooks.h"
 #include "Render/RenderTargetFormats.h"
 #include "Render/RendererContext.h"
@@ -31,7 +32,7 @@
 #include "Render/SharedData.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SkyReflectionCube.h"
-#include "Settings/SettingsPersistence.h"
+#include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSBuffer.h"
 #include "Utils/CSUtil.h"
@@ -115,27 +116,7 @@ namespace cs::features
 			a_context->CSSetShader(nullptr, nullptr, 0);
 		}
 
-		void UpdateBuffer(
-			ID3D11DeviceContext* a_context,
-			ID3D11Buffer* a_buffer,
-			const void* a_data,
-			std::size_t a_size)
-		{
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			DX::ThrowIfFailed(a_context->Map(
-				a_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
-			std::memcpy(mapped.pData, a_data, a_size);
-			a_context->Unmap(a_buffer, 0);
-		}
-
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				cs::FeatureManager::Get().Register(
-					DynamicCubemaps::GetSingleton());
-			}
-		} autoRegister;
+		cs::AutoRegister<DynamicCubemaps> _autoRegister;
 	}
 
 	DynamicCubemaps* DynamicCubemaps::GetSingleton()
@@ -172,30 +153,17 @@ namespace cs::features
 		return views;
 	}
 
-	void DynamicCubemaps::SetDebugView(std::string_view a_view) noexcept
+	void DynamicCubemaps::OnDebugViewSelected(std::uint32_t a_previous) noexcept
 	{
-		DebugVisualization visualization = DebugVisualization::kOff;
-		if (a_view == "capture_input") {
-			visualization = DebugVisualization::kCaptureInput;
-		} else if (a_view == "filtered_reflections") {
-			visualization = DebugVisualization::kFilteredReflections;
-		} else if (a_view == "direction_cube") {
-			visualization = DebugVisualization::kDirectionCube;
-		} else if (a_view == "engine_cube") {
-			visualization = DebugVisualization::kEngineCube;
-		}
-		const auto previous = _debugVisualization.exchange(
-			visualization, std::memory_order_acq_rel);
-		if (previous != visualization) {
+		if (a_previous != GetDebugView())
 			_preview.Invalidate();
-		}
 	}
 
 	FullscreenDebugData DynamicCubemaps::GetFullscreenDebugData() const noexcept
 	{
 		if (!Operational())
 			return {};
-		switch (_debugVisualization.load(std::memory_order_acquire)) {
+		switch (Visualization()) {
 		case DebugVisualization::kDirectionCube:
 			return { .owner = FullscreenDebugOwner::DynamicCubemaps,
 				.mode = DynamicCubemapsDebugMode::DirectionCube };
@@ -210,32 +178,13 @@ namespace cs::features
 	FeatureDebugTexture DynamicCubemaps::GetCubemapDebugTexture() const
 	{
 		const auto visualization =
-			_debugVisualization.load(std::memory_order_acquire);
+			Visualization();
 		if ((visualization != DebugVisualization::kCaptureInput &&
 				visualization != DebugVisualization::kFilteredReflections) ||
 			!_resourcesReady.load(std::memory_order_acquire)) {
 			return { .unavailableText = kPreviewUnavailable };
 		}
 		return _preview.GetDebugTexture(kPreviewUnavailable);
-	}
-
-	bool DynamicCubemaps::Configure(
-		const toml::table& a_config,
-		std::string& a_error)
-	{
-		auto candidate = _settings;
-		if (!settings::Parse(dynamic_cubemaps::kSchema, a_config, candidate, a_error)) {
-			return false;
-		}
-		_settings = candidate;
-		_bootSettings = candidate;
-		_liveSettings = settings::BindLiveSettings(dynamic_cubemaps::kSchema, _settings, [this] { PublishSettings(); });
-		return true;
-	}
-
-	std::vector<std::string_view> DynamicCubemaps::GetRestartSettings() const
-	{
-		return settings::RestartRequired(dynamic_cubemaps::kSchema, _bootSettings, _settings);
 	}
 
 	void DynamicCubemaps::OnEnabledChanged(bool a_enabled) noexcept
@@ -250,17 +199,16 @@ namespace cs::features
 		_engineCubeLod.store(_settings.engineCubeLod, std::memory_order_release);
 	}
 
-	bool DynamicCubemaps::SaveSettings()
-	{
-		return settings::SaveDelta(dynamic_cubemaps::kSchema, GetConfigKey(), _settings, *L);
-	}
-
 	void DynamicCubemaps::Load()
 	{
 		PublishSettings();
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& registration) {
 				if (registration.targetId == cs::engine::ShaderInjectionTarget::kImageSpace)
 					registration.bind = [this](ID3D11DeviceContext* a_context) { BindImageSpace(a_context); };
+				else if (registration.targetId == cs::engine::ShaderInjectionTarget::kBsWater)
+					registration.bind = [this](ID3D11DeviceContext*) {
+						_waterFrame.store(cs::engine::GetFrameCount(), std::memory_order_relaxed);
+					};
 			})) {
 			FailLoad(
 				"DynamicCubemaps could not register its water, composite, "
@@ -269,7 +217,7 @@ namespace cs::features
 		}
 
 		// FO4 vanilla never renders the reflections cube; the host does.
-		cs::engine::SetSkyReflectionCubeSize(static_cast<std::uint32_t>(_bootSettings.engineCubeSize));
+		cs::engine::SetSkyReflectionCubeSize(static_cast<std::uint32_t>(_settings.engineCubeSize));
 		// Upstream's SSR targets are R16G16B16A16_FLOAT; FO4's are 8-bit sRGB.
 		using RE::BSGraphics::RenderTargetID;
 		for (const auto target : { RenderTargetID::kSSR, RenderTargetID::kSSRBlurred0, RenderTargetID::kSSRBlurred1 }) {
@@ -294,14 +242,11 @@ namespace cs::features
 			return;
 		}
 
-		_registrationsReady.store(true, std::memory_order_release);
 		L->info(
 			"Registered post-sky capture, forward BSWater consumption at t{}-t{}, "
 			"composite consumption at t{}-t{}, and deferred lighting contributions.",
-			kDynamicCubemapPSSlot,
-			kDynamicCubemapPSSlot + kDynamicCubemapPSSlotCount - 1,
-			kCompositionPSSlot,
-			kCompositionPSSlot + kCompositionPSSlotCount - 1);
+			cs::render::kDynamicCubemapsSlot.first, cs::render::kDynamicCubemapsSlot.last(),
+			cs::render::kDynamicCubemapsCompositionSlot.first, cs::render::kDynamicCubemapsCompositionSlot.last());
 	}
 
 	void DynamicCubemaps::Prepass()
@@ -315,16 +260,13 @@ namespace cs::features
 		if (!a_context) {
 			return;
 		}
-		std::array<ID3D11ShaderResourceView*, kCompositionPSSlotCount> resources{
+		std::array<ID3D11ShaderResourceView*, cs::render::kDynamicCubemapsCompositionSlot.count> resources{
 			GetEnvironmentSRV(), GetReflectionsSRV(), GetSharpReflectionsSRV()
 		};
-		if (Operational() &&
-			_debugVisualization.load(std::memory_order_acquire) ==
-				DebugVisualization::kEngineCube) {
+		if (Operational() && Visualization() == DebugVisualization::kEngineCube)
 			resources[1] = cs::engine::GetSkyReflectionCubeSRV();
-		}
 		cs::engine::BindFrameShaderResources(a_context, cs::engine::ShaderStage::kPixel,
-			kCompositionPSSlot, kCompositionPSSlotCount, resources.data());
+			cs::render::kDynamicCubemapsCompositionSlot.first, cs::render::kDynamicCubemapsCompositionSlot.count, resources.data());
 	}
 
 	// Upstream VanillaBinding: SSLR sky hits sample the engine cube.
@@ -349,7 +291,7 @@ namespace cs::features
 
 	ID3D11ShaderResourceView* DynamicCubemaps::GetSharpReflectionsSRV() const noexcept
 	{
-		if (_debugVisualization.load(std::memory_order_acquire) == DebugVisualization::kEngineCube)
+		if (Visualization() == DebugVisualization::kEngineCube)
 			return nullptr;
 		return PublishedSRV(_activeReflections.load(std::memory_order_acquire) && !cs::engine::IsInterior(), true);
 	}
@@ -374,8 +316,7 @@ namespace cs::features
 
 	void DynamicCubemaps::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!_registrationsReady.load(std::memory_order_acquire) ||
-			!a_device) {
+		if (!a_device) {
 			return;
 		}
 
@@ -695,11 +636,6 @@ namespace cs::features
 		return true;
 	}
 
-	std::string_view DynamicCubemaps::GetRegistrationFailureMessage() const
-	{
-		return "shader contribution and hooks did not all register";
-	}
-
 	bool DynamicCubemaps::ValidateInjectionPrerequisites(std::string& a_error)
 	{
 		if (!_resourcesReady.load(std::memory_order_acquire)) {
@@ -715,27 +651,31 @@ namespace cs::features
 		if (!context) {
 			return;
 		}
-		std::array<ID3D11ShaderResourceView*, kDynamicCubemapPSSlotCount> views{};
+		std::array<ID3D11ShaderResourceView*, cs::render::kDynamicCubemapsSlot.count> views{};
 		if (_injectionsOperational.load(std::memory_order_acquire) &&
 			_resourcesReady.load(std::memory_order_acquire)) {
 			const bool active =
 				_activeReflections.load(std::memory_order_acquire);
+			const auto bc6hValid = [this](std::uint32_t a_index) {
+				return _cubemapValid[a_index].load(std::memory_order_acquire) &&
+				       _bc6hValid[a_index].load(std::memory_order_acquire);
+			};
 			views = {
-				_cubemapValid[active ? 1 : 0].load(std::memory_order_acquire) ?
+				bc6hValid(active ? 1 : 0) ?
 					(active ? _reflectionsBC6H : _environmentBC6H).srv.get() :
 					nullptr,
-				_cubemapValid[0].load(std::memory_order_acquire) ?
+				bc6hValid(0) ?
 					_environmentBC6H.srv.get() :
 					nullptr,
 				cs::engine::GetSkyReflectionCubeSRV()
 			};
-			if (_debugVisualization.load(std::memory_order_acquire) ==
+			if (Visualization() ==
 				DebugVisualization::kEngineCube) {
 				views[0] = cs::engine::GetSkyReflectionCubeSRV();
 			}
 		}
 		cs::engine::BindFrameShaderResources(context, cs::engine::ShaderStage::kPixel,
-			kDynamicCubemapPSSlot,
+			cs::render::kDynamicCubemapsSlot.first,
 			static_cast<UINT>(views.size()),
 			views.data());
 		// Engine PS constant buffers stop at b2 and b12/b13, so forward consumers keep the substrate.
@@ -771,6 +711,14 @@ namespace cs::features
 		_resetCapture = { true, true };
 	}
 
+	void DynamicCubemaps::ResetReflections()
+	{
+		_cubemapValid[1].store(false, std::memory_order_release);
+		_resetCapture[1] = true;
+		// An in-flight capture predates this reset and must not publish as valid.
+		_resetCaptured[1] = false;
+	}
+
 	void DynamicCubemaps::ResolveReflectionMode()
 	{
 		const bool engineCube = cs::engine::GetSkyReflectionCubeSRV() != nullptr;
@@ -780,11 +728,10 @@ namespace cs::features
 		const bool fake = active && (!engineCube || cs::engine::IsSkyHidden());
 		_engineReflectionCube.store(engineCube, std::memory_order_relaxed);
 		const bool previousActive = _activeReflections.exchange(active, std::memory_order_acq_rel);
-		if (active && !previousActive) {
-			_cubemapValid[1].store(false, std::memory_order_release);
-			_resetCapture[1] = true;
-		}
-		_fakeReflections.store(fake, std::memory_order_release);
+		// History from the other mode must not blend into the new one.
+		const bool modeChanged = _fakeReflections.exchange(fake, std::memory_order_acq_rel) != fake;
+		if (active && (!previousActive || modeChanged))
+			ResetReflections();
 	}
 
 	void DynamicCubemaps::UpdateCubemap()
@@ -807,7 +754,7 @@ namespace cs::features
 		_lastCallbackFrame = state->frameCount;
 		_lastCallbackFrameValid = true;
 
-		if (_queuedReset.exchange(false, std::memory_order_acq_rel) || cs::render::IsHistoryResetFrame()) {
+		if (_queuedReset.exchange(false, std::memory_order_acq_rel) || cs::render::GetFrameState().HasReset(cs::render::kWorldAnchoredResets)) {
 			ResetCapture();
 		}
 		// Reset capture when game time jumps (wait menu, timescale changes, console commands).
@@ -825,7 +772,7 @@ namespace cs::features
 		auto* depthSRV = cs::engine::GetSceneDepthSRV();
 		auto* colorSRV = cs::engine::GetRenderTargetSRV(
 			RE::BSGraphics::RenderTargetID::kMain);
-		const auto frameBuffer = cs::engine::GetWorldCameraRecord();
+		const auto frameBuffer = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
 		const bool cameraReady = frameBuffer.has_value();
 		_cameraReadyLastFrame.store(cameraReady, std::memory_order_relaxed);
 		if (!context || !depthSRV || !colorSRV || !cameraReady) {
@@ -897,19 +844,15 @@ namespace cs::features
 		auto* depthSRV = cs::engine::GetSceneDepthSRV();
 		auto* colorSRV = cs::engine::GetRenderTargetSRV(
 			RE::BSGraphics::RenderTargetID::kMain);
-		const auto frameBuffer = cs::engine::GetWorldCameraRecord();
+		const auto frameBuffer = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
+		if (!context || !depthSRV || !colorSRV || !frameBuffer)
+			return;
 		DirectX::XMFLOAT4X4 projection{};
 		DirectX::XMFLOAT4X4 inverseProjection{};
 		DirectX::XMFLOAT4 ndcToViewMul{};
 		DirectX::XMFLOAT4 ndcToViewAdd{};
-		if (!context || !depthSRV || !colorSRV || !frameBuffer ||
-			!cs::engine::TryGetWorldSceneProjection(
-				projection,
-				inverseProjection,
-				ndcToViewMul,
-				ndcToViewAdd)) {
-			return;
-		}
+		cs::engine::GetWorldSceneProjection(
+			*frameBuffer, projection, inverseProjection, ndcToViewMul, ndcToViewAdd);
 
 		const std::uint32_t index = a_reflections ? 1 : 0;
 		const double now = std::chrono::duration<double>(
@@ -927,11 +870,13 @@ namespace cs::features
 		// FO4 prepared positions are eye-relative, not relative to the engine's position-adjust anchor.
 		constants.CaptureCameraOrigin = { cameraOrigin.x, cameraOrigin.y, cameraOrigin.z, 0.0f };
 		_previousCaptureTime[index] = now;
+		if (_resetCapture[index])
+			_resetCaptured[index] = true;
 		_resetCapture[index] = false;
 		_cameraPreviousPosAdjust[index] = cameraOrigin;
-		UpdateBuffer(context, _updateBuffer.get(), &constants, sizeof(constants));
+		DX::ThrowIfFailed(engine::WriteDiscard(context, _updateBuffer.get(), constants));
 		const PrepareCaptureCB preparation{ inverseProjection };
-		UpdateBuffer(context, _prepareBuffer.get(), &preparation, sizeof(preparation));
+		DX::ThrowIfFailed(engine::WriteDiscard(context, _prepareBuffer.get(), preparation));
 
 		auto& stream = Stream(a_reflections);
 		const bool tiledLighting = RE::DrawWorld::QTiledLighting();
@@ -1073,11 +1018,7 @@ namespace cs::features
 			SpecularMapFilterSettingsCB constants{};
 			constants.roughness =
 				static_cast<float>(level) * roughnessStep;
-			UpdateBuffer(
-				context,
-				_filterBuffer.get(),
-				&constants,
-				sizeof(constants));
+			DX::ThrowIfFailed(engine::WriteDiscard(context, _filterBuffer.get(), constants));
 			ID3D11UnorderedAccessView* uav =
 				_filtered.mipUavs[level].get();
 			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
@@ -1089,19 +1030,29 @@ namespace cs::features
 		UnbindCompute(context);
 	}
 
+	bool DynamicCubemaps::WaterRecentlyDrew() const noexcept
+	{
+		const auto stamp = _waterFrame.load(std::memory_order_relaxed);
+		return stamp != UINT32_MAX && cs::engine::GetFrameCount() - stamp <= kWaterDrawHysteresisFrames;
+	}
+
 	void DynamicCubemaps::CompressToBC6H(bool a_reflections)
 	{
 		auto* context = cs::engine::GetImmediateContext();
 		if (!context) {
 			return;
 		}
-		ID3D11ShaderResourceView* source = _filteredArraySRV.get();
-		context->CSSetShaderResources(0, 1, &source);
-		context->CSSetShader(_bc6hEncodeCS.get(), nullptr, 0);
-		ID3D11Buffer* buffer = _bc6hBuffer.get();
-		context->CSSetConstantBuffers(0, 1, &buffer);
+		const std::uint32_t index = a_reflections ? 1 : 0;
+		const bool reset = std::exchange(_resetCaptured[index], false);
+		// FO4: water alone reads BC6H; skip the encode while none draws.
+		const bool bc6h = WaterRecentlyDrew();
+		if (bc6h) {
+			ID3D11ShaderResourceView* source = _filteredArraySRV.get();
+			context->CSSetShaderResources(0, 1, &source);
+			context->CSSetShader(_bc6hEncodeCS.get(), nullptr, 0);
+			ID3D11Buffer* buffer = _bc6hBuffer.get();
+			context->CSSetConstantBuffers(0, 1, &buffer);
 
-		{
 			// Keep the mip batch in one sample, including frames where this sparse pass is inactive.
 			cs::render::annotation::ScopedEvent timing(a_reflections ?
 														   "DynamicCubemaps::CompressReflections" :
@@ -1118,11 +1069,7 @@ namespace cs::features
 					.textureSizeInBlocksY = blocks,
 					.mipLevel = level
 				};
-				UpdateBuffer(
-					context,
-					_bc6hBuffer.get(),
-					&constants,
-					sizeof(constants));
+				DX::ThrowIfFailed(engine::WriteDiscard(context, _bc6hBuffer.get(), constants));
 				ID3D11UnorderedAccessView* output =
 					_bc6hScratchUAVs[level].get();
 				context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
@@ -1133,40 +1080,48 @@ namespace cs::features
 				_compressionDispatchCount.fetch_add(
 					1, std::memory_order_relaxed);
 			}
+			UnbindCompute(context);
 		}
-		UnbindCompute(context);
 
 		auto& compressed =
 			a_reflections ? _reflectionsBC6H : _environmentBC6H;
 		auto& published = a_reflections ? _reflections : _environment;
 		cs::render::annotation::ScopedEvent timing("DynamicCubemaps::Publish");
-		for (std::uint32_t level = 0; level < kBc6hMipLevels; ++level) {
-			for (std::uint32_t face = 0; face < 6; ++face) {
-				const bool tail = level >= kBc6hScratchMipLevels;
-				context->CopySubresourceRegion(
-					compressed.texture.get(),
-					D3D11CalcSubresource(level, face, kBc6hMipLevels),
-					0, 0, 0,
-					tail ? _bc6hTailScratchTexture.get() : _bc6hScratchTexture.get(),
-					tail ? D3D11CalcSubresource(0, (level - kBc6hScratchMipLevels) * 6 + face, 1) :
-						   D3D11CalcSubresource(level, face, kBc6hScratchMipLevels),
-					nullptr);
+		if (bc6h) {
+			for (std::uint32_t level = 0; level < kBc6hMipLevels; ++level) {
+				for (std::uint32_t face = 0; face < 6; ++face) {
+					const bool tail = level >= kBc6hScratchMipLevels;
+					context->CopySubresourceRegion(
+						compressed.texture.get(),
+						D3D11CalcSubresource(level, face, kBc6hMipLevels),
+						0, 0, 0,
+						tail ? _bc6hTailScratchTexture.get() : _bc6hScratchTexture.get(),
+						tail ? D3D11CalcSubresource(0, (level - kBc6hScratchMipLevels) * 6 + face, 1) :
+							   D3D11CalcSubresource(level, face, kBc6hScratchMipLevels),
+						nullptr);
+				}
 			}
 		}
+		if (bc6h || reset)
+			_bc6hValid[index].store(bc6h, std::memory_order_release);
 		context->CopyResource(
 			published.texture.get(),
 			_filtered.texture.get());
 		context->CopyResource(
 			(a_reflections ? _reflectionsSharp : _environmentSharp).texture.get(),
 			_inferred.texture.get());
-		_cubemapValid[a_reflections ? 1 : 0].store(
-			true, std::memory_order_release);
+		if (!a_reflections) {
+			_cubemapValid[0].store(true, std::memory_order_release);
+		} else if (reset) {
+			_cubemapValid[1].store(true, std::memory_order_release);
+			_reflectionsGeneration.fetch_add(1, std::memory_order_release);
+		}
 	}
 
 	void DynamicCubemaps::RenderCubemapPreview()
 	{
 		const auto visualization =
-			_debugVisualization.load(std::memory_order_acquire);
+			Visualization();
 		if (visualization != DebugVisualization::kCaptureInput &&
 			visualization != DebugVisualization::kFilteredReflections) {
 			return;
@@ -1223,7 +1178,6 @@ namespace cs::features
 			.Field(
 				"camera_ready",
 				_cameraReadyLastFrame.load(std::memory_order_relaxed))
-			.Field("capture_source", "logical scene color post-sky")
 			.Field(
 				"capture_width",
 				static_cast<std::int64_t>(
@@ -1250,9 +1204,6 @@ namespace cs::features
 			.Field(
 				"reflections_valid",
 				_cubemapValid[1].load(std::memory_order_relaxed))
-			.Field(
-				"next_task",
-				static_cast<std::int64_t>(task))
 			.Field("task_state", taskName)
 			.Field(
 				"pipeline_advances",
@@ -1270,7 +1221,7 @@ namespace cs::features
 			.Field(
 				"debug_visualization",
 				DebugVisualizationName(
-					_debugVisualization.load(std::memory_order_relaxed)))
+					Visualization()))
 			.Field(
 				"repeat_callbacks",
 				static_cast<std::int64_t>(
@@ -1289,12 +1240,11 @@ namespace cs::features
 	void DynamicCubemaps::DrawSettings()
 	{
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(dynamic_cubemaps::kSchema, _settings);
-		bool changed = false;
+		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "dynamic-cubemaps-ssr", "Screen Space Reflections" }; section)
-			changed |= field(&Settings::enabledSSR, { .label = "Enable Screen Space Reflections" });
+			field(&Settings::enabledSSR, { .label = "Enable Screen Space Reflections" });
 		if (const ui::Section section{ "dynamic-cubemaps-engine-cube", "Engine Reflection Cube" }; section) {
-			changed |= field(&Settings::engineCubeLod, { .label = "Engine Cube LOD" });
+			field(&Settings::engineCubeLod, { .label = "Engine Cube LOD" });
 			using dynamic_cubemaps::EngineCubeSize;
 			static constexpr std::array kSizes{
 				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k256, "256", "256", true },
@@ -1302,16 +1252,8 @@ namespace cs::features
 				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k1024, "1024", "1024", true },
 				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k2048, "2048", "2048", true }
 			};
-			changed |= field.Choice(&Settings::engineCubeSize, kSizes, { .label = "Engine Cube Size" });
+			field.Choice(&Settings::engineCubeSize, kSizes, { .label = "Engine Cube Size" });
 		}
-		if (changed)
-			PublishSettings();
 	}
 
-	void DynamicCubemaps::RestoreDefaultSettings()
-	{
-		_settings = Settings{};
-		PublishSettings();
-		SaveSettings();
-	}
 }

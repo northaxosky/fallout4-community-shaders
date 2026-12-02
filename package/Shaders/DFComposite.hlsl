@@ -8,6 +8,7 @@
 #endif
 #include "Common/DeferredContracts.hlsli"
 #include "FO4/SkylightingConsumer.hlsli"
+#include "FO4/SphereMapNormal.hlsli"
 #if defined(VANILLA_PBR) || defined(VANILLA_PBR_FULLSCREEN_DEBUG)
 #	include "FO4/VanillaPBR.hlsli"
 #endif
@@ -86,9 +87,6 @@ namespace VanillaPBR
 			screenReflection * nativeLight * nativeAO, screenWeight);
 	}
 
-	// FO4: live LOD per authored slot (row) and mip, matched to its baked blur.
-	Texture2D<float> LiveLODTexture : register(t42);
-
 	// No sharper than the authored cube: its matched blur floors the live LOD.
 	float LiveLOD(float lod, float slice, uint probeWidth, uint probeLevels, uint liveWidth, uint liveLevels)
 	{
@@ -113,11 +111,7 @@ namespace VanillaPBR
 		color = 0.0;
 		uint liveWidth, liveHeight, liveLevels;
 		DynamicCubemaps::SharpReflectionsTexture.GetDimensions(0, liveWidth, liveHeight, liveLevels);
-		uint tableWidth, tableHeight;
-		LiveLODTexture.GetDimensions(tableWidth, tableHeight);
-		// Rows end in the authored average RGB, then the live luminance.
-		int3 averages = int3(int(tableWidth) - 4, int(slice), 0);
-		float liveLuminance = LiveLODTexture.Load(averages + int3(3, 0, 0));
+		float liveLuminance = LiveLuminance(int(slice));
 		// An unbound or unready table reads zero: average per pixel instead.
 		[branch] if (!(liveLuminance > 1e-4))
 		{
@@ -139,8 +133,7 @@ namespace VanillaPBR
 		// FO4: native sites pass the antipodal ray; the live cube stores true ones.
 		float3 live = DynamicCubemaps::SharpReflectionsTexture.SampleLevel(
 			probeSampler, -direction, LiveLOD(lod, slice, probeWidth, probeLevels, liveWidth, liveLevels));
-		float3 probeAverage = float3(LiveLODTexture.Load(averages), LiveLODTexture.Load(averages + int3(1, 0, 0)),
-			LiveLODTexture.Load(averages + int3(2, 0, 0)));
+		float3 probeAverage = AuthoredAverage(int(slice));
 		[branch] if (!any(probeAverage > 0.0))
 			probeAverage = NativeProbeAverage(probe, probeSampler, slice);
 		float probeLuminance = Color::RGBToLuminance(probeAverage);
@@ -413,7 +406,7 @@ PS_OUTPUT main(PS_INPUT input)
 	bool hasIBL = (matSliceFloat > 0.5 / 255.0);
 	float3 iblColor = float3(0, 0, 0);
 	if (hasIBL) {
-		float2 enc = g_tGbufferNormal.SampleLevel(g_sGbufferNormal, uv, 0).xy * 4.0 - 2.0;
+		float2 enc = FO4GBuffer::UnpackSphereMapXY(g_tGbufferNormal.SampleLevel(g_sGbufferNormal, uv, 0).xy);
 		float encDotEnc = dot(enc, enc);
 		float zRecon = 1.0 - encDotEnc * 0.25;
 		float3 normalView = float3(enc * sqrt(zRecon), -(1.0 - encDotEnc * 0.5));
@@ -764,7 +757,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 iblColor = float3(0.0, 0.0, 0.0);
 	if (hasIbl) {
 		float2 encodedNormal =
-			g_tGbufferNormal.SampleLevel(g_sGbufferNormal, uv, 0).xy * 4.0 - 2.0;
+			FO4GBuffer::UnpackSphereMapXY(g_tGbufferNormal.SampleLevel(g_sGbufferNormal, uv, 0).xy);
 		float encodedLengthSquared = dot(encodedNormal, encodedNormal);
 		float3 normalView = float3(
 			encodedNormal * sqrt(1.0 - encodedLengthSquared * 0.25),
@@ -1260,7 +1253,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 
 	float3 environment = 0.0;
 	if (material.x > 0.0019607844296842813) {
-		float2 encodedNormal = normalTexture.SampleLevel(normalSampler, coordinate, 0.0).xy * 4.0 - 2.0;
+		float2 encodedNormal = FO4GBuffer::UnpackSphereMapXY(normalTexture.SampleLevel(normalSampler, coordinate, 0.0).xy);
 		float normalLengthSquared = dot(encodedNormal, encodedNormal);
 		float2 normalFactors = 1.0 - normalLengthSquared * float2(0.25, 0.5);
 		float3 normal = float3(encodedNormal * sqrt(normalFactors.x), -normalFactors.y);
@@ -1527,7 +1520,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 	float3 cube = 0.0;
 	if (prm.x > 0.5 / 255.0) {
 		float4 nn;
-		nn.xy = TexNormal.SampleLevel(SampNormal, uv, 0).xy * 4.0 - 2.0;
+		nn.xy = FO4GBuffer::UnpackSphereMapXY(TexNormal.SampleLevel(SampNormal, uv, 0).xy);
 		float f = dot(nn.xy, nn.xy);
 		nn.zw = 1.0 - f * float2(0.25, 0.5);
 		nn.xy = nn.xy * sqrt(nn.z);
@@ -1655,6 +1648,7 @@ cbuffer PerFrame_CB12 : register(b12)
 #	endif
 
 #	ifdef SSGI
+#		include "FO4/ForwardPosition.hlsli"
 #		include "FO4/ScreenSpaceGIConsumer.hlsli"
 #	endif
 
@@ -1810,6 +1804,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	ifdef SSGI
 	color = ScreenSpaceGI::ComposeDiffuse(
 				position.xy,
+				FO4Forward::SceneViewPosition(position.xy),
 				float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 				ssgiAlbedo,
 				color,
@@ -2082,8 +2077,17 @@ PS_OUTPUT main(PS_INPUT input)
 		ambientWeighted = mad(litColor, 3.0, materialSecondary);
 	}
 #		ifdef SSGI
+#			if defined(OG)
+	float2 ssgiNDC = float2(uv.x, 1.0 - uv.y) * 2.0 - 1.0;
+#			else
+	float2 ssgiNDC = float2(uv.x * VPOSOffset_row0.z, 1.0 - uv.y * VPOSOffset_row0.w) * 2.0 - 1.0;
+#			endif
+	float4 ssgiPosition = float4(ssgiNDC, linearizedDepth, 1.0);
+	float4 ssgiViewH = float4(dot(reprojRow0, ssgiPosition), dot(reprojRow1, ssgiPosition),
+		dot(reprojRow2, ssgiPosition), dot(reprojRow3, ssgiPosition));
 	ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
 						  input.position.xy,
+						  ssgiViewH.xyz / ssgiViewH.www,
 						  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 						  baseColor,
 						  mad(litColor, 3.0, ssgiEmissive),
@@ -2163,6 +2167,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		ifdef SSGI
 		ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
 							  input.position.xy,
+							  posView,
 							  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 							  baseColor,
 							  mad(litColor, 3.0, ssgiEmissive),
@@ -2238,6 +2243,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		if defined(SSGI) && COMPOSITE_SCENE_BLEND
 		ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
 			input.position.xy,
+			posView,
 			float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 			baseColor,
 			ambientWeighted,
@@ -2634,7 +2640,7 @@ float4 main(PSInput input) : SV_Target0
 	float3 probeColor = 0.0;
 	if (material.x > (0.5 / 255.0)) {
 		float2 encodedNormal =
-			normalTexture.SampleLevel(normalSampler, uv, 0.0).xy * 4.0 - 2.0;
+			FO4GBuffer::UnpackSphereMapXY(normalTexture.SampleLevel(normalSampler, uv, 0.0).xy);
 		float encodedLengthSquared = dot(encodedNormal, encodedNormal);
 		float normalScale = sqrt(1.0 - encodedLengthSquared * 0.25);
 		float3 normal = float3(
@@ -2712,6 +2718,7 @@ float4 main(PSInput input) : SV_Target0
 		// Specular stays outside SSGI, as upstream.
 		color = ScreenSpaceGI::ComposeDiffuse(
 					input.position.xy,
+					worldPosition,
 					float3x3(ViewToWorld[0].xyz, ViewToWorld[1].xyz, ViewToWorld[2].xyz),
 					base.xyz,
 					mad(diffuse, base.xyz, ssgiEmissive),
@@ -2737,7 +2744,7 @@ float4 main(PSInput input) : SV_Target0
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, specularScale);
 	if (material.x > (0.5 / 255.0)) {
 		float2 encodedNormal =
-			normalTexture.SampleLevel(normalSampler, uv, 0.0).xy * 4.0 - 2.0;
+			FO4GBuffer::UnpackSphereMapXY(normalTexture.SampleLevel(normalSampler, uv, 0.0).xy);
 		float encodedLengthSquared = dot(encodedNormal, encodedNormal);
 		float normalScale = sqrt(1.0 - encodedLengthSquared * 0.25);
 		float3 normal = float3(
@@ -3632,7 +3639,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 screenUv = input.position.xy * cb2[0].xy;
 	float depth = g_tDepth.SampleLevel(g_sDepth, screenUv, 0.0).x;
 	float2 encodedNormal = g_tNormal.SampleLevel(g_sNormal, screenUv, 0.0).xy;
-	float2 octahedral = encodedNormal * 4.0 - 2.0;
+	float2 octahedral = FO4GBuffer::UnpackSphereMapXY(encodedNormal);
 	float normalLengthSq = dot(octahedral, octahedral);
 	float2 octahedralFactors =
 		1.0 - normalLengthSq * float2(0.25, 0.5);
@@ -3959,7 +3966,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 screenUv = input.position.xy * cb2[0].xy;
 	float depth = g_tDepth.SampleLevel(g_sDepth, screenUv, 0.0).x;
 	float2 encodedNormal = g_tNormal.SampleLevel(g_sNormal, screenUv, 0.0).xy;
-	float2 octahedral = encodedNormal * 4.0 - 2.0;
+	float2 octahedral = FO4GBuffer::UnpackSphereMapXY(encodedNormal);
 	float normalLengthSq = dot(octahedral, octahedral);
 	float2 octahedralFactors =
 		1.0 - normalLengthSq * float2(0.25, 0.5);

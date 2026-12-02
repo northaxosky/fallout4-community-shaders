@@ -13,6 +13,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <initializer_list>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -29,10 +31,60 @@ namespace cs::telemetry
 
 namespace cs::render
 {
+	// One selectable debug view's frozen snapshot, refreshed on request.
+	class DebugSnapshotChannel
+	{
+	public:
+		// Indexes the failure table in TemporalDiagnostics.cpp.
+		enum class Failure : std::uint8_t
+		{
+			kNone,
+			kNoDevice,
+			kNoContext,
+			kNoTexture,
+			kUnsupportedFormat,
+			kTextureCreationFailed,
+			kViewCreationFailed
+		};
+
+		DebugSnapshotChannel(const char* a_textureName, const char* a_viewName, std::string_view a_logName) noexcept;
+
+		// GetDebugViews() index plus one; zero is off.
+		[[nodiscard]] std::uint32_t Selected() const noexcept { return _selected.load(std::memory_order_acquire); }
+		[[nodiscard]] bool HasSelection() const noexcept { return Selected() != 0; }
+		[[nodiscard]] bool Pending() const noexcept { return _request.Pending() != 0; }
+		[[nodiscard]] std::uint64_t Revision() const noexcept { return _request.Revision(); }
+		[[nodiscard]] Failure GetFailure() const noexcept { return _failure.load(std::memory_order_acquire); }
+		// Frame boundary; a new selection drops the frozen copy.
+		void Select(std::uint32_t a_view) noexcept;
+		void Refresh() noexcept;
+		// Drops the frozen copy and keeps the selection.
+		void Invalidate() noexcept;
+		void Fail(Failure a_failure) noexcept { _failure.store(a_failure, std::memory_order_release); }
+		// Render thread; copies a_source if a_view is selected and pending.
+		bool Capture(std::uint32_t a_view, ID3D11ShaderResourceView* a_source);
+		bool Capture(std::uint32_t a_view, ID3D11Texture2D* a_source, const D3D11_SHADER_RESOURCE_VIEW_DESC& a_viewDesc);
+		[[nodiscard]] FeatureDebugTexture Get(std::uint32_t a_view, std::string_view a_unavailableText) const;
+
+	private:
+		void ReleaseResources() noexcept;
+
+		const char* _textureName;
+		const char* _viewName;
+		std::string_view _logName;
+		DebugSnapshotRequest _request;
+		std::atomic_uint32_t _selected{ 0 };
+		winrt::com_ptr<ID3D11Texture2D> _texture;
+		winrt::com_ptr<ID3D11ShaderResourceView> _view;
+		D3D11_TEXTURE2D_DESC _sourceDesc{};
+		std::uint32_t _capturedView = 0;
+		std::atomic<Failure> _failure{ Failure::kNone };
+		HRESULT _result = S_OK;
+	};
+
 	class TemporalRenderer
 	{
 	public:
-		using UpscaleMethod = temporal::UpscaleMethod;
 		using Settings = temporal::UpscalingSettings;
 
 		TemporalRenderer();
@@ -41,26 +93,22 @@ namespace cs::render
 		void ApplyConfiguration(const temporal::UpscalingSettings&, bool) noexcept;
 		void CollectTelemetry(cs::telemetry::Sink&) const;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept;
-		void SetDebugView(std::string_view) noexcept;
-		void RefreshDebugSnapshot() noexcept;
-		[[nodiscard]] bool HasDebugSnapshotSelection() const noexcept;
-		[[nodiscard]] bool DebugSnapshotPending() const noexcept;
-		void SetFrameGenerationDebugView(std::string_view) noexcept;
+		// Selected by Upscaling::GetDebugViews() index.
+		DebugSnapshotChannel& SuperResolutionSnapshot() noexcept { return _superResolutionSnapshot; }
+		// Selected by FrameGeneration::GetDebugViews() index.
+		DebugSnapshotChannel& FrameGenerationSnapshot() noexcept { return _frameGenerationSnapshot; }
 		[[nodiscard]] FeatureDebugTexture GetFrameGenerationDebugTexture(
 			FrameGenerationDebugResource) const;
-		void RefreshFrameGenerationDebugSnapshot() noexcept;
-		[[nodiscard]] bool HasFrameGenerationDebugSnapshotSelection() const noexcept;
-		[[nodiscard]] bool FrameGenerationDebugSnapshotPending() const noexcept;
-		void CaptureFrameGenerationInputDebugSnapshot();
-		void CaptureFrameGenerationHudlessDebugSnapshot();
-		void CaptureFrameGenerationFinalDebugSnapshot();
+		// Captures the selected view when it is one of a_stage's resources.
+		void CaptureFrameGenerationDebugSnapshot(std::initializer_list<FrameGenerationDebugResource> a_stage);
 		void InstallTemporalHooks();
 		void InitializeTemporalState();
 		void ClearFrameGenerationCaptureState() noexcept;
 		void QuarantineAfterException(const char* a_where) noexcept;
-		// Decided once per frame at the pre-UI seam; Present reads the latch.
-		bool ShouldUseFrameGenerationThisFrame() const noexcept;
-		void LatchFrameGenerationDecision() noexcept;
+		// One record per world frame decides frame generation.
+		[[nodiscard]] bool GeneratesThisFrame() noexcept;
+		// Present takes the record once; true when it asks for a generated frame.
+		[[nodiscard]] bool TakeFrameGenerationFrame() noexcept;
 		[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> GetRenderSize() const noexcept;
 		[[nodiscard]] float2 GetAppliedJitter() const noexcept { return jitter; }
 		[[nodiscard]] float GetMipBias() const;
@@ -69,7 +117,7 @@ namespace cs::render
 		void InvalidateProxy(RE::BSGraphics::RenderTargetID a_target) noexcept { dynamicResolution.InvalidateProxy(a_target); }
 		std::pair<float, bool> GetReadiness() const noexcept
 		{
-			return { resolutionScale.x, _resourcesReady.load(std::memory_order_acquire) };
+			return { _renderSize.WidthRatio(), _resourcesReady.load(std::memory_order_acquire) };
 		}
 
 	private:
@@ -80,7 +128,7 @@ namespace cs::render
 		struct JitterCB
 		{
 			float2 jitter;
-			float2 pad0;
+			float2 trueSamplingDim;
 		};
 
 		struct UpscalingDataCB
@@ -92,31 +140,40 @@ namespace cs::render
 		cs::buffer::ConstantBuffer* jitterCB = nullptr;
 		cs::buffer::ConstantBuffer* upscalingDataCB = nullptr;
 
-		float2 resolutionScale = { 1.0f, 1.0f };
 		temporal::RenderSizeState _renderSize;
 		struct ResourceConfiguration
 		{
-			UpscaleMethod method = UpscaleMethod::kTAA;
+			temporal::UpscaleMethod method = temporal::UpscaleMethod::kTAA;
 			temporal::SuperResolutionSizeRequest size;
 			Extent render;
 
 			bool operator==(const ResourceConfiguration&) const noexcept = default;
 		};
 		std::optional<ResourceConfiguration> _resourceConfiguration;
-		ResourceConfiguration GetResourceConfiguration(UpscaleMethod a_method) const noexcept;
+		ResourceConfiguration GetResourceConfiguration(temporal::UpscaleMethod a_method) const noexcept;
 
 		bool IsUpscalingActive() const;
-		bool IsFrameGenerationDx12PathActive() const noexcept;
-		bool IsFrameGenerationActive() const noexcept;
-		bool EvaluateFrameGenerationDecision() const noexcept;
-		UpscaleMethod GetUpscaleMethod() const;
+		struct FrameGenerationFrame
+		{
+			std::uint64_t worldFrame = 0;
+			bool generate = false;
+			bool inputsReady = false;
+		};
+		// Built on first use in a world frame; callers hold _frameGenerationMutex.
+		FrameGenerationFrame& CurrentFrameGenerationFrame() noexcept;
+		void SetFrameGenerationInputsReady(bool a_ready) noexcept;
+		temporal::UpscaleMethod GetUpscaleMethod() const;
 
-		bool CheckResources(UpscaleMethod a_upscalemethod);
-		bool CreateUpscalingTextureResources(UpscaleMethod a_upscalemethod);
-		void DestroyUpscalingTextureResources(UpscaleMethod a_upscalemethod);
-		bool HasRequiredResources(UpscaleMethod a_upscalemethod) const noexcept;
-		winrt::com_ptr<ID3D11ComputeShader> encodeTexturesCS[static_cast<std::size_t>(UpscaleMethod::kCount)];
+		bool CheckResources(temporal::UpscaleMethod a_upscalemethod);
+		bool CreateUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod);
+		void DestroyUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod);
+		bool HasRequiredResources(temporal::UpscaleMethod a_upscalemethod) const noexcept;
+		winrt::com_ptr<ID3D11ComputeShader> encodeTexturesCS[static_cast<std::size_t>(temporal::UpscaleMethod::kCount)];
 		ID3D11ComputeShader* GetEncodeTexturesCS();
+		winrt::com_ptr<ID3D11ComputeShader> reactiveMaskCS;
+		ID3D11ComputeShader* GetReactiveMaskCS();
+		winrt::com_ptr<ID3D11ComputeShader> sanitizeColorCS;
+		ID3D11ComputeShader* GetSanitizeColorCS();
 
 		winrt::com_ptr<ID3D11PixelShader> depthRefractionUpscalePS;
 		ID3D11PixelShader* GetDepthRefractionUpscalePS();
@@ -149,6 +206,11 @@ namespace cs::render
 		std::unique_ptr<cs::buffer::Texture2D> pipboyMaskCopy;
 		std::unique_ptr<cs::buffer::Texture2D> vatsMaskFull;
 		std::unique_ptr<cs::buffer::Texture2D> motionVectorSourceCopy;
+		// Opaque-only kMain, copied at the post-sky boundary for FSR3's reactive mask.
+		std::unique_ptr<cs::buffer::Texture2D> preAlphaSceneCopy;
+		std::optional<std::uint64_t> _preAlphaSceneFrame;
+		void CapturePreAlphaScene();
+		void GenerateReactiveMask();
 		static bool EnsureShaderReadableCopy(
 			std::unique_ptr<cs::buffer::Texture2D>& a_copy,
 			ID3D11Texture2D* a_source,
@@ -165,7 +227,15 @@ namespace cs::render
 		void BeginRenderUI();
 		void EndRenderUI();
 		bool PerformUpscaling();
-		bool PreflightExternalResolve(UpscaleMethod a_method);
+		bool CaptureInputColor(ID3D11DeviceContext* a_context, ID3D11Texture2D* a_sceneColor, std::uint32_t a_width, std::uint32_t a_height);
+		void DispatchRenderSizeCompute(
+			ID3D11DeviceContext* a_context,
+			ID3D11ComputeShader* a_shader,
+			std::span<ID3D11ShaderResourceView* const> a_views,
+			ID3D11UnorderedAccessView* a_uav,
+			std::uint32_t a_width,
+			std::uint32_t a_height);
+		bool PreflightExternalResolve(temporal::UpscaleMethod a_method);
 		bool ApplySpatialFallback(
 			ID3D11Texture2D* a_sceneColor,
 			const D3D11_TEXTURE2D_DESC& a_sceneColorDesc,
@@ -176,10 +246,10 @@ namespace cs::render
 		void UpscaleChainInputs();
 		void UpscaleDepth(ID3D11DeviceContext* a_context);
 		void UpscaleMotionAndMasks(ID3D11DeviceContext* a_context);
-		// kSkipped is transient: no provider work, no native fallback.
+		// kSkipped is transient: no provider work.
 		temporal::ProviderResultCode Upscale();
-		// Returns true once consecutive skips mean the provider is broken.
-		[[nodiscard]] bool NoteSuperResolutionSkip() noexcept;
+		// The frame fell back; a run of them latches native TAA.
+		void NoteSuperResolutionFailure() noexcept;
 
 		void CaptureFrameGenerationInputs();
 		void CaptureHUDLessColor();
@@ -187,7 +257,6 @@ namespace cs::render
 			const TemporalPipeline::FrameGenerationCaptureResources& capture);
 		void RenderReShadeEffects();
 		void FinishPreUiScene(bool a_resolved, bool a_captureHudless);
-		void RecordFrameGenerationFailure() noexcept;
 		void InvalidateEngineDerivedResources();
 		void RefreshEngineResources();
 
@@ -196,77 +265,15 @@ namespace cs::render
 
 		void FinalizeQuarantineAtFrameBoundary() noexcept;
 		void SetupResources();
-		enum class FrozenTextureSnapshotFailure : std::uint8_t
-		{
-			kNone,
-			kNoDevice,
-			kNoContext,
-			kNoTexture,
-			kTextureCreationFailed,
-			kViewCreationFailed
-		};
-		struct FrozenTextureSnapshot
-		{
-			DebugSnapshotRequest request;
-			winrt::com_ptr<ID3D11Texture2D> texture;
-			winrt::com_ptr<ID3D11ShaderResourceView> view;
-			D3D11_TEXTURE2D_DESC sourceDesc{};
-			std::uint8_t capturedView = 0;
-			FrozenTextureSnapshotFailure failure =
-				FrozenTextureSnapshotFailure::kNone;
-			HRESULT result = S_OK;
-
-			void ResetResources() noexcept;
-		};
-		bool CaptureFrozenTextureSnapshot(
-			FrozenTextureSnapshot& a_snapshot,
-			std::uint8_t a_view,
-			ID3D11Texture2D* a_source,
-			const D3D11_SHADER_RESOURCE_VIEW_DESC& a_viewDesc,
-			const char* a_textureName,
-			const char* a_viewName,
-			std::string_view a_logName);
-		[[nodiscard]] FeatureDebugTexture GetFrozenTextureSnapshot(
-			const FrozenTextureSnapshot& a_snapshot,
-			std::uint8_t a_view,
-			bool a_selected,
-			std::string_view a_unavailableText) const;
-		bool CaptureDebugSnapshot(
+		[[nodiscard]] FeatureDebugTexture GetSuperResolutionDebugTexture(
 			DebugView a_view,
-			ID3D11ShaderResourceView* a_source);
-		void ResetDebugSnapshotResources() noexcept;
-		bool CaptureFrameGenerationDebugSnapshot(
-			FrameGenerationDebugResource a_view,
-			ID3D11ShaderResourceView* a_source);
-		void ResetFrameGenerationDebugSnapshotResources() noexcept;
+			std::string_view a_unavailableText) const;
 		void CaptureSelectedDebugSnapshot();
-		enum class ProviderOutputDebugFailure : std::uint8_t
-		{
-			kNone,
-			kNotInitialized,
-			kNoDevice,
-			kNoTexture,
-			kUnsupportedFormat,
-			kTextureCreationFailed,
-			kSRVCreationFailed
-		};
-		void SetProviderOutputDebugFailure(
-			ProviderOutputDebugFailure a_failure,
-			DXGI_FORMAT a_sourceFormat = DXGI_FORMAT_UNKNOWN,
-			DXGI_FORMAT a_viewFormat = DXGI_FORMAT_UNKNOWN,
-			HRESULT a_result = S_OK);
-		[[nodiscard]] static std::string_view ProviderOutputDebugFailureName(
-			ProviderOutputDebugFailure a_failure) noexcept;
-		[[nodiscard]] static std::string_view ProviderOutputDebugUnavailableText(
-			ProviderOutputDebugFailure a_failure) noexcept;
 		[[nodiscard]] temporal::ProviderResult PrepareRenderSize(
 			RE::BSGraphics::State* a_state,
-			UpscaleMethod a_method);
+			temporal::UpscaleMethod a_method);
 		void PublishDynamicResolution();
-		FeatureDebugTexture GetRenderSubrectDebugTexture() const;
-		FeatureDebugTexture GetProxyDebugTexture() const;
-		FeatureDebugTexture GetMotionVectorsDebugTexture() const;
-		FeatureDebugTexture GetProviderOutputDebugTexture() const;
+		void ReleaseRenderScale();
 
 		features::DynamicResolution dynamicResolution;
 
@@ -428,6 +435,7 @@ namespace cs::render
 		std::atomic_bool _spatialFallbackPreflightReady{ false };
 		std::atomic_bool _resolveSeamSeen{ false };
 
+		// GetDebugViews() order.
 		enum class DebugView : std::uint8_t
 		{
 			kOff,
@@ -436,32 +444,23 @@ namespace cs::render
 			kMotionVectors,
 			kProviderOutput
 		};
-		std::atomic<DebugView> _debugView{ DebugView::kOff };
-		FrozenTextureSnapshot _superResolutionDebugSnapshot;
-		std::atomic<FrameGenerationDebugResource> _frameGenerationDebugView{
-			FrameGenerationDebugResource::kOff
-		};
-		FrozenTextureSnapshot _frameGenerationDebugSnapshot;
+		DebugSnapshotChannel _superResolutionSnapshot{ "Upscaling/DebugSnapshot.Texture", "Upscaling/DebugSnapshot.SRV", "Upscaling debug snapshot" };
+		DebugSnapshotChannel _frameGenerationSnapshot{ "FrameGeneration/DebugSnapshot.Texture", "FrameGeneration/DebugSnapshot.SRV", "Frame-generation debug snapshot" };
 		std::atomic<float> _mipBias{ 0.0f };
 		std::atomic_uint32_t _upscaleDispatches{ 0 };
 		std::atomic_uint32_t _resetSubmissions{ 0 };
-		std::atomic_uint64_t _frameGenerationLatchFrame{ 0 };
+		std::mutex _frameGenerationMutex;
+		FrameGenerationFrame _frameGeneration;
 		std::atomic_uint32_t _providerFailures{ 0 };
 		std::atomic_uint32_t _spatialFallbacks{ 0 };
 		std::atomic_uint32_t _transientFailures{ 0 };
-		std::uint32_t _consecutiveSkips = 0;
 		std::atomic_uint32_t _missedResolveFrames{ 0 };
 		std::atomic_bool _renderUiFullEffectsPath{ false };
 		std::atomic_bool _spatialFallbackThisFrame{ false };
 		std::atomic_bool _srPublishedToFramebuffer{ false };
 		bool _superResolutionSubmissionUnsafe = false;
 		bool _providerPublicationOutputReady = false;
-		std::atomic_bool _providerOutputDebugAllocated{ false };
-		std::atomic_uint32_t _providerOutputDebugWidth{ 0 };
-		std::atomic_uint32_t _providerOutputDebugHeight{ 0 };
-		std::atomic<ProviderOutputDebugFailure> _providerOutputDebugFailure{
-			ProviderOutputDebugFailure::kNotInitialized
-		};
+		std::uint64_t _pendingOutputFence = 0;
 		bool _resolutionScalePublished = false;
 		bool _upscaledThisFrame = false;
 		std::optional<std::uint32_t> _lastDispatchedFrame;

@@ -41,6 +41,6 @@ namespace cs::render
 		bool _blendTouched = false;  // Render thread only.
 		std::atomic<ID3D11RenderTargetView*> _proxyTarget{ nullptr };
 
-		DerivedBlendStateCache _translations;
+		DerivedBlendStateCache _translations{ "InterfaceLayer/Blend" };
 	};
 }

@@ -68,14 +68,16 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Subsurface Scattering** | Separable or Burley scattering for skin, replacing the vanilla skin blur. |
 | **Skylighting** | Scales ambient light and reflections by how much sky a surface can see. |
 | **Light Limit Fix** | Smoke, fire, glow, rain and water receive every nearby light, with portal-strict lights bound to rooms and a clustered light count debug view; physically based inverse-square falloff for lights authored in [light TOML files](features/LightLimitFix/README.md), with converting unauthored lights opt-in. |
-| **Dynamic Cubemaps** | Reflections that respond to the surrounding scene. |
+| **Vanilla PBR** | GGX highlights for vanilla materials; with Dynamic Cubemaps, reflective surfaces reflect the live world. |
+| **Dynamic Cubemaps** | Water reflections that respond to the surrounding scene, and the live environment for Vanilla PBR and Image Based Lighting. |
 | **Image Based Lighting** | Ambient light and fog tint from environment and sky cubemaps; requires Dynamic Cubemaps. |
 | **Water Effects** | Water parallax and sunlight caustics on submerged surfaces. |
 | **Unified Water** | Distant water matches near water; placed water keeps vanilla distance rendering. |
 | **Motion Vector Fixes** | Motion-data corrections for temporal rendering. |
 | **Upscaling** | TAA, FSR 3/4, and DLSS. |
 | **Frame Generation** | FSR 3/4, DLSS, and supported Multi Frame Generation modes. |
-| **HDR Display** | HDR10 output with configurable paper white and peak brightness; needs borderless windowed mode. |
+| **HDR Display** | HDR10 output with configurable paper white and peak brightness; needs borderless windowed mode and Windows HDR on at launch. |
+| **Screenshot** | PNG and HDR PNG captures with optional aspect-ratio crops, interface-free capture and copy to clipboard. |
 | **Performance Overlay** | FPS, frame-time, and latency graphs, plus per-feature GPU timings. |
 | **CS Editor** | Weather picker, weather lock, time controls, and per-weather feature overrides. |
 | **RenderDoc** | In-game frame capture for debugging. |
@@ -128,7 +130,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, building, testing, and deploym
 - FSR 4 requires compatible AMD Radeon hardware.
 - Upscaling (except TAA) and frame generation require borderless windowed mode.
 - ReShade (standard `dxgi.dll` install) works with Upscaling and Frame Generation: effects apply before the UI, appear in generated frames, and get non-reversed depth (`RESHADE_DEPTH_INPUT_IS_REVERSED=0`).
-- Supported upscaling and frame-generation methods can change while playing; switching may briefly pause rendering.
+- Upscaling methods can change while playing, and switching may briefly pause rendering; frame generation on/off and its method need a restart.
 - Terrain Shadows ships heightmaps for the base-game and DLC worldspaces; other worldspaces need an xLODGen height map export.
 - RenderDoc capture requires an installed RenderDoc, found automatically; `dll_path` overrides it.
 - Remote Control registers its tools only when the DevBench plugin is installed; it runs no server of its own.

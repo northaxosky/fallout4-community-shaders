@@ -5,9 +5,10 @@
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "OverlayTable.h"
+#include "Render/FrameDispatcher.h"
 #include "Render/ShaderInjection.h"
 #include "Settings/LiveSettings.h"
-#include "Shared/PerfUtils.h"
+#include "Utils/PerfUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -122,10 +123,11 @@ namespace cs::features::performance_overlay
 			summary.fpsB = Util::CalcFPS(row.meanB);
 		}
 		summary.validPercent = summary.frames + summary.excluded > 0 ? 100.0f * static_cast<float>(summary.frames) / static_cast<float>(summary.frames + summary.excluded) : 0.0f;
+		const bool capped = _cappedFrames * 2 > _measuredFrames;
 		summary.validity = hasBothVariants && summary.frames >= kMinimumSamplesForValidity && summary.duration >= kMinimumTestDuration &&
 		                           summary.validPercent >= kMinimumValidFramesPercent ?
-		                       Validity::kValid :
-		                   hasBothVariants && summary.frames >= kMinimumSamplesForMarginal && summary.duration >= kMinimumDurationForMarginal ? Validity::kMarginal :
+		                       (capped ? Validity::kCapped : Validity::kValid) :
+		                   hasBothVariants && summary.frames >= kMinimumSamplesForMarginal && summary.duration >= kMinimumDurationForMarginal ? (capped ? Validity::kCapped : Validity::kMarginal) :
 		                                                                                                                                        Validity::kInsufficient;
 		return summary;
 	}
@@ -136,6 +138,7 @@ namespace cs::features::performance_overlay
 		_a = _b = {};
 		_aggregator.Clear();
 		_lastSummary.reset();
+		_measuredFrames = _cappedFrames = 0;
 		_scripted = false;
 		_testError.clear();
 	}
@@ -144,11 +147,13 @@ namespace cs::features::performance_overlay
 	{
 		_testError = a_reason;
 		L->error("A/B test stopped: {}", _testError);
-		try {
-			SetInterval(0);
-		} catch (const std::exception&) {
-			// The stop path already recorded the failed restoration.
-		}
+		render::PostToFrame([this] {
+			try {
+				SetInterval(0);
+			} catch (const std::exception&) {
+				// The stop path already recorded the failed restoration.
+			}
+		});
 		Menu::ShowToast(_testError, 8.0, DMUI_STATUS_SEVERITY_ERROR, std::string(_owner.GetDisplayName()));
 	}
 
@@ -163,13 +168,10 @@ namespace cs::features::performance_overlay
 		State state;
 		state.ownership = engine::GetShaderOwnershipConfig();
 		for (auto* feature : FeatureManager::Get().GetAll()) {
-			const auto& access = feature->GetLiveSettingsAccess();
-			if (!feature->IsHealthy() || !access.snapshot)
+			auto values = FeatureManager::Get().SnapshotLiveSettings(*feature, true);
+			if (!feature->IsHealthy() || !values)
 				continue;
-			auto values = access.snapshot();
-			for (const auto key : access.notComparable)
-				values.erase(key);
-			state.live.emplace(feature, std::move(values));
+			state.live.emplace(feature, std::move(*values));
 		}
 		return state;
 	}
@@ -179,12 +181,16 @@ namespace cs::features::performance_overlay
 		auto& manager = FeatureManager::Get();
 		if (a_state.ownership != engine::GetShaderOwnershipConfig())
 			manager.ApplyShaderOwnership(a_state.ownership);
+		const cs::settings::ComparisonKey key{};
 		std::vector<cs::settings::PreparedLiveSettings> prepared;
 		for (const auto& [feature, values] : a_state.live) {
 			if (!a_restoring && !feature->IsHealthy())
 				throw std::runtime_error(std::format("{} is no longer healthy", feature->GetName()));
+			// Re-preparing runs finalize hooks and bumps versions, which skews timings.
+			if (!a_restoring && manager.SnapshotLiveSettings(*feature, true) == values)
+				continue;
 			std::string error;
-			auto value = manager.PrepareLiveSettings(*feature, values, "ABComparison::Finalize", error);
+			auto value = manager.PrepareLiveSettings(*feature, values, cs::settings::Scope::kImmediate, cs::settings::Persist::kNo, "ABComparison::Finalize", error, &key);
 			if (!value)
 				throw std::runtime_error(std::format("{}: {}", feature->GetName(), error));
 			if (a_restoring && !feature->IsHealthy())
@@ -202,6 +208,7 @@ namespace cs::features::performance_overlay
 		_labelB = std::move(a_labelB);
 		_aggregator.Clear();
 		_lastSummary.reset();
+		_measuredFrames = _cappedFrames = 0;
 		auto describe = [](const State& a_state) {
 			auto json = SnapshotJson(a_state.live);
 			json["ShaderOwnership"] = OwnershipJson(a_state.ownership);
@@ -285,6 +292,7 @@ namespace cs::features::performance_overlay
 			throw std::runtime_error(std::format("settleSeconds must be from {} up to but not including windowSeconds ({})",
 				kMinSettleSeconds, a_options.windowSeconds));
 		}
+		const cs::settings::ComparisonKey pass{};
 		auto current = Capture();
 		auto variant = current;
 		for (const auto& [feature, overrides] : a_variant.settings) {
@@ -296,7 +304,7 @@ namespace cs::features::performance_overlay
 					throw std::runtime_error(std::format("{}.{} is not a comparable live setting", feature->GetName(), key.str()));
 				live->second.insert_or_assign(key, node);
 			}
-			if (std::string error; !FeatureManager::Get().PrepareLiveSettings(*feature, live->second, "ABComparison::StartRun", error))
+			if (std::string error; !FeatureManager::Get().PrepareLiveSettings(*feature, live->second, cs::settings::Scope::kImmediate, cs::settings::Persist::kNo, "ABComparison::StartRun", error, &pass))
 				throw std::runtime_error(std::format("{}: {}", feature->GetName(), error));
 		}
 		if (a_variant.ownership)
@@ -315,7 +323,7 @@ namespace cs::features::performance_overlay
 		StartRun({ .ownership = ownership }, a_options, "CS off", "CS on");
 	}
 
-	void ABComparison::Update(double a_now, const std::vector<DrawCallRow>& a_rows)
+	void ABComparison::Update(double a_now, const std::vector<DrawCallRow>& a_rows, bool a_capped)
 	{
 		if (!_testing)
 			return;
@@ -326,6 +334,8 @@ namespace cs::features::performance_overlay
 		}
 		++_framesSinceSwitch;
 		if (_framesSinceSwitch >= kSettleFrames && a_now - _lastSwitch >= _settleSeconds) {
+			++_measuredFrames;
+			_cappedFrames += a_capped;
 			// Per-type rows freeze without draw profiling; scripted runs keep Total.
 			if (!_scripted) {
 				_aggregator.OnFrame(a_rows);
@@ -389,17 +399,19 @@ namespace cs::features::performance_overlay
 		return {};
 	}
 
-	void ABComparison::Attempt(const std::function<void()>& a_action)
+	void ABComparison::Attempt(std::function<void()> a_action)
 	{
-		if (auto result = Try(a_action); !result)
-			Fail(std::move(result.error()));
+		render::PostToFrame([this, action = std::move(a_action)] {
+			if (auto result = Try(action); !result)
+				Fail(std::move(result.error()));
+		});
 	}
 
 	void ABComparison::DrawControls()
 	{
 		dmui::ui::TextWrapped("Capture USER before editing TEST. Set the interval to 0 to restore TEST.");
 		if (const auto retry = std::format("Retry {} Restoration", _labelB); _restorePending && dmui::ui::Button(retry.c_str()))
-			Attempt([&] { SetInterval(0); });
+			Attempt([this] { SetInterval(0); });
 		{
 			const dmui::DisabledScope disabled{ _testing || _restorePending };
 			if (dmui::ui::Button("Capture USER Baseline"))
@@ -408,7 +420,7 @@ namespace cs::features::performance_overlay
 		const dmui::DisabledScope disabled{ ScriptedRunning() };
 		int interval = _testInterval;
 		if (ui::EditSetting({ "overlay-ab-test-interval", { .label = "A/B Test Interval" } }, interval, 0, cs::settings::Range{ 0, 10 }).changed)
-			Attempt([&] { SetInterval(interval); });
+			Attempt([this, interval] { SetInterval(interval); });
 	}
 
 	void ABComparison::DrawCostControls()
@@ -416,10 +428,10 @@ namespace cs::features::performance_overlay
 		{
 			const dmui::DisabledScope disabled{ _testing || _restorePending };
 			if (dmui::ui::Button("Measure CS cost"))
-				Attempt([&] { StartCostRun(RunOptions{}); });
+				Attempt([this] { StartCostRun(RunOptions{}); });
 		}
 		if (ScriptedRunning() && dmui::ui::Button("Stop Scripted Comparison"))
-			Attempt([&] { SetInterval(0); });
+			Attempt([this] { SetInterval(0); });
 		dmui::ui::TextWrapped("%s", CostHelp().c_str());
 	}
 

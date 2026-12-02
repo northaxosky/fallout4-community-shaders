@@ -24,10 +24,8 @@ namespace cs::features
 			return "LOD terrain and object brightness and gamma matching.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void DrawSettings() override;
-		void RestoreDefaultSettings() override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 
@@ -36,13 +34,12 @@ namespace cs::features
 		using Settings = lod_blending::Settings;
 
 	private:
-		std::string_view GetRegistrationFailureMessage() const override;
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		LODBlending() = default;
 
-		bool SaveSettings() override;
-		settings::SettingsBinding GetSettingsBinding() const override { return settings::BindSettings(lod_blending::kSchema, _settings); }
+		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
-		Settings _settings;
+		settings::LiveSettings<lod_blending::kSchema> _live;
+		const Settings& _settings = _live.Get();
 	};
 }

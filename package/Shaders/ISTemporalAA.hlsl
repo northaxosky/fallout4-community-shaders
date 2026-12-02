@@ -53,7 +53,7 @@ float3 FromWorking(float3 pqColor)
 	return TransferFunctions::LinearToSignedGamma22(Color::BT2020ToBT709(DisplayMapping::PQtoLinear(pqColor, 10000.0)));
 }
 
-// History luma is stored as game gamma so the 8-bit target keeps highlights.
+// FO4: history luma is game gamma; HDR Display makes the target fp16.
 float EncodeHistoryLuma(float pqLuma)
 {
 	return TransferFunctions::LinearToSignedGamma22(DisplayMapping::PQtoLinear(pqLuma.xxx, 10000.0).x);
@@ -260,7 +260,12 @@ PS_OUTPUT main(PS_INPUT input)
 	float steadyA = max(1.0 - speedChange * 20.0, 0.0);
 	float steadyB = max(1.0 - speedChange * 100.0, 0.0);
 	float ramp = saturate(flagged * 0.2 + min(history.w, flagged));
+#		ifdef UPSCALING_TAA
+	// Near water keeps clamped history; zero trust shimmered submerged plants.
+	float trust = steadyA;
+#		else
 	float trust = (1.0 - ceil(ramp - 0.8) * nearFactor) * steadyA;
+#		endif
 	float stabilityOut = stability * steadyB;
 	float feedback = min(LowFrequency_HighFrequency_Sharpen_Overlay.y + speedFraction * (LowFrequency_HighFrequency_Sharpen_Overlay.x - LowFrequency_HighFrequency_Sharpen_Overlay.y), trust);
 	feedback = stabilityOut * (0.99 - feedback) + feedback;

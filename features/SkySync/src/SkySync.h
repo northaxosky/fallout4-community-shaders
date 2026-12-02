@@ -43,13 +43,11 @@ namespace cs::features
 			return "Synchronizes godrays and shadows with the actual sun and moon positions in the sky.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void OnDataLoaded() override;
 		void DrawSettings() override;
 		bool HasDebugUI() const override { return true; }
 		void DrawDebug() override;
-		void RestoreDefaultSettings() override;
 
 		// Game-thread hooks. After Sky::Update: steers lights, consumes transitions.
 		void OnSkyUpdated(RE::Sky* a_sky);
@@ -64,8 +62,7 @@ namespace cs::features
 	private:
 		SkySync() = default;
 
-		bool SaveSettings() override;
-		settings::SettingsBinding GetSettingsBinding() const override { return settings::BindSettings(sky_sync::kSchema, _settings); }
+		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
 		enum class Caster : std::uint8_t
 		{
@@ -117,7 +114,8 @@ namespace cs::features
 		static constexpr float kDefaultSunExtremeY = 25.0f;
 		static constexpr float kDefaultSunAlphaTransTime = 2.0f;
 
-		Settings _settings;
+		settings::LiveSettings<sky_sync::kSchema> _live{ { .finalize = [this](const Settings&) { RefreshWorldspaceDisabled(); }, .swapGuard = &_worldspaceMutex } };
+		const Settings& _settings = _live.Get();
 
 		const RE::Setting* _sunExtremeX = nullptr;
 		const RE::Setting* _sunExtremeY = nullptr;
@@ -188,6 +186,7 @@ namespace cs::features
 		void ResetSkyRotation(const RE::Sky* a_sky);
 		static void WriteSkyRotation(const RE::Sky& a_sky, float a_rotation);
 		// Whether the editor ID is in the disabled list.
+		static bool IsListed(const std::vector<std::string>& a_list, std::string_view a_editorID);
 		bool IsWorldspaceListed(const RE::TESWorldSpace* a_worldspace) const;
 		// Recomputes the cached flag; the Locked form needs _worldspaceMutex held.
 		void RefreshWorldspaceDisabledLocked();

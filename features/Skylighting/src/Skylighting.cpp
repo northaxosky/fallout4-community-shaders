@@ -1,5 +1,6 @@
 #include "Skylighting.h"
 #include "Render/SharedDataLayout.h"
+#include "Render/SubstrateSlots.h"
 
 #include <DearModdingUI/Client.h>
 #include <d3d11.h>
@@ -11,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -27,9 +29,12 @@
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBuffer.h"
 #include "Render/FrameProfiler.h"
+#include "Render/FrameState.h"
 #include "Render/GBufferViews.h"
-#include "Render/OccluderBatch.h"
-#include "Render/PrecipitationOcclusion.h"
+#include "Render/Occlusion/OccluderBatch.h"
+#include "Render/Occlusion/OccluderScene.h"
+#include "Render/Occlusion/PrecipitationOcclusion.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
@@ -37,7 +42,6 @@
 #include "Render/ShaderInjection.h"
 #include "Render/ShadowCascades.h"
 #include "Render/SharedData.h"
-#include "Settings/SettingsPersistence.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 #include "Utils/SphericalHarmonics.h"
@@ -56,6 +60,16 @@ namespace cs::features
 		constexpr float kRadiansToDegrees = 180.0f / std::numbers::pi_v<float>;
 
 		constexpr std::array kCascadeSkipNames{ "none", "unavailable", "not_full_sky", "sun_cascades", "source", "disabled" };
+
+		// BatchFallback order.
+		constexpr std::array kBatchFallbackKeys{
+			"batch_fallback_alpha_mask", "batch_fallback_tree_anim", "batch_fallback_technique_other", "batch_fallback_vats_target",
+			"batch_fallback_merge_shape", "batch_fallback_geometry_type", "batch_fallback_no_indices", "batch_fallback_animated",
+			"batch_fallback_moving", "batch_fallback_renderer_data", "batch_fallback_buffer", "batch_fallback_structured",
+			"batch_fallback_texture", "batch_fallback_uv_animated", "batch_fallback_no_texcoord", "batch_fallback_heap_view",
+			"batch_fallback_pool_full"
+		};
+		static_assert(kBatchFallbackKeys.size() == static_cast<std::size_t>(cs::engine::BatchFallback::kCount));
 
 		bool ActiveLightReadsShadowVisibility() noexcept
 		{
@@ -84,25 +98,22 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool Skylighting::Configure(const toml::table& a_config, std::string& a_error)
+	void Skylighting::OnDataLoaded()
 	{
-		auto candidate = _settings;
-		if (!settings::Parse(skylighting::kSchema, a_config, candidate, a_error))
-			return false;
-		_settings = candidate;
-		_liveSettings = settings::BindLiveSettings(skylighting::kSchema, _settings);
-		return true;
+		cs::engine::RegisterOccluderSceneSinks();
 	}
 
-	bool Skylighting::SaveSettings()
+	void Skylighting::OnRuntimeQuarantined(std::string_view, std::string_view) noexcept
 	{
-		return settings::SaveDelta(skylighting::kSchema, GetConfigKey(), _settings, *L);
+		// Stops the detours queueing and releases the held geometry.
+		cs::engine::ClearOccluderScene();
 	}
 
 	void Skylighting::Load()
 	{
 		bool installed = true;
-		for (const auto& hook : cs::engine::InstallOcclusionCaptureHooks()) {
+		const auto hooks = cs::engine::InstallOcclusionCaptureHooks();
+		for (const auto& hook : hooks) {
 			CaptureLog->info("hook {}: {} ({})", hook.name, hook.installed ? "installed" : "unavailable", hook.detail);
 			installed = installed && (hook.installed || !hook.required);
 		}
@@ -116,7 +127,8 @@ namespace cs::features
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& registration) {
 				if (const auto consumer = ConsumerFor(registration.targetId))
 					registration.bind = [this, consumer = *consumer](ID3D11DeviceContext* a_context) { BindConsumer(a_context, consumer); };
-			})) {
+			}) ||
+			!cs::engine::RegisterPrepassVertexAO()) {
 			FailLoad("Skylighting shader contribution registration failed.");
 			return;
 		}
@@ -144,7 +156,6 @@ namespace cs::features
 			FailLoad("Skylighting debug views need a deferred-composite producer");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	bool Skylighting::ValidateInjectionPrerequisites(std::string& a_error)
@@ -188,14 +199,14 @@ namespace cs::features
 		                      (a_consumer == Consumer::kComposite && cs::engine::ActiveCompositeHasLiveEnvironment());
 		// Only the raster sun reads shadow visibility; tiled has no directional lobes.
 		const bool shadowVisibility = a_consumer == Consumer::kLight;
-		cs::engine::BindInjectionShaderResources(a_context, kProbeArraySlot, 1, &probes);
+		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingProbeSlot.first, 1, &probes);
 		const std::array<ID3D11ShaderResourceView*, 2> coverage{ _texProbeCoverage->srv.get(), _zenithMap.Target().depthSRV };
-		cs::engine::BindInjectionShaderResources(a_context, kCoverageSlot, static_cast<UINT>(coverage.size()), coverage.data());
+		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingCoverageSlot.first, static_cast<UINT>(coverage.size()), coverage.data());
 		if (lighting)
 			cs::engine::BindGBufferViews(a_context);
 		if (shadowVisibility) {
 			auto* visibility = _texShadowVisibility->srv.get();
-			cs::engine::BindInjectionShaderResources(a_context, kShadowVisibilitySlot, 1, &visibility);
+			cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingShadowVisibilitySlot.first, 1, &visibility);
 		}
 		if (shadowVisibility && ActiveLightReadsShadowVisibility())
 			_probeCounters.shadowVisDraws.fetch_add(1, std::memory_order_relaxed);
@@ -310,14 +321,15 @@ namespace cs::features
 	void Skylighting::UnbindCoverage(ID3D11DeviceContext* a_context)
 	{
 		ID3D11ShaderResourceView* const none[2]{};
-		a_context->CSSetShaderResources(kCoverageSlot, 2, none);
-		a_context->PSSetShaderResources(kCoverageSlot, 2, none);
+		a_context->CSSetShaderResources(cs::render::kSkylightingCoverageSlot.first, 2, none);
+		a_context->PSSetShaderResources(cs::render::kSkylightingCoverageSlot.first, 2, none);
 	}
 
 	void Skylighting::CreateOcclusionResources(ID3D11Device* a_device)
 	{
 		_occlusionMap.Create(a_device, "Skylighting/Occlusion");
 		_zenithMap.Create(a_device, "Skylighting/ZenithOcclusion");
+		cs::engine::CreateOccluderBatchResources();
 		CaptureLog->info("occlusion depth targets: 2x {0}x{0} R16_TYPELESS, DSV D16_UNORM, SRV R16_UNORM", cs::engine::kOcclusionMapSize);
 	}
 
@@ -336,23 +348,13 @@ namespace cs::features
 		return views;
 	}
 
-	void Skylighting::SetDebugView(std::string_view a_view) noexcept
-	{
-		_debugPreviewEnabled.store(a_view == "occlusion_depth", std::memory_order_release);
-		_debugVisualization.store(
-			a_view == "probe_diffuse_visibility" ? DebugVisualization::kDiffuse :
-			a_view == "probe_up_visibility"      ? DebugVisualization::kUp :
-												   DebugVisualization::kOff,
-			std::memory_order_release);
-	}
-
 	FullscreenDebugData Skylighting::GetFullscreenDebugData() const noexcept
 	{
 		auto* texture = cs::render::GetFullscreenDebugTargetSRV();
 		if (!_debugFrameReady || !texture)
 			return {};
 		return { .owner = FullscreenDebugOwner::Skylighting,
-			.mode = static_cast<std::uint32_t>(_debugVisualization.load(std::memory_order_acquire)),
+			.mode = static_cast<std::uint32_t>(Visualization()),
 			.texture = texture };
 	}
 
@@ -360,16 +362,15 @@ namespace cs::features
 	{
 		_debugFrameReady = false;
 		cs::render::InvalidateFullscreenDebugData();
-		const auto mode = _debugVisualization.load(std::memory_order_acquire);
+		const auto mode = Visualization();
 		if (mode == DebugVisualization::kOff || !IsEnabled() || !_injectionsOperational.load(std::memory_order_acquire) || !_probesReady.load(std::memory_order_acquire))
 			return;
 		auto* shader = _debugCompute[mode == DebugVisualization::kUp ? 1 : 0].get();
 		auto* normals = cs::engine::GetRenderTargetSRV(RE::BSGraphics::RenderTargetID::kGBufferNormal);
-		const auto* graphics = cs::engine::GetGraphicsState();
-		if (!shader || !normals || !graphics || !cs::render::IsSharedDataReady())
+		if (!shader || !normals || !cs::render::IsSharedDataReady())
 			return;
-		const auto extent = cs::render::GetActiveExtent(graphics->screenWidth, graphics->screenHeight);
-		if (!extent.width || !extent.height)
+		const auto extent = cs::render::GetRenderResolution().render;
+		if (!extent.IsValid())
 			return;
 		auto* target = cs::render::AcquireFullscreenDebugTarget();
 		if (!target)
@@ -391,7 +392,7 @@ namespace cs::features
 	FeatureDebugTexture Skylighting::GetOcclusionDebugTexture() const
 	{
 		FeatureDebugTexture texture{ .unavailableText = "Occlusion depth not allocated." };
-		if (!_debugPreviewEnabled.load(std::memory_order_acquire) || !_occlusionMap.Ready())
+		if (GetDebugView() != 1 || !_occlusionMap.Ready())
 			return texture;
 		texture.texture = _occlusionMap.Target().depthSRV;
 		texture.width = cs::engine::kOcclusionMapSize;
@@ -409,6 +410,38 @@ namespace cs::features
 			LogCaptureSummary(state, changed ? spdlog::level::info : spdlog::level::debug);
 	}
 
+	bool Skylighting::CaptureCadence::ShouldCapture(const DirectX::XMFLOAT3& a_cell, std::uint32_t a_stillInterval) noexcept
+	{
+		const auto moved = [&](float a_from, float a_to) { return std::abs(a_to - a_from) >= kMovedCells; };
+		if (!_hasCell || moved(_cell.x, a_cell.x) || moved(_cell.y, a_cell.y) || moved(_cell.z, a_cell.z)) {
+			// A scroll brings in unset probes; occlusion depends on position only.
+			Invalidate();
+			_cell = a_cell;
+			_hasCell = true;
+		}
+		if (a_stillInterval <= 1 || !Settled())
+			return true;
+		return ++_framesSinceCapture >= a_stillInterval;
+	}
+
+	void Skylighting::CaptureCadence::OnCaptured(std::optional<std::uint32_t> a_quadrant) noexcept
+	{
+		_framesSinceCapture = 0;
+		if (a_quadrant)
+			++_quadrantCaptures[*a_quadrant];
+	}
+
+	void Skylighting::CaptureCadence::Invalidate() noexcept
+	{
+		_quadrantCaptures = {};
+		_framesSinceCapture = 0;
+	}
+
+	bool Skylighting::CaptureCadence::Settled() const noexcept
+	{
+		return std::ranges::all_of(_quadrantCaptures, [](std::uint32_t a_count) { return a_count >= kSettledCaptures; });
+	}
+
 	Skylighting::CaptureState Skylighting::CaptureReadiness() const
 	{
 		if (!IsHealthy() || !IsEnabled() || !_occlusionMap.Ready() || !_zenithMap.Ready() || !_probesReady.load(std::memory_order_acquire))
@@ -418,7 +451,13 @@ namespace cs::features
 
 	Skylighting::CaptureState Skylighting::CaptureFrame()
 	{
+		_accumulateCapture = false;
 		const auto readiness = CaptureReadiness();
+		// The scene follows the engine on every frame the batch may capture.
+		if (readiness == CaptureState::kCaptured && _settings.BatchOccluders)
+			cs::engine::SyncOccluderScene({ .minOccluderRadius = MIN_OCCLUDER_RADIUS, .belowGridMargin = OCCLUSION_BELOW_GRID_MARGIN });
+		else
+			cs::engine::ClearOccluderScene();
 		if (readiness == CaptureState::kDisabled) {
 			if (!IsEnabled())
 				_wasEnabled = false;
@@ -434,6 +473,14 @@ namespace cs::features
 		}
 
 		ApplyQueuedReset();
+
+		const bool capture = _cadence.ShouldCapture(_grid.cellID, _settings.StillCaptureInterval);
+		_counters.settled.store(_cadence.Settled(), std::memory_order_relaxed);
+		if (!capture) {
+			// The probes keep their history; this frame's update adds no sample.
+			_counters.skippedSettled.fetch_add(1, std::memory_order_relaxed);
+			return CaptureState::kCaptured;
+		}
 
 		// Clock reads only feed the summary log and telemetry.
 		const bool timed = cs::telemetry::pump::Enabled();
@@ -489,7 +536,7 @@ namespace cs::features
 				.minOccluderRadius = MIN_OCCLUDER_RADIUS,
 				.belowGridMargin = OCCLUSION_BELOW_GRID_MARGIN,
 				.probeGridBottomZ = probeGridBottomZ },
-			.batching = { _settings.BatchOccluders, _batchValidationInterval.load(std::memory_order_relaxed) },
+			.batching = { _settings.BatchOccluders, _settings.BatchValidationInterval },
 			.target = _zenithFrame ? _zenithMap.Target() : _occlusionMap.Target()
 		};
 		cs::engine::OcclusionCaptureResult result;
@@ -512,7 +559,10 @@ namespace cs::features
 				_zenithPending = true;
 			}
 			_counters.zenithCaptures.fetch_add(1, std::memory_order_relaxed);
+			_cadence.OnCaptured(std::nullopt);
 		} else {
+			_cadence.OnCaptured(frameCount % 4);
+			_accumulateCapture = true;
 			const auto basis = SphericalHarmonics::Scale(SphericalHarmonics::Evaluate(float3(-PrecipitationShaderDirectionF.x, -PrecipitationShaderDirectionF.y, -PrecipitationShaderDirectionF.z)), 4.0f * std::numbers::pi_v<float>);
 			OcclusionSHBasis4Pi = { basis.c0, basis.c1[0], basis.c1[1], basis.c1[2] };
 			OcclusionTransform = result.matrix;
@@ -554,42 +604,17 @@ namespace cs::features
 		const float extentY = extent(2.0f, 1);
 		const float depthRange = extent(1.0f, 2);
 
-		const auto& stats = cs::engine::GetOccluderStats();
-		const auto count = [](const std::atomic<std::uint64_t>& a_value) { return a_value.load(std::memory_order_relaxed); };
-		using Reject = cs::engine::OccluderReject;
-		const auto rejected = [&](Reject a_reason) { return count(stats.rejected[static_cast<std::size_t>(a_reason)]); };
-		using Own = cs::engine::OwnBuildReason;
-		const auto own = [&](Own a_reason) { return count(stats.ownBuilt[static_cast<std::size_t>(a_reason)]); };
-		const auto ownTotal = own(Own::kLandscape) + own(Own::kNotCasting) + own(Own::kAlphaBlended) + own(Own::kOther);
-
 		const auto& timings = cs::engine::GetCaptureTimings();
-		const auto windowMs = [&](const std::atomic<cs::engine::CaptureClock::rep>& a_slot, cs::engine::CaptureClock::rep& a_snapshot) {
-			const auto now = a_slot.load(std::memory_order_relaxed);
-			const auto ms = _windowCaptures ? static_cast<float>(cs::engine::TicksToMs(now - a_snapshot) / _windowCaptures) : 0.0f;
-			a_snapshot = now;
-			return ms;
-		};
-		const float captureMs = windowMs(timings.capture, _timingSnapshot);
-		_counters.captureMs.store(captureMs, std::memory_order_relaxed);
-		const float gatherMs = windowMs(timings.gather, _gatherSnapshot);
-		const float accumulateMs = windowMs(timings.accumulate, _accumulateSnapshot);
-		const float renderMs = windowMs(timings.render, _renderSnapshot);
+		std::array<float, kCaptureTimers.size()> timerMs{};
+		for (std::size_t i = 0; i < kCaptureTimers.size(); ++i) {
+			const auto now = (timings.*kCaptureTimers[i].slot).load(std::memory_order_relaxed);
+			timerMs[i] = _windowCaptures ? static_cast<float>(cs::engine::TicksToMs(now - _timerSnapshots[i]) / _windowCaptures) : 0.0f;
+			_timerSnapshots[i] = now;
+			_counters.timerMs[i].store(timerMs[i], std::memory_order_relaxed);
+		}
 		// Impl time outside accumulate and render: lock, binds, release.
-		const float setupTeardownMs = std::max(0.0f, captureMs - accumulateMs - renderMs);
-		_counters.accumulateMs.store(accumulateMs, std::memory_order_relaxed);
-		_counters.renderMs.store(renderMs, std::memory_order_relaxed);
+		const float setupTeardownMs = std::max(0.0f, timerMs[0] - timerMs[2] - timerMs[3]);
 		_counters.setupTeardownMs.store(setupTeardownMs, std::memory_order_relaxed);
-		const float passesMs = windowMs(timings.passes, _passesSnapshot);
-		const float batchMs = windowMs(timings.batch, _batchSnapshot);
-		_counters.batchMs.store(batchMs, std::memory_order_relaxed);
-		const auto& batch = cs::engine::GetBatchStats();
-		using BatchFallback = cs::engine::BatchFallback;
-		const auto fallback = [&](BatchFallback a_reason) { return count(batch.fallback[static_cast<std::size_t>(a_reason)]); };
-		_counters.gatherMs.store(gatherMs, std::memory_order_relaxed);
-		_counters.passesMs.store(passesMs, std::memory_order_relaxed);
-
-		const auto cascadeSkipped = [&](CascadeSkip a_reason) { return count(_cascadeCounters.skipped[static_cast<std::size_t>(a_reason)]); };
-		const auto statusSkipped = [&](cs::engine::SunCascadeStatus a_status) { return count(_cascadeCounters.statusSkipped[static_cast<std::size_t>(a_status)]); };
 		const auto probeStateNames = std::array{ "pending", "dispatched", "not_full_sky", "no_occlusion", "no_grid", "disabled" };
 		const auto cellID = _grid.cellID;
 		const auto& block = _grid.block;
@@ -606,38 +631,15 @@ namespace cs::features
 				probeGpuMs = result.gpuTimeMs;
 		}
 		_probeCounters.gpuMs.store(probeGpuMs, std::memory_order_relaxed);
+		cs::telemetry::Sink sink;
+		CollectTelemetry(sink);
 		CaptureLog->log(
 			a_level,
-			"summary enabled={} state={} anchor_frames={} frame={} captures={} skipped_interior={} skipped_disabled={} skipped_targets={} failed={} "
-			"L={:.0f} sh4pi=({:.3f},{:.3f},{:.3f},{:.3f}) quadrant={} zenith_frame={} zenith_captures={} zenith_valid={} "
-			"accepted={} delegated={} own_built={} own_new={} own_landscape={} own_not_casting={} own_alpha_blended={} own_other={} stock_only={} "
-			"rej_skinned={} rej_flags={} rej_radius={} rej_below_grid={} rej_bsx={} "
-			"batched_plain={} batched_merge={} batch_draws={} batch_pool_records={} batch_fallback_technique={} batch_fallback_alpha_test={} batch_fallback_alpha_mask={} batch_fallback_tree_anim={} batch_fallback_technique_other={} batch_fallback_vats_target={} batch_fallback_class_disabled={} batch_fallback_merge_shape={} batch_fallback_geometry_type={} batch_fallback_no_indices={} batch_fallback_animated={} batch_fallback_renderer_data={} batch_fallback_buffer={} batch_fallback_structured={} batch_fallback_heap_view={} batch_fallback_pool_full={} batch_fallback_arena_full={} "
-			"cpu_ms_avg={:.3f} cpu_ms_max={:.3f} ms_capture={:.3f} ms_gather={:.3f} ms_accumulate={:.3f} ms_render={:.3f} ms_setup_teardown={:.3f} ms_passes={:.3f} ms_batch={:.3f} stock_ds8_restored={} "
-			"mx_ext_x={:.3f} mx_ext_y={:.3f} mx_depth={:.3f} "
-			"sun_live_frames={} sun_live_skipped_unavailable={} sun_live_skipped_not_full_sky={} sun_live_skipped_no_light={} sun_live_skipped_unsupported_count={} sun_live_skipped_no_target={} sun_live_skipped_invalid={} sun_live_skipped_source={} sun_live_skipped_disabled={} "
-			"cascade_count={} split_end=({:.1f},{:.1f},{:.1f}) "
-			"probe_state={} probe_dispatches={} probe_skipped_not_full_sky={} probe_skipped_no_occlusion={} probe_skipped_no_grid={} resets={} resets_load={} resets_rebuild={} resets_enable={} "
-			"grid_cell=({},{},{}) array_origin=({},{},{}) valid_margin=({},{},{}) probe_update_gpu_ms={:.3f} water_draws_bound={} effect_draws_bound={} composite_draws_bound={} dflight_draws_bound={} tiled_dispatches_bound={} shadow_vis_draws_bound={}",
-			IsEnabled() ? 1 : 0, stateName, _anchorFrames, frameCount, count(_counters.captures), count(_counters.skippedInterior), count(_counters.skippedDisabled),
-			count(_counters.skippedTargets), count(_counters.failed),
-			occlusionDistance, OcclusionSHBasis4Pi.x, OcclusionSHBasis4Pi.y, OcclusionSHBasis4Pi.z, OcclusionSHBasis4Pi.w, frameCount % 4,
-			_zenithFrame ? 1 : 0, count(_counters.zenithCaptures), _counters.zenithValid.load(std::memory_order_relaxed) ? 1 : 0,
-			count(stats.accepted), count(stats.delegated), ownTotal, count(stats.ownNew),
-			own(Own::kLandscape), own(Own::kNotCasting), own(Own::kAlphaBlended), own(Own::kOther), count(stats.stockOnly),
-			rejected(Reject::kSkinned), rejected(Reject::kFlags), rejected(Reject::kRadius), rejected(Reject::kBelowGrid), rejected(Reject::kBsx),
-			count(batch.batched[0]), count(batch.batched[1]), count(batch.draws), batch.poolRecords.load(std::memory_order_relaxed),
-			cs::engine::TechniqueFallbacks(batch), fallback(BatchFallback::kAlphaTest), fallback(BatchFallback::kAlphaMask), fallback(BatchFallback::kTreeAnim), fallback(BatchFallback::kTechniqueOther), fallback(BatchFallback::kVatsTarget), fallback(BatchFallback::kClassDisabled), fallback(BatchFallback::kMergeShape), fallback(BatchFallback::kGeometryType), fallback(BatchFallback::kNoIndices), fallback(BatchFallback::kAnimated), fallback(BatchFallback::kRendererData), fallback(BatchFallback::kBufferNotReady),
-			fallback(BatchFallback::kStructuredNotReady), fallback(BatchFallback::kHeapView), fallback(BatchFallback::kPoolFull), fallback(BatchFallback::kArenaFull),
-			cpuMsAverage, _windowCpuMsMax, captureMs, gatherMs, accumulateMs, renderMs, setupTeardownMs, passesMs, batchMs, _counters.stockTargetRestored.load(std::memory_order_relaxed) ? 1 : 0,
-			extentX, extentY, depthRange,
-			count(_cascadeCounters.liveFrames), cascadeSkipped(CascadeSkip::kUnavailable), cascadeSkipped(CascadeSkip::kNotFullSky), statusSkipped(cs::engine::SunCascadeStatus::kNoLight),
-			statusSkipped(cs::engine::SunCascadeStatus::kUnsupportedCount), statusSkipped(cs::engine::SunCascadeStatus::kNoTarget), statusSkipped(cs::engine::SunCascadeStatus::kInvalid), cascadeSkipped(CascadeSkip::kSource), cascadeSkipped(CascadeSkip::kDisabled),
-			_cascadeCounters.count.load(std::memory_order_relaxed), _cascadeCounters.splitEnd[0].load(std::memory_order_relaxed), _cascadeCounters.splitEnd[1].load(std::memory_order_relaxed), _cascadeCounters.splitEnd[2].load(std::memory_order_relaxed),
-			probeStateNames[static_cast<std::size_t>(_probeState)], count(_probeCounters.dispatches), count(_probeCounters.skippedNotFullSky), count(_probeCounters.skippedNoOcclusion), count(_probeCounters.skippedNoGrid),
-			count(_probeCounters.resets), count(_probeCounters.resetsLoad), count(_probeCounters.resetsRebuild), count(_probeCounters.resetsEnable),
-			grid[0], grid[1], grid[2], grid[3], grid[4], grid[5], grid[6], grid[7], grid[8], _probeCounters.gpuMs.load(std::memory_order_relaxed), count(_probeCounters.waterDraws),
-			count(_probeCounters.effectDraws), count(_probeCounters.compositeDraws), count(_probeCounters.lightDraws), count(_probeCounters.tiledDispatches), count(_probeCounters.shadowVisDraws));
+			"summary enabled={} state={} anchor_frames={} frame={} L={:.0f} sh4pi=({:.3f},{:.3f},{:.3f},{:.3f}) quadrant={} zenith_frame={} "
+			"mx_ext_x={:.3f} mx_ext_y={:.3f} mx_depth={:.3f} probe_state={} {}",
+			IsEnabled() ? 1 : 0, stateName, _anchorFrames, frameCount,
+			occlusionDistance, OcclusionSHBasis4Pi.x, OcclusionSHBasis4Pi.y, OcclusionSHBasis4Pi.z, OcclusionSHBasis4Pi.w, frameCount % 4, _zenithFrame ? 1 : 0,
+			extentX, extentY, depthRange, probeStateNames[static_cast<std::size_t>(_probeState)], sink.ToLine());
 		_windowCpuMsSum = 0.0;
 		_windowCpuMsMax = 0.0f;
 		_windowCaptures = 0;
@@ -649,8 +651,6 @@ namespace cs::features
 		const auto& stats = cs::engine::GetOccluderStats();
 		const auto& gather = cs::engine::GetGatherStats();
 		const auto& batch = cs::engine::GetBatchStats();
-		using BatchFallback = cs::engine::BatchFallback;
-		const auto batchFallback = [&](BatchFallback a_reason) { return count(batch.fallback[static_cast<std::size_t>(a_reason)]); };
 		using Reject = cs::engine::OccluderReject;
 		const auto rejected = [&](Reject a_reason) { return count(stats.rejected[static_cast<std::size_t>(a_reason)]); };
 		const auto cascadeSkipped = [&](CascadeSkip a_reason) { return count(_cascadeCounters.skipped[static_cast<std::size_t>(a_reason)]); };
@@ -659,6 +659,8 @@ namespace cs::features
 			.Field("captures", count(_counters.captures))
 			.Field("zenith_captures", count(_counters.zenithCaptures))
 			.Field("zenith_valid", _counters.zenithValid.load(std::memory_order_relaxed))
+			.Field("skipped_settled", count(_counters.skippedSettled))
+			.Field("settled", _counters.settled.load(std::memory_order_relaxed))
 			.Field("skipped_interior", count(_counters.skippedInterior))
 			.Field("skipped_disabled", count(_counters.skippedDisabled))
 			.Field("skipped_targets", count(_counters.skippedTargets))
@@ -666,34 +668,11 @@ namespace cs::features
 			.Field("capture_cpu_ms_avg", static_cast<double>(_counters.cpuMsAverage.load(std::memory_order_relaxed)))
 			.Field("capture_cpu_ms_max", static_cast<double>(_counters.cpuMsMax.load(std::memory_order_relaxed)))
 			.Field("stock_ds8_restored", _counters.stockTargetRestored.load(std::memory_order_relaxed))
-			.Field("ms_capture", static_cast<double>(_counters.captureMs.load(std::memory_order_relaxed)))
-			.Field("ms_gather", static_cast<double>(_counters.gatherMs.load(std::memory_order_relaxed)))
-			.Field("ms_accumulate", static_cast<double>(_counters.accumulateMs.load(std::memory_order_relaxed)))
-			.Field("ms_render", static_cast<double>(_counters.renderMs.load(std::memory_order_relaxed)))
 			.Field("ms_setup_teardown", static_cast<double>(_counters.setupTeardownMs.load(std::memory_order_relaxed)))
-			.Field("ms_passes", static_cast<double>(_counters.passesMs.load(std::memory_order_relaxed)))
-			.Field("ms_batch", static_cast<double>(_counters.batchMs.load(std::memory_order_relaxed)))
-			.Field("batched_plain", count(batch.batched[static_cast<std::size_t>(cs::engine::BatchClass::kPlain)]))
-			.Field("batched_merge", count(batch.batched[static_cast<std::size_t>(cs::engine::BatchClass::kMergeInstanced)]))
+			.Field("batch_alpha_groups", batch.alphaGroups.load(std::memory_order_relaxed))
+			.Field("batch_alpha_groups_drawn", batch.alphaGroupsDrawn.load(std::memory_order_relaxed))
 			.Field("batch_draws", count(batch.draws))
-			.Field("batch_pool_records", static_cast<std::uint64_t>(batch.poolRecords.load(std::memory_order_relaxed)))
-			.Field("batch_fallback_technique", cs::engine::TechniqueFallbacks(batch))
-			.Field("batch_fallback_alpha_test", batchFallback(BatchFallback::kAlphaTest))
-			.Field("batch_fallback_alpha_mask", batchFallback(BatchFallback::kAlphaMask))
-			.Field("batch_fallback_tree_anim", batchFallback(BatchFallback::kTreeAnim))
-			.Field("batch_fallback_technique_other", batchFallback(BatchFallback::kTechniqueOther))
-			.Field("batch_fallback_vats_target", batchFallback(BatchFallback::kVatsTarget))
-			.Field("batch_fallback_class_disabled", batchFallback(BatchFallback::kClassDisabled))
-			.Field("batch_fallback_merge_shape", batchFallback(BatchFallback::kMergeShape))
-			.Field("batch_fallback_geometry_type", batchFallback(BatchFallback::kGeometryType))
-			.Field("batch_fallback_no_indices", batchFallback(BatchFallback::kNoIndices))
-			.Field("batch_fallback_animated", batchFallback(BatchFallback::kAnimated))
-			.Field("batch_fallback_renderer_data", batchFallback(BatchFallback::kRendererData))
-			.Field("batch_fallback_buffer", batchFallback(BatchFallback::kBufferNotReady))
-			.Field("batch_fallback_structured", batchFallback(BatchFallback::kStructuredNotReady))
-			.Field("batch_fallback_heap_view", batchFallback(BatchFallback::kHeapView))
-			.Field("batch_fallback_pool_full", batchFallback(BatchFallback::kPoolFull))
-			.Field("batch_fallback_arena_full", batchFallback(BatchFallback::kArenaFull))
+			.Field("batch_pool_records", batch.poolRecords.load(std::memory_order_relaxed))
 			.Field("batch_validations", count(batch.validations))
 			.Field("batch_validation_failures", count(batch.validationFailures))
 			.Field("batch_mismatched_texels", static_cast<std::uint64_t>(batch.mismatchedTexels.load(std::memory_order_relaxed)))
@@ -711,6 +690,7 @@ namespace cs::features
 			.Field("rejected_radius", rejected(Reject::kRadius))
 			.Field("rejected_below_grid", rejected(Reject::kBelowGrid))
 			.Field("rejected_bsx", rejected(Reject::kBsx))
+			.Field("rejected_actor", rejected(Reject::kActor))
 			.Field("gather_roots_tested", count(gather.rootsTested))
 			.Field("gather_roots_culled", count(gather.rootsCulled))
 			.Field("gather_leaves_fed", count(gather.leavesFed))
@@ -723,6 +703,7 @@ namespace cs::features
 			.Field("resets_load", count(_probeCounters.resetsLoad))
 			.Field("resets_rebuild", count(_probeCounters.resetsRebuild))
 			.Field("resets_enable", count(_probeCounters.resetsEnable))
+			.Field("resets_teleport", count(_probeCounters.resetsTeleport))
 			.Field("grid_cell_x", static_cast<std::int64_t>(_probeCounters.grid[0].load(std::memory_order_relaxed)))
 			.Field("grid_cell_y", static_cast<std::int64_t>(_probeCounters.grid[1].load(std::memory_order_relaxed)))
 			.Field("grid_cell_z", static_cast<std::int64_t>(_probeCounters.grid[2].load(std::memory_order_relaxed)))
@@ -754,7 +735,12 @@ namespace cs::features
 			.Field("split_end_1", static_cast<double>(_cascadeCounters.splitEnd[1].load(std::memory_order_relaxed)))
 			.Field("split_end_2", static_cast<double>(_cascadeCounters.splitEnd[2].load(std::memory_order_relaxed)))
 			.Field("cascade_overlap", static_cast<double>(_cascadeCounters.overlap.load(std::memory_order_relaxed)));
-		cs::render::profiling::CollectPassTimings(a_sink, "Skylighting::");
+		for (std::size_t i = 0; i < kCaptureTimers.size(); ++i)
+			a_sink.Field(kCaptureTimers[i].key, static_cast<double>(_counters.timerMs[i].load(std::memory_order_relaxed)));
+		for (std::size_t i = 0; i < kBatchFallbackKeys.size(); ++i)
+			a_sink.Field(kBatchFallbackKeys[i], batch.fallback[i].load(std::memory_order_relaxed));
+		cs::engine::CollectOccluderSceneTelemetry(a_sink);
+		cs::render::profiling::CollectPassTimings(a_sink, *this);
 	}
 
 	void Skylighting::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4)
@@ -806,7 +792,7 @@ namespace cs::features
 			.ZenithValid = _counters.zenithValid.load(std::memory_order_relaxed) ? 1u : 0u,
 			.MinDiffuseVisibility = _settings.MinDiffuseVisibility,
 			.MinSpecularVisibility = _settings.MinSpecularVisibility,
-			.AccumulateOcclusion = _zenithFrame ? 0u : 1u
+			.AccumulateOcclusion = _accumulateCapture ? 1u : 0u
 		};
 		_grid.frame = graphics->frameCount;
 		a_feature.skylightingSettings = _grid.block;
@@ -824,17 +810,22 @@ namespace cs::features
 				_probeCounters.resetsRebuild.fetch_add(1, std::memory_order_relaxed);
 			if (reasons & kResetEnable)
 				_probeCounters.resetsEnable.fetch_add(1, std::memory_order_relaxed);
+			if (reasons & kResetTeleport)
+				_probeCounters.resetsTeleport.fetch_add(1, std::memory_order_relaxed);
 			// FO4: capture can fail at load; the update waits for a fresh matrix.
 			_hasOcclusion = false;
+			_cadence.Invalidate();
 			_summaryPending = true;
 		}
 	}
 
 	void Skylighting::Prepass()
 	{
-		// FO4 captures occlusion before the world-frame reset is latched.
-		if (cs::render::IsHistoryResetFrame()) {
-			QueueReset(kResetLoad);
+		// FO4 captures occlusion before the world-frame reset commits at the prepass.
+		if (const auto resets = cs::render::GetFrameState().resets & cs::render::kWorldAnchoredResets) {
+			QueueReset(resets & static_cast<cs::render::ResetMask>(cs::render::ResetReason::kLoad) ? kResetLoad : kResetTeleport);
+			// A world jump re-walks the attached cells to prove the event-kept scene.
+			cs::engine::RequestOccluderSceneRebuild();
 			if (CaptureReadiness() == CaptureState::kCaptured)
 				ApplyQueuedReset();
 		}
@@ -936,8 +927,8 @@ namespace cs::features
 
 		// Consumers bind the probes as SRVs at t50; the UAV writes need them free.
 		ID3D11ShaderResourceView* const noProbes = nullptr;
-		a_context->CSSetShaderResources(kProbeArraySlot, 1, &noProbes);
-		a_context->PSSetShaderResources(kProbeArraySlot, 1, &noProbes);
+		a_context->CSSetShaderResources(cs::render::kSkylightingProbeSlot.first, 1, &noProbes);
+		a_context->PSSetShaderResources(cs::render::kSkylightingProbeSlot.first, 1, &noProbes);
 		UnbindCoverage(a_context);
 
 		// FO4: no ESRAM shadow, so t3 repeats the cascades; none binds null.
@@ -973,15 +964,17 @@ namespace cs::features
 	void Skylighting::DrawSettings()
 	{
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(skylighting::kSchema, _settings);
+		const auto field = edit.Bind(_live);
 
 		if (const ui::Section section{ "skylighting-visibility", "Visibility" }; section) {
 			dmui::ui::Text("%s", "Minimum visibility values. Diffuse darkens objects. Specular removes the sky from reflections.");
 			field(&Settings::MinDiffuseVisibility, { .format = "%.2f" });
 			field(&Settings::MinSpecularVisibility, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "skylighting-performance", "Performance" }; section)
+		if (const ui::Section section{ "skylighting-performance", "Performance" }; section) {
 			field(&Settings::BatchOccluders);
+			field(&Settings::StillCaptureInterval);
+		}
 		if (const ui::Section section{ "skylighting-rebuild", "Rebuild" }; section) {
 			if (dmui::ui::Button("Rebuild Skylighting"))
 				QueueReset(kResetRebuild);
@@ -995,27 +988,12 @@ namespace cs::features
 
 	void Skylighting::DrawDebug()
 	{
-		// Runtime only: not part of the persisted settings.
-		auto interval = _batchValidationInterval.load(std::memory_order_relaxed);
-		const auto edit = ui::EditSetting(
-			{ "skylighting-batch-validation-interval", { .label = "Batch Validation Interval", .help = "Every Nth capture also renders the batchable occluders through the engine and the batch and logs the texels that differ. 0 is off." } },
-			interval, std::uint32_t{ 0 }, settings::Range<std::uint32_t>{ 0, 3600 });
-		if (edit.changed)
-			_batchValidationInterval.store(interval, std::memory_order_relaxed);
-	}
-
-	void Skylighting::RestoreDefaultSettings()
-	{
-		_settings = Settings{};
-		SaveSettings();
+		settings::SettingsEdit edit{ *this };
+		edit.Bind(_live)(&Settings::BatchValidationInterval);
 	}
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(Skylighting::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<Skylighting> _autoRegister;
 	}
 }

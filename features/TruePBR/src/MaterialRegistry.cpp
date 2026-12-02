@@ -1,27 +1,20 @@
 #include "MaterialRegistry.h"
 
 #include "Format/PbrValidation.h"
+#include "Utils/StringCompare.h"
 
 #include <algorithm>
-#include <cctype>
 
 namespace cs::features::true_pbr
 {
 	namespace
 	{
 		constexpr std::string_view kMaterialsRoot = "materials\\";
-
-		std::string FoldCase(std::string_view a_text)
-		{
-			std::string folded(a_text);
-			std::ranges::transform(folded, folded.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-			return folded;
-		}
 	}
 
 	std::optional<std::string> CanonicalName(std::string_view a_path)
 	{
-		auto name = FoldCase(a_path);
+		auto name = util::ToLowerAscii(a_path);
 		std::ranges::replace(name, '/', '\\');
 		for (auto at = name.find(kMaterialsRoot); at != std::string::npos; at = name.find(kMaterialsRoot, at + 1)) {
 			if (at == 0 || name[at - 1] == '\\')
@@ -41,7 +34,7 @@ namespace cs::features::true_pbr
 			return std::unexpected(Rejection{ std::move(validation.errors) });
 
 		Ingested result{ nullptr, IngestOutcome::kPublished, std::move(validation.warnings) };
-		const auto key = FoldCase(a_canonicalName);
+		const auto key = util::ToLowerAscii(a_canonicalName);
 		std::unique_lock lock(_lock);
 		if (const auto found = _byName.find(key); found != _byName.end()) {
 			result.record = found->second;
@@ -64,7 +57,7 @@ namespace cs::features::true_pbr
 	const MaterialRecord* MaterialRegistry::Find(std::string_view a_canonicalName) const
 	{
 		std::shared_lock lock(_lock);
-		const auto found = _byName.find(FoldCase(a_canonicalName));
+		const auto found = _byName.find(util::ToLowerAscii(a_canonicalName));
 		return found == _byName.end() ? nullptr : found->second;
 	}
 

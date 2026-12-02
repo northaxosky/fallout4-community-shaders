@@ -25,6 +25,9 @@ namespace cs::render
 			std::uint64_t uses = 0;
 		};
 
+		explicit DerivedBlendStateCache(const char* a_name) noexcept :
+			_name(a_name) {}
+
 		// Returns a_source itself when a_derive yields no descriptor.
 		template <class Derive>
 		[[nodiscard]] ID3D11BlendState* Resolve(ID3D11BlendState* a_source, std::uint32_t a_policy, Derive&& a_derive)
@@ -70,6 +73,7 @@ namespace cs::render
 
 		Entry Create(ID3D11BlendState* a_source, const D3D11_BLEND_DESC& a_sourceDesc, const std::optional<D3D11_BLEND_DESC>& a_derived);
 
+		const char* _name;  // Debug name of every derived state.
 		mutable std::mutex _lock;
 		std::unordered_map<Key, Entry, KeyHash> _entries;
 		std::unordered_set<const ID3D11BlendState*> _derivedStates;

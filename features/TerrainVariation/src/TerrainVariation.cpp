@@ -27,7 +27,6 @@
 #include "Render/PrepassLane.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
-#include "Settings/SettingsPersistence.h"
 #include "Telemetry/Telemetry.h"
 
 #include "RE/B/BSGeometry.h"
@@ -142,21 +141,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool TerrainVariation::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		auto candidate = _settings;
-		if (!settings::Parse(terrain_variation::kSchema, a_config, candidate, a_error))
-			return false;
-		_settings = candidate;
-		_liveSettings = settings::BindLiveSettings(terrain_variation::kSchema, _settings);
-		return true;
-	}
-
-	bool TerrainVariation::SaveSettings()
-	{
-		return settings::SaveDelta(terrain_variation::kSchema, GetConfigKey(), _settings, *L);
-	}
-
 	void TerrainVariation::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
@@ -167,20 +151,13 @@ namespace cs::features
 			FailLoad("Terrain Variation prepass draw classifier installation failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void TerrainVariation::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink
-			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed));
+			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassDrawFlag::kTerrainVariation, "mesh");
-	}
-
-	std::string_view TerrainVariation::GetRegistrationFailureMessage() const
-	{
-		return "shader contributions did not all register";
 	}
 
 	bool TerrainVariation::ValidateInjectionPrerequisites(std::string& a_error)
@@ -200,25 +177,15 @@ namespace cs::features
 	void TerrainVariation::DrawSettings()
 	{
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(terrain_variation::kSchema, _settings);
+		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "terrain-variation-coverage", "Coverage" }; section) {
 			field(&Settings::enableLODTerrainTilingFix);
 			field(&Settings::enableMeshSupport);
 		}
 	}
 
-	void TerrainVariation::RestoreDefaultSettings()
-	{
-		_settings = Settings{};
-		SaveSettings();
-	}
-
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(TerrainVariation::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<TerrainVariation> _autoRegister;
 	}
 }

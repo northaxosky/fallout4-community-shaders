@@ -1,6 +1,7 @@
 #include "Render/DerivedBlendStates.h"
 
 #include "Log.h"
+#include "Render/Annotation.h"
 
 #include <format>
 
@@ -22,14 +23,16 @@ namespace cs::render
 		winrt::com_ptr<ID3D11Device> device;
 		a_source->GetDevice(device.put());
 		if (FAILED(device->CreateBlendState(&*a_derived, entry.derived.put()))) {
-			L->error("Could not create the derived blend state for {}.", static_cast<const void*>(a_source));
+			L->error("{}: could not derive a blend state from {}.", _name, static_cast<const void*>(a_source));
 			return entry;
 		}
 		// D3D11 returns the same object for an identical descriptor.
-		if (entry.derived.get() == a_source)
+		if (entry.derived.get() == a_source) {
 			entry.derived = nullptr;
-		else
+		} else {
 			_derivedStates.insert(entry.derived.get());
+			annotation::SetName(entry.derived.get(), _name);
+		}
 		return entry;
 	}
 

@@ -12,11 +12,24 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace cs::util
 {
+	// Rethrows the in-flight exception, so call it only inside a catch block.
+	[[nodiscard]] inline std::string CurrentExceptionMessage()
+	{
+		try {
+			throw;
+		} catch (const std::exception& error) {
+			return error.what();
+		} catch (...) {
+			return "non-standard exception";
+		}
+	}
+
 	HRESULT CreateShaderChild(
 		ID3D11Device& a_device,
 		engine::ShaderStage a_stage,
@@ -111,4 +124,23 @@ namespace cs::util
 	[[nodiscard]] ID3D11Device* GetD3DDevice();
 
 	[[nodiscard]] std::string AdapterDescription(ID3D11Device* a_device);
+
+	// Sets a_slot for this scope and restores its previous value on exit.
+	template <class T>
+	class [[nodiscard]] ScopedValue
+	{
+	public:
+		ScopedValue(T& a_slot, std::type_identity_t<T> a_value) noexcept :
+			_slot(a_slot),
+			_previous(std::exchange(a_slot, std::move(a_value)))
+		{}
+		~ScopedValue() noexcept { _slot = std::move(_previous); }
+
+		ScopedValue(const ScopedValue&) = delete;
+		ScopedValue& operator=(const ScopedValue&) = delete;
+
+	private:
+		T& _slot;
+		T _previous;
+	};
 }

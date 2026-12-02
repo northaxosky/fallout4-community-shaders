@@ -8,13 +8,13 @@
 #include "Menu/SettingsEdit.h"
 #include "OverlayTable.h"
 #include "Render/FrameBoundary.h"
+#include "Render/FrameDispatcher.h"
 #include "Render/FrameProfiler.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Render/TemporalPipeline.h"
-#include "Settings/SettingsPersistence.h"
-#include "Shared/PerfUtils.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/PerfUtils.h"
 #include "Utils/UI.h"
 
 #include <DearModdingUI/Client.h>
@@ -89,16 +89,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool PerformanceOverlay::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		auto candidate = settings;
-		if (!cs::settings::Parse(performance_overlay::kSchema, a_config, candidate, a_error))
-			return false;
-		candidate.NormalizeHiddenGroups();
-		settings = candidate;
-		return true;
-	}
-
 	void PerformanceOverlay::Load()
 	{
 		engine::InstallShaderSubclassHooks();
@@ -140,6 +130,11 @@ namespace cs::features
 		_smoothPresentMs = _smoothPresentMs * 0.95f + ms * 0.05f;
 	}
 
+	bool PerformanceOverlay::FramesCapped() const
+	{
+		return _frameGeneration || (_refreshHz > 0.0f && _fps >= _refreshHz * 0.97f);
+	}
+
 	void PerformanceOverlay::OnDataLoaded()
 	{
 		_comparison.CaptureBaseline();
@@ -156,11 +151,6 @@ namespace cs::features
 	{
 		render::profiling::SetEnabled(false);
 		_comparison.Abort("Performance Overlay was quarantined; restart required");
-	}
-
-	bool PerformanceOverlay::SaveSettings()
-	{
-		return cs::settings::SaveDelta(performance_overlay::kSchema, GetConfigKey(), settings, *L);
 	}
 
 	void PerformanceOverlay::UpdateGraphValues()
@@ -296,12 +286,16 @@ namespace cs::features
 		}
 		// FO4: DearModdingUI supplies the native-frame UI cadence independently of the deferred scene.
 		UpdateGraphValues();
-		try {
-			if (_comparison.Testing())
-				_comparison.Update(Util::GetNowSecs(), BuildRows(_frameMs));
-		} catch (const std::exception& error) {
-			_comparison.Abort(error.what());
-		}
+		if (!_comparison.Testing())
+			return;
+		render::PostToFrame([this, rows = BuildRows(_frameMs), now = Util::GetNowSecs(), capped = FramesCapped()] {
+			try {
+				if (_comparison.Testing())
+					_comparison.Update(now, rows, capped);
+			} catch (const std::exception& error) {
+				_comparison.Abort(error.what());
+			}
+		});
 	}
 
 	std::vector<DrawCallRow> PerformanceOverlay::BuildRows(float a_totalMs) const
@@ -323,16 +317,16 @@ namespace cs::features
 		float other = a_totalMs - measured;
 		if (std::abs(other) < 1e-4f)
 			other = 0.0f;
-		const float csPasses = render::profiling::GetProfiler().GetTotalTimeMs();
+		const float timedPasses = render::profiling::GetProfiler().GetTotalTimeMs();
 		// Capped at the unattributed time it is carved from.
 		const float present = std::min(_smoothPresentMs, std::max(0.0f, other));
 		const float remainingOther = std::max(0.0f, other - present);
-		rows.push_back({ "CS Passes:", -3, -1, csPasses, Percentage(csPasses, a_totalMs), 0.0f,
-			"GPU time spent in Community Shaders compute passes (profiled).", true, {}, {} });
+		rows.push_back({ "Timed passes:", -3, -1, timedPasses, Percentage(timedPasses, a_totalMs), 0.0f,
+			"GPU time of every profiled pass, including engine passes such as the deferred composite and landscape prepass.", true, {}, {} });
 		rows.push_back({ "Present:", -4, -1, present, Percentage(present, a_totalMs), 0.0f,
 			"CPU time spent waiting inside Main::Swap, which presents the frame. Capped at the frame time not attributed to shader types, so it can read lower than the measured wait.", true, {}, {} });
 		rows.push_back({ "Other:", -2, -1, remainingOther, Percentage(remainingOther, a_totalMs), 0.0f,
-			"Frame time not attributed to any measured shader type or to Present. This includes UI, post-processing, engine work, and CS compute passes (whose GPU time is shown separately).", true, {}, {} });
+			"Frame time not attributed to any measured shader type or to Present. This includes UI, post-processing, engine work, and timed passes (whose GPU time is shown separately).", true, {}, {} });
 		rows.push_back({ "Total:", -1, static_cast<int>(calls), a_totalMs, 100.0f,
 			CostPerCall(a_totalMs, calls), "Total frame time.", true, {}, {} });
 		return rows;
@@ -445,9 +439,9 @@ namespace cs::features
 		_comparison.DrawResults();
 	}
 
-	void PerformanceOverlay::DrawGroupFilter(cs::settings::SettingsEdit& a_edit)
+	void PerformanceOverlay::DrawGroupFilter(cs::settings::SettingsEdit& a_edit, Settings& a_draft)
 	{
-		auto& hidden = settings.HiddenProfilerGroups;
+		auto& hidden = a_draft.HiddenProfilerGroups;
 		const ui::Section section{ "overlay-pass-groups", "Overlay Pass Groups", ui::Collapsible{ .count = hidden.size() } };
 		if (!section)
 			return;
@@ -482,32 +476,32 @@ namespace cs::features
 				hidden.erase(listed);
 			else
 				hidden.push_back(group);
-			settings.NormalizeHiddenGroups();
+			a_draft.NormalizeHiddenGroups();
 		}
 	}
 
 	void PerformanceOverlay::DrawSettings()
 	{
 		cs::settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(performance_overlay::kSchema, settings);
+		const auto field = edit.Bind(_live);
 		constexpr auto clamped = dmui::ui::SliderFlags::kAlwaysClamp;
 		if (const ui::Section section{ "overlay-content", "Display Options" }; section) {
 			field(&Settings::ShowInOverlay);
-			if (settings.ShowInOverlay) {
+			if (_live.Draft().ShowInOverlay) {
 				field(&Settings::ShowFPS);
 				field(&Settings::ShowDrawCalls);
 				field(&Settings::ShowVRAM);
 				field(&Settings::ShowCSPasses);
-				if (settings.ShowFPS) {
+				if (_live.Draft().ShowFPS) {
 					field(&Settings::ShowPreFGFrameTimeGraph, { .label = _frameGeneration ? "Show Pre-FG Frametime Graph" : "Show Frametime Graph" });
 					if (_frameGeneration)
 						field(&Settings::ShowPostFGFrameTimeGraph);
 				}
 			}
 		}
-		if (settings.ShowInOverlay && settings.ShowCSPasses)
-			DrawGroupFilter(edit);
-		if (settings.ShowInOverlay) {
+		if (_live.Draft().ShowInOverlay && _live.Draft().ShowCSPasses)
+			DrawGroupFilter(edit, field.Values());
+		if (_live.Draft().ShowInOverlay) {
 			if (const ui::Section section{ "overlay-layout", "Appearance" }; section) {
 				field(&Settings::TextSize, { .format = "%.2f", .flags = clamped });
 				field(&Settings::BackgroundOpacity, { .format = "%.2f", .flags = clamped });
@@ -544,7 +538,6 @@ namespace cs::features
 	void PerformanceOverlay::RestoreDefaultSettings()
 	{
 		_comparison.SetInterval(0);
-		settings = Settings{};
 		_history.Resize(600);
 		_postHistory.Resize(600);
 		_displayMs = _displayFps = _postDisplayMs = _postDisplayFps = 0.0f;
@@ -553,7 +546,6 @@ namespace cs::features
 		_graphMax = 50.0f;
 		_minFrameMs = 1000.0f;
 		_maxFrameMs = 0.0f;
-		SaveSettings();
 	}
 
 	void PerformanceOverlay::CollectTelemetry(cs::telemetry::Sink& a_sink) const
@@ -576,10 +568,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(PerformanceOverlay::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<PerformanceOverlay> _autoRegister;
 	}
 }

@@ -89,4 +89,6 @@ namespace cs::engine
 	// Load/OnPostPostLoad only.
 	[[nodiscard]] bool RegisterPrepassAuxChannel(Feature& a_owner, PrepassAuxChannel a_channel, std::function<bool()> a_active);
 	[[nodiscard]] ID3D11ShaderResourceView* GetPrepassAuxSRV(PrepassAuxChannel a_channel) noexcept;
+	// Load/OnPostPostLoad only; MRT4 alpha carries 1 - vertexAO, kept under hair.
+	[[nodiscard]] bool RegisterPrepassVertexAO();
 }

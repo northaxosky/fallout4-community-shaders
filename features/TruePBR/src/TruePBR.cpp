@@ -19,7 +19,6 @@
 #include "Render/ShaderInjection.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
-#include "Settings/SettingsPersistence.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
@@ -38,8 +37,6 @@ namespace cs::features
 
 	namespace
 	{
-		// SV_Target7 of the prepass shader.
-		constexpr std::uint32_t kF0TargetSlot = 7;
 		// RGB only: the F0 target has no alpha; the emissive alpha is kept.
 		constexpr std::uint8_t kRgbMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 
@@ -52,27 +49,6 @@ namespace cs::features
 			FeatureDebugView{ "ambient_occlusion", "Material ambient occlusion", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "parallax_offset", "Parallax offset (uv x5 + 0.5 in RG, shadow in B)", FeatureDebugViewKind::kFullscreen }
 		};
-	}
-
-	bool TruePBR::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		auto candidate = _settings;
-		if (!settings::Parse(true_pbr::kSchema, a_config, candidate, a_error))
-			return false;
-		_settings = candidate;
-		_liveSettings = settings::BindLiveSettings(true_pbr::kSchema, _settings);
-		return true;
-	}
-
-	bool TruePBR::SaveSettings()
-	{
-		return settings::SaveDelta(true_pbr::kSchema, GetConfigKey(), _settings, *Log());
-	}
-
-	void TruePBR::RestoreDefaultSettings()
-	{
-		_settings = {};
-		SaveSettings();
 	}
 
 	void TruePBR::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
@@ -105,8 +81,7 @@ namespace cs::features
 
 	void TruePBR::ClampFallbackEmission()
 	{
-		const auto outcome = engine::GetShaderInjectionOutcomeSnapshot(engine::ShaderInjectionTarget::kDeferredPrepass);
-		if (outcome.nativeDraws == 0 || !_floatEmissiveRequested.load(std::memory_order_relaxed) || !_clampShader || !_clampPass.Ready())
+		if (engine::GetShaderInjectionNativeDraws(engine::ShaderInjectionTarget::kDeferredPrepass) == 0 || !_floatEmissiveRequested.load(std::memory_order_relaxed) || !_clampShader || !_clampPass.Ready())
 			return;
 		auto* context = engine::GetImmediateContext();
 		auto* target = engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kGBufferEmissive);
@@ -152,17 +127,17 @@ namespace cs::features
 	void TruePBR::BindRecordTable(ID3D11DeviceContext* a_context)
 	{
 		if (auto* table = _records.SRV())
-			engine::BindInjectionShaderResources(a_context, render::kTruePBRRecordTableSlot, 1, &table);
+			engine::BindInjectionShaderResources(a_context, render::kTruePBRRecordTableSlot.first, 1, &table);
 	}
 
 	bool TruePBR::RegisterMaterialTargets()
 	{
 		const auto active = [this] { return IsEnabled() && IsInjectionOperational(); };
 		_f0Target = engine::RegisterPrepassExtraTarget(*this, { .name = "TruePBR/F0",
-																  .rtvSlot = kF0TargetSlot,
+																  .rtvSlot = render::kTruePBRF0TargetSlot,
 																  .format = DXGI_FORMAT_R11G11B10_FLOAT,
 																  .clear = { 0.04f, 0.04f, 0.04f, 0.0f },
-																  .publishSlot = render::kTruePBRF0Slot,
+																  .publishSlot = render::kTruePBRF0Slot.first,
 																  .publishStages = engine::ShaderStageBit(engine::ShaderStage::kPixel) | engine::ShaderStageBit(engine::ShaderStage::kCompute),
 																  .active = active,
 																  // Terrain fades neutral F0 into a PBR object like color.
@@ -199,7 +174,6 @@ namespace cs::features
 		_floatEmissiveRequested.store(floatEmissive, std::memory_order_relaxed);
 		if (!floatEmissive)
 			Log()->warn("The emissive target stays 8-bit; PBR emission clips at 1.");
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	bool TruePBR::ValidateInjectionPrerequisites(std::string& a_error)
@@ -221,21 +195,9 @@ namespace cs::features
 
 	std::span<const FeatureDebugView> TruePBR::GetDebugViews() const noexcept { return kDebugViews; }
 
-	void TruePBR::SetDebugView(std::string_view a_view) noexcept
-	{
-		_debugMode = a_view == "classified"        ? TruePBRDebugMode::Classified :
-		             a_view == "record"            ? TruePBRDebugMode::Record :
-		             a_view == "base_color"        ? TruePBRDebugMode::BaseColor :
-		             a_view == "roughness"         ? TruePBRDebugMode::Roughness :
-		             a_view == "metallic_f0"       ? TruePBRDebugMode::MetallicF0 :
-		             a_view == "ambient_occlusion" ? TruePBRDebugMode::AmbientOcclusion :
-		             a_view == "parallax_offset"   ? TruePBRDebugMode::ParallaxOffset :
-		                                             0u;
-	}
-
 	FullscreenDebugData TruePBR::GetFullscreenDebugData() const noexcept
 	{
-		return { .owner = FullscreenDebugOwner::TruePBR, .mode = _debugMode.load() };
+		return { .owner = FullscreenDebugOwner::TruePBR, .mode = GetDebugView() };
 	}
 
 	void TruePBR::CollectTelemetry(telemetry::Sink& a_sink) const
@@ -281,7 +243,7 @@ namespace cs::features
 		if (!extendedMaterials || !extendedMaterials->IsLoaded() || !extendedMaterials->IsEnabled())
 			ui::DrawStatusText(Log(), "PBR parallax needs Extended Materials, which is not active; PBR surfaces render flat.", dmui::TextTone::kStatusWarning);
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(kSchema, _settings);
+		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "true-pbr-global", "Global Settings" }; section) {
 			field(&Settings::VertexAOStrength);
 			field(&Settings::EnableMicroShadows);
@@ -292,10 +254,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(TruePBR::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<TruePBR> _autoRegister;
 	}
 }

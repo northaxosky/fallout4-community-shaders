@@ -8,6 +8,11 @@
 
 namespace VanillaPBR
 {
+	// FO4: live LOD per authored slot (row) and mip, matched to its baked blur.
+	Texture2D<float> LiveLODTexture : register(t42);
+	// FO4: prepass MRT2; .y holds the envmap slot id.
+	Texture2D<float4> EnvironmentGBufferTexture : register(t43);
+
 	bool UseGGX(float2 pixelPosition)
 	{
 		return FO4SharedData::VanillaPBREnable != 0 &&
@@ -92,8 +97,36 @@ namespace VanillaPBR
 		return lerp(1.0, probeAverage / luminance, tint);
 	}
 
+	// Rows end in the authored average RGB, then the live luminance.
+	float RowTail(int slot, int column)
+	{
+		uint tableWidth, tableHeight;
+		LiveLODTexture.GetDimensions(tableWidth, tableHeight);
+		return LiveLODTexture.Load(int3(int(tableWidth) - 4 + column, slot, 0));
+	}
+
+	// An unbound or unready table, or a slot past it, reads zero.
+	float3 AuthoredAverage(int slot)
+	{
+		return float3(RowTail(slot, 0), RowTail(slot, 1), RowTail(slot, 2));
+	}
+
+	float LiveLuminance(int slot)
+	{
+		return RowTail(slot, 3);
+	}
+
+	// FO4: direct light reads the hue the composite gives this envmap's reflection.
+	float3 MetalHue(int2 texel)
+	{
+		float slotId = EnvironmentGBufferTexture.Load(int3(texel, 0)).y * 255.0;
+		[branch] if (slotId < 0.5) return 1.0;
+		float3 probeAverage = AuthoredAverage(int(round(slotId)) - 1);
+		return any(probeAverage > 0.0) ? AuthoredHue(probeAverage) : 1.0;
+	}
+
 	float3 Evaluate(float3 N, float3 V, float3 L, float gloss, float intensity,
-		bool directional, float wetness, float materialClass)
+		bool directional, float wetness, float materialClass, float3 hue)
 	{
 		float3 halfVector = L + V;
 		halfVector *= rsqrt(max(dot(halfVector, halfVector), 1e-12));
@@ -106,14 +139,13 @@ namespace VanillaPBR
 		float roughness = Roughness(gloss, directional, wetness, materialClass);
 		// FO4: ineligible classes keep the intensity-masked lobe at base F0.
 		bool masked = !IsEligible(materialClass);
-		float f0 = UseEyeSpecialHandling(materialClass) ? 0.027 :
-		           masked                               ? saturate(FO4SharedData::VanillaPBRBaseF0Multiplier) :
-		                                                  F0(intensity);
-		float2 envBRDF = BRDF::EnvBRDF(roughness, NdotV);
-		float compensation = 1.0 + f0 * (rcp(max(envBRDF.x + envBRDF.y, 1e-4)) - 1.0);
+		float3 f0 = UseEyeSpecialHandling(materialClass) ? 0.027 :
+		            masked                               ? saturate(FO4SharedData::VanillaPBRBaseF0Multiplier) :
+		            IsEye(materialClass)                 ? F0(intensity) :
+		                                                   saturate(F0(intensity) * hue);
 		float3 specular = BRDF::D_GGX(roughness, NdotH) *
 		                  BRDF::Vis_SmithJointApprox(roughness, NdotV, NdotL) *
-		                  BRDF::F_Schlick(f0.xxx, 1.0.xxx, VdotH) * compensation;
+		                  BRDF::F_Schlick(f0, 1.0.xxx, VdotH) * BRDF::GGXEnergyCompensation(roughness, NdotV, f0);
 		if (masked)
 			specular *= intensity;
 		// FO4: native specular accumulation is not divided by three.

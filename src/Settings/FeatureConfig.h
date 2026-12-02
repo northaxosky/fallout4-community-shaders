@@ -50,6 +50,8 @@ namespace cs::feature_config
 	RefreshResult Reload();
 	toml::table GetRoot();
 	std::optional<toml::table> GetFeature(std::string_view a_key);
+	// The TOML load flag, which may differ from what this session loaded.
+	bool LoadsAtStartup(std::string_view a_key);
 
 	struct ShaderOwnershipTargets
 	{
@@ -104,14 +106,11 @@ namespace cs::feature_config
 		kMerge
 	};
 
-	WriteResult UpdateOwnedSettingsAt(
-		const std::filesystem::path& a_filePath,
+	// Merges onto the file as it is on disk; refuses when it does not parse.
+	WriteResult UpdateOwnedSettings(
 		std::span<const std::string_view> a_path,
 		const toml::table& a_value,
 		SectionWrite a_mode = SectionWrite::kReplace);
-	WriteResult UpdateFeatureOwnedSettings(
-		std::string_view a_featureKey,
-		const toml::table& a_delta);
 	WriteResult UpdateFeatureLoad(std::string_view a_featureKey, bool a_load);
 	WriteResult UpdateFeatureEnabled(std::string_view a_featureKey, bool a_enabled);
 	WriteResult UpdateTopLevelSection(

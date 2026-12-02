@@ -2,6 +2,7 @@
 
 #include "Host/HostPageCatalog.h"
 #include "Host/ShaderCompileOverlay.h"
+#include "LogThrottle.h"
 
 #include <DearModdingUI/Client.h>
 
@@ -84,16 +85,16 @@ namespace cs::host
 		{
 			Page* page{};
 			FrameDemandTracker demand;
-			std::optional<DMUI_Result> configurationFailure;
-			std::optional<DMUI_Result> demandFailure;
+			log::ChangeLatch<DMUI_Result> configurationFailure;
+			log::ChangeLatch<DMUI_Result> demandFailure;
 		};
 
 		struct HotkeyChannel
 		{
 			const char* name;
 			std::optional<DMUI_HotkeyActionHandle> handle;
-			std::string bindingSnapshot;
-			std::optional<DMUI_Result> enableFailure;
+			log::ChangeLatch<std::string> binding;
+			log::ChangeLatch<DMUI_Result> enableFailure;
 			// Last state the host accepted; the host is called only on change.
 			std::optional<bool> appliedEnabled;
 			std::function<bool()> enabled;
@@ -143,7 +144,7 @@ namespace cs::host
 		void LogFailure(std::string_view a_operation) const noexcept;
 		void LogFailureOnce(
 			std::string_view a_operation,
-			std::optional<DMUI_Result>& a_lastResult) const noexcept;
+			log::ChangeLatch<DMUI_Result>& a_failure) const noexcept;
 
 		dmui::Client _client;
 		std::vector<std::unique_ptr<Page>> _pages;
@@ -156,7 +157,7 @@ namespace cs::host
 			HotkeyChannel{ "RenderDoc single-frame capture" },
 			HotkeyChannel{ "telemetry dump" }
 		};
-		std::optional<DMUI_Result> _videoMemoryFailure;
+		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};
 		std::atomic_bool _overlayVisible{ false };
 		std::atomic_bool _registrationComplete{};

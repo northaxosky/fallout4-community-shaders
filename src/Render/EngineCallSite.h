@@ -5,9 +5,11 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cs::engine
@@ -41,34 +43,85 @@ namespace cs::engine
 	};
 	using ContextIndirectCallSiteAnchor = SiteAnchor<ContextIndirectCall>;
 
-	// Returns the call-site address once it is proven to call the anchor's target.
+	// A tail call, jmp [rax+disp32], with the context vtable already loaded.
+	struct ContextTailJump
+	{
+		std::uint16_t offset = 0;
+	};
+	using ContextTailJumpSiteAnchor = SiteAnchor<ContextTailJump>;
+
+	// Bytes each runtime holds at the site before a patch overwrites them.
+	struct ExpectedBytes
+	{
+		std::array<std::span<const std::uint8_t>, 3> runtime;
+	};
+	using PatchSiteAnchor = SiteAnchor<ExpectedBytes>;
+
+	// Returns the site once it calls the anchor's target or a foreign hook.
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const CallSiteAnchor& a_anchor) noexcept;
+	// Sites of one thunk share its saved original, so they must share a target.
+	[[nodiscard]] std::expected<std::vector<std::uintptr_t>, std::string> ResolveSharedCallSites(
+		std::span<const CallSiteAnchor> a_anchors);
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextCallSiteAnchor& a_anchor) noexcept;
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextIndirectCallSiteAnchor& a_anchor) noexcept;
+	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
+		const ContextTailJumpSiteAnchor& a_anchor) noexcept;
 
 	// Resolve all sites first so the group installs whole or not at all.
 	template <class Hook>
 	[[nodiscard]] std::expected<void, std::string> InstallCallSites(
 		std::span<const CallSiteAnchor> a_anchors)
 	{
+		auto sites = ResolveSharedCallSites(a_anchors);
+		if (!sites)
+			return std::unexpected(std::move(sites.error()));
+		for (const auto site : *sites)
+			stl::write_thunk_call<Hook>(site);
+		return {};
+	}
+
+	// Resolves every projected anchor, or returns the first error.
+	template <class Items, class Projection = std::identity>
+	[[nodiscard]] std::expected<std::vector<std::uintptr_t>, std::string> ResolveAll(
+		const Items& a_items,
+		Projection a_projection = {})
+	{
 		std::vector<std::uintptr_t> sites;
-		for (const auto& anchor : a_anchors) {
-			auto site = ResolveCallSite(anchor);
+		sites.reserve(a_items.size());
+		for (const auto& item : a_items) {
+			auto site = ResolveCallSite(std::invoke(a_projection, item));
 			if (!site)
 				return std::unexpected(std::move(site.error()));
 			sites.push_back(*site);
 		}
-		for (const auto site : sites)
-			stl::write_thunk_call<Hook>(site);
+		return sites;
+	}
+
+	// One site per hook; all resolve before any is patched.
+	template <class... Hooks>
+	[[nodiscard]] std::expected<void, std::string> InstallCallSiteHooks(
+		const std::array<CallSiteAnchor, sizeof...(Hooks)>& a_anchors)
+	{
+		const auto sites = ResolveAll(a_anchors);
+		if (!sites)
+			return std::unexpected(sites.error());
+		[&]<std::size_t... I>(std::index_sequence<I...>) {
+			(stl::write_thunk_call<Hooks>((*sites)[I]), ...);
+		}(std::index_sequence_for<Hooks...>{});
 		return {};
 	}
 
 	// Verifies the write and restores the original bytes on mismatch.
 	[[nodiscard]] std::expected<void, std::string> WriteVerifiedPatch(
 		std::uintptr_t a_site,
+		std::span<const std::uint8_t> a_patch) noexcept;
+
+	// Verifies every site, then writes a_patch over each; all or none.
+	[[nodiscard]] std::expected<void, std::string> WritePatchGroup(
+		std::span<const PatchSiteAnchor> a_sites,
 		std::span<const std::uint8_t> a_patch) noexcept;
 
 	// Overwrites SiteLength bytes at a_site with a_branch padded by NOPs.
@@ -90,6 +143,16 @@ namespace cs::engine
 	[[nodiscard]] std::expected<void, std::string> RedirectContextCall(
 		std::uintptr_t a_site,
 		std::uintptr_t a_thunk) noexcept;
+	// A context call and the same-signature function that replaces it.
+	struct ContextCallRedirect
+	{
+		ContextCallSiteAnchor anchor;
+		std::uintptr_t thunk = 0;
+	};
+
+	// Resolves every site before redirecting any.
+	[[nodiscard]] std::expected<void, std::string> RedirectContextCalls(
+		std::span<const ContextCallRedirect> a_redirects);
 	// Same for a site resolved from a ContextIndirectCallSiteAnchor.
 	[[nodiscard]] std::expected<void, std::string> RedirectContextIndirectCall(
 		std::uintptr_t a_site,

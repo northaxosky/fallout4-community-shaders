@@ -16,6 +16,7 @@
 #	if defined(VANILLA_PBR)
 #		include "FO4/VanillaPBR.hlsli"
 #	endif
+#	include "FO4/SphereMapNormal.hlsli"
 #	ifdef LIGHT_LIMIT_FIX
 #		include "FO4/LightLimitFixConsumer.hlsli"
 StructuredBuffer<LightLimitFix::Light> LightLimitFixLights : register(t8);
@@ -70,7 +71,7 @@ RWTexture2D<float4> SpecularOutput : register(u1);
 
 float3 DecodeOctahedralNormal(float2 encoded)
 {
-	float2 octahedral = encoded * 4.0 - 2.0;
+	float2 octahedral = FO4GBuffer::UnpackSphereMapXY(encoded);
 	float lengthSquared = dot(octahedral, octahedral);
 	float2 reconstruction =
 		1.0 - lengthSquared * float2(0.25, 0.5);
@@ -217,6 +218,9 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 		bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 #	endif
 		float albedoAlpha = GBufferAlbedo.Load(uint3(pixel, 0)).w;
+#	if defined(VANILLA_PBR)
+		float3 metalHue = VanillaPBR::MetalHue(pixel);
+#	endif
 		float specularExponent = exp2(material.x * 10.0 + 1.0);
 		lightCount = min(lightCount, 127u);
 
@@ -374,7 +378,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 #	if defined(VANILLA_PBR)
 						[branch] if (VanillaPBR::UseGGX(float2(pixel))) {
 						specular = light.Color * VanillaPBR::Evaluate(normalView, viewDirection, lightDirection,
-													 material.x, material.y, false, 0.0, material.w);
+													 material.x, material.y, false, 0.0, material.w, metalHue);
 						} else {
 #	endif
 						float3 halfway =

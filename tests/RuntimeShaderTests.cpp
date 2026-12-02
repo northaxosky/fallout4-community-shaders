@@ -62,6 +62,7 @@ namespace
 			{ "HDRDisplay/HDROutputCS.hlsl" },
 			{ "HDRDisplay/UIBrightnessCS.hlsl" },
 			{ "HDRDisplay/InterfaceCompositeCS.hlsl" },
+			{ "HDRDisplay/PqToScRgbCS.hlsl" },
 
 			{ "IBL/DiffuseIBLCS.hlsl" },
 
@@ -101,6 +102,8 @@ namespace
 			{ "VolumetricShadows/BlurShadowCS.hlsl", "cs_5_0", {}, { { { { "BLUR_HORIZONTAL", "1" } }, { { "BLUR_VERTICAL", "1" } } } } },
 
 			{ "FO4/Upscaling/EncodeTexturesCS.hlsl", "cs_5_0", { { "DEPTH_OUTPUT", "1" } }, { { {}, { { "DLSS", "" } }, { { "FSR", "" } } } } },
+			{ "FO4/Upscaling/ReactiveMaskCS.hlsl" },
+			{ "FO4/Upscaling/SanitizeColorCS.hlsl" },
 			{ "FO4/Upscaling/DepthRefractionUpscalePS.hlsl", "ps_5_0", {} },
 			{ "FO4/Upscaling/ChainInputsUpscalePS.hlsl", "ps_5_0" },
 			{ "FO4/TruePBR/EmissiveClampPS.hlsl", "ps_5_0" },
@@ -114,8 +117,10 @@ namespace
 
 			{ "FO4/FullscreenVS.hlsl", "vs_5_0" },
 			{ "ZPrePass.hlsl", "vs_5_0", { { "OFFSET_DEPTH", "" } } },
-			{ "FO4/OccluderBatchVS.hlsl", "vs_5_0", {}, { Toggle("MERGE_INSTANCED") } },
+			{ "FO4/OccluderBatchVS.hlsl", "vs_5_0", {}, { Toggle("MERGE_INSTANCED"), Toggle("ALPHA_TEST") } },
+			{ "FO4/OccluderBatchAlphaPS.hlsl", "ps_5_0" },
 			{ "FO4/OccluderBatchCompareCS.hlsl" },
+			{ "FO4/OccluderCullCS.hlsl" },
 
 			{ "FO4/CloudShadows/DebugOverlay.hlsl", "ps_5_0", { { "CLOUD_SHADOWS", "1" } }, { { { {}, { { "CLOUD_SKY_OVERLAY", "1" } }, { { "CLOUD_LAYERS", "1" } } } } } },
 			{ "FO4/WaterEffects/Debug.hlsl", "ps_5_0", {}, { Toggle("WATER_SUBMERSION_DEBUG", "1") } }

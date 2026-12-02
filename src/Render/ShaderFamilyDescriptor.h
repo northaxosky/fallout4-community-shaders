@@ -48,13 +48,19 @@ namespace cs::engine
 		"BSDFCOMPOSITE_PS_CUBE_IBL"
 	};
 
-	// Active composite reflects Vanilla PBR's live cube at its envmap sites.
-	[[nodiscard]] inline bool ActiveCompositeHasLiveEnvironment() noexcept
+	// Active composite samples authored envmaps with Vanilla PBR injected.
+	[[nodiscard]] inline bool ActiveCompositeHasVanillaPbrEnvironment() noexcept
 	{
 		constexpr auto target = ShaderInjectionTarget::kBsdfComposite;
 		return ActiveShaderInjectionVariantHasAnyDefine(target, kCompositeEnvironmentFamilies) &&
-		       ActiveShaderInjectionVariantHasDefine(target, "VANILLA_PBR") &&
-		       ActiveShaderInjectionVariantHasDefine(target, "DYNAMIC_CUBEMAPS");
+		       ActiveShaderInjectionVariantHasDefine(target, "VANILLA_PBR");
+	}
+
+	// Active composite reflects Vanilla PBR's live cube at its envmap sites.
+	[[nodiscard]] inline bool ActiveCompositeHasLiveEnvironment() noexcept
+	{
+		return ActiveCompositeHasVanillaPbrEnvironment() &&
+		       ActiveShaderInjectionVariantHasDefine(ShaderInjectionTarget::kBsdfComposite, "DYNAMIC_CUBEMAPS");
 	}
 
 	// Source file that reconstructs a native shader; usually its own name.

@@ -17,8 +17,8 @@
 #include "Render/TemporalPipeline.h"
 #include "Render/TemporalPresentation.h"
 #include "Render/TemporalRenderer.h"
-#include "Settings/SettingsPersistence.h"
 #include "Telemetry/Telemetry.h"
+#include "Upscaling.h"
 
 namespace cs::features
 {
@@ -54,7 +54,7 @@ namespace cs::features
 		struct RetirementCounterField
 		{
 			std::string_view name;
-			std::uint64_t render::temporal::PresentInputRetirementDiagnostics::* value;
+			std::atomic_uint64_t render::temporal::PresentInputRetirementDiagnostics::* value;
 		};
 
 		constexpr std::array kRetirementCounterFields{
@@ -68,9 +68,6 @@ namespace cs::features
 			RetirementCounterField{
 				"input_retirement_gpu_waits",
 				&render::temporal::PresentInputRetirementDiagnostics::gpuWaits },
-			RetirementCounterField{
-				"input_retirement_provider_drains",
-				&render::temporal::PresentInputRetirementDiagnostics::providerDrains },
 			RetirementCounterField{
 				"input_retirement_global_drain_attempts",
 				&render::temporal::PresentInputRetirementDiagnostics::
@@ -92,20 +89,11 @@ namespace cs::features
 				"input_retirement_violations",
 				&render::temporal::PresentInputRetirementDiagnostics::violations },
 			RetirementCounterField{
-				"input_retirement_startup_global_drains",
-				&render::temporal::PresentInputRetirementDiagnostics::startupDrains },
-			RetirementCounterField{
-				"input_retirement_disable_global_drains",
-				&render::temporal::PresentInputRetirementDiagnostics::disableDrains },
-			RetirementCounterField{
 				"input_retirement_resize_global_drains",
 				&render::temporal::PresentInputRetirementDiagnostics::resizeDrains },
 			RetirementCounterField{
 				"input_retirement_teardown_global_drains",
 				&render::temporal::PresentInputRetirementDiagnostics::teardownDrains },
-			RetirementCounterField{
-				"input_retirement_steady_global_drains",
-				&render::temporal::PresentInputRetirementDiagnostics::steadyDrains },
 			RetirementCounterField{
 				"input_retirement_last_real_frame",
 				&render::temporal::PresentInputRetirementDiagnostics::lastRealFrame },
@@ -166,22 +154,13 @@ namespace cs::features
 			using render::temporal::FrameGenerationMethod;
 			const std::string_view mode = a_method == FrameGenerationMethod::kDLSSG ? "presenting_queue_order" : a_method == FrameGenerationMethod::kFSR3 || a_method == FrameGenerationMethod::kFSR4 ? "vendor_completion_fence" :
 			                                                                                                                                                                                            "none";
-			a_sink
-				.Field("input_retirement_mode", mode)
-				.Field("input_retirement_source_queue",
-					std::string_view{ "dedicated_retirement_queue" })
-				.Field("input_retirement_signal_point",
-					std::string_view{
-						"post_vendor_dependency_or_presenting_queue_bridge" });
+			a_sink.Field("input_retirement_mode", mode);
 			for (const auto& field : kRetirementCounterFields) {
-				a_sink.Field(field.name, a_diagnostics.*field.value);
+				a_sink.Field(field.name, (a_diagnostics.*field.value).load(std::memory_order_relaxed));
 			}
-			a_sink.Field("input_retirement_last_slot", a_diagnostics.lastSlot)
+			a_sink.Field("input_retirement_last_slot", a_diagnostics.lastSlot.load(std::memory_order_relaxed))
 				.Field("input_retirement_last_acquire_queued_gpu_wait",
-					a_diagnostics.lastAcquireQueuedGpuWait)
-				.Field("input_retirement_cpu_waits", a_diagnostics.globalDrainAttempts)
-				.Field("input_retirement_no_reuse_before_complete",
-					a_diagnostics.violations == 0);
+					a_diagnostics.lastAcquireQueuedGpuWait.load(std::memory_order_relaxed));
 		}
 	}  // namespace
 
@@ -189,23 +168,6 @@ namespace cs::features
 	{
 		static FrameGeneration instance;
 		return &instance;
-	}
-
-	bool FrameGeneration::Configure(const toml::table& a_config,
-		std::string& a_error)
-	{
-		auto candidate = settings;
-		if (!settings::Parse(frame_generation::kSchema, a_config, candidate, a_error)) {
-			return false;
-		}
-		settings = candidate;
-		_liveSettings = cs::settings::BindLiveSettings(frame_generation::kSchema, settings,
-			[this] {
-				render::TemporalPipeline::Get().SetDetailedTracing(settings.detailedDiagnostics);
-				render::TemporalPipeline::Get().SubmitLiveConfiguration();
-			},
-			{ "detailed_diagnostics" });
-		return true;
 	}
 
 	void FrameGeneration::Load()
@@ -216,22 +178,14 @@ namespace cs::features
 
 	void FrameGeneration::OnRuntimeQuarantined(std::string_view a_phase, std::string_view a_reason) noexcept
 	{
-		render::TemporalPipeline::Get().PostFailure(
+		render::TemporalPipeline::Get().Quarantine(
 			render::temporal::FailureDomain::kFrameGeneration,
 			std::string(a_phase) + ": " + std::string(a_reason));
 	}
 
-	bool FrameGeneration::SaveSettings()
+	void FrameGeneration::ApplyConfiguration()
 	{
-		return settings::SaveDelta(frame_generation::kSchema, GetConfigKey(), settings, *L);
-	}
-
-	void FrameGeneration::RestoreDefaultSettings()
-	{
-		settings = Settings{};
-		SaveSettings();
-		render::TemporalPipeline::Get().SetDetailedTracing(
-			settings.detailedDiagnostics);
+		render::TemporalPipeline::Get().SetDetailedTracing(settings.detailedDiagnostics);
 		render::TemporalPipeline::Get().SubmitLiveConfiguration();
 	}
 
@@ -267,8 +221,6 @@ namespace cs::features
 			.Field("effective_dlssg_dynamic_target_fps",
 				status.effective.frameGenerationConfiguration
 					.dynamicTargetFrameRate)
-			.Field("provider_transport",
-				std::string_view{ "streamline_d3d12" })
 			.Field("proxy_installed", status.session.proxyInstalled)
 			.Field("ready", diagnostics.ready)
 			.Field("active", diagnostics.active)
@@ -277,8 +229,6 @@ namespace cs::features
 			.Field("input_color_format",
 				static_cast<std::int64_t>(diagnostics.inputColor.resourceFormat))
 			.Field("input_transfer", TransferName(diagnostics.inputColor.transfer))
-			.Field("input_color_stage", std::string_view{ "post_tonemap_lut" })
-			.Field("input_lut_baked", true)
 			.Field("last_alpha_conditioned", diagnostics.alphaConditioned)
 			.Field("alpha_conditioned_captures", diagnostics.conditionedCaptures)
 			.Field("raw_captures", diagnostics.rawCaptures)
@@ -327,58 +277,6 @@ namespace cs::features
 					status.effective.frameGenerationConfiguration
 							.dynamicTargetFrameRate > 0.0f &&
 					diagnostics.capabilities.vsyncEnabled)
-			.Field("fsr4_mlfg_capability",
-				static_cast<std::uint8_t>(
-					fidelityFxCapabilities.fsr4FrameGeneration
-						.availability))
-			.Field("fsr4_mlfg_unavailable_reason",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.unavailableReason)
-			.Field("fsr4_mlfg_provider_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionMajor)
-			.Field("fsr4_mlfg_provider_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionMinor)
-			.Field("fsr4_mlfg_provider_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionPatch)
-			.Field("fsr4_mlfg_swapchain_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionMajor)
-			.Field("fsr4_mlfg_swapchain_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionMinor)
-			.Field("fsr4_mlfg_swapchain_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionPatch)
-			.Field("fsr4_mlfg_windows_11_or_greater",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.windows11OrGreater)
-			.Field("fsr4_mlfg_shader_model_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.shaderModelMajor)
-			.Field("fsr4_mlfg_shader_model_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.shaderModelMinor)
-			.Field("fsr4_mlfg_d3d12_runtime_source",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12RuntimeSource)
-			.Field("fsr4_mlfg_d3d12_core_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionMajor)
-			.Field("fsr4_mlfg_d3d12_core_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionMinor)
-			.Field("fsr4_mlfg_d3d12_core_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionPatch)
-			.Field("fsr4_mlfg_d3d12_core_version_revision",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionRevision)
-			.Field("fsr4_mlfg_requested_d3d12_sdk_version",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.requestedD3D12SDKVersion)
 			.Field("dlssg_provider_status",
 				diagnostics.capabilities.providerStatus)
 			.Field("dlssg_device_generation",
@@ -415,20 +313,14 @@ namespace cs::features
 			.Field("trace_entries", status.traceEntryCount)
 			.Field("pending_restart", status.pending.required)
 			.Field("failure", status.failure);
+		fidelityFxCapabilities.fsr4FrameGeneration.CollectTelemetry(a_sink, "fsr4_mlfg_", true);
 		a_sink.Field("cpu_phase_timings_available", diagnostics.cpuTiming.available)
-			.Field("cpu_phase_timing_units", std::string_view{ "milliseconds" })
-			.Field("cpu_phase_timing_window_capacity",
-				render::FrameGenerationCpuTimingCollector<>::kCapacity)
-			.Field("cpu_phase_timings_are_gpu_execution", false)
-			.Field("copy_record_cpu_is_gpu_copy_cost", false)
 			.Field("last_fg_frame_time_input_available",
 				diagnostics.cpuTiming.frameTimeInputAvailable)
 			.Field("last_fg_frame_time_input_ms",
-				diagnostics.cpuTiming.lastFrameTimeInputMilliseconds)
-			.Field("sdk_present_cpu_excludes_test", true)
-			.Field("sdk_present_cpu_includes_retries", true);
+				diagnostics.cpuTiming.lastFrameTimeInputMilliseconds);
 		PublishRetirementDiagnostics(
-			a_sink, diagnostics.inputRetirement, status.effective.frameGeneration);
+			a_sink, pipeline.GetInputRetirementDiagnostics(), status.effective.frameGeneration);
 		PublishCpuTimings(a_sink, diagnostics.cpuTiming);
 	}
 
@@ -474,10 +366,9 @@ namespace cs::features
 		return views;
 	}
 
-	void FrameGeneration::SetDebugView(std::string_view a_view) noexcept
+	void FrameGeneration::OnDebugViewSelected(std::uint32_t) noexcept
 	{
-		render::TemporalPipeline::Get().Renderer().SetFrameGenerationDebugView(
-			a_view);
+		render::TemporalPipeline::Get().Renderer().FrameGenerationSnapshot().Select(GetDebugView());
 	}
 
 	FeatureDebugTexture FrameGeneration::GetDebugTexture(render::FrameGenerationDebugResource a_view) const
@@ -490,8 +381,8 @@ namespace cs::features
 	void FrameGeneration::DrawSettings()
 	{
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(frame_generation::kSchema, settings);
-		const Settings defaults{};
+		const auto field = edit.Bind(_live);
+		const Settings defaults = _live.DefaultSettings();
 		auto& pipeline = render::TemporalPipeline::Get();
 		const auto status = pipeline.GetStatus();
 		const auto dlssCapabilities =
@@ -522,26 +413,32 @@ namespace cs::features
 			methodOption(2, "dlss"),
 			methodOption(3, "fsr-4")
 		};
-		bool changed = false;
 		if (const ui::Section section{ "frame-generation-method", "Frame Generation" }; section) {
 			dmui::ui::TextDisabled("Requires borderless windowed mode.");
-			changed |= field.Choice(&Settings::frameGenerationMethod, methods, { .label = "Method" });
+			field.Choice(&Settings::frameGenerationMethod, methods, { .label = "Method" });
 
-			if (settings.frameGenerationMethod ==
+			if (_live.Draft().frameGenerationMethod ==
 				static_cast<std::uint32_t>(Method::kDLSSG)) {
 				constexpr std::uint32_t kDynamicChoice = 1;
 				const auto currentGeneration =
-					settings.dlssgMode == 1 ? kDynamicChoice : settings.dlssgFixedMultiplier;
+					_live.Draft().dlssgMode == 1 ? kDynamicChoice : _live.Draft().dlssgFixedMultiplier;
 				std::vector<dmui::ChoiceOption<std::uint32_t>>
 					generationOptions;
 				const bool capabilitiesCurrent =
 					dlssCapabilities.availability ==
 						render::temporal::CapabilityAvailability::kSupported &&
 					dlssCapabilities.IsCurrent();
-				if (capabilitiesCurrent &&
-					dlssCapabilities.maxGeneratedFrames > 0) {
+				// Outside a frame-generation session nothing is probed; the launch validates.
+				constexpr std::uint32_t kUnprobedMaxGenerated = 3;
+				const bool capabilitiesUnprobed =
+					status.session.activeFg != render::temporal::FrameGenerationMethod::kDLSSG &&
+					dlssCapabilities.availability != render::temporal::CapabilityAvailability::kUnsupported &&
+					!dlssCapabilities.configurationQueryFailed;
+				const std::uint32_t knownMaxGenerated = capabilitiesCurrent ? dlssCapabilities.maxGeneratedFrames : capabilitiesUnprobed ? kUnprobedMaxGenerated :
+				                                                                                                                           0u;
+				if (knownMaxGenerated > 0) {
 					const auto maxGeneratedFrames = std::min(
-						dlssCapabilities.maxGeneratedFrames,
+						knownMaxGenerated,
 						std::numeric_limits<std::uint32_t>::max() - 1);
 					generationOptions.reserve(maxGeneratedFrames + 1);
 					for (std::uint32_t generated = 1;
@@ -555,12 +452,10 @@ namespace cs::features
 					}
 				}
 				const bool currentFixedSupported =
-					settings.dlssgMode == 0 &&
-					capabilitiesCurrent &&
-					settings.dlssgFixedMultiplier >= 2 &&
-					settings.dlssgFixedMultiplier - 1 <=
-						dlssCapabilities.maxGeneratedFrames;
-				if (settings.dlssgMode == 0 &&
+					_live.Draft().dlssgMode == 0 &&
+					_live.Draft().dlssgFixedMultiplier >= 2 &&
+					_live.Draft().dlssgFixedMultiplier - 1 <= knownMaxGenerated;
+				if (_live.Draft().dlssgMode == 0 &&
 					!currentFixedSupported) {
 					const auto reason = capabilitiesCurrent                       ? std::format(
 																						"runtime maximum is {}x",
@@ -569,19 +464,19 @@ namespace cs::features
 					                                                                std::string("checking availability");
 					generationOptions.insert(
 						generationOptions.begin(),
-						{ settings.dlssgFixedMultiplier,
+						{ _live.Draft().dlssgFixedMultiplier,
 							std::format(
 								"{}x — {}",
-								settings.dlssgFixedMultiplier,
+								_live.Draft().dlssgFixedMultiplier,
 								reason),
 							std::format(
 								"{}x-current",
-								settings.dlssgFixedMultiplier),
+								_live.Draft().dlssgFixedMultiplier),
 							false });
 				}
 				const bool dynamicSupported =
-					capabilitiesCurrent &&
-					dlssCapabilities.dynamicModeSupported;
+					capabilitiesUnprobed ||
+					(capabilitiesCurrent && dlssCapabilities.dynamicModeSupported);
 				std::string dynamicReason;
 				if (!dynamicSupported) {
 					dynamicReason = dlssCapabilities.configurationQueryFailed ? "runtime capability check failed" : capabilitiesCurrent ? "not supported by this runtime" :
@@ -611,18 +506,17 @@ namespace cs::features
 							{ "dlssg_generation", { .label = "Generation", .help = "Generated frames per real frame, or Dynamic to follow a target frame rate." } },
 							generation, defaultGeneration, std::span<const dmui::ChoiceOption<std::uint32_t>>{ generationOptions }))) {
 						if (generation == kDynamicChoice) {
-							settings.dlssgMode = 1;
+							field.Values().dlssgMode = 1;
 						} else {
-							settings.dlssgMode = 0;
-							settings.dlssgFixedMultiplier = generation;
+							field.Values().dlssgMode = 0;
+							field.Values().dlssgFixedMultiplier = generation;
 						}
-						changed = true;
 					}
 				}
 
-				if (settings.dlssgMode == 1) {
+				if (_live.Draft().dlssgMode == 1) {
 					const std::uint32_t currentTarget =
-						settings.dlssgDynamicTargetFps > 0.0f ? 1u : 0u;
+						_live.Draft().dlssgDynamicTargetFps > 0.0f ? 1u : 0u;
 					static const std::array targets{
 						dmui::ChoiceOption<std::uint32_t>{
 							0, "Display refresh", "display" },
@@ -634,13 +528,12 @@ namespace cs::features
 					if (edit.Apply(ui::EditChoice(
 							{ "dlssg_dynamic_target", { .label = "Dynamic target", .help = "The frame rate Dynamic generation aims for: the display refresh rate or a custom value." } },
 							targetKind, defaultTarget, std::span<const dmui::ChoiceOption<std::uint32_t>>{ targets }))) {
-						settings.dlssgDynamicTargetFps =
+						field.Values().dlssgDynamicTargetFps =
 							targetKind == 0 ? 0.0f : 60.0f;
-						changed = true;
 					}
-					if (settings.dlssgDynamicTargetFps > 0.0f) {
+					if (_live.Draft().dlssgDynamicTargetFps > 0.0f) {
 						float customTarget =
-							settings.dlssgDynamicTargetFps;
+							_live.Draft().dlssgDynamicTargetFps;
 						const auto input = ui::DrawActionField(
 							{ "dlssg_dynamic_target_fps", { .label = "Custom target FPS", .help = "Target frame rate in FPS; VSync overrides custom targets." } },
 							[&](const char* a_label) {
@@ -652,9 +545,8 @@ namespace cs::features
 						if (edit.Apply(input)) {
 							if (std::isfinite(customTarget) &&
 								customTarget > 0.0f) {
-								settings.dlssgDynamicTargetFps =
+								field.Values().dlssgDynamicTargetFps =
 									customTarget;
-								changed = true;
 							} else {
 								Menu::ShowToast(
 									"Custom target must be a finite positive number.",
@@ -671,39 +563,11 @@ namespace cs::features
 				}
 			}
 
-			changed |= field(&Settings::frameGenerationAllowInMenus, { .label = "Allow in menus" });
+			field(&Settings::frameGenerationAllowInMenus, { .label = "Allow in menus" });
 
-			const auto effectiveName =
-				render::temporal::presentation::Name(status.effective.frameGeneration);
-			const auto selectedName = MethodName(settings.frameGenerationMethod);
-			const auto selectedAvailability = availability(settings.frameGenerationMethod);
-			if (status.transitionInFlight) {
-				dmui::ui::TextDisabled(
-					"Switching to %.*s...",
-					static_cast<int>(selectedName.size()),
-					selectedName.data());
-			} else if (selectedAvailability.kind !=
-					   render::temporal::presentation::AvailabilityKind::kAvailable) {
-				dmui::ui::TextWrapped(
-					"%s. %.*s remains active.",
-					selectedAvailability.reason.c_str(),
-					static_cast<int>(effectiveName.size()),
-					effectiveName.data());
-			} else if (status.effective.frameGeneration !=
-						   static_cast<render::temporal::FrameGenerationMethod>(
-							   settings.frameGenerationMethod) &&
-					   !status.failure.empty()) {
-				dmui::ui::TextWrapped(
-					"Could not activate %.*s. %.*s remains active; see Debug.",
-					static_cast<int>(selectedName.size()),
-					selectedName.data(),
-					static_cast<int>(effectiveName.size()),
-					effectiveName.data());
+			if (status.pending.required) {
+				dmui::ui::TextWrapped("%s", status.pending.reason.c_str());
 			}
-		}
-
-		if (changed) {
-			pipeline.SubmitLiveConfiguration();
 		}
 	}
 
@@ -716,10 +580,7 @@ namespace cs::features
 			pipeline.GetFrameGenerationCapabilities();
 		const auto diagnostics =
 			pipeline.GetFrameGenerationDiagnostics();
-		if (edit.Bind(frame_generation::kSchema, settings)(&Settings::detailedDiagnostics, { .label = "Detailed diagnostics" })) {
-			pipeline.SetDetailedTracing(
-				settings.detailedDiagnostics);
-		}
+		edit.Bind(_live)(&Settings::detailedDiagnostics, { .label = "Detailed diagnostics" });
 		dmui::ui::TextDisabled(
 			"Ready: %s | active: %s | dispatches: %llu | failures: %llu",
 			diagnostics.ready ? "yes" : "no",
@@ -749,25 +610,11 @@ namespace cs::features
 				"%s",
 				currentStatus.failure.c_str());
 		}
-		auto& renderer = pipeline.Renderer();
-		if (renderer.HasFrameGenerationDebugSnapshotSelection()) {
-			if (dmui::ui::Button("Refresh snapshot"))
-				renderer.RefreshFrameGenerationDebugSnapshot();
-			if (renderer.FrameGenerationDebugSnapshotPending())
-				dmui::ui::TextDisabled(
-					"Refresh pending; the previous snapshot remains visible.");
-		}
+		Upscaling::DrawDebugSnapshotRefresh(pipeline.Renderer().FrameGenerationSnapshot());
 	}
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				FeatureManager::Get().Register(FrameGeneration::GetSingleton());
-			}
-		};
-		static AutoRegister autoRegister;
+		cs::AutoRegister<FrameGeneration> _autoRegister;
 	}  // namespace
 }  // namespace cs::features

@@ -45,15 +45,24 @@ namespace Skylighting
 	// FO4: shadow visibility of the last SampleShadowVisibility; lobes share it.
 	static float ShadowVisibility = 1.0;
 
+	// FO4: one receiver per invocation; later calls reuse its sample.
+	static bool ProbesSampled = false;
+	static sh2 ProbesSH = 0;
+
 	sh2 SampleProbes(float3 positionMS, float3 normalWS)
 	{
+		[branch] if (!ProbesSampled)
+		{
 #	ifdef SKYLIGHTING_SHADOW_VIS
-		// Upstream samples shadow visibility separately, height clamped.
-		float unusedVisibility;
-		return Sample(positionMS, normalWS, unusedVisibility, false);
+			// Upstream samples shadow visibility separately, height clamped.
+			float unusedVisibility;
+			ProbesSH = Sample(positionMS, normalWS, unusedVisibility, false);
 #	else
-		return Sample(positionMS, normalWS);
+			ProbesSH = Sample(positionMS, normalWS);
 #	endif
+			ProbesSampled = true;
+		}
+		return ProbesSH;
 	}
 
 	// Upstream's composite takes the faded cosine lobe, without vertex AO.

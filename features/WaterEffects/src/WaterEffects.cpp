@@ -1,5 +1,6 @@
 #include "WaterEffects.h"
 #include "Render/SharedDataLayout.h"
+#include "Render/SubstrateSlots.h"
 
 #include <DearModdingUI/Client.h>
 #include <DirectXTex.h>
@@ -16,6 +17,7 @@
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Menu/Section.h"
+#include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/Engine.h"
@@ -82,14 +84,11 @@ namespace cs::features
 		return kDebugViews;
 	}
 
-	void WaterEffects::SetDebugView(std::string_view a_view) noexcept
+	void WaterEffects::DrawSettings()
 	{
-		auto visualization = DebugVisualization::kOff;
-		if (a_view == "water_caustics")
-			visualization = DebugVisualization::kCaustics;
-		else if (a_view == "water_submersion")
-			visualization = DebugVisualization::kSubmersion;
-		_debugVisualization.store(visualization, std::memory_order_release);
+		settings::SettingsEdit edit{ *this };
+		const auto field = edit.Bind(_live);
+		field(&Settings::normalMipBias, { .format = "%.1f" });
 	}
 
 	void WaterEffects::Load()
@@ -103,7 +102,6 @@ namespace cs::features
 			FailLoad("Water caustics shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 
 		if (!cs::engine::RegisterPreDeferredComposite(
 				*this,
@@ -116,13 +114,12 @@ namespace cs::features
 				"Water caustics debug views need a deferred-composite producer");
 			return;
 		}
-		_renderCallbacksReady.store(true, std::memory_order_release);
 
 		L->info(
 			"Water caustics installed: hooks=deferred_lights+deferred_composite, "
 			"consumers=BSDFLight+BSDFComposite t{}/s{}+host debug, enabled={}.",
-			kCausticsPSSlot,
-			kCausticsSamplerPSSlot,
+			cs::render::kWaterCausticsSlot.first,
+			cs::render::kWaterCausticsSamplerSlot.first,
 			IsEnabled());
 	}
 
@@ -244,7 +241,7 @@ namespace cs::features
 	{
 		_debugFrameReady = false;
 		cs::render::InvalidateFullscreenDebugData();
-		const auto mode = _debugVisualization.load(std::memory_order_acquire);
+		const auto mode = Visualization();
 		if (!CanBind() || mode == DebugVisualization::kOff ||
 			!_debugResourcesReady.load(std::memory_order_acquire))
 			return;
@@ -252,11 +249,8 @@ namespace cs::features
 			_debugDepthMissing.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
-		const auto* graphics = cs::engine::GetGraphicsState();
-		if (!graphics)
-			return;
-		const auto extent = cs::render::GetActiveExtent(graphics->screenWidth, graphics->screenHeight);
-		if (!extent.width || !extent.height)
+		const auto extent = cs::render::GetRenderResolution().render;
+		if (!extent.IsValid())
 			return;
 		auto* debugTarget = cs::render::AcquireFullscreenDebugTarget();
 		if (!debugTarget)
@@ -271,8 +265,8 @@ namespace cs::features
 		cs::render::BindSharedData(a_context, cs::engine::ShaderStage::kPixel);
 		auto* texture = _causticsSrv.get();
 		auto* sampler = _causticsSampler.get();
-		a_context->PSSetShaderResources(kCausticsPSSlot, 1, &texture);
-		a_context->PSSetSamplers(kCausticsSamplerPSSlot, 1, &sampler);
+		a_context->PSSetShaderResources(cs::render::kWaterCausticsSlot.first, 1, &texture);
+		a_context->PSSetSamplers(cs::render::kWaterCausticsSamplerSlot.first, 1, &sampler);
 		pass.Draw(_debugPS[mode == DebugVisualization::kSubmersion ? 1 : 0].get());
 		_debugFrameReady = true;
 		cs::render::InvalidateFullscreenDebugData();
@@ -293,10 +287,6 @@ namespace cs::features
 
 	bool WaterEffects::ValidateInjectionPrerequisites(std::string& a_error)
 	{
-		if (!_renderCallbacksReady.load(std::memory_order_acquire)) {
-			a_error = "the deferred binding scopes did not install";
-			return false;
-		}
 		if (!_resourcesReady.load(std::memory_order_acquire)) {
 			const auto detail = GetValidationDetail();
 			a_error = detail.empty() ?
@@ -316,7 +306,7 @@ namespace cs::features
 	{
 		if (auto* context = GetImmediateContext()) {
 			auto* srv = CanBind() ? _causticsSrv.get() : nullptr;
-			cs::engine::BindFrameShaderResources(context, cs::engine::ShaderStage::kPixel, kCausticsPSSlot, 1, &srv);
+			cs::engine::BindFrameShaderResources(context, cs::engine::ShaderStage::kPixel, cs::render::kWaterCausticsSlot.first, 1, &srv);
 		}
 	}
 
@@ -325,13 +315,14 @@ namespace cs::features
 		if (!a_context || !CanBind())
 			return;
 		ID3D11SamplerState* sampler = _causticsSampler.get();
-		cs::engine::BindInjectionSamplers(a_context, kCausticsSamplerPSSlot, 1, &sampler);
+		cs::engine::BindInjectionSamplers(a_context, cs::render::kWaterCausticsSamplerSlot.first, 1, &sampler);
 		_binds.fetch_add(1, std::memory_order_relaxed);
 	}
 
 	void WaterEffects::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
 	{
 		a_fo4.EnabledWaterEffects = _injectionsOperational.load(std::memory_order_acquire) ? 1u : 0u;
+		a_fo4.WaterNormalMipBias = a_fo4.EnabledWaterEffects ? _settings.normalMipBias : 0.0f;
 	}
 
 	FullscreenDebugData WaterEffects::GetFullscreenDebugData() const noexcept
@@ -340,7 +331,7 @@ namespace cs::features
 		if (!CanBind() || !_debugFrameReady || !texture)
 			return {};
 		return { .owner = FullscreenDebugOwner::WaterEffects,
-			.mode = static_cast<std::uint32_t>(_debugVisualization.load(std::memory_order_acquire)),
+			.mode = static_cast<std::uint32_t>(Visualization()),
 			.texture = texture };
 	}
 
@@ -361,13 +352,7 @@ namespace cs::features
 			.Field(
 				"debug_mode",
 				DebugVisualizationName(
-					_debugVisualization.load(std::memory_order_relaxed)))
-			.Field(
-				"registrations_ready",
-				_registrationsReady.load(std::memory_order_relaxed))
-			.Field(
-				"render_callbacks_ready",
-				_renderCallbacksReady.load(std::memory_order_relaxed))
+					Visualization()))
 			.Field("resources_ready", _resourcesReady.load(std::memory_order_relaxed))
 			.Field("debug_resources_ready", _debugResourcesReady.load(std::memory_order_relaxed))
 			.Field("shared_data_ready", cs::render::IsSharedDataReady())
@@ -395,13 +380,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				cs::FeatureManager::Get().Register(WaterEffects::GetSingleton());
-			}
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<WaterEffects> _autoRegister;
 	}
 }

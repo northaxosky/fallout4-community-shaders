@@ -9,7 +9,7 @@
 #include "Render/ShaderFamilyDescriptor.h"
 #include "Render/SharedData.h"
 #include "Render/SharedDataLayout.h"
-#include "Settings/SettingsPersistence.h"
+#include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 
 #include <DearModdingUI/Client.h>
@@ -35,35 +35,26 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool VanillaPBR::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		auto candidate = _settings;
-		if (!settings::Parse(vanilla_pbr::kSchema, a_config, candidate, a_error))
-			return false;
-		_settings = candidate;
-		_liveSettings = settings::BindLiveSettings(vanilla_pbr::kSchema, _settings);
-		return true;
-	}
-
 	void VanillaPBR::Load()
 	{
 		if (!engine::RegisterFeatureShaderBindings(*this, [this](engine::ShaderReplacementRegistration& registration) {
-				if (registration.targetId == engine::ShaderInjectionTarget::kBsdfComposite)
+				using Target = engine::ShaderInjectionTarget;
+				if (registration.targetId == Target::kBsdfComposite)
 					registration.bind = [this](ID3D11DeviceContext* a_context) {
-						if (_blurMatchActive && engine::ActiveCompositeHasLiveEnvironment())
+						if (_blurMatchActive && engine::ActiveCompositeHasVanillaPbrEnvironment())
 							_blurMatch.CaptureAuthored(a_context);
 					};
+				else if (registration.targetId == Target::kBsdfLight || registration.targetId == Target::kDfTiledLighting)
+					registration.bind = [this](ID3D11DeviceContext* a_context) { BindDirectInputs(a_context); };
 			})) {
 			FailLoad("Vanilla PBR shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void VanillaPBR::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (_registrationsReady.load(std::memory_order_acquire))
-			_blurMatchCreated.store(_blurMatch.Create(a_device, *Log()), std::memory_order_release);
+		_blurMatchCreated.store(_blurMatch.Create(a_device, *Log()), std::memory_order_release);
 	}
 
 	void VanillaPBR::OnEnabledChanged(bool a_enabled) noexcept
@@ -80,14 +71,24 @@ namespace cs::features
 		if (_releaseBlurMatch.exchange(false, std::memory_order_acq_rel))
 			_blurMatch.Release();
 		// Unbound first: the table is rewritten as a compute output.
-		ID3D11ShaderResourceView* table = nullptr;
-		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, vanilla_pbr::kLiveLODPSSlot, 1, &table);
-		_blurMatchActive = IsEnabled() && _liveEnvironmentEnabled.load() && _liveEnvironmentReady.load() &&
-		                   _blurMatchCreated.load(std::memory_order_acquire);
+		_table = nullptr;
+		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrLiveLODSlot, 1, &_table);
+		_blurMatchActive = IsEnabled() && _blurMatchCreated.load(std::memory_order_acquire);
 		if (!_blurMatchActive)
 			return;
-		table = _blurMatch.Update(context, DynamicCubemaps::GetSingleton()->GetSharpReflectionsSRV());
-		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, vanilla_pbr::kLiveLODPSSlot, 1, &table);
+		auto* cubemaps = DynamicCubemaps::GetSingleton();
+		const bool live = _liveEnvironmentEnabled.load() && _liveEnvironmentReady.load();
+		_table = _blurMatch.Update(context, live ? cubemaps->GetSharpReflectionsSRV() : nullptr, cubemaps->GetReflectionsGeneration());
+		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrLiveLODSlot, 1, &_table);
+	}
+
+	void VanillaPBR::BindDirectInputs(ID3D11DeviceContext* a_context) const
+	{
+		using RE::BSGraphics::RenderTargetID;
+		// The light passes run after the prepass, so the target is no longer an RTV.
+		auto* environment = _table ? engine::GetRenderTargetSRV(RenderTargetID::kGBufferEnvironment) : nullptr;
+		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrLiveLODSlot.first, 1, &_table);
+		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrEnvironmentSlot.first, 1, &environment);
 	}
 
 	bool VanillaPBR::ValidateInjectionPrerequisites(std::string& a_error)
@@ -118,22 +119,11 @@ namespace cs::features
 		_liveEnvironmentReady = environmentReady;
 	}
 
-	bool VanillaPBR::SaveSettings()
-	{
-		return settings::SaveDelta(vanilla_pbr::kSchema, GetConfigKey(), _settings, *Log());
-	}
-
-	void VanillaPBR::RestoreDefaultSettings()
-	{
-		_settings = {};
-		SaveSettings();
-	}
-
 	void VanillaPBR::DrawSettings()
 	{
 		using namespace vanilla_pbr;
 		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(kSchema, _settings);
+		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "vanilla-pbr-general", "General" }; section) {
 			field(&Settings::EnableGGX, { .help = "Replace direct Phong specular with GGX." });
 			field(&Settings::EnableEyeSpecialHandling);
@@ -154,19 +144,9 @@ namespace cs::features
 	}
 
 	std::span<const FeatureDebugView> VanillaPBR::GetDebugViews() const noexcept { return kDebugViews; }
-	void VanillaPBR::SetDebugView(std::string_view a_view) noexcept
-	{
-		_debugMode = a_view == "live"           ? 1u :
-		             a_view == "authored"       ? 2u :
-		             a_view == "environment"    ? 3u :
-		             a_view == "live-lod"       ? 4u :
-		             a_view == "live-light"     ? 5u :
-		             a_view == "live-occlusion" ? 6u :
-		                                          0u;
-	}
 	FullscreenDebugData VanillaPBR::GetFullscreenDebugData() const noexcept
 	{
-		return { .owner = FullscreenDebugOwner::VanillaPBR, .mode = _debugMode.load() };
+		return { .owner = FullscreenDebugOwner::VanillaPBR, .mode = GetDebugView() };
 	}
 	void VanillaPBR::CollectTelemetry(telemetry::Sink& a_sink) const
 	{
@@ -180,10 +160,6 @@ namespace cs::features
 	}
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(VanillaPBR::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<VanillaPBR> _autoRegister;
 	}
 }

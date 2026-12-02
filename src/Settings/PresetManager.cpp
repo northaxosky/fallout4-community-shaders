@@ -11,8 +11,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
-#include <cstdio>
-#include <ctime>
+#include <format>
 #include <fstream>
 #include <ranges>
 #include <sstream>
@@ -35,16 +34,6 @@ namespace
 		std::string key;
 	};
 
-	bool PresetKeyMatches(std::string_view a_key, std::string_view a_configKey)
-	{
-		const auto normalize = [](std::string_view key) {
-			return key | std::views::filter([](char c) { return c != '_'; }) |
-			       std::views::transform([](unsigned char c) { return std::tolower(c); });
-		};
-		// Earlier presets used lowercase and snake_case feature names.
-		return std::ranges::equal(normalize(a_key), normalize(a_configKey));
-	}
-
 	bool CollectHealthyPresetParticipants(
 		cs::FeatureManager& a_manager,
 		std::vector<PresetParticipant>& a_out,
@@ -55,19 +44,15 @@ namespace
 			if (!a_manager.PrepareRuntimeCallback(*feature, "PresetManager::Collect")) {
 				continue;
 			}
-			const auto& access = feature->GetLiveSettingsAccess();
-			if (!access.snapshot || !access.prepare)
+			if (!feature->SharesLiveSettings())
 				continue;
 			std::string key;
 			try {
 				key = feature->GetConfigKey();
-			} catch (const std::exception& e) {
-				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", e.what());
-				a_err = "preset participant metadata threw: " + std::string(e.what());
-				return false;
 			} catch (...) {
-				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", "non-standard exception");
-				a_err = "preset participant metadata threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", reason);
+				a_err = "preset participant metadata threw: " + reason;
 				return false;
 			}
 			a_out.push_back({ feature, std::move(key) });
@@ -75,30 +60,9 @@ namespace
 		return true;
 	}
 
-	std::string ToLower(std::string_view a_in)
-	{
-		std::string out;
-		out.reserve(a_in.size());
-		for (char c : a_in) {
-			out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-		}
-		return out;
-	}
-
 	std::string Iso8601UtcNow()
 	{
-		const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-		std::tm tm{};
-#ifdef _WIN32
-		gmtime_s(&tm, &now);
-#else
-		gmtime_r(&now, &tm);
-#endif
-		char buf[32];
-		std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ",
-			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-			tm.tm_hour, tm.tm_min, tm.tm_sec);
-		return std::string(buf);
+		return std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
 	}
 
 	bool IsWindowsReservedName(std::string_view a_name)
@@ -171,7 +135,7 @@ namespace cs
 		id.reserve(2 + a_name.size());
 		id.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(a_scope))));
 		id.push_back(':');
-		id.append(ToLower(a_name));
+		id.append(cs::util::ToLowerAscii(a_name));
 		return id;
 	}
 
@@ -192,21 +156,6 @@ namespace cs
 		ScanDir(std::filesystem::path(kPresetsBuiltin), true, _entries);
 		ScanDir(std::filesystem::path(kPresetsRoot), false, _entries);
 
-		// Deduplicate file-shadowing edge cases.
-		std::vector<PresetMeta> deduped;
-		deduped.reserve(_entries.size());
-		for (auto& e : _entries) {
-			auto it = std::find_if(deduped.begin(), deduped.end(),
-				[&](const PresetMeta& x) { return x.identity == e.identity; });
-			if (it == deduped.end()) {
-				deduped.push_back(std::move(e));
-			} else {
-				L->warn("preset name collision on '{}'; keeping {} copy",
-					e.name, it->builtin ? "builtin" : "user");
-			}
-		}
-		_entries = std::move(deduped);
-
 		// Bare names prefer user presets.
 		for (std::size_t i = 0; i < _entries.size(); ++i) {
 			for (std::size_t j = i + 1; j < _entries.size(); ++j) {
@@ -221,13 +170,13 @@ namespace cs
 		std::sort(_entries.begin(), _entries.end(), [](const PresetMeta& a, const PresetMeta& b) {
 			if (a.builtin != b.builtin)
 				return a.builtin;
-			return ToLower(a.name) < ToLower(b.name);
+			return cs::util::ToLowerAscii(a.name) < cs::util::ToLowerAscii(b.name);
 		});
 	}
 
 	const PresetMeta* PresetManager::FindByIdentity(std::string_view a_identity) const
 	{
-		const std::string needle = ToLower(a_identity);
+		const std::string needle = cs::util::ToLowerAscii(a_identity);
 		for (const auto& e : _entries) {
 			if (e.identity == needle)
 				return &e;
@@ -252,10 +201,6 @@ namespace cs
 
 	bool PresetManager::Apply(const PresetMeta& a_meta, std::string& a_err)
 	{
-		if (settings::liveComparisonActive) {
-			a_err = "Stop the A/B comparison before applying a preset";
-			return false;
-		}
 		toml::table table;
 		try {
 			table = toml::parse_file(a_meta.path.string());
@@ -303,7 +248,7 @@ namespace cs
 			const auto match = std::ranges::find_if(
 				participants,
 				[&](const PresetParticipant& a_participant) {
-					return PresetKeyMatches(key.str(), a_participant.key);
+					return key.str() == a_participant.key;
 				});
 			if (match == participants.end()) {
 				L->warn("preset '{}' references feature '{}' which is not healthy-active or participating; skipping",
@@ -322,98 +267,32 @@ namespace cs
 		for (const auto& entry : staged) {
 			try {
 				auto value = featureManager.PrepareLiveSettingsFromOverrides(
-					*entry.feature, entry.subtable, nullptr, "PresetManager::Finalize", a_err);
+					*entry.feature, entry.subtable, nullptr, settings::Persist::kNow, "PresetManager::Finalize", a_err);
 				if (!value) {
 					a_err = "feature '" + entry.key + "' failed to stage: " + a_err;
 					return false;
 				}
 				prepared.push_back(std::move(*value));
-			} catch (const std::exception& e) {
-				featureManager.QuarantineRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Prepare",
-					e.what());
-				a_err = "feature '" + entry.key + "' staging threw: " + e.what();
-				return false;
 			} catch (...) {
-				featureManager.QuarantineRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Prepare",
-					"non-standard exception");
-				a_err = "feature '" + entry.key + "' staging threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				featureManager.QuarantineRuntimeCallback(*entry.feature, "PresetManager::Prepare", reason);
+				a_err = "feature '" + entry.key + "' staging threw: " + reason;
 				return false;
 			}
 		}
 		try {
-			settings::ApplyPreparedLiveSettings(prepared);
-		} catch (const std::exception& e) {
-			a_err = std::string("preset finalization failed: ") + e.what();
-			return false;
+			if (!settings::ApplyPreparedLiveSettings(prepared)) {
+				a_err = "live preset state was swapped, but feature files could not be saved; active preset identity was not persisted; see log";
+				Menu::ShowToast("Applied '" + a_meta.name + "' but active preset could not be saved",
+					5.0, DMUI_STATUS_SEVERITY_ERROR, a_meta.name);
+				return false;
+			}
 		} catch (...) {
-			a_err = "preset finalization failed: non-standard exception";
+			a_err = "preset finalization failed: " + cs::util::CurrentExceptionMessage();
 			return false;
 		}
 
-		// Finalization failures leave disk stale but memory consistent.
-		std::vector<std::string> finalizeErrors;
-		for (const auto& entry : staged) {
-			if (!featureManager.PrepareRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Save")) {
-				finalizeErrors.emplace_back(
-					"feature '" + entry.key + "' finalize skipped because its owner is no longer healthy");
-				L->error("{}", finalizeErrors.back());
-				continue;
-			}
-
-			try {
-				if (!entry.feature->Persist()) {
-					finalizeErrors.emplace_back(
-						"feature '" + entry.key + "' finalize failed to save settings");
-					L->error("{}", finalizeErrors.back());
-				}
-			} catch (const std::exception& ex) {
-				featureManager.QuarantineRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Save",
-					ex.what());
-				std::ostringstream oss;
-				oss << "feature '" << entry.key << "' finalize failed: " << ex.what();
-				finalizeErrors.emplace_back(oss.str());
-				L->error("{}", finalizeErrors.back());
-			} catch (...) {
-				featureManager.QuarantineRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Save",
-					"non-standard exception");
-				std::ostringstream oss;
-				oss << "feature '" << entry.key << "' finalize failed: unknown exception";
-				finalizeErrors.emplace_back(oss.str());
-				L->error("{}", finalizeErrors.back());
-			}
-		}
-
-		if (!finalizeErrors.empty()) {
-			std::ostringstream oss;
-			oss << "live preset state was swapped, but " << finalizeErrors.size()
-				<< " finalize error(s) left feature files stale; active preset identity was not persisted; see log";
-			a_err = oss.str();
-			L->warn(
-				"Applied preset: {} ({}, {} feature(s)) with {} finalize error(s); "
-				"active preset on disk left unchanged so next boot reapplies the previous state",
-				a_meta.name, a_meta.builtin ? "builtin" : "user", staged.size(), finalizeErrors.size());
-			// Skip saving when any feature leaves disk stale.
-			Menu::ShowToast("Applied '" + a_meta.name + "' with " +
-								std::to_string(finalizeErrors.size()) + " save error(s); active preset NOT persisted",
-				5.0,
-				DMUI_STATUS_SEVERITY_ERROR,
-				a_meta.name);
-			return false;
-		}
-
-		activeIdentity = a_meta.identity;
-		activeName = a_meta.name;
-		pendingComboIdentity = a_meta.identity;
+		Select(a_meta);
 		if (!SaveCoreConfig()) {
 			a_err = "live preset state was swapped, but active preset identity could not be saved";
 			L->error("{}", a_err);
@@ -434,7 +313,7 @@ namespace cs
 		bool a_allowOverwrite)
 	{
 		if (settings::liveComparisonActive) {
-			a_err = "Stop the A/B comparison before saving a preset";
+			a_err = std::string(settings::kComparisonRefusal);
 			return false;
 		}
 		if (!a_allowOverwrite && std::filesystem::exists(a_path)) {
@@ -468,20 +347,11 @@ namespace cs
 
 			toml::table sub;
 			try {
-				sub = participant.feature->GetLiveSettingsAccess().snapshot();
-			} catch (const std::exception& e) {
-				featureManager.QuarantineRuntimeCallback(
-					*participant.feature,
-					"PresetManager::Snapshot",
-					e.what());
-				a_err = "feature '" + participant.key + "' preset export threw: " + e.what();
-				return false;
+				sub = featureManager.SnapshotLiveSettings(*participant.feature).value_or(toml::table{});
 			} catch (...) {
-				featureManager.QuarantineRuntimeCallback(
-					*participant.feature,
-					"PresetManager::Snapshot",
-					"non-standard exception");
-				a_err = "feature '" + participant.key + "' preset export threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				featureManager.QuarantineRuntimeCallback(*participant.feature, "PresetManager::Snapshot", reason);
+				a_err = "feature '" + participant.key + "' preset export threw: " + reason;
 				return false;
 			}
 			if (sub.empty()) {
@@ -529,6 +399,52 @@ namespace cs
 		return true;
 	}
 
+	bool PresetManager::SaveAs(std::string_view a_name, std::string& a_err)
+	{
+		if (!ValidatePresetName(a_name, _entries, a_err)) {
+			a_err = "Invalid name: " + a_err;
+			return false;
+		}
+		const std::string name(a_name);
+		if (!Save(std::filesystem::path(kPresetsRoot) / (name + ".toml"), name, a_err))
+			return false;
+		Refresh();
+		if (const auto* saved = FindByName(name))
+			Select(*saved);
+		if (!SaveCoreConfig()) {
+			a_err = "Preset was saved, but active preset configuration could not be persisted.";
+			return false;
+		}
+		lastError.clear();
+		return true;
+	}
+
+	bool PresetManager::Overwrite(const PresetMeta& a_meta, std::string& a_err)
+	{
+		// Refresh invalidates a_meta when it points into the list.
+		const auto target = a_meta;
+		if (!Save(target.path, target.name, a_err, true))
+			return false;
+		Refresh();
+		Select(target);
+		return true;
+	}
+
+	void PresetManager::Select(const PresetMeta& a_meta)
+	{
+		activeIdentity = a_meta.identity;
+		activeName = a_meta.name;
+		pendingComboIdentity = a_meta.identity;
+	}
+
+	void PresetManager::ClearActive()
+	{
+		activeIdentity.clear();
+		activeName.clear();
+		pendingComboIdentity.clear();
+		autoLoadOnBoot = false;
+	}
+
 	bool PresetManager::Delete(const PresetMeta& a_meta, std::string& a_err) const
 	{
 		if (a_meta.builtin) {
@@ -564,7 +480,7 @@ namespace cs
 			L->warn("preset.{}; using preset defaults", error);
 			return;
 		}
-		activeIdentity = ToLower(preset.active);
+		activeIdentity = cs::util::ToLowerAscii(preset.active);
 		autoLoadOnBoot = preset.autoLoadOnBoot;
 	}
 

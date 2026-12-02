@@ -1,4 +1,5 @@
 #include "RE/D/DrawWorld.h"
+#include "Render/FrameState.h"
 #include "Render/RenderHooks.h"
 #include "Render/SharedData.h"
 #include "Render/TemporalRendererInternals.h"
@@ -63,6 +64,15 @@ namespace cs::render
 			return;
 		}
 
+		// Without the boundary, FSR3 reactive stays zero rather than rejecting init.
+		if (!cs::engine::RegisterPostForwardSky([] {
+				GuardedThunkBody("Upscaling pre-alpha capture", [] {
+					GetSingleton()->CapturePreAlphaScene();
+				});
+			})) {
+			L->warn("Post-sky hook unavailable; FSR 3 reactive mask stays zero.");
+		}
+
 		for (const auto& hook : callHooks) {
 			hook.install(hook.site);
 		}
@@ -75,7 +85,7 @@ namespace cs::render
 		stl::detour_thunk<Renderer_ResetWindow>(RE::ID::BSGraphics::Renderer::ResetWindow);
 		// Resource setup follows creation of the engine render targets.
 		stl::detour_thunk<BSShaderRenderTargets_Create>(RE::ID::BSShaderRenderTargets::Create);
-		// Pip-Boy and companion map render inside Render_UI before the resolve.
+		// Pip-Boy and companion map render inside Render_UI after the resolve.
 		stl::detour_thunk<Interface3D_RenderPrepassesAndMenus>(RE::ID::Interface3D::RenderPrepassesAndMenus);
 		stl::detour_thunk<CompanionLocalMap_SetRenderFunc>(RE::ID::DrawWorld::SetCompanionLocalMapRenderFunc);
 		stl::write_vfunc<0x8, ImageSpaceEffectTemporalAA_IsActive>(
@@ -141,6 +151,8 @@ namespace cs::render
 		RE::NiPoint3* a_5)
 	{
 		auto* upscaling = GetSingleton();
+		// The engine re-bakes the dynamic triangle after this publish.
+		upscaling->_chainTriangle.Restore();
 
 		func(a_this, a_2, a_3, a_4, a_5);
 
@@ -160,7 +172,7 @@ namespace cs::render
 		if (upscaling->_nativeSuperResolutionFallbackPending.exchange(
 				false, std::memory_order_acq_rel)) {
 			render::TemporalPipeline::Get().FailSuperResolutionToNative(
-				"External super resolution failed after render-state commitment; native TAA is active until restart.");
+				"External super resolution failed after render-state commitment; native TAA is active until a settings change or resize.");
 			upscaling->RestoreNativeFrameState();
 		}
 		upscaling->FinalizeQuarantineAtFrameBoundary();
@@ -214,7 +226,7 @@ namespace cs::render
 	void TemporalRenderer::BeginRenderUI()
 	{
 		GuardedThunkBody("Upscaling scene history reset", [] {
-			if (IsHistoryResetFrame()) {
+			if (GetFrameState().HasReset()) {
 				TemporalPipeline::Get().RequestSuperResolutionReset();
 				TemporalPipeline::Get().RequestFrameGenerationReset();
 			}
@@ -244,7 +256,7 @@ namespace cs::render
 				ScheduleNativeSuperResolutionFallback();
 				render::TemporalPipeline::Get().PostFailure(
 					render::temporal::FailureDomain::kEngine,
-					"The full-effects Render_UI path skipped the pre-tonemap seam; temporal rendering is disabled until restart.");
+					"The full-effects Render_UI path skipped the pre-tonemap seam; native TAA is active until a settings change or resize.");
 			} else if (!fullEffectsPath && resolveSeen) {
 				render::TemporalPipeline::Get().PostFailure(
 					render::temporal::FailureDomain::kEngine,
@@ -261,15 +273,10 @@ namespace cs::render
 			if (!IsDrivingFrameState()) {
 				return;
 			}
-			if (auto* state = cs::engine::GetGraphicsState()) {
-				state->offsetX = 0.0f;
-				state->offsetY = 0.0f;
-			}
-			cs::engine::SetDynamicResolution(1.0f, 1.0f, false);
+			ReleaseRenderScale();
 		});
 
 		_imagespaceScope = false;
-		_chainTriangle.Restore();
 		_vatsMaskSwap.Restore();
 	}
 
@@ -372,17 +379,12 @@ namespace cs::render
 	{
 		auto* upscaling = GetSingleton();
 
-		bool overrideActive = false;
-		if (upscaling->IsDrivingFrameState() && upscaling->dynamicResolution.HasProxies()) {
-			if (auto* renderTargetManager = cs::engine::GetRenderTargetManager()) {
-				overrideActive = renderTargetManager->GetDynamicWidthRatio() != 1.0f ||
-				                 renderTargetManager->GetDynamicHeightRatio() != 1.0f;
-			}
-		}
+		const bool overrideActive =
+			upscaling->IsDrivingFrameState() && upscaling->dynamicResolution.ProxyPassAvailable();
 
 		if (overrideActive) {
 			GuardedThunkBody("Upscaling lens-flare depth override", [&] {
-				upscaling->dynamicResolution.OverrideDepth(true);
+				upscaling->dynamicResolution.OverrideDepth(cs::features::DynamicResolution::DepthCopy::kRefresh);
 			});
 		}
 
@@ -432,6 +434,10 @@ namespace cs::render
 		} catch (...) {
 			upscaling->QuarantineAfterException("Upscaling mip bias scope (forward)");
 		}
+		// After Forward returns the alpha phase is in kMain; godrays have not run.
+		GuardedThunkBody("Upscaling reactive mask", [&] {
+			upscaling->GenerateReactiveMask();
+		});
 	}
 
 	void TemporalRenderer::BSImageSpace_Init_FXAA::thunk(RE::ImageSpaceManager* a_this)
