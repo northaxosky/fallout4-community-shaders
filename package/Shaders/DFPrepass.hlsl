@@ -821,7 +821,8 @@ struct PS_OUTPUT
 #	endif
 #	if defined(EMAT_OBJECT)
 		// FO4: the lane flags non-LOD meshes whose _s format stores alpha.
-		[branch] if (SharedData::extendedMaterialSettings.EnableParallax && (PrepassFeatureLane.x & PrepassLaneFlag::ExtendedMaterials) != 0 && !FO4_PBR_PIXEL)
+		// A PBR record's _s slot holds RMAOS, whose alpha is not height.
+		[branch] if (SharedData::extendedMaterialSettings.EnableParallax && (PrepassFeatureLane.x & PrepassLaneFlag::ExtendedMaterials) != 0 && (PrepassFeatureLane.y & 0xFFFF) == 0)
 		{
 			displacementParams.HeightScale *= HeightScaleOf(g_tMaterial, g_sMaterial);
 			[branch] if (displacementParams.HeightScale > 0.0)

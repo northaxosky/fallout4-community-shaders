@@ -195,7 +195,8 @@ namespace cs::engine
 				if (flagged)
 					request.payload.flags |= 1u << slot;
 			}
-			if (Runs(g_recordClassifier, a_path)) {
+			// A record describes the material, so it is reported even while disabled.
+			if (g_recordClassifier.classify) {
 				const auto record = g_recordClassifier.classify(draw);
 				request.payload.recordId = record.id;
 				if (record.id != 0)
