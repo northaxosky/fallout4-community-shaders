@@ -76,7 +76,7 @@ namespace cs::features
 		struct FadeContext
 		{
 			bool sunBelowHorizon = false;
-			float flashWeight = 0.0f;
+			bool directionalFlashActive = false;
 			float minShadowElevation = 0.0f;
 		};
 
@@ -137,7 +137,7 @@ namespace cs::features
 		float _currentDim = 1.0f;
 		float _moonlightFade = 0.0f;
 		float _twilightCap = 0.0f;
-		float _flashWeight = 0.0f;  // lightning's share of the directional light
+		bool _directionalFlashActive = false;  // Sky::Update advances the flash timer after applying this frame's colors.
 		bool _sunBelowHorizon = false;
 		ShadowFader _shadowFader;
 
@@ -195,6 +195,8 @@ namespace cs::features
 		std::pair<float, float> GetSunHorizonHours(const engine::climate::Timing& a_timing) const;
 		// The flash Sky::UpdateColors adds to the light; 0 mid-transition.
 		float GetDirectionalFlash(const RE::Sky& a_sky) const;
+		// Scale on the directional light and godrays from the caster swap, the zenith fade and, when dimmed, the horizon dim.
+		float GetLightFactor(bool a_dimmed) const { return _shadowFader.intensityFactor * _shadowFader.casterFade * (a_dimmed ? _currentDim : 1.0f); }
 
 		void ProcessSun(const RE::Sky& a_sky, const RE::NiPoint3& a_sunDir, float a_sunHeight, RE::NiPoint3 a_dirs[]);
 		// Fades the disc and glare in from the effective horizon.
