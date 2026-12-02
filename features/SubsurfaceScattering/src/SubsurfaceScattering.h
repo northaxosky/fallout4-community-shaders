@@ -101,6 +101,7 @@ namespace cs::features
 		static constexpr std::uint32_t kMaxSkinBounds = 512;
 		std::array<SkinBound, kMaxSkinBounds> _skinBounds{};
 		std::atomic_uint32_t _skinBoundCount{ 0 };
+		std::atomic_bool _skinFullScreen{ false };
 		cs::render::PixelRect _skinRect;
 		std::array<float, 12> _kernelKey{};
 		bool _kernelsBuilt = false;
