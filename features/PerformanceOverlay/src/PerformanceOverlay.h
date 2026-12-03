@@ -56,6 +56,7 @@ namespace cs::features
 		void DrawGraph(const char*, const char*, const CircularBuffer<float>&, dmui::ui::Vec4 DMUI_ThemeColors::*);
 		static float OverlayContentWidth() noexcept;
 		void UpdateGraphValues();
+		void AccumulateFrameGeneration(double a_decay);
 		void ResetFrameStats();
 		void AccumulatePresentTime();
 		bool FramesCapped() const;
@@ -77,7 +78,10 @@ namespace cs::features
 		std::deque<float> _windowFrameMs;
 		double _windowSumMs{};
 		float _windowAvgMs{}, _windowP99Ms{};
-		bool _frameGeneration{};
+		bool _frameGeneration{}, _postMeasured{}, _postBaseline{};
+		float _postMultiplier = Settings::kFrameGenerationMultiplier;
+		std::uint64_t _presentedFrames{}, _dispatches{};
+		double _smoothPresented{}, _smoothDispatches{};
 		std::uint64_t _vramUsed{}, _vramBudget{};
 		performance_overlay::ABComparison _comparison{ *this };
 		Util::GraphSampleGate _graphGate;
