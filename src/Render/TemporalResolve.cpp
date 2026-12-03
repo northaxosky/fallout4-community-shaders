@@ -687,8 +687,12 @@ namespace cs::render
 			RE::ImageSpaceManager::ImageSpaceEffectEnum::EFFECT_VATS_TARGET);
 		auto* vatsSource = cs::engine::GetRenderTargetTexture(kVatsMaskTarget);
 		auto* vatsSourceSRV = cs::engine::GetRenderTargetSRV(kVatsMaskTarget);
+		D3D11_TEXTURE2D_DESC vatsDesc{};
+		if (vatsSource) {
+			vatsSource->GetDesc(&vatsDesc);
+		}
 		const bool vats = vatsEffect && vatsEffect->IsActive() && vatsSource && vatsSourceSRV &&
-		                  EnsureShaderReadableCopy(vatsMaskFull, vatsSource, DXGI_FORMAT_R8G8B8A8_UNORM,
+		                  EnsureShaderReadableCopy(vatsMaskFull, vatsSource, vatsDesc.Format,
 							  "Upscaling/VatsMaskFull", true);
 
 		const auto [renderWidth, renderHeight] = GetRenderSize();
