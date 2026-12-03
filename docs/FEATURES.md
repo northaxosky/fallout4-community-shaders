@@ -48,7 +48,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, DLSS-G and FSR-G transport | AutoHDR requires Effects11 | Pt | H | L | Med |
 | HorizonFix | N/A | — | Integration with a Skyrim-only companion DLL | — | L | — | High |
 | [IBL](deviations/IBL.md) | Port | Environment SH, sky SH*, ambient/fog/effect consumers, occlusion integration, specular IBL | N/A: static IBL, world-map toggle, ENB | Pt | H | L | Med |
-| Interior Sun | N/A | — | N/A: FO4 gates interior sun shadows natively; no leak seen | — | L | — | High |
+| Interior Sun | Port | Force sun shadows in sky-lit interiors (vanilla enables none), two-sided shadow casters, interior shadow distance, AI light raycasts* | N/A: cell flag gate (native `0x900`), portal caster culling (previs covers it) | NS | M | S/M | Med |
 | [Light Limit Fix](deviations/LightLimitFix.md) | Mixed | Forward cluster grid, strict lights, ISL attenuation, radius/lifetime, gameplay luminance, effect and water consumers, clustered light count visualization, local shadows for shadow-casting lights, TOML authoring (relocated LIGH fields), editor, diagnostics | Ext: derivation of unauthored lights from native falloff. N/A: surface clustered shading (native tiled) and its Light Limit and Strict Lights Count views, particle lights (no FO4 content), local shadow scheduler (no FO4 shadow-caster cap), Shadow Mask view (no FO4 shadow mask) | Pt | H | M | High |
 | Linear Lighting | N/A | — | N/A: linearization (FO4 is linear), ENB; shared-color compatibility lives in the substrate | Substrate | L | — | High |
 | [LOD Blending](deviations/LODBlending.md) | Port | Terrain/object LOD brightness-gamma, terrain/grass vertex-color removal | N/A: snow-LOD | Pt | H | S | High |
@@ -115,11 +115,12 @@ and deviation records.
 **Do**
 1. TruePBR (M): `feat/true-pbr`.
 2. Procedural Sun (S/M): fixes the clipped HDR sun.
-3. Wetness Effects delta (M): rain and radstorm payoff.
-4. Rain Refraction (M).
-5. Grass Collision (M): persistent trample field.
-6. Hair Specular (M): standalone.
-7. Exponential Height Fog with its Atmosphere and Fog slices (L).
+3. Interior Sun (S/M): in-game look first.
+4. Wetness Effects delta (M): rain and radstorm payoff.
+5. Rain Refraction (M).
+6. Grass Collision (M): persistent trample field.
+7. Hair Specular (M): standalone.
+8. Exponential Height Fog with its Atmosphere and Fog slices (L).
 
 **Conditional**
 - Grass Optimizations (L): only if a capture shows grass cost.
