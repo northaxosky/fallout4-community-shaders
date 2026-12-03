@@ -18,6 +18,18 @@ namespace cs::render
 	namespace
 	{
 		auto* L = cs::log::Get("cs.render.presentationhost");
+
+		constexpr UINT kInheritedFlags =
+			DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+
+		[[nodiscard]] bool SupportsTearing(IDXGIAdapter& a_adapter) noexcept
+		{
+			winrt::com_ptr<IDXGIFactory5> factory;
+			BOOL tearing = FALSE;
+			return SUCCEEDED(a_adapter.GetParent(IID_PPV_ARGS(factory.put()))) &&
+			       SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))) &&
+			       tearing;
+		}
 	}  // namespace
 
 	PresentationHost::~PresentationHost()
@@ -72,7 +84,7 @@ namespace cs::render
 				.width = a_desc.BufferDesc.Width,
 				.height = a_desc.BufferDesc.Height,
 				.format = _hdrContainer ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM,
-				.flags = a_desc.Flags
+				.flags = (a_desc.Flags & kInheritedFlags) | (SupportsTearing(*adapter) ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0)
 			};
 			if (!request.width || !request.height) {
 				RECT client{};
@@ -145,8 +157,9 @@ namespace cs::render
 		ClearSurfaces();
 		_presenter->ClearInputs(*_context11);
 		const auto& chain = _presenter->Desc();
-		L->info("Published the D3D11-facing facade at {}x{}, format {}, HDR container {}, on the {} presenter",
+		L->info("Published the D3D11-facing facade at {}x{}, format {}, HDR container {}, tearing {}, on the {} presenter",
 			chain.Width, chain.Height, static_cast<unsigned>(chain.Format), _hdrContainer,
+			(chain.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0,
 			_frameGeneration ? "D3D12 frame-generation" : "D3D11 flip");
 		return S_OK;
 	}

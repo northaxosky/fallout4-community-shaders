@@ -23,6 +23,7 @@
 - Frame Generation: new Interpolate UI setting generates frames from the final image, so the interface moves at the output frame rate.
 - Shader Fixes: new default-loaded feature for vanilla shader bugs; ambient lighting no longer leaves black pixels, lit surfaces at grazing angles no longer show rare single-pixel specks, motion blur now works on OG 1.10.163, invalid G-buffer normals no longer reach the SAO, SSLR, VATS, mod menu and deferred composite shaders, hair highlights follow the full strand direction instead of a clamped one, and the 0.6.0 water NaN and shoreline fringe fixes no longer need a CS water feature.
 - HDR Display: the level-up perk chart and similar menus no longer show the scene through them.
+- Frame Generation: with vsync off, frames no longer wait for vblank when High FPS Physics Fix is absent, so variable refresh rate works in borderless mode.
 
 ## 0.6.0
 

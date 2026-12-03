@@ -41,7 +41,7 @@ namespace cs::render
 		UINT width = 0;
 		UINT height = 0;
 		DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
-		// The game's creation flags; only the ones that survive a flip chain apply.
+		// The chain's creation flags, tearing included where the system supports it.
 		UINT flags = 0;
 	};
 

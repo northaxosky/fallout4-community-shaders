@@ -39,7 +39,12 @@ namespace cs::render
 		if (!chain) {
 			return DXGI_ERROR_INVALID_CALL;
 		}
-		return a_args.present1 ? chain->Present1(a_args.syncInterval, a_args.flags, a_args.parameters) : chain->Present(a_args.syncInterval, a_args.flags);
+		// Tearing needs interval 0 and a tearing chain; the facade is always windowed.
+		UINT flags = a_args.flags & ~DXGI_PRESENT_ALLOW_TEARING;
+		if ((desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && !a_args.syncInterval) {
+			flags |= DXGI_PRESENT_ALLOW_TEARING;
+		}
+		return a_args.present1 ? chain->Present1(a_args.syncInterval, flags, a_args.parameters) : chain->Present(a_args.syncInterval, flags);
 	}
 
 	bool PresenterChain::AcceptsSource(const SharedD3D11D3D12Texture& a_source) const noexcept

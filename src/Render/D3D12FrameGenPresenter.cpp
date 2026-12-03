@@ -34,9 +34,6 @@ namespace cs::render
 			return barrier;
 		}
 
-		constexpr UINT kInheritedFlags =
-			DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT |
-			DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
 		constexpr UINT kBufferCount = 2;
 	}  // namespace
 
@@ -132,7 +129,7 @@ namespace cs::render
 		desc.BufferCount = kBufferCount;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 		desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-		desc.Flags = a_request.flags & kInheritedFlags;
+		desc.Flags = a_request.flags;
 
 		const auto created = _provider.CreatePresentation(
 			{ .adapter = a_request.adapter,

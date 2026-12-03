@@ -16,7 +16,7 @@ namespace cs::render
 		[[nodiscard]] bool IsReady() const noexcept override { return _chain.chain && _backBuffer; }
 		[[nodiscard]] bool NeedsBridgeTextures() const noexcept override { return false; }
 		[[nodiscard]] bool FramePending() const noexcept override { return _framePending; }
-		[[nodiscard]] HRESULT PresentChain(const PresentArgs& a_args) noexcept override;
+		[[nodiscard]] HRESULT PresentChain(const PresentArgs& a_args) noexcept override { return _chain.Present(a_args); }
 		[[nodiscard]] HRESULT Present(const PresentFrame& a_frame, const PresentArgs& a_args) noexcept override;
 		[[nodiscard]] ResizeOutcome Resize(UINT a_width, UINT a_height, UINT a_flags) noexcept override;
 		void ApplyHdrColorSpace(const hdr::OutputSettings& a_settings) noexcept override { _chain.ApplyHdrColorSpace(a_settings); }
@@ -27,7 +27,6 @@ namespace cs::render
 
 		PresenterChain _chain;
 		winrt::com_ptr<ID3D11Texture2D> _backBuffer;
-		bool _tearing = false;
 		bool _framePending = false;
 	};
 }  // namespace cs::render
