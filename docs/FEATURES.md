@@ -63,7 +63,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [Screen Space GI](deviations/ScreenSpaceGI.md) | Port | AO, GI, temporal, specular GI, vertex AO (relocated), provider wiring | — | Pt | H | M | High |
 | [Screen-Space Shadows](deviations/ScreenSpaceShadows.md) | Port | Bend raymarch, direct/back visibility, tree/alpha/secondary receivers, preview/telemetry | — | Pt | H | M | High |
 | [Screenshot](deviations/Screenshot.md) | Port | SDR PNG, aspect crops, async save, clipboard, scene-only capture, HDR PNG through HDR Display; HDR AVIF pending | N/A: crop editor and preview, SDR BMP | Pt | M | S | High |
-| Shader Fixes | Extension | — | FO4-original fixes for vanilla shader bugs: ambient-gradient NaN in DFLight (ambient and character-light paths) and DFTiledLighting | Pt | M | S | High |
+| Shader Fixes | Extension | — | FO4-original fixes for vanilla shader bugs: ambient-gradient NaN in DFLight (ambient and character-light paths) and DFTiledLighting; zero-exponent `pow` NaN and first-person shore fringing in Water | Pt | M | S | High |
 | Skin | Mixed | Detail normal/color, default dual-lobe*, transmittance*, sweat inputs* | Ext: RFAOS/wet textures, wet-skin film. N/A: skin editor and per-character material layers (Skyrim FaceGen/race identity) | NS | H | M | Med |
 | [Sky Sync](deviations/SkySync.md) | Port | Alternate sun path, moon casting*, dawn/dusk + godray dimming, celestial transitions | N/A: Skyrim compat checks | Pt | M | M | Med |
 | [Subsurface Scattering](deviations/SubsurfaceScattering.md) | Mixed | Separable and Burley on native class-5 skin, per-draw Human/Base profile, character light | — | Pt | H | M | Med |

@@ -1,5 +1,7 @@
 #ifndef FO4_SHADER_FIXES_HLSLI
 #define FO4_SHADER_FIXES_HLSLI
+// SHADER_FIXES implies the substrate, which declares GuardedPow.
+#include "FO4/FO4ShaderData.hlsli"
 
 namespace ShaderFixes
 {
@@ -21,6 +23,15 @@ namespace ShaderFixes
 		return lengthSquared > 0.0 ? x * rsqrt(lengthSquared) : 0.0;
 #else
 		return normalize(x);
+#endif
+	}
+
+	float Pow(float x, float power)
+	{
+#ifdef SHADER_FIXES
+		return GuardedPow(x, power);
+#else
+		return pow(x, power);
 #endif
 	}
 }
