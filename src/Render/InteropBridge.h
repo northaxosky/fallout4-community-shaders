@@ -116,7 +116,7 @@ namespace cs::render
 			SubmissionRing& a_ring, UINT& a_cursor, SubmissionRecord*& a_record) noexcept;
 
 		// D3D11 work recorded so far finishes before the next queue submission.
-		void QueueWaitsForD3D11();
+		[[nodiscard]] HRESULT JoinD3D11() noexcept;
 		// Signals the queue after a submission; the value retires that submission.
 		[[nodiscard]] std::uint64_t SignalQueue();
 		[[nodiscard]] HRESULT D3D11WaitsForQueue(std::uint64_t a_value) noexcept;

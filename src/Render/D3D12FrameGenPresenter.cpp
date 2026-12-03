@@ -595,7 +595,7 @@ namespace cs::render
 			// D3D11 time across the round trip; minus D3D12::Present is the handoff.
 			cs::render::annotation::SpannedEvent handoff;
 			handoff.Begin("Render::PresentHandoff");
-			_bridge.QueueWaitsForD3D11();
+			DX::ThrowIfFailed(_bridge.JoinD3D11());
 			DX::ThrowIfFailed(submission->allocator->Reset());
 			DX::ThrowIfFailed(submission->commandList->Reset(
 				submission->allocator.get(), nullptr));

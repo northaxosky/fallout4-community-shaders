@@ -271,20 +271,12 @@ namespace cs::render
 		if (!_queue || !_fence12) {
 			return S_OK;
 		}
-		if (_context11 && _fence11 && _fence12) {
-			const UINT64 d3d11Idle = _nextFenceValue++;
-			const HRESULT signal =
-				_context11->Signal(_fence11.get(), d3d11Idle);
-			if (FAILED(signal)) {
-				Quarantine(
-					"The D3D11 producer fence could not be signaled.");
-				return signal;
-			}
-			const HRESULT wait = _queue->Wait(_fence12.get(), d3d11Idle);
-			if (FAILED(wait)) {
+		if (_context11 && _fence11) {
+			const HRESULT join = JoinD3D11();
+			if (FAILED(join)) {
 				Quarantine(
 					"The D3D12 queue could not join the producer fence.");
-				return wait;
+				return join;
 			}
 		}
 		const HRESULT result = WaitForGpu();
@@ -501,13 +493,15 @@ namespace cs::render
 		return nullptr;
 	}
 
-	void InteropBridge::QueueWaitsForD3D11()
+	HRESULT InteropBridge::JoinD3D11() noexcept
 	{
 		const UINT64 d3d11Ready = _nextFenceValue++;
-		DX::ThrowIfFailed(_context11->Signal(_fence11.get(), d3d11Ready));
+		if (const HRESULT signal = _context11->Signal(_fence11.get(), d3d11Ready); FAILED(signal)) {
+			return signal;
+		}
 		// An unflushed Signal leaves the queue waiting on commands not yet submitted.
 		_context11->Flush();
-		DX::ThrowIfFailed(_queue->Wait(_fence12.get(), d3d11Ready));
+		return _queue->Wait(_fence12.get(), d3d11Ready);
 	}
 
 	std::uint64_t InteropBridge::SignalQueue()
@@ -566,7 +560,7 @@ namespace cs::render
 			SubmissionRecord* submission = nullptr;
 			DX::ThrowIfFailed(AcquireSubmission(
 				_srSubmissions, _nextSrSubmission, submission));
-			QueueWaitsForD3D11();
+			DX::ThrowIfFailed(JoinD3D11());
 			DX::ThrowIfFailed(submission->allocator->Reset());
 			DX::ThrowIfFailed(submission->commandList->Reset(
 				submission->allocator.get(), nullptr));
