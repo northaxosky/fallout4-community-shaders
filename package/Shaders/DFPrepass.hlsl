@@ -135,6 +135,7 @@
 #	endif
 
 #	include "FO4/FO4ShaderData.hlsli"
+#	include "FO4/ShaderFixes.hlsli"
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || DISMEMBERMENT_MEATCUFF)
@@ -1452,9 +1453,8 @@ struct PS_OUTPUT
 	                                    2.0 -
 	                                1.0;
 		float3 hairVector = normalize(hairMaterialVector);
-		output.auxA.x = dot(tNorm, hairVector);
-		output.auxA.y = dot(bNorm, hairVector);
-		output.auxA.z = dot(nGeom, hairVector);
+		float3 hairDirection = float3(dot(tNorm, hairVector), dot(bNorm, hairVector), dot(nGeom, hairVector));
+		output.auxA.xyz = ShaderFixes::EncodeHairDirection(hairDirection);
 #	endif
 
 #	if PIPBOY_SCREEN && ADDITIONAL_ALPHA_MASK

@@ -302,7 +302,7 @@ namespace
 			ABI(FO4SharedDataCB, VanillaPBRBaseF0Multiplier), ABI(FO4SharedDataCB, VanillaPBRMinF0),
 			ABI(FO4SharedDataCB, VanillaPBRSplitScreen), ABI(FO4SharedDataCB, VanillaPBRSplitPosition),
 			ABI(FO4SharedDataCB, VanillaPBREnableEyeSpecialHandling), ABI(FO4SharedDataCB, VanillaPBRSplitMode),
-			ABI(FO4SharedDataCB, VanillaPBRLiveEnvironment), ABI(FO4SharedDataCB, pad2),
+			ABI(FO4SharedDataCB, VanillaPBRLiveEnvironment), ABI(FO4SharedDataCB, ShaderFixesFlags),
 			ABI(FO4SharedDataCB, EnabledDynamicCubemaps), ABI(FO4SharedDataCB, EnabledWaterEffects),
 			ABI(FO4SharedDataCB, EnabledTerrainVariation), ABI(FO4SharedDataCB, EnabledSkylighting),
 			ABI(FO4SharedDataCB, EnabledScreenSpaceGI), ABI(FO4SharedDataCB, EnabledUnifiedWater),

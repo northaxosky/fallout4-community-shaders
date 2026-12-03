@@ -14,6 +14,7 @@
 #endif
 // FO4: IBL tints native fog colors before the final blend.
 #include "FO4/FogConsumer.hlsli"
+#include "FO4/ShaderFixes.hlsli"
 #ifdef SUBSURFACE_SCATTERING
 #	include "FO4/SubsurfaceScattering/Consumer.hlsli"
 #else
@@ -315,7 +316,7 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT output;
 	float2 uv = input.position.xy * VPOSOffset_row0.xy;
-	float3 shadingData = g_tGbufferShadingData.SampleLevel(g_sGbufferShadingData, uv, 0).xyw;
+	float3 shadingData = ShaderFixes::VanillaMaterial(g_tGbufferShadingData.SampleLevel(g_sGbufferShadingData, uv, 0)).xyw;
 	float3 ambientA = g_tAmbientDiffuseA.SampleLevel(g_sAmbientDiffuseA, uv, 0).xyz;
 #	if AMBIENT_DIFFUSE_SET_B
 	float3 ambientB = g_tAmbientDiffuseB.SampleLevel(g_sAmbientDiffuseB, uv, 0).xyz;
@@ -657,7 +658,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 uv = input.position.xy * VPOSOffset_row0.xy;
 
 	float3 shadingData =
-		g_tGbufferShadingData.SampleLevel(g_sGbufferShadingData, uv, 0).xyw;
+		ShaderFixes::VanillaMaterial(g_tGbufferShadingData.SampleLevel(g_sGbufferShadingData, uv, 0)).xyw;
 	float depth = g_tMainDepth.SampleLevel(g_sMainDepth, uv, 0).x;
 #	if defined(OG) && FO4_SKIN_BLUR
 	// OG schedules the skin sample ahead of the depth branch.
@@ -1147,7 +1148,7 @@ float3 composeAmbient(float2 coordinate, float3 directLighting, float glossFacto
 float4 main(float4 position : SV_POSITION) : SV_Target0
 {
 	float2 coordinate = position.xy * screenSetup[0].xy;
-	float3 surface = surfaceTexture.SampleLevel(surfaceSampler, coordinate, 0.0).xyw;
+	float3 surface = ShaderFixes::VanillaMaterial(surfaceTexture.SampleLevel(surfaceSampler, coordinate, 0.0)).xyw;
 #	if !FOGSTACK
 
 	float3 directLighting = sampleDirectLighting(coordinate);
@@ -1420,7 +1421,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 {
 	float2 uv = svpos.xy * VPOSOffset.xy;
 
-	float3 surf = TexSurface.SampleLevel(SampSurface, uv, 0).xyw;
+	float3 surf = ShaderFixes::VanillaMaterial(TexSurface.SampleLevel(SampSurface, uv, 0)).xyw;
 	float depth = TexDepth.SampleLevel(SampDepth, uv, 0).x;
 #	if defined(OG)
 	// OG schedules TexA ahead of the depth branch.
@@ -2437,7 +2438,7 @@ float4 main(PSInput input) : SV_Target0
 #	if !COMPOSITE_MATERIAL_EXCLUSION
 	float4 base = baseTexture.SampleLevel(baseSampler, uv, 0.0);
 #	endif
-	float3 typeData = typeTexture.SampleLevel(typeSampler, uv, 0.0).xyw;
+	float3 typeData = ShaderFixes::VanillaMaterial(typeTexture.SampleLevel(typeSampler, uv, 0.0)).xyw;
 #	if !COMPOSITE_MATERIAL_EXCLUSION
 	float3 diffuse = diffuseTexture.SampleLevel(diffuseSampler, uv, 0.0).xyz;
 #		ifdef TILED_LIGHTS

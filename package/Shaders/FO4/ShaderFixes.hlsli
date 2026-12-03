@@ -35,6 +35,44 @@ namespace ShaderFixes
 #endif
 	}
 
+#ifdef FO4CS_SUBSTRATE
+	// One frame-wide switch keeps the MRT3 writer and every reader in step.
+	bool HairDirectionEncoded()
+	{
+		return (FO4SharedData::ShaderFixesFlags & ShaderFixesFlags::EncodedHairDirection) != 0;
+	}
+#endif
+
+	// MRT3 is UNORM, so vanilla's signed hair strand direction clamps at zero.
+	float3 EncodeHairDirection(float3 direction)
+	{
+#ifdef FO4CS_SUBSTRATE
+		return HairDirectionEncoded() ? direction * 0.5 + 0.5 : direction;
+#else
+		return direction;
+#endif
+	}
+
+	float3 HairDirection(float4 material)
+	{
+#ifdef FO4CS_SUBSTRATE
+		return HairDirectionEncoded() ? material.xyz * 2.0 - 1.0 : material.xyz;
+#else
+		return material.xyz;
+#endif
+	}
+
+	// MRT3 as vanilla stored it, for readers taking hair xyz as material data.
+	float4 VanillaMaterial(float4 material)
+	{
+#ifdef FO4CS_SUBSTRATE
+		bool hair = abs(material.w * 255.0 - 1.0) < 0.25;
+		if (hair && HairDirectionEncoded())
+			material.xyz = saturate(material.xyz * 2.0 - 1.0);
+#endif
+		return material;
+	}
+
 	// max(N.V, N.L) is 0 only when N.L <= 0; 0 * Inf there is NaN.
 	float LitOnly(float nDotL, float value)
 	{

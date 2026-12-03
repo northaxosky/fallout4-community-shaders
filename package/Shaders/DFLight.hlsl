@@ -561,7 +561,8 @@ PS_OUTPUT main(PS_INPUT input)
 
 #	ifndef ATTENUATION_ONLY
 
-	float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+	float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+	float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 #		if defined(OG)
 	// OG reads albedo alpha before the normal because sampling is outside the material branch.
 	float albedoTopW = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv).w;
@@ -858,8 +859,8 @@ attenuation = attenuation * shadowFactor;
 			float posViewLenInv = rsqrt(dot(-posView, -posView));
 			float3 viewDirNeg = -posView * posViewLenInv.xxx;
 #		endif
-			float skinNdotL = dot(matSample.xyz, lightDir);
-			float skinNdotV = dot(matSample.xyz, viewDirNeg);
+			float skinNdotL = dot(ShaderFixes::HairDirection(matStored), lightDir);
+			float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 			float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 			float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 #		ifdef FO4_DEFERRED_BRANCH_LOCAL_NDOTL
@@ -1643,7 +1644,8 @@ float2 goboUV = float2(omniUV.x,
 		posViewH.w = dot(reprojRow3, pos4);
 		float3 posView = posViewH.xyz / posViewH.www;
 
-		float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 		float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -1709,8 +1711,8 @@ float2 goboUV = float2(omniUV.x,
 		float brdfModulator = 0.0;
 		float brdfShadowMix = 0.0;
 		if (isMaterial1) {
-			float skinNdotL = dot(matSample.xyz, LightVector.xyz);
-			float skinNdotV = dot(matSample.xyz, viewDirNeg);
+			float skinNdotL = dot(ShaderFixes::HairDirection(matStored), LightVector.xyz);
+			float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 			float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 			float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 
@@ -2319,7 +2321,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		posViewH.w = dot(reprojRow3, pos4);
 		float3 posView = posViewH.xyz / posViewH.www;
 
-		float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 		float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -2508,8 +2511,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float brdfModulator = 0.0;
 			float brdfShadowMix = 0.0;
 			if (isMaterial1) {
-				float skinNdotL = dot(matSample.xyz, LightVector.xyz);
-				float skinNdotV = dot(matSample.xyz, viewDirNeg);
+				float skinNdotL = dot(ShaderFixes::HairDirection(matStored), LightVector.xyz);
+				float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 				float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 				float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 
@@ -3448,7 +3451,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			posViewH.w = dot(reprojRow3, pos4);
 			float3 posView = posViewH.xyz / posViewH.www;
 
-			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 			float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -3517,8 +3521,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float brdfModulator = 0.0;
 			float brdfShadowMix = 0.0;
 			if (isMaterial1) {
-				float skinNdotL = dot(matSample.xyz, LightVector.xyz);
-				float skinNdotV = dot(matSample.xyz, viewDirNeg);
+				float skinNdotL = dot(ShaderFixes::HairDirection(matStored), LightVector.xyz);
+				float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 				float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 				float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 
@@ -4031,7 +4035,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 			float3 lightDir = toLight * rsqrt(toLightLenSq);
-			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 #	if defined(OG)
 			// OG reads albedo alpha before the normal because sampling is outside the material branch.
 			float albedoTopW = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv).w;
@@ -4071,8 +4076,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				float posViewLenInv = rsqrt(dot(-posView, -posView));
 				float3 viewDirNeg = -posView * posViewLenInv.xxx;
 #	endif
-				float skinNdotL = dot(matSample.xyz, lightDir);
-				float skinNdotV = dot(matSample.xyz, viewDirNeg);
+				float skinNdotL = dot(ShaderFixes::HairDirection(matStored), lightDir);
+				float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 				float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 				float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 #	ifndef SPECULAR
@@ -5155,7 +5160,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 	float3 lightDir = LightVector.xyz;
 #	endif
 
-			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 #	ifdef DIRECTIONAL
 			float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 #	elif defined(OG)
@@ -5251,8 +5257,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	else
 		float albedoAlpha = albedoSample.w;
 #	endif
-				float skinNdotL = dot(matSample.xyz, lightDir);
-				float skinNdotV = dot(matSample.xyz, viewDirNeg);
+				float skinNdotL = dot(ShaderFixes::HairDirection(matStored), lightDir);
+				float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 				float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 				float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 #	ifndef SPECULAR

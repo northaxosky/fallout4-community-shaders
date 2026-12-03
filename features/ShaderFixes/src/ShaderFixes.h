@@ -20,5 +20,6 @@ namespace cs::features
 		std::string GetFeatureSummary() const override { return "Fixes for bugs in vanilla shaders."; }
 
 		void Load() override;
+		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
 	};
 }

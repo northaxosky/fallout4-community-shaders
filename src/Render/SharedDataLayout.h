@@ -118,7 +118,7 @@ namespace cs::render
 		float VanillaPBRSplitPosition = 0.5f;
 		std::uint32_t VanillaPBREnableEyeSpecialHandling = 0;
 		std::uint32_t VanillaPBRSplitMode = 0, VanillaPBRLiveEnvironment = 0;
-		std::uint32_t pad2 = 0;
+		std::uint32_t ShaderFixesFlags = 0;
 	};
 	static_assert(sizeof(FO4SharedDataCB) == 208);
 	static_assert(offsetof(FO4SharedDataCB, DebugOwner) == 0);
@@ -152,7 +152,7 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBREnableEyeSpecialHandling) == 192);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRSplitMode) == 196);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRLiveEnvironment) == 200);
-	static_assert(offsetof(FO4SharedDataCB, pad2) == 204);
+	static_assert(offsetof(FO4SharedDataCB, ShaderFixesFlags) == 204);
 
 	[[nodiscard]] inline FrameDataCB PackFrameData(
 		const engine::WorldCameraRecord& a_camera, DirectX::XMFLOAT2 a_ratio,
