@@ -533,7 +533,7 @@ namespace cs
 				feature->_enabled.store((*featureTable)["enabled"].value_or(feature->DefaultEnabled()), std::memory_order_release);
 
 				const auto* deactivation = compat::Find(*feature);
-				const bool desiredActive = feature_config::ParseActivation(*featureTable) && !deactivation;
+				const bool desiredActive = feature_config::ParseActivation(key, *featureTable) && !deactivation;
 				feature->SetState({ .desiredActive = desiredActive,
 					.runtimeState = desiredActive ? FeatureRuntimeState::kPending : FeatureRuntimeState::kInactive,
 					.detail = deactivation ? std::string(deactivation->rule.reason) : std::string{} });

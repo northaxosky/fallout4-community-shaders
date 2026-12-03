@@ -56,7 +56,7 @@ if ($PSCmdlet.ShouldProcess($modPath, "build, install and deploy with $Toml")) {
 	if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit $LASTEXITCODE)." }
 	New-Item -ItemType Directory -Force (Join-Path $modPath $plugin) | Out-Null
 	$settings = Get-Content -LiteralPath $Toml -Raw
-	# A feature without a load key stays unloaded, so derive the list from the sources.
+	# Unpinned features get an explicit load key, so derive the list from the sources.
 	$features = Get-ChildItem (Join-Path $root 'features\*\src\*.h') |
 		Select-String -Pattern 'GetName\(\) const override \{ return "(\w+)"; \}' |
 		ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique

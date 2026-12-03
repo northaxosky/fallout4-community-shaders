@@ -79,7 +79,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	auto registry = cs::settings::BuildCoreRegistry();
 	for (auto* feature : cs::FeatureManager::Get().GetRegisteredFeatures())
 		cs::settings::AddFeatureSections(
-			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->GetWeatherProfiles() != nullptr,
+			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->DefaultLoaded(), feature->GetWeatherProfiles() != nullptr,
 			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
 	const auto config = cs::feature_config::Initialize(std::move(registry));
 	if (!config.error.empty())
