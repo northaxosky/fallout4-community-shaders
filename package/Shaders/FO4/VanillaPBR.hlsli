@@ -149,7 +149,8 @@ namespace VanillaPBR
 		if (masked)
 			specular *= intensity;
 		// FO4: native specular accumulation is not divided by three.
-		return specular * (NdotL * Math::PI);
+		float outputScale = NdotL * Math::PI;
+		return min(specular * outputScale, 15.0 * intensity * outputScale);
 	}
 
 #ifdef VANILLA_PBR_FULLSCREEN_DEBUG
