@@ -51,6 +51,8 @@ namespace cs::settings
 		bool openMap = false;
 		// Shared by fields without their own description.
 		std::string description;
+		// Open map whose values are tables of these fields; empty for none.
+		SchemaView entry;
 	};
 
 	using Registry = std::vector<Section>;

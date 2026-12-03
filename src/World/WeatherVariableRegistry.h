@@ -187,13 +187,10 @@ namespace cs::weather
 
 		bool ParseOverride(const toml::table& a_values, Override& a_value, std::string& a_error) const
 		{
-			if (const auto* enabled = a_values.get(kEnabledKey)) {
-				if (!enabled->is_boolean()) {
-					a_error = std::string(kEnabledKey) + ": expected boolean";
-					return false;
-				}
-				a_value.enabled = enabled->value<bool>().value();
-			}
+			EntryFlags flags;
+			if (!settings::ParseTable(kEntryFlags, a_values, flags, a_error))
+				return false;
+			a_value.enabled = flags.enabled;
 			auto settingsTable = a_values;
 			settingsTable.erase(kEnabledKey);
 			for (const auto& [name, entry] : settingsTable) {

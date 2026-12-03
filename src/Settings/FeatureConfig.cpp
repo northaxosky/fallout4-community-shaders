@@ -312,7 +312,7 @@ namespace cs::feature_config
 			if (!node)
 				continue;
 			if (const auto value = field.read(*node); !value) {
-				a_warnings.push_back(std::string(a_path) + "." + value.error() + " (was " + FormatNode(*node) + "); using default");
+				a_warnings.push_back(std::string(a_path) + "." + value.error() + " (was " + FormatNode(*node) + "); ignoring");
 				a_table.erase(field.key);
 				++reset;
 			}
@@ -363,6 +363,11 @@ namespace cs::feature_config
 
 	namespace
 	{
+		std::string UnknownKeyWarning(std::string_view a_path)
+		{
+			return "Unknown configuration key or section '" + std::string(a_path) + "'; ignoring";
+		}
+
 		void CollectUnknownConfigurationWarnings(
 			const toml::table& a_table,
 			const settings::Registry& a_registry,
@@ -382,7 +387,7 @@ namespace cs::feature_config
 					       std::equal(a_path.begin(), a_path.end(), candidate.path.begin());
 				});
 				if (!knownSection) {
-					a_warnings.push_back("Unknown configuration key or section '" + FormatPath(a_path) + "'; ignoring");
+					a_warnings.push_back(UnknownKeyWarning(FormatPath(a_path)));
 				} else if (const auto* table = value.as_table()) {
 					CollectUnknownConfigurationWarnings(*table, a_registry, a_path, a_warnings);
 				} else {
@@ -407,8 +412,32 @@ namespace cs::feature_config
 			std::vector<std::string> path;
 			CollectUnknownConfigurationWarnings(a_loaded, a_registry, path, result.warnings);
 			for (const auto& section : a_registry) {
-				if (auto* table = FindTable(a_loaded, std::span{ section.path }))
-					result.resetValues += Sanitize(section.fields, *table, FormatPath(section.path), result.warnings);
+				auto* table = FindTable(a_loaded, std::span{ section.path });
+				if (!table)
+					continue;
+				const auto sectionPath = FormatPath(section.path);
+				result.resetValues += Sanitize(section.fields, *table, sectionPath, result.warnings);
+				if (section.entry.empty())
+					continue;
+				for (auto it = table->begin(); it != table->end();) {
+					const auto entryPath = sectionPath + "." + FormatKey(it->first.str());
+					if (auto* entry = it->second.as_table()) {
+						for (auto key = entry->begin(); key != entry->end();) {
+							if (std::ranges::find(section.entry, key->first.str(), &settings::FieldView::key) != section.entry.end()) {
+								++key;
+								continue;
+							}
+							result.warnings.push_back(UnknownKeyWarning(entryPath + "." + FormatKey(key->first.str())));
+							key = entry->erase(key);
+						}
+						result.resetValues += Sanitize(section.entry, *entry, entryPath, result.warnings);
+						++it;
+					} else {
+						result.warnings.push_back(entryPath + ": expected a table (was " + FormatNode(it->second) + "); ignoring");
+						it = table->erase(it);
+						++result.resetValues;
+					}
+				}
 			}
 			result.document = RenderDocument(a_registry, a_loaded);
 			result.root = toml::parse(result.document);

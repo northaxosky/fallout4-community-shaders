@@ -153,7 +153,7 @@ namespace cs::settings
 		std::string_view a_key,
 		SchemaView a_schema,
 		bool a_loadDefault,
-		bool a_weatherProfiles = false,
+		SchemaView a_weatherEntry = {},
 		std::optional<bool> a_enabledDefault = std::nullopt)
 	{
 		auto activation = MakeSchemaView(core::kActivation);
@@ -163,7 +163,7 @@ namespace cs::settings
 		a_registry.push_back({ { "features", std::string(a_key) }, std::move(activation) });
 		if (!a_schema.empty())
 			a_registry.push_back({ { "features", std::string(a_key), "settings" }, std::move(a_schema) });
-		if (a_weatherProfiles)
-			a_registry.push_back({ { "features", std::string(a_key), "weather" }, {}, true });
+		if (!a_weatherEntry.empty())
+			a_registry.push_back({ .path = { "features", std::string(a_key), "weather" }, .openMap = true, .entry = std::move(a_weatherEntry) });
 	}
 }

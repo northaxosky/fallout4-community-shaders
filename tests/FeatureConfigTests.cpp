@@ -82,10 +82,11 @@ namespace
 			}
 			return a_key != "ImageBasedLighting";
 		};
+		const cs::weather::VariableRegistry iblWeather{ image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables };
 		for (const auto& [key, schema] : features) {
 			AddFeatureSections(
 				registry, key, schema, std::string_view(key) == "ShaderFixes",
-				std::string_view(key) == "ImageBasedLighting",
+				std::string_view(key) == "ImageBasedLighting" ? iblWeather.Entry() : SchemaView{},
 				enabledDefault(key));
 		}
 		return registry;
@@ -218,8 +219,10 @@ namespace
 	{
 		namespace ibl = cs::features::image_based_lighting;
 		using Profiles = cs::weather::VariableRegistry<std::remove_cv_t<decltype(ibl::kWeatherSchema)>>;
-		WriteFile(a_path, "[features.ImageBasedLighting.weather]\n\"0x1~Fallout4.esm\" = { __enabled = true, SkyIBLScale = 2.0 }\n");
-		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		// A bad value, key or entry drops alone instead of failing the feature.
+		WriteFile(a_path, "[features.ImageBasedLighting.weather]\n\"0x1~Fallout4.esm\" = { __enabled = true, SkyIBLScale = 2.0, EnvIBLScale = 'high', SkyIBLScal = 2.0 }\n\"0x2~Fallout4.esm\" = 1\n");
+		const auto loaded = InitializeAt(a_path, a_registry);
+		CHECK(loaded.error.empty() && loaded.warnings.size() == 3);
 		std::string error;
 		Profiles edited{ ibl::kWeatherSchema, ibl::kWeatherVariables };
 		CHECK(edited.Configure(LoadFile(a_path).table["features"]["ImageBasedLighting"]["weather"].node(), error));
