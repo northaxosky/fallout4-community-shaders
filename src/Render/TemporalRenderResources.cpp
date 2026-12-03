@@ -290,6 +290,36 @@ namespace cs::render
 		return ok;
 	}
 
+	bool TemporalRenderer::RebuildSuperResolution(RebuildReason a_reason)
+	{
+		const auto method = GetUpscaleMethod();
+		const auto sizeResult = PrepareRenderSize(cs::engine::GetGraphicsState(), method);
+		const bool ready = sizeResult.Succeeded() && CheckResources(method) && PreflightExternalResolve(method);
+		_spatialFallbackPreflightReady.store(ready, std::memory_order_release);
+		_resourcesReady.store(ready, std::memory_order_release);
+		if (ready) {
+			_renderSize.CommitRequested();
+			if (a_reason != RebuildReason::kFrame) {
+				L->info("Upscaling resources are ready after {}", magic_enum::enum_name(a_reason));
+			}
+			return true;
+		}
+		if (IsExternalUpscaler(method)) {
+			if (!sizeResult.Succeeded()) {
+				render::TemporalPipeline::Get().PostFailure(
+					render::temporal::FailureDomain::kSuperResolution,
+					std::format("Super-resolution render-size query failed: {} (SDK {})", sizeResult.message, sizeResult.sdkResult));
+			} else {
+				render::TemporalPipeline::Get().PostFailure(
+					render::temporal::FailureDomain::kEngine,
+					std::format("External super resolution resources failed preflight ({}) before reduced-resolution commitment.",
+						magic_enum::enum_name(a_reason)));
+			}
+		}
+		RestoreNativeFrameState();
+		return false;
+	}
+
 	ID3D11ComputeShader* TemporalRenderer::GetEncodeTexturesCS()
 	{
 		auto upscaleMethod = GetUpscaleMethod();
@@ -433,15 +463,6 @@ namespace cs::render
 		cs::render::annotation::SetName(
 			upscaleRasterizerState.get(), "Upscaling/DepthUpscale.RasterizerState");
 
-		const auto method = GetUpscaleMethod();
-		const auto sizeResult =
-			PrepareRenderSize(cs::engine::GetGraphicsState(), method);
-		const bool resourcesReady =
-			sizeResult.Succeeded() && CheckResources(method);
-		const bool ok =
-			resourcesReady && PreflightExternalResolve(method);
-		_spatialFallbackPreflightReady.store(ok, std::memory_order_release);
-
 		if (render::TemporalPipeline::Get().IsFrameGenerationPresenterActive() && !_copyDepthForFrameGenerationCS) {
 			_copyDepthForFrameGenerationCS = cs::util::CompileComputeShader("Upscaling/CopyDepthForFrameGeneration.CS", kCopyDepthForFrameGenerationPath);
 			if (!_copyDepthForFrameGenerationCS) {
@@ -450,29 +471,7 @@ namespace cs::render
 			}
 		}
 
-		// Failed setup prevents the plugin from committing reduced-resolution rendering.
-		_resourcesReady.store(ok, std::memory_order_release);
-		if (ok) {
-			_renderSize.CommitRequested();
-			L->info("Created upscaling resources after render-target creation");
-		} else if (IsExternalUpscaler(method)) {
-			if (!sizeResult.Succeeded()) {
-				render::TemporalPipeline::Get().PostFailure(
-					render::temporal::FailureDomain::kSuperResolution,
-					std::format(
-						"Super-resolution render-size query failed: {} (SDK {})",
-						sizeResult.message,
-						sizeResult.sdkResult));
-			} else {
-				render::TemporalPipeline::Get().PostFailure(
-					render::temporal::FailureDomain::kEngine,
-					"External super resolution resources failed preflight before reduced-resolution commitment.");
-			}
-			RestoreNativeFrameState();
-			L->error(
-				"Upscaling resources were not created after render-target creation; "
-				"the game renders natively");
-		}
+		RebuildSuperResolution(RebuildReason::kTargetsCreated);
 	}
 
 	void TemporalRenderer::InvalidateEngineDerivedResources()
@@ -483,53 +482,8 @@ namespace cs::render
 		_frameGenerationSnapshot.Invalidate();
 		// Restore native ratios/offsets and clear the latch so a later non-driving frame can't strand a sub-rect.
 		RestoreNativeFrameState();
-		_resourcesReady.store(false, std::memory_order_release);
-		_spatialFallbackPreflightReady.store(false, std::memory_order_release);
-
-		const auto method = GetUpscaleMethod();
-		const auto release =
-			render::TemporalPipeline::Get().DestroySuperResolutionResources(method);
-		if (!release.Succeeded()) {
-			render::TemporalPipeline::Get().PostFailure(
-				release.failureDomain ==
-						render::temporal::FailureDomain::kNone ?
-					render::temporal::FailureDomain::kSuperResolution :
-					release.failureDomain,
-				release.message.empty() ? "Super-resolution resources could not be retired." : release.message);
-			return;
-		}
-
-		DestroyUpscalingTextureResources(method);
-		_upscaledThisFrame = false;
 		_spatialFallbackThisFrame.store(false, std::memory_order_release);
-		_srPublishedToFramebuffer.store(false, std::memory_order_release);
-
-		auto* state = cs::engine::GetGraphicsState();
-		const auto sizeResult = PrepareRenderSize(state, method);
-		bool recreated = sizeResult.Succeeded();
-		recreated = recreated &&
-		            CreateUpscalingTextureResources(method);
-		recreated = recreated && PreflightExternalResolve(method);
-		if (recreated) {
-			_renderSize.CommitRequested();
-		} else {
-			if (IsExternalUpscaler(method)) {
-				if (!sizeResult.Succeeded()) {
-					render::TemporalPipeline::Get().PostFailure(
-						render::temporal::FailureDomain::kSuperResolution,
-						std::format(
-							"Super-resolution render-size query failed: {} (SDK {})",
-							sizeResult.message,
-							sizeResult.sdkResult));
-				} else {
-					render::TemporalPipeline::Get().PostFailure(
-						render::temporal::FailureDomain::kEngine,
-						"External super resolution resources failed resize preflight before reduced-resolution commitment.");
-				}
-			}
-			RestoreNativeFrameState();
-		}
-		_resourcesReady.store(recreated, std::memory_order_release);
+		RebuildSuperResolution(RebuildReason::kResized);
 		render::TemporalPipeline::Get().RequestSuperResolutionReset();
 		render::TemporalPipeline::Get().RequestFrameGenerationReset();
 	}

@@ -584,8 +584,9 @@ namespace cs::render
 			}
 		}
 
-		const bool srMethodChange = pending->superResolution != current.superResolution;
-		const bool srChange = srMethodChange || pending->qualityMode != current.qualityMode;
+		const bool srChange =
+			pending->superResolution != current.superResolution ||
+			pending->qualityMode != current.qualityMode;
 		if (srChange &&
 			temporal::IsExternalUpscaler(pending->superResolution)) {
 			auto* provider =
@@ -617,26 +618,6 @@ namespace cs::render
 						temporal::FailureDomain::kSuperResolution :
 						validation.failureDomain;
 				_impl->failure = validation.message.empty() ? "The requested super-resolution configuration was rejected." : validation.message;
-				return;
-			}
-		}
-
-		if (srMethodChange &&
-			temporal::IsExternalUpscaler(current.superResolution)) {
-			const auto destroy = DestroySuperResolutionResources(
-				current.superResolution);
-			if (!destroy.Succeeded()) {
-				{
-					std::scoped_lock lock(_impl->mutex);
-					_impl->topology.RejectPendingTransition(
-						pending->revision);
-				}
-				PostFailure(
-					destroy.failureDomain ==
-							temporal::FailureDomain::kNone ?
-						temporal::FailureDomain::kStreamline :
-						destroy.failureDomain,
-					destroy.message.empty() ? "Super-resolution resources could not be retired for a live transition." : destroy.message);
 				return;
 			}
 		}
@@ -1949,19 +1930,6 @@ namespace cs::render
 		temporal::SuperResolutionMethod a_method) noexcept
 	{
 		if (auto* provider = _impl->SuperResolutionProvider(a_method)) {
-			if (a_method == temporal::SuperResolutionMethod::kDLSS &&
-				!_impl->streamline.HasDLSSResources()) {
-				return {
-					.code = temporal::ProviderResultCode::kSuccess
-				};
-			}
-			if (temporal::IsFsrFamily(a_method)) {
-				if (!_impl->streamline.HasFSRResources()) {
-					return {
-						.code = temporal::ProviderResultCode::kSuccess
-					};
-				}
-			}
 			const HRESULT drainResult = _impl->bridge.Drain();
 			if (FAILED(drainResult)) {
 				return {

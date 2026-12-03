@@ -148,38 +148,12 @@ namespace cs::render
 			return;
 		}
 
-		auto upscaleMethod = GetUpscaleMethod();
-		const auto sizeResult = PrepareRenderSize(state, upscaleMethod);
-		if (!sizeResult.Succeeded()) {
-			_resourcesReady.store(false, std::memory_order_release);
-			_spatialFallbackPreflightReady.store(
-				false, std::memory_order_release);
-			render::TemporalPipeline::Get().PostFailure(
-				render::temporal::FailureDomain::kSuperResolution,
-				std::format(
-					"Super-resolution render-size query failed: {} (SDK {})",
-					sizeResult.message,
-					sizeResult.sdkResult));
-			RestoreNativeFrameState();
-			return;
-		}
-		const auto [renderWidth, renderHeight] = GetRenderSize();
-
 		// Fail closed before publishing any jitter, ratios, or mip bias.
-		const bool resourcesReady = CheckResources(upscaleMethod);
-		const bool recoveryReady =
-			resourcesReady && PreflightExternalResolve(upscaleMethod);
-		_spatialFallbackPreflightReady.store(
-			recoveryReady, std::memory_order_release);
-		if (!recoveryReady) {
-			_resourcesReady.store(false, std::memory_order_release);
-			render::TemporalPipeline::Get().PostFailure(
-				render::temporal::FailureDomain::kEngine,
-				"External super resolution recovery resources failed preflight before reduced-resolution commitment.");
-			RestoreNativeFrameState();
+		if (!RebuildSuperResolution(RebuildReason::kFrame)) {
 			return;
 		}
-		_renderSize.CommitRequested();
+		const auto upscaleMethod = GetUpscaleMethod();
+		const auto [renderWidth, renderHeight] = GetRenderSize();
 
 		float2 screenSize{ (float)state->screenWidth, (float)state->screenHeight };
 		const bool upscalerActive = IsExternalUpscaler(upscaleMethod);

@@ -208,18 +208,10 @@ namespace cs::features
 		}
 		[[nodiscard]] render::temporal::ProviderResult
 		DestroyDLSSResources() noexcept;
-		[[nodiscard]] bool HasDLSSResources() const noexcept
-		{
-			return _dlssResourcesConfigured;
-		}
 		[[nodiscard]] render::temporal::ProviderResult
 		DestroyFSRResources(
 			sl::FSRAlgorithm a_algorithm =
 				sl::FSRAlgorithm::eFSR3) noexcept;
-		[[nodiscard]] bool HasFSRResources() const noexcept
-		{
-			return _fsrResourcesConfigured;
-		}
 
 	private:
 		[[nodiscard]] render::temporal::ProviderResult

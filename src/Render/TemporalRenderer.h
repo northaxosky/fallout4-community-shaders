@@ -163,6 +163,14 @@ namespace cs::render
 		void SetFrameGenerationInputsReady(bool a_ready) noexcept;
 		temporal::SuperResolutionMethod GetUpscaleMethod() const;
 
+		enum class RebuildReason : std::uint8_t
+		{
+			kFrame,
+			kTargetsCreated,
+			kResized
+		};
+		// Failure latches native rendering until the next render-target creation.
+		bool RebuildSuperResolution(RebuildReason a_reason);
 		bool CheckResources(temporal::SuperResolutionMethod a_upscalemethod);
 		bool CreateUpscalingTextureResources(temporal::SuperResolutionMethod a_upscalemethod);
 		void DestroyUpscalingTextureResources(temporal::SuperResolutionMethod a_upscalemethod);
