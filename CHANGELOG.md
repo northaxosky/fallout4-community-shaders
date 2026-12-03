@@ -21,6 +21,7 @@
 - Subsurface Scattering: skin on a mesh with a fixed or empty bound is no longer left unblurred.
 - Cloud Shadows: lit effects such as smoke and mist take cloud shadows from the sun.
 - Frame Generation: new Interpolate UI setting generates frames from the final image, so the interface moves at the output frame rate.
+- Shader Fixes: new default-loaded feature for vanilla shader bugs; ambient lighting no longer leaves black pixels.
 
 ## 0.6.0
 

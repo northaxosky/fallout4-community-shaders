@@ -50,7 +50,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Features
 
-> Features ship **inactive** and are not all fully validated. See
+> Features except Shader Fixes ship **inactive** and are not all fully validated. See
 > [activation](#feature-activation).
 
 | Feature | Purpose |
@@ -73,6 +73,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Image Based Lighting** | Ambient light and fog tint from environment and sky cubemaps; requires Dynamic Cubemaps. |
 | **Water Effects** | Water parallax and sunlight caustics on submerged surfaces. |
 | **Unified Water** | Distant water matches near water; placed water keeps vanilla distance rendering. |
+| **Shader Fixes** | Fixes for bugs in vanilla shaders, such as black pixels in ambient lighting. |
 | **Motion Vector Fixes** | Motion-data corrections for temporal rendering. |
 | **Upscaling** | TAA, FSR 3/4, and DLSS. |
 | **Frame Generation** | FSR 3/4, DLSS, and supported Multi Frame Generation modes. |
@@ -87,7 +88,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Feature activation
 
-Every feature starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
+Every feature except Shader Fixes starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
 
 ```toml
 [features.ScreenSpaceShadows]
