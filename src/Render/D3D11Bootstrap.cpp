@@ -100,11 +100,8 @@ namespace cs::d3d11
 				if (!synchronized.error.empty())
 					CacheL->warn("Shader cache: {}", synchronized.error);
 			}
-			std::string error;
 			const auto cacheSettings = settings::ParseCoreSection(
-				settings::core::kShaderCache, feature_config::GetRoot(), "shader_cache", error);
-			if (!error.empty())
-				CacheL->warn("{}; using the default", error);
+				settings::core::kShaderCache, feature_config::GetRoot(), "shader_cache");
 			const auto cap = static_cast<std::uint64_t>(cacheSettings.maxSizeMb) * 1024 * 1024;
 			shader_cache::SetShaderCacheMaxBytes(cap);
 			const auto usage = shader_cache::TrimCacheRecords(root, cap);

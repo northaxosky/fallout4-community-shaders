@@ -59,9 +59,7 @@ namespace cs
 		if (!menu)
 			return;
 
-		settings::core::Menu selection;
-		if (std::string error; !settings::ParseTable(settings::core::kMenu, *menu, selection, error))
-			L->warn("menu.{}; ignoring the fullscreen debug view", error);
+		const auto selection = settings::ParseCoreSection(settings::core::kMenu, root, "menu");
 		if (const auto* previews = (*menu)["debug_view_previews"].as_table()) {
 			for (const auto& [feature, node] : *previews) {
 				if (const auto view = node.value<std::string>()) {

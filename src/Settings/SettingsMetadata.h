@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <optional>
 #include <string>
@@ -38,7 +39,7 @@ namespace cs::settings
 		std::optional<Value> editMinimum;
 		std::optional<Value> editMaximum;
 		ApplyTiming timing = ApplyTiming::kImmediate;
-		std::function<std::optional<Value>(const toml::node&)> read;
+		std::function<std::expected<Value, std::string>(const toml::node&)> read;
 	};
 
 	using SchemaView = std::vector<FieldView>;

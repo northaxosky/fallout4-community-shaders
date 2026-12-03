@@ -159,7 +159,7 @@ namespace
 		CHECK(!root["unknown"]);
 		CHECK(!root["features"]["RetiredFeature"]);
 		const auto activeFeature = GetFeature("ScreenSpaceShadows");
-		CHECK(activeFeature && ParseActivation(*activeFeature).load);
+		CHECK(activeFeature && ParseActivation(*activeFeature));
 
 		CHECK(UpdateOwnedSettings(path, {}));
 		const auto reset = ReadFile(a_path);
@@ -196,6 +196,7 @@ namespace
 		// A value where an owned table belongs must still render a parseable document.
 		const auto blocked = RenderDocument(a_registry, toml::parse("[features.ScreenSpaceShadows]\nsettings = false\n"));
 		CHECK(RenderDocument(a_registry, toml::parse(blocked)) == blocked);
+		CHECK(RenderDocument(a_registry, toml::parse("[features.DynamicCubemaps.settings]\nengine_cube_size = '4096'\n")) == fresh);
 
 		// Wider-range saves load clamped; bad values are rejected untouched.
 		namespace sss = cs::features::sss_settings;
@@ -249,7 +250,7 @@ namespace
 		WriteFile(a_path, invalid);
 		const auto loaded = InitializeAt(a_path, a_registry);
 		CHECK(loaded.status == FileLoadStatus::kParseError);
-		CHECK(!ParseActivation(*loaded.root["features"]["ScreenSpaceShadows"].as_table()).load);
+		CHECK(!ParseActivation(*loaded.root["features"]["ScreenSpaceShadows"].as_table()));
 		constexpr std::array path{ std::string_view("logging") };
 		CHECK(!UpdateOwnedSettings(path, toml::parse("level = 'debug'")));
 		CHECK(ReadFile(a_path) == invalid);

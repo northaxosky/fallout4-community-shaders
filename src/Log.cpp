@@ -160,7 +160,7 @@ namespace cs::log
 		return names;
 	}
 
-	void ApplyConfigFromToml(const toml::table& a_logging)
+	void ApplyConfigFromToml(const toml::table& a_root)
 	{
 		auto* logger = Get("cs.log");
 		const settings::core::Logging defaults;
@@ -170,11 +170,7 @@ namespace cs::log
 			config.channelLevels.clear();
 		}
 
-		settings::core::Logging logging;
-		if (std::string error; !settings::ParseTable(settings::core::kLogging, a_logging, logging, error)) {
-			logger->warn("logging.{}; using logging defaults", error);
-			logging = defaults;
-		}
+		const auto logging = settings::ParseCoreSection(settings::core::kLogging, a_root, "logging");
 
 		if (const auto level = LevelFromString(logging.level)) {
 			SetGlobalLevel(*level);
@@ -183,7 +179,7 @@ namespace cs::log
 			SetGlobalLevel(*LevelFromString(defaults.level));
 		}
 
-		if (const auto* channels = a_logging["channels"].as_table()) {
+		if (const auto* channels = a_root["logging"]["channels"].as_table()) {
 			for (const auto& [key, value] : *channels) {
 				const auto levelText = value.value<std::string>();
 				if (!levelText) {

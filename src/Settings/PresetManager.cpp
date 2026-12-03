@@ -470,16 +470,7 @@ namespace cs
 		activeName.clear();
 		autoLoadOnBoot = defaults.autoLoadOnBoot;
 
-		const auto table = cs::feature_config::GetRoot();
-		const auto* presetTbl = table["preset"].as_table();
-		if (!presetTbl)
-			return;
-
-		settings::core::Preset preset;
-		if (std::string error; !settings::ParseTable(settings::core::kPreset, *presetTbl, preset, error)) {
-			L->warn("preset.{}; using preset defaults", error);
-			return;
-		}
+		const auto preset = settings::ParseCoreSection(settings::core::kPreset, cs::feature_config::GetRoot(), "preset");
 		activeIdentity = REX::STR::TO_LOWER(preset.active);
 		autoLoadOnBoot = preset.autoLoadOnBoot;
 	}

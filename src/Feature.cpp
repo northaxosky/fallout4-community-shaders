@@ -411,10 +411,7 @@ namespace cs
 				live->ReloadNext(stored ? &*stored : nullptr);
 			}
 		}
-		if (const auto ownership = feature_config::ParseShaderOwnership(reloaded.root); ownership.valid)
-			ApplyShaderOwnership(ownership.config);
-		else
-			L->warn("Invalid [shader_ownership] configuration left unchanged: {}", ownership.error);
+		ApplyShaderOwnership(feature_config::ParseShaderOwnership(reloaded.root).config);
 		return true;
 	}
 
@@ -516,10 +513,6 @@ namespace cs
 				live->log = feature->Log();
 			}
 			const auto* featureTable = features->get(key)->as_table();
-			const auto activation = feature_config::ParseActivation(*featureTable);
-			if (!activation.valid) {
-				L->warn("Feature {} configuration load key must be a boolean; treating as false", key);
-			}
 
 			std::string error;
 			try {
@@ -528,14 +521,10 @@ namespace cs
 					continue;
 				}
 
-				bool enabled = feature->DefaultEnabled();
-				if (feature_config::ReadBool(*featureTable, "enabled", enabled) == feature_config::ScalarReadStatus::kWrongType) {
-					L->warn("Feature {} configuration enabled key must be a boolean; using the default", key);
-				}
-				feature->_enabled.store(enabled, std::memory_order_release);
+				feature->_enabled.store((*featureTable)["enabled"].value_or(feature->DefaultEnabled()), std::memory_order_release);
 
 				const auto* deactivation = compat::Find(*feature);
-				const bool desiredActive = activation.valid && activation.load && !deactivation;
+				const bool desiredActive = feature_config::ParseActivation(*featureTable) && !deactivation;
 				feature->SetState({ .desiredActive = desiredActive,
 					.runtimeState = desiredActive ? FeatureRuntimeState::kPending : FeatureRuntimeState::kInactive,
 					.detail = deactivation ? std::string(deactivation->rule.reason) : std::string{} });

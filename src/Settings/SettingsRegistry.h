@@ -105,17 +105,17 @@ namespace cs::settings
 		};
 	}
 
+	// The store root holds only readable values, so this cannot fail.
 	template <class... Fields>
 	typename Schema<Fields...>::SettingsType ParseCoreSection(
 		const Schema<Fields...>& a_schema,
 		const toml::table& a_root,
-		std::string_view a_section,
-		std::string& a_error)
+		std::string_view a_section)
 	{
 		typename Schema<Fields...>::SettingsType value{};
 		if (const auto* table = a_root[a_section].as_table()) {
-			if (!ParseTable(a_schema, *table, value, a_error))
-				a_error.insert(0, std::string(a_section) + ".");
+			std::string error;
+			ParseTable(a_schema, *table, value, error);
 		}
 		return value;
 	}

@@ -9,6 +9,8 @@
 #include <sstream>
 #include <system_error>
 
+#include <spdlog/spdlog.h>
+
 namespace cs::settings
 {
 	std::string FormatValue(const Value& a_value)
@@ -94,6 +96,7 @@ namespace cs::feature_config
 			settings::Registry registry;
 			std::filesystem::path path;
 			toml::table root;
+			std::size_t resetValues{};
 		};
 
 		Store& Config()
@@ -148,12 +151,12 @@ namespace cs::feature_config
 			return output.str();
 		}
 
-		template <class String>
-		const toml::table* FindTable(const toml::table& a_root, std::span<const String> a_path)
+		template <class Table, class String>
+		Table* FindTable(Table& a_root, std::span<const String> a_path)
 		{
-			const auto* table = &a_root;
+			auto* table = &a_root;
 			for (const auto& key : a_path) {
-				const auto* node = table->get(key);
+				auto* node = table->get(key);
 				table = node ? node->as_table() : nullptr;
 				if (!table)
 					return nullptr;
@@ -247,7 +250,11 @@ namespace cs::feature_config
 				table->erase(field.key);
 				if (const auto* value = a_value.get(field.key)) {
 					const auto typed = field.read(*value);
-					if (!typed || *typed != field.defaultValue)
+					if (!typed) {
+						a_error = typed.error();
+						return false;
+					}
+					if (*typed != field.defaultValue)
 						table->insert(field.key, *value);
 				}
 			}
@@ -286,16 +293,31 @@ namespace cs::feature_config
 					output += '\n';
 				}
 				const auto* value = table ? table->get(field.key) : nullptr;
-				if (value) {
-					const auto typed = field.read(*value);
-					output += FormatKey(field.key) + " = " +
-					          (typed ? settings::FormatValue(*typed) : FormatNode(*value)) + "\n";
+				if (const auto typed = value ? field.read(*value) : std::unexpected(std::string{})) {
+					output += FormatKey(field.key) + " = " + settings::FormatValue(*typed) + "\n";
 				} else {
 					output += "# " + FormatKey(field.key) + " = " + settings::FormatValue(field.defaultValue) + "\n";
 				}
 			}
 		}
 		return output;
+	}
+
+	std::size_t Sanitize(const settings::SchemaView& a_schema, toml::table& a_table, std::string_view a_path,
+		std::vector<std::string>& a_warnings)
+	{
+		std::size_t reset = 0;
+		for (const auto& field : a_schema) {
+			const auto* node = a_table.get(field.key);
+			if (!node)
+				continue;
+			if (const auto value = field.read(*node); !value) {
+				a_warnings.push_back(std::string(a_path) + "." + value.error() + " (was " + FormatNode(*node) + "); using default");
+				a_table.erase(field.key);
+				++reset;
+			}
+		}
+		return reset;
 	}
 
 	FileLoadResult LoadFile(const std::filesystem::path& a_path)
@@ -370,6 +392,29 @@ namespace cs::feature_config
 			}
 		}
 
+		struct Normalized
+		{
+			toml::table root;
+			std::string document;
+			std::vector<std::string> warnings;
+			std::size_t resetValues{};
+		};
+
+		// The canonical document: registered keys only, each value readable.
+		Normalized Normalize(const settings::Registry& a_registry, toml::table a_loaded)
+		{
+			Normalized result;
+			std::vector<std::string> path;
+			CollectUnknownConfigurationWarnings(a_loaded, a_registry, path, result.warnings);
+			for (const auto& section : a_registry) {
+				if (auto* table = FindTable(a_loaded, std::span{ section.path }))
+					result.resetValues += Sanitize(section.fields, *table, FormatPath(section.path), result.warnings);
+			}
+			result.document = RenderDocument(a_registry, a_loaded);
+			result.root = toml::parse(result.document);
+			return result;
+		}
+
 		// A reload keeps the stored settings when the read fails.
 		RefreshResult Install(const std::filesystem::path& a_path, settings::Registry a_registry, const FileLoadResult& loaded, bool a_keepOnFailure)
 		{
@@ -379,19 +424,15 @@ namespace cs::feature_config
 				return { store.root, loaded.status, loaded.error, {} };
 			store.registry = std::move(a_registry);
 			store.path = a_path;
-			std::vector<std::string> warnings;
-			if (loaded.status == FileLoadStatus::kParsed) {
-				std::vector<std::string> path;
-				CollectUnknownConfigurationWarnings(loaded.table, store.registry, path, warnings);
-			}
-			const auto document = RenderDocument(store.registry, loaded.table);
-			store.root = toml::parse(document);
+			auto normalized = Normalize(store.registry, loaded.table);
+			store.root = std::move(normalized.root);
+			store.resetValues = normalized.resetValues;
 			std::string error = loaded.error;
 			if (loaded.status == FileLoadStatus::kMissing || loaded.status == FileLoadStatus::kParsed) {
-				const auto written = WriteIfChanged(a_path, document);
+				const auto written = WriteIfChanged(a_path, normalized.document);
 				error = written.error;
 			}
-			return { store.root, loaded.status, std::move(error), std::move(warnings) };
+			return { store.root, loaded.status, std::move(error), std::move(normalized.warnings) };
 		}
 	}
 
@@ -433,7 +474,14 @@ namespace cs::feature_config
 	bool LoadsAtStartup(std::string_view a_key)
 	{
 		const auto feature = GetFeature(a_key);
-		return feature && ParseActivation(*feature).load;
+		return feature && ParseActivation(*feature);
+	}
+
+	std::size_t ResetValueCount()
+	{
+		auto& store = Config();
+		std::scoped_lock lock(store.mutex);
+		return store.resetValues;
 	}
 
 	WriteResult UpdateOwnedSettings(
@@ -451,9 +499,14 @@ namespace cs::feature_config
 		const auto loaded = LoadFile(store.path);
 		if (loaded.status == FileLoadStatus::kParseError || loaded.status == FileLoadStatus::kIoError)
 			return WriteError(store.path, "refusing to overwrite an unreadable file: " + loaded.error);
-		auto candidate = loaded.status == FileLoadStatus::kParsed ?
-		                     toml::parse(RenderDocument(store.registry, loaded.table)) :
-		                     store.root;
+		auto candidate = store.root;
+		if (loaded.status == FileLoadStatus::kParsed) {
+			auto normalized = Normalize(store.registry, loaded.table);
+			// Hand edits since the last load surface here, not at the next boot.
+			for (const auto& warning : normalized.warnings)
+				spdlog::default_logger_raw()->warn("{}", warning);
+			candidate = std::move(normalized.root);
+		}
 		std::string error;
 		if (!MutateSection(candidate, store.registry, *section, a_value, a_mode, error))
 			return WriteError(store.path, error);
@@ -627,13 +680,8 @@ namespace cs::feature_config
 		return ScalarReadStatus::kValid;
 	}
 
-	ActivationResult ParseActivation(const toml::table& a_table)
+	bool ParseActivation(const toml::table& a_table)
 	{
-		const auto* load = a_table.get("load");
-		if (!load)
-			return {};
-		if (!load->is_boolean())
-			return { .load = false, .valid = false };
-		return { .load = load->as_boolean()->get(), .valid = true };
+		return a_table["load"].value_or(false);
 	}
 }

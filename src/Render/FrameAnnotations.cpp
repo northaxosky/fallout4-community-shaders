@@ -413,12 +413,9 @@ namespace cs::render::frame_annotations
 
 	void Install()
 	{
-		std::string error;
 		const bool requested = settings::ParseCoreSection(
-			settings::core::kDiagnostics, feature_config::GetRoot(), "diagnostics", error)
+			settings::core::kDiagnostics, feature_config::GetRoot(), "diagnostics")
 		                           .frameAnnotations;
-		if (!error.empty())
-			L->warn("{}; using the default", error);
 		g_requested.store(requested, std::memory_order_relaxed);
 		if (!requested)
 			return;

@@ -86,19 +86,8 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 		L->error("Settings initialization: {}", config.error);
 	for (const auto& warning : config.warnings)
 		L->warn("{}", warning);
-	toml::table loggingConfig;
-	if (const auto* logging = config.root["logging"].as_table()) {
-		loggingConfig = *logging;
-	}
-	cs::log::ApplyConfigFromToml(loggingConfig);
-	const auto shaderOwnership =
-		cs::feature_config::ParseShaderOwnership(config.root);
-	if (!shaderOwnership.valid) {
-		L->error(
-			"Invalid [shader_ownership] configuration; shader replacements disabled: {}",
-			shaderOwnership.error);
-	}
-	cs::FeatureManager::Get().ApplyShaderOwnership(shaderOwnership.config);
+	cs::log::ApplyConfigFromToml(config.root);
+	cs::FeatureManager::Get().ApplyShaderOwnership(cs::feature_config::ParseShaderOwnership(config.root).config);
 	cs::engine::SetShaderInjectionRuntime(
 		REX::FModule::IsRuntimeOG() ? cs::engine::GameRuntime::kOG :
 		REX::FModule::IsRuntimeNG() ? cs::engine::GameRuntime::kNG :

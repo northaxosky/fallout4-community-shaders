@@ -676,6 +676,10 @@ namespace cs::host
 
 	void HostClient::PostStartupNotices() noexcept
 	{
+		if (const auto reset = feature_config::ResetValueCount())
+			PostNotification(DMUI_STATUS_SEVERITY_WARNING,
+				std::format("{} setting{} reset to defaults; see the log.", reset, reset == 1 ? " was" : "s were"),
+				kStartupNoticeMilliseconds);
 		auto& features = FeatureManager::Get();
 		for (auto* feature : features.GetAll()) {
 			features.RunRuntimeCallback(*feature, "DearModdingUI::StartupNotice", [&] {
