@@ -545,27 +545,20 @@ namespace cs::render
 		if (!Inner()) {
 			return DXGI_ERROR_INVALID_CALL;
 		}
-		// Exclusive is unsupported; Renderer::Begin retries until it reads it back.
-		_proxyDesc.Windowed = !a_fullscreen;
-		return S_OK;
+		// Exclusive fullscreen keeps native presentation; the facade is windowed.
+		return a_fullscreen ? DXGI_ERROR_NOT_CURRENTLY_AVAILABLE : S_OK;
 	}
 
 	HRESULT PresentationHost::GetFullscreenState(BOOL* a_fullscreen,
 		IDXGIOutput** a_target) noexcept
 	{
-		if (!a_fullscreen) {
-			if (a_target) {
-				*a_target = nullptr;
-			}
-			return E_POINTER;
-		}
-		*a_fullscreen = !_proxyDesc.Windowed;
 		if (a_target) {
 			*a_target = nullptr;
-			if (*a_fullscreen && FAILED(GetContainingOutput(a_target))) {
-				*a_target = nullptr;
-			}
 		}
+		if (!a_fullscreen) {
+			return E_POINTER;
+		}
+		*a_fullscreen = FALSE;
 		return S_OK;
 	}
 
@@ -764,10 +757,5 @@ namespace cs::render
 		_presenter->ClearInputs(*_context11);
 		render::TemporalPipeline::Get().OnDisplayResized(resized.Width, resized.Height);
 		return outcome.result;
-	}
-
-	HRESULT PresentationHost::GetContainingOutput(IDXGIOutput** a_output) noexcept
-	{
-		return Inner() ? Inner()->GetContainingOutput(a_output) : E_FAIL;
 	}
 }  // namespace cs::render

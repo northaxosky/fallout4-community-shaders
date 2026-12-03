@@ -125,7 +125,7 @@ namespace cs::features
 			methodOption(4, "fsr-4")
 		};
 		if (const ui::Section section{ "upscaling-super-resolution", "Super Resolution" }; section) {
-			dmui::ui::TextDisabled("DLSS and FSR require borderless windowed mode.");
+			dmui::ui::TextDisabled("DLSS and FSR require windowed or borderless mode; exclusive fullscreen uses TAA.");
 			field.Choice(&Settings::upscaleMethod, methods, { .label = "Method" });
 
 			const bool externalMethod =

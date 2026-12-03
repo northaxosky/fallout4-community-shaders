@@ -13,4 +13,4 @@
 | Pending | Sun scaling, Bink video white, AutoHDR | Omitted | Their consumers are not ported |
 | Divergence | HDR is detected on the swap chain's containing output | Detected on the monitor of the game window | The proxy chain exposes no containing output |
 | Divergence | HDR TAA replaces the speed-change history decay with a PQ luma change | TAA keeps the speed-change decay in HDR | The term is on-screen speed, not luma; without it history survives camera moves and trails dark edges |
-| Divergence | Exclusive fullscreen only warns | Native presentation stays and HDR is inactive | The facade does not support exclusive fullscreen |
+| Divergence | Exclusive fullscreen only warns | With `bFull Screen=1` presentation stays native and HDR is inactive | The facade does not support exclusive fullscreen |

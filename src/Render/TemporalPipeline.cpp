@@ -913,8 +913,11 @@ namespace cs::render
 		if (!request.upscalingEligible && !request.frameGenerationEligible && !hdrOutput) {
 			return std::nullopt;
 		}
-		// The facade does not support exclusive fullscreen.
-		if (!a_context.swapChainDesc->Windowed) {
+		// The engine creates its chain windowed and enters exclusive fullscreen later.
+		const auto* rendererData = RE::BSGraphics::GetRendererData();
+		const bool appFullScreen = rendererData && rendererData->appFullScreen;
+		L->info("Swap-chain creation: bFull Screen {}, windowed desc {}", appFullScreen, a_context.swapChainDesc->Windowed != FALSE);
+		if (appFullScreen || !a_context.swapChainDesc->Windowed) {
 			_impl->creationState.store(TemporalCreationState::kNative,
 				std::memory_order_release);
 			PostFailure(temporal::FailureDomain::kTransport,

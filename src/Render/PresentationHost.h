@@ -102,8 +102,6 @@ namespace cs::render
 		HRESULT SetHDRMetaData(DXGI_HDR_METADATA_TYPE a_type, UINT a_size,
 			void* a_metadata) noexcept override;
 
-		HRESULT GetContainingOutput(IDXGIOutput** a_output) noexcept;
-
 	private:
 		struct Surfaces
 		{

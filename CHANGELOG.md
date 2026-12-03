@@ -26,6 +26,7 @@
 - Frame Generation: with vsync off, frames no longer wait for vblank when High FPS Physics Fix is absent, so variable refresh rate works in borderless mode.
 - Upscaling: when the D3D12 device for DLSS and FSR fails to start, those methods show as unavailable and TAA runs instead of a reduced-resolution image.
 - Upscaling: changing the quality mode no longer hitches.
+- Upscaling, Frame Generation, HDR Display: exclusive fullscreen (`bFull Screen=1`) presents natively with TAA, without frame generation or HDR output, instead of as a fullscreen-sized window.
 
 ## 0.6.0
 

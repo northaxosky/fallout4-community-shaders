@@ -129,7 +129,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, building, testing, and deploym
 - Linux/Proton needs a Windows 10 `d3dcompiler_47.dll` in the prefix's `system32` or next to `Fallout4.exe`; Proton's built-in compiler cannot build the shaders.
 - Upscaling requires a DX12-capable GPU. DLSS requires compatible NVIDIA RTX hardware.
 - FSR 4 requires compatible AMD Radeon hardware.
-- Upscaling (except TAA) and frame generation require borderless windowed mode.
+- Upscaling (except TAA), frame generation and HDR output require windowed or borderless mode, not exclusive fullscreen (`bFull Screen=1`).
 - ReShade (standard `dxgi.dll` install) works with Upscaling and Frame Generation: effects apply before the UI, appear in generated frames, and get non-reversed depth (`RESHADE_DEPTH_INPUT_IS_REVERSED=0`).
 - Upscaling methods can change while playing, and switching may briefly pause rendering; frame generation on/off and its method need a restart.
 - Terrain Shadows ships heightmaps for the base-game and DLC worldspaces; other worldspaces need an xLODGen height map export.

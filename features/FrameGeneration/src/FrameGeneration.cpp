@@ -414,7 +414,7 @@ namespace cs::features
 			methodOption(3, "fsr-4")
 		};
 		if (const ui::Section section{ "frame-generation-method", "Frame Generation" }; section) {
-			dmui::ui::TextDisabled("Requires borderless windowed mode.");
+			dmui::ui::TextDisabled("Requires windowed or borderless mode; exclusive fullscreen turns it off.");
 			field.Choice(&Settings::frameGenerationMethod, methods, { .label = "Method" });
 
 			if (_live.Draft().frameGenerationMethod ==
