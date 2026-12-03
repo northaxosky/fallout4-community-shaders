@@ -83,7 +83,7 @@ namespace
 		};
 		for (const auto& [key, schema] : features) {
 			AddFeatureSections(
-				registry, key, schema,
+				registry, key, schema, false,
 				std::string_view(key) == "ImageBasedLighting",
 				enabledDefault(key));
 		}
@@ -159,7 +159,7 @@ namespace
 		CHECK(!root["unknown"]);
 		CHECK(!root["features"]["RetiredFeature"]);
 		const auto activeFeature = GetFeature("ScreenSpaceShadows");
-		CHECK(activeFeature && ParseActivation(*activeFeature));
+		CHECK(activeFeature && ParseActivation("ScreenSpaceShadows", *activeFeature));
 
 		CHECK(UpdateOwnedSettings(path, {}));
 		const auto reset = ReadFile(a_path);
@@ -250,10 +250,31 @@ namespace
 		WriteFile(a_path, invalid);
 		const auto loaded = InitializeAt(a_path, a_registry);
 		CHECK(loaded.status == FileLoadStatus::kParseError);
-		CHECK(!ParseActivation(*loaded.root["features"]["ScreenSpaceShadows"].as_table()));
+		CHECK(!ParseActivation("ScreenSpaceShadows", *loaded.root["features"]["ScreenSpaceShadows"].as_table()));
 		constexpr std::array path{ std::string_view("logging") };
 		CHECK(!UpdateOwnedSettings(path, toml::parse("level = 'debug'")));
 		CHECK(ReadFile(a_path) == invalid);
+	}
+
+	// A missing load key takes the registered default; opt-outs persist.
+	void TestLoadDefault(const std::filesystem::path& a_path)
+	{
+		auto registry = BuildCoreRegistry();
+		AddFeatureSections(registry, "OnByDefault", {}, true);
+		AddFeatureSections(registry, "OffByDefault", {}, false);
+		CHECK(InitializeAt(a_path, registry).error.empty());
+		CHECK(LoadsAtStartup("OnByDefault"));
+		CHECK(!LoadsAtStartup("OffByDefault"));
+		CHECK(ReadFile(a_path).find("# load = true\n") != std::string::npos);
+
+		CHECK(UpdateFeatureLoad("OnByDefault", false));
+		CHECK(LoadFile(a_path).table["features"]["OnByDefault"]["load"].value<bool>() == false);
+		CHECK(InitializeAt(a_path, registry).error.empty());
+		CHECK(!LoadsAtStartup("OnByDefault"));
+
+		CHECK(UpdateFeatureLoad("OnByDefault", true));
+		CHECK(!LoadFile(a_path).table["features"]["OnByDefault"].as_table()->contains("load"));
+		CHECK(LoadsAtStartup("OnByDefault"));
 	}
 
 	// Writes merge onto the file and refuse a broken one.
@@ -412,6 +433,7 @@ int main()
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestWeatherProfiles(registry, directory / "weather.toml");
+		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
 	} catch (const std::exception& error) {
 		std::cerr << "Unexpected exception: " << error.what() << '\n';

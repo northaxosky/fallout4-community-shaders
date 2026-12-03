@@ -78,6 +78,8 @@ namespace cs
 		// Framework-owned live switch; opt-outs are always switched on.
 		virtual bool SupportsEnableToggle() const { return true; }
 		virtual bool DefaultEnabled() const { return true; }
+		// The `load` value when the TOML has none; existing users get it too.
+		virtual bool DefaultLoaded() const { return false; }
 		// Effective state: the switch, unless shader ownership suspends the feature.
 		bool IsEnabled() const noexcept
 		{

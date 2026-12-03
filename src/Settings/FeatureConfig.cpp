@@ -474,7 +474,7 @@ namespace cs::feature_config
 	bool LoadsAtStartup(std::string_view a_key)
 	{
 		const auto feature = GetFeature(a_key);
-		return feature && ParseActivation(*feature);
+		return ParseActivation(a_key, feature ? *feature : toml::table{});
 	}
 
 	std::size_t ResetValueCount()
@@ -680,8 +680,17 @@ namespace cs::feature_config
 		return ScalarReadStatus::kValid;
 	}
 
-	bool ParseActivation(const toml::table& a_table)
+	bool ParseActivation(std::string_view a_key, const toml::table& a_feature)
 	{
-		return a_table["load"].value_or(false);
+		if (const auto load = a_feature["load"].value<bool>())
+			return *load;
+		auto& store = Config();
+		std::scoped_lock lock(store.mutex);
+		const std::array<std::string, 2> path{ "features", std::string(a_key) };
+		const auto* section = FindSection(store.registry, path);
+		if (!section)
+			return false;
+		const auto field = std::ranges::find(section->fields, "load", &settings::FieldView::key);
+		return field != section->fields.end() && std::get<bool>(field->defaultValue);
 	}
 }
