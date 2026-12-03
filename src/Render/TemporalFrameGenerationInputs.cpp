@@ -260,6 +260,7 @@ namespace cs::render
 				.frameTimeMilliseconds =
 					(timer ? timer->realTimeDelta : 0.0f) * 1000.0f,
 				.resetHistory = resetHistory,
+				.interpolateUi = capture.interpolateUi,
 				.color = temporal::kFo4PostTonemapSdrContract,
 				.camera = temporal::BuildFrameGenerationCamera(frameBuffer, capture.width, capture.height) });
 
@@ -355,6 +356,7 @@ namespace cs::render
 
 		_frameGenerationInputsCaptured = true;
 		_hudlessCapturePending = true;
+		_hudlessColorRequired = !capture.interpolateUi;
 	}
 
 	bool TemporalRenderer::CopyHUDLessColor(
@@ -421,7 +423,7 @@ namespace cs::render
 		render::TemporalPipeline::Get().SetHudlessCapturePending(false);
 
 		// The HDR scene is fp16 gamma; the presenter encodes its own HUD-less.
-		if (!capture.hdrContainer && !CopyHUDLessColor(capture)) {
+		if (_hudlessColorRequired && !capture.hdrContainer && !CopyHUDLessColor(capture)) {
 			return;
 		}
 		SetFrameGenerationInputsReady(true);

@@ -250,6 +250,7 @@ namespace cs::render
 		std::atomic_bool d3d11Ready{ false };
 		std::atomic_bool frameGenerationEnabled{ false };
 		std::atomic_bool allowFrameGenerationInMenus{ false };
+		std::atomic_bool interpolateFrameGenerationUi{ false };
 		std::atomic_uint64_t configurationRevision{ 1 };
 		temporal::LatencyTimeline latency;
 		temporal::WorldFrameClaim worldFrameClaim;
@@ -525,6 +526,9 @@ namespace cs::render
 			std::memory_order_release);
 		_impl->allowFrameGenerationInMenus.store(
 			requested.allowFrameGenerationInMenus, std::memory_order_release);
+		_impl->interpolateFrameGenerationUi.store(
+			frameGeneration && frameGeneration->settings.frameGenerationInterpolateUi,
+			std::memory_order_release);
 		_impl->requestFrozen.store(true, std::memory_order_release);
 		_impl->creationState.store(TemporalCreationState::kFrozen,
 			std::memory_order_release);
@@ -573,6 +577,9 @@ namespace cs::render
 			std::memory_order_release);
 		_impl->allowFrameGenerationInMenus.store(
 			frameGeneration->settings.frameGenerationAllowInMenus,
+			std::memory_order_release);
+		_impl->interpolateFrameGenerationUi.store(
+			frameGeneration->settings.frameGenerationInterpolateUi,
 			std::memory_order_release);
 	}
 
@@ -1909,6 +1916,7 @@ namespace cs::render
 			.depth = captureTexture(_impl->host.GetDepthTexture()),
 			.hudlessColor = captureTexture(_impl->host.GetHudlessTexture()),
 			.hdrContainer = _impl->host.IsHdrContainer(),
+			.interpolateUi = _impl->interpolateFrameGenerationUi.load(std::memory_order_acquire),
 			.width = _impl->host.GetWidth(),
 			.height = _impl->host.GetHeight(),
 			.frameSlot = _impl->host.GetFrameSlot() };

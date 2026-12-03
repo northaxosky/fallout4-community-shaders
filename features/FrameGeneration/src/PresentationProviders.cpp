@@ -121,7 +121,7 @@ namespace cs::features
 		if (_method == Method::kDLSSG) {
 			_ready = _runtime.ConfigureDLSSG(
 				false, _configuration, a_width, a_height,
-				a_width, a_height, a_bufferCount, _color, true);
+				a_width, a_height, a_bufferCount, _color, _recomposeUi, true);
 		} else {
 			render::temporal::FrameGenerationRequest request;
 			request.renderWidth = a_width;
@@ -148,11 +148,12 @@ namespace cs::features
 		}
 		_peakLuminanceNits = a_request.peakLuminanceNits;
 		_color = a_request.color;
+		_recomposeUi = a_request.uiColorAndAlpha.resource != nullptr;
 		const bool configured = _method == Method::kDLSSG ? (_configuration = a_request.configuration,
 																_runtime.ConfigureDLSSG(a_request.enabled,
 																	_configuration, a_request.renderWidth,
 																	a_request.renderHeight, a_request.outputWidth,
-																	a_request.outputHeight, _bufferCount, _color, true)) :
+																	a_request.outputHeight, _bufferCount, _color, _recomposeUi, true)) :
 		                                                    _runtime.ConfigureFSRG(a_request.enabled, a_request,
 																_method == Method::kFSR4 ? sl::FSRGAlgorithm::eFSR4 : sl::FSRGAlgorithm::eFSR3);
 		if (!configured) {
@@ -184,7 +185,7 @@ namespace cs::features
 				return ProviderResult::Ok();
 			}
 			if (!_runtime.ConfigureDLSSG(false, _configuration,
-					_width, _height, _width, _height, _bufferCount, _color, true)) {
+					_width, _height, _width, _height, _bufferCount, _color, _recomposeUi, true)) {
 				return Failure("DLSS-G could not be disabled.");
 			}
 		} else {

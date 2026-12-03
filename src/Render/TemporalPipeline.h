@@ -155,6 +155,7 @@ namespace cs::render
 			Texture hudlessColor;
 			// The HDR container presents PQ, so the presenter writes the HUD-less input.
 			bool hdrContainer = false;
+			bool interpolateUi = false;
 			std::uint32_t width = 0;
 			std::uint32_t height = 0;
 			std::uint32_t frameSlot = 0;

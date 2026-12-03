@@ -135,6 +135,7 @@ namespace cs::features
 			std::uint32_t a_outputHeight,
 			std::uint32_t a_backBufferCount,
 			const render::temporal::ColorContract& a_color,
+			bool a_recomposeUi,
 			bool a_retainResources) noexcept
 		{
 			sl::DLSSGOptions options{};
@@ -158,8 +159,8 @@ namespace cs::features
 			options.mvecBufferFormat = DXGI_FORMAT_R16G16_FLOAT;
 			options.depthBufferFormat = DXGI_FORMAT_R32_FLOAT;
 			options.hudLessBufferFormat = a_color.resourceFormat;
-			// Container frames carry a premultiplied fp16 UI layer for DLSS-G to recompose.
-			if (render::temporal::IsContainerPostTonemap(a_color)) {
+			// DLSS-G recomposes only a tagged premultiplied fp16 UI layer.
+			if (a_recomposeUi) {
 				options.uiBufferFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 				options.enableUserInterfaceRecomposition = sl::Boolean::eTrue;
 			} else {
@@ -1358,6 +1359,7 @@ namespace cs::features
 		std::uint32_t a_outputHeight,
 		std::uint32_t a_backBufferCount,
 		const render::temporal::ColorContract& a_color,
+		bool a_recomposeUi,
 		bool a_retainResources)
 	{
 		if (!featureDLSSG || !slDLSSGSetOptions ||
@@ -1377,7 +1379,7 @@ namespace cs::features
 		const auto options = BuildOptions(
 			a_enabled, a_configuration, a_renderWidth, a_renderHeight,
 			a_outputWidth, a_outputHeight, a_backBufferCount,
-			a_color, a_retainResources);
+			a_color, a_recomposeUi, a_retainResources);
 		if (SL_FAILED(result, slDLSSGSetOptions(viewport, options))) {
 			L->error(
 				"Could not configure DLSS-G: {}",
@@ -1422,7 +1424,7 @@ namespace cs::features
 		options.viewSpaceToMetersFactor = 0.01428222656f;
 		options.onlyPresentGenerated = sl::Boolean::eFalse;
 		if (render::temporal::IsContainerPostTonemap(a_request.color)) {
-			// FFX recomposes the premultiplied interface over each frame.
+			// FFX recomposes a tagged premultiplied interface over each frame.
 			options.uiPremultipliedAlpha = sl::Boolean::eTrue;
 			options.uiDoubleBuffering = sl::Boolean::eTrue;
 			if (render::temporal::IsHdr10PostTonemap(a_request.color)) {
@@ -1482,7 +1484,6 @@ namespace cs::features
 			!EnsureFrameToken(static_cast<std::uint32_t>(a_request.realFrame)) ||
 			!a_request.recording.commandList || !a_request.depth.resource ||
 			!a_request.motionVectors.resource ||
-			!a_request.hudlessColor.resource ||
 			!a_request.camera.valid ||
 			!a_request.outputWidth || !a_request.outputHeight) {
 			return false;
@@ -1528,18 +1529,22 @@ namespace cs::features
 			nullptr,
 			nullptr,
 			a_request.uiColorAndAlpha.state);
-		const bool tagUi = a_request.uiColorAndAlpha.resource != nullptr;
+		// Untagged, the provider interpolates the final image, interface included.
+		const bool tagHudless = a_request.hudlessColor.resource != nullptr;
+		const bool tagUi = tagHudless && a_request.uiColorAndAlpha.resource != nullptr;
 		const sl::ResourceTag tags[]{
 			{ &depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &renderExtent },
 			{ &motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &renderExtent },
 			{ &hudless, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &outputExtent },
 			{ &ui, sl::kBufferTypeUIColorAndAlpha, sl::ResourceLifecycle::eValidUntilPresent, &outputExtent }
 		};
+		// Tags are ordered so each mode sends a prefix of the array.
+		const std::uint32_t tagCount = 2u + tagHudless + tagUi;
 		if (SL_FAILED(result, slSetTagForFrame(
 								  *frameToken,
 								  viewport,
 								  tags,
-								  tagUi ? _countof(tags) : _countof(tags) - 1,
+								  tagCount,
 								  reinterpret_cast<sl::CommandBuffer*>(
 									  a_request.recording.commandList)))) {
 			L->error(

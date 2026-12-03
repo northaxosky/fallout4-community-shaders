@@ -640,6 +640,7 @@ namespace cs::render::temporal
 		D3D12RecordingContext recording;
 		D3D12GpuView depth;
 		D3D12GpuView motionVectors;
+		// Null when the interface is interpolated with the scene.
 		D3D12GpuView hudlessColor;
 		// Null unless a premultiplied UI layer is composited separately.
 		D3D12GpuView uiColorAndAlpha;
@@ -655,6 +656,8 @@ namespace cs::render::temporal
 		float peakLuminanceNits = 0.0f;
 		bool enabled = false;
 		bool resetHistory = false;
+		// Fixed at capture; tells the presenter to pass no HUD-less or UI layer.
+		bool interpolateUi = false;
 		FrameGenerationConfiguration configuration;
 		ColorContract color;
 		FrameGenerationCamera camera;

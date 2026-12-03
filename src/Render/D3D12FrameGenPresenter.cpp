@@ -582,7 +582,8 @@ namespace cs::render
 			if (_hdrContainer) {
 				ApplyHdrColorSpace(a_frame.hdr);
 				if (requested) {
-					hdrFrameGenerationBackBuffer = ComposeHdrFrameGenerationInputs(a_frame);
+					hdrFrameGenerationBackBuffer = request.interpolateUi ? a_frame.ComposeDisplay() :
+					                                                       ComposeHdrFrameGenerationInputs(a_frame);
 					requested = hdrFrameGenerationBackBuffer != nullptr;
 				}
 				copySource = hdrFrameGenerationBackBuffer ? hdrFrameGenerationBackBuffer : a_frame.ComposeDisplay();
@@ -676,20 +677,24 @@ namespace cs::render
 					.resource = _buffers.motion[_frameSlot]->resource12.get(),
 					.state = D3D12_RESOURCE_STATE_COMMON
 				};
-				request.hudlessColor = temporal::D3D12GpuView{
-					.resource = _buffers.hudless[_frameSlot]->resource12.get(),
-					.state = D3D12_RESOURCE_STATE_COMMON
-				};
 				request.outputWidth = _chain.desc.Width;
 				request.outputHeight = _chain.desc.Height;
 				request.enabled = requested;
 				if (hdrFrameGenerationBackBuffer) {
 					request.peakLuminanceNits = a_frame.hdr.peakNits;
-					request.uiColorAndAlpha = temporal::D3D12GpuView{
-						.resource = _buffers.ui[_frameSlot]->resource12.get(),
+					request.color = temporal::ContainerContract(a_frame.hdr.enabled);
+				}
+				if (!request.interpolateUi) {
+					request.hudlessColor = temporal::D3D12GpuView{
+						.resource = _buffers.hudless[_frameSlot]->resource12.get(),
 						.state = D3D12_RESOURCE_STATE_COMMON
 					};
-					request.color = temporal::ContainerContract(a_frame.hdr.enabled);
+					if (hdrFrameGenerationBackBuffer) {
+						request.uiColorAndAlpha = temporal::D3D12GpuView{
+							.resource = _buffers.ui[_frameSlot]->resource12.get(),
+							.state = D3D12_RESOURCE_STATE_COMMON
+						};
+					}
 				}
 				pipeline.RecordFrameGenerationFrameTimeInput(
 					request.frameTimeMilliseconds);

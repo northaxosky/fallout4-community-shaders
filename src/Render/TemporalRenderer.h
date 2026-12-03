@@ -473,6 +473,8 @@ namespace cs::render
 		bool _vatsMaskUpscaled = false;
 		bool _frameGenerationInputsCaptured = false;
 		bool _hudlessCapturePending = false;
+		// Fixed at capture so a live toggle cannot split one frame's inputs.
+		bool _hudlessColorRequired = true;
 		winrt::com_ptr<ID3D11ComputeShader> _copyDepthForFrameGenerationCS;
 		cs::buffer::ConstantBuffer* _frameGenerationCopyCB = nullptr;
 
