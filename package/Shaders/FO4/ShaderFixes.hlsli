@@ -34,5 +34,15 @@ namespace ShaderFixes
 		return pow(x, power);
 #endif
 	}
+
+	// max(N.V, N.L) is 0 only when N.L <= 0; 0 * Inf there is NaN.
+	float LitOnly(float nDotL, float value)
+	{
+#ifdef SHADER_FIXES
+		return nDotL > 0.0 ? value : 0.0;
+#else
+		return value;
+#endif
+	}
 }
 #endif

@@ -938,7 +938,7 @@ attenuation = attenuation * shadowFactor;
 #				endif
 	float visibilityGeom = visB * tangentVL;
 	visibilityGeom = visibilityGeom * tangentRatio + visA;
-	brdfShadowMix = NdotL_sat * visibilityGeom;
+	brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_sat * visibilityGeom);
 #			else
 	float NdotV_raw = dot(viewDirNeg, normalView);
 	float3 tangentV = viewDirNeg - normalView * NdotV_raw;
@@ -955,7 +955,7 @@ attenuation = attenuation * shadowFactor;
 	float tangentSin = sqrt(saturate((1.0 - NdotV_raw * NdotV_raw) * (1.0 - NdotL_raw * NdotL_raw)));
 	float visibilityGeom = tangentVL * visB;
 	visibilityGeom = visibilityGeom * (tangentSin / tangentDenom) + visA;
-	brdfShadowMix = NdotL_sat * visibilityGeom;
+	brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_sat * visibilityGeom);
 #			endif
 #		endif
 
@@ -1773,7 +1773,7 @@ float2 goboUV = float2(omniUV.x,
 			float tangentVL = max(tangentVLDot, 0.0);
 			float visibilityGeom = visB * tangentVL;
 			visibilityGeom = visibilityGeom * tangentRatio + visA;
-			brdfShadowMix = NdotL_pos * visibilityGeom;
+			brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 
 			// clang-format off
 #	if defined(VANILLA_PBR)
@@ -2616,7 +2616,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float visibilityGeom = tangentVL * visB;
 		visibilityGeom = visibilityGeom * (tangentSin / tangentDenom) + visA;
 #		endif
-		brdfShadowMix = NdotL_pos * visibilityGeom;
+		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 #	endif
 
 				// clang-format off
@@ -3631,7 +3631,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float visibilityGeom = tangentVL * visB;
 		visibilityGeom = visibilityGeom * (tangentSin / tangentDenom) + visA;
 #		endif
-		brdfShadowMix = NdotL_pos * visibilityGeom;
+		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 #	endif
 
 				// clang-format off
@@ -4136,7 +4136,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float tangentVL = max(tangentVLRaw, 0.0);
 		float visibilityGeom = visB * tangentVL;
 		visibilityGeom = visibilityGeom * tangentRatio + visA;
-		brdfShadowMix = NdotL_sat * visibilityGeom;
+		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_sat * visibilityGeom);
 #	endif
 #	ifdef SPECULAR
 				// clang-format off
@@ -5399,7 +5399,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #		else
 		visibilityGeom = visibilityGeom * tangentRatio + visA;
 #		endif
-		brdfShadowMix = NdotL_pos * visibilityGeom;
+		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 #	endif
 
 #	ifdef SPECULAR

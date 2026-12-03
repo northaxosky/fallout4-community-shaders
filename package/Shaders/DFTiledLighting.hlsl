@@ -15,6 +15,7 @@
 #	if defined(VANILLA_PBR)
 #		include "FO4/VanillaPBR.hlsli"
 #	endif
+#	include "FO4/ShaderFixes.hlsli"
 #	include "FO4/SphereMapNormal.hlsli"
 #	ifdef LIGHT_LIMIT_FIX
 #		include "FO4/LightLimitFixConsumer.hlsli"
@@ -82,7 +83,6 @@ float3 DecodeOctahedralNormal(float2 encoded)
 
 #	if DFTILEDLIGHTING_VARIANT == 2
 #		include "FO4/AmbientConsumer.hlsli"
-#		include "FO4/ShaderFixes.hlsli"
 float3 EvaluateAmbientGradient(float3 direction)
 {
 	float4 directionH = float4(direction, 1.0);
@@ -360,8 +360,8 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 							visibilityB * max(tangentDot, 0.0) *
 								tangentRatio +
 							visibilityA;
-						diffuseFactors =
-							normalDotLightPositive * visibility;
+						diffuseFactors = ShaderFixes::LitOnly(
+							normalDotLight, normalDotLightPositive * visibility);
 					}
 					else
 					{
