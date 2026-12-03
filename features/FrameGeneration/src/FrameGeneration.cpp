@@ -428,7 +428,7 @@ namespace cs::features
 					dlssCapabilities.availability ==
 						render::temporal::CapabilityAvailability::kSupported &&
 					dlssCapabilities.IsCurrent();
-				// Outside a frame-generation session nothing is probed; the launch validates.
+				// Outside a DLSS-G session nothing is probed; the launch validates.
 				constexpr std::uint32_t kUnprobedMaxGenerated = 3;
 				const bool capabilitiesUnprobed =
 					status.session.activeFg != render::temporal::FrameGenerationMethod::kDLSSG &&

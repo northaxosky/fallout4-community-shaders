@@ -57,6 +57,8 @@ namespace cs::render::temporal
 
 		// True when a frame-generation chain presents; otherwise D3D11 does.
 		[[nodiscard]] bool StartsFrameGeneration() const noexcept { return frameGenerationEligible && frameGenerationEnabled; }
+		// Streamline and the bridge serve only SR and a presenting FG chain.
+		[[nodiscard]] bool NeedsBridge() const noexcept { return upscalingEligible || StartsFrameGeneration(); }
 
 		auto operator<=>(const RequestedTopology&) const = default;
 	};

@@ -867,17 +867,15 @@ namespace cs::render
 			std::scoped_lock lock(_impl->mutex);
 			request = *_impl->topology.StartupRequest();
 		}
-		const bool streamlineRequested =
-			request.upscalingEligible || request.frameGenerationEligible;
-		if (streamlineRequested) {
-			// sl.dlss_g needs sl.reflex, which only a frame-generation session loads.
-			const bool loadDlssFrameGeneration = request.StartsFrameGeneration();
+		if (request.NeedsBridge()) {
+			// Only the session's FG method loads its plugin; the others report unknown.
+			const bool frameGeneration = request.StartsFrameGeneration();
+			// sl.reflex is the only Reflex path on the D3D12 FG device.
 			_impl->streamline.LoadInterposer(
-				request.streamlineLogLevel, request.upscalingEligible,
-				request.upscalingEligible,
-				loadDlssFrameGeneration,
-				request.frameGenerationEligible,
-				request.StartsFrameGeneration());
+				request.streamlineLogLevel, request.upscalingEligible, request.upscalingEligible,
+				frameGeneration && request.frameGeneration == temporal::FrameGenerationMethod::kDLSSG,
+				frameGeneration && temporal::IsFsrFamily(request.frameGeneration),
+				frameGeneration);
 		}
 	}
 
@@ -955,8 +953,7 @@ namespace cs::render
 		HRESULT proxyResult = E_FAIL;
 		try {
 			// A failed bridge leaves D3D11 presentation intact.
-			const bool needsBridge = request.upscalingEligible || request.frameGenerationEligible;
-			const HRESULT bridgeResult = !needsBridge ? S_OK : _impl->bridge.Initialize(a_context.adapter, device, immediateContext, _impl->interop, [this] {
+			const HRESULT bridgeResult = !request.NeedsBridge() ? S_OK : _impl->bridge.Initialize(a_context.adapter, device, immediateContext, _impl->interop, [this] {
 				if (_impl->host.GetPresentationProvider()) {
 					_impl->latencyRouter.QuarantinePresentation();
 				}
