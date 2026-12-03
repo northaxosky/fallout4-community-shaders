@@ -62,6 +62,7 @@ namespace
 			std::pair{ "TerrainVariation", MakeSchemaView(terrain_variation::kSchema) },
 			std::pair{ "TerrainBlending", SchemaView{} },
 			std::pair{ "ExtendedMaterials", MakeSchemaView(extended_materials::kSchema) },
+			std::pair{ "ShaderFixes", SchemaView{} },
 			std::pair{ "MotionVectorFixes", SchemaView{} },
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
@@ -73,9 +74,9 @@ namespace
 			std::pair{ "CSEditor", SchemaView{} }
 		};
 		CHECK(features.size() == kAllFeatureKeys.size());
-		// Mirrors Feature::SupportsEnableToggle and DefaultEnabled.
+		// Mirrors Feature::SupportsEnableToggle, DefaultEnabled and DefaultLoaded.
 		const auto enabledDefault = [](std::string_view a_key) -> std::optional<bool> {
-			for (const auto optOut : { "LightLimitFix", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
+			for (const auto optOut : { "LightLimitFix", "ShaderFixes", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
 				if (a_key == optOut)
 					return std::nullopt;
 			}
@@ -83,7 +84,7 @@ namespace
 		};
 		for (const auto& [key, schema] : features) {
 			AddFeatureSections(
-				registry, key, schema, false,
+				registry, key, schema, std::string_view(key) == "ShaderFixes",
 				std::string_view(key) == "ImageBasedLighting",
 				enabledDefault(key));
 		}

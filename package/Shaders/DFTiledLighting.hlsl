@@ -82,6 +82,7 @@ float3 DecodeOctahedralNormal(float2 encoded)
 
 #	if DFTILEDLIGHTING_VARIANT == 2
 #		include "FO4/AmbientConsumer.hlsli"
+#		include "FO4/ShaderFixes.hlsli"
 float3 EvaluateAmbientGradient(float3 direction)
 {
 	float4 directionH = float4(direction, 1.0);
@@ -89,7 +90,7 @@ float3 EvaluateAmbientGradient(float3 direction)
 	encoded.x = dot(TiledParams[4], directionH);
 	encoded.y = dot(TiledParams[5], directionH);
 	encoded.z = dot(TiledParams[6], directionH);
-	return exp2(log2(encoded) * 2.2);
+	return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 }
 #	endif
 

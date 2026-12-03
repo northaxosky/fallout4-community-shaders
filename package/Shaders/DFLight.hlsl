@@ -12,6 +12,7 @@
 #	include "FO4/ExtendedMaterialsConsumer.hlsli"
 #endif
 #include "FO4/AmbientConsumer.hlsli"
+#include "FO4/ShaderFixes.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
 #include "FO4/SphereMapNormal.hlsli"
 
@@ -1456,7 +1457,7 @@ float2 goboUV = float2(omniUV.x,
 		encoded.x = dot(DirectionalAmbient_row0, directionH);
 		encoded.y = dot(DirectionalAmbient_row1, directionH);
 		encoded.z = dot(DirectionalAmbient_row2, directionH);
-		return exp2(log2(encoded) * 2.2);
+		return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 	}
 #	endif
 
@@ -2112,7 +2113,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		encoded.x = dot(DirectionalAmbient_row0, directionH);
 		encoded.y = dot(DirectionalAmbient_row1, directionH);
 		encoded.z = dot(DirectionalAmbient_row2, directionH);
-		return exp2(log2(encoded) * 2.2);
+		return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 	}
 #	endif
 
@@ -3051,7 +3052,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			encoded.x = dot(DirectionalAmbient_row0, directionH);
 			encoded.y = dot(DirectionalAmbient_row1, directionH);
 			encoded.z = dot(DirectionalAmbient_row2, directionH);
-			return exp2(log2(encoded) * 2.2);
+			return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 		}
 #	endif
 
@@ -4804,7 +4805,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			ambientDiffuse.x = dot(DirectionalAmbient_row0, float4(normal, 1.0));
 			ambientDiffuse.y = dot(DirectionalAmbient_row1, float4(normal, 1.0));
 			ambientDiffuse.z = dot(DirectionalAmbient_row2, float4(normal, 1.0));
-			ambientDiffuse = FO4Ambient::Diffuse(pow(ambientDiffuse, 2.2), normal);
+			ambientDiffuse = FO4Ambient::Diffuse(pow(ShaderFixes::LogInput(ambientDiffuse), 2.2), normal);
 
 			bool isMaterial1 = abs(material.z * 255.0 - 1.0) < 0.25;
 #	endif
@@ -4893,7 +4894,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		ambientReflected.x = dot(DirectionalAmbient_row0, float4(reflected, 1.0));
 		ambientReflected.y = dot(DirectionalAmbient_row1, float4(reflected, 1.0));
 		ambientReflected.z = dot(DirectionalAmbient_row2, float4(reflected, 1.0));
-		ambientSpecular = FO4Ambient::Specular((fresnel * pow(ambientReflected, 2.2)) * material.y);
+		ambientSpecular = FO4Ambient::Specular((fresnel * pow(ShaderFixes::LogInput(ambientReflected), 2.2)) * material.y);
 	}
 
 	output.specular = float4(splitShadow.xxx, 1.0) + float4(ambientSpecular, 0.0);
@@ -5071,7 +5072,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			encoded.x = dot(DirectionalAmbient_row0, directionH);
 			encoded.y = dot(DirectionalAmbient_row1, directionH);
 			encoded.z = dot(DirectionalAmbient_row2, directionH);
-			return exp2(log2(encoded) * 2.2);
+			return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 		}
 #	endif
 
@@ -5688,7 +5689,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				dot(DirectionalAmbient_row0, directionH),
 				dot(DirectionalAmbient_row1, directionH),
 				dot(DirectionalAmbient_row2, directionH));
-			return exp2(log2(encoded) * 2.2);
+			return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 		}
 
 		PS_OUTPUT main(PS_INPUT input)
@@ -5877,7 +5878,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				dot(DirectionalAmbient_row0, normalH),
 				dot(DirectionalAmbient_row1, normalH),
 				dot(DirectionalAmbient_row2, normalH));
-			float3 ambientLinear = exp2(log2(ambientEncoded) * 2.2);
+			float3 ambientLinear = exp2(log2(ShaderFixes::LogInput(ambientEncoded)) * 2.2);
 
 			float lobeA = saturate(dot(float3(-1.5, 1.0, 0.0) - eyeDirection, normalView));
 			float lobeB = saturate(dot(float3(1.0, 1.0, 0.0) - eyeDirection, normalView));
@@ -5886,7 +5887,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeB, CharacterLightParams.x,
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
-			float3 color = lightAmount * normalize(ambientLinear);
+			float3 color = lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
 
 			PS_OUTPUT output;
@@ -6007,7 +6008,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				dot(DirectionalAmbient_row0, normalH),
 				dot(DirectionalAmbient_row1, normalH),
 				dot(DirectionalAmbient_row2, normalH));
-			float3 ambientLinear = exp2(log2(ambientEncoded) * 2.2);
+			float3 ambientLinear = exp2(log2(ShaderFixes::LogInput(ambientEncoded)) * 2.2);
 
 			float lobeA = saturate(dot(float3(-1.5, 1.0, 0.0) - eyeDirection, normalView));
 			float lobeB = saturate(dot(float3(1.0, 1.0, 0.0) - eyeDirection, normalView));
@@ -6016,7 +6017,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeB, CharacterLightParams.x,
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
-			float3 color = lightAmount * normalize(ambientLinear);
+			float3 color = lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
 
 			PS_OUTPUT output;
