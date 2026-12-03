@@ -16,7 +16,7 @@ namespace cs::render
 	public:
 		[[nodiscard]] static InterfaceLayer& Get() noexcept;
 
-		// Redirects the engine's draw-time blend binds; false if the site is unproven.
+		// Redirects engine and Scaleform blend binds; false if a site is unproven.
 		[[nodiscard]] bool Install();
 
 		// Scene start; a_wanted false only restores a swap that outlived its frame.

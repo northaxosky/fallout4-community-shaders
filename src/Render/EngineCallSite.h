@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <expected>
 #include <functional>
 #include <span>
@@ -43,10 +42,17 @@ namespace cs::engine
 	};
 	using ContextIndirectCallSiteAnchor = SiteAnchor<ContextIndirectCall>;
 
-	// A tail call, jmp [rax+disp32], with the context vtable already loaded.
+	// A tail call, jmp [base+disp32], with the context vtable already in base.
 	struct ContextTailJump
 	{
+		enum class Base : std::uint8_t
+		{
+			kRax,
+			kR10
+		};
+
 		std::uint16_t offset = 0;
+		Base base = Base::kRax;
 	};
 	using ContextTailJumpSiteAnchor = SiteAnchor<ContextTailJump>;
 
@@ -124,21 +130,6 @@ namespace cs::engine
 		std::span<const PatchSiteAnchor> a_sites,
 		std::span<const std::uint8_t> a_patch) noexcept;
 
-	// Overwrites SiteLength bytes at a_site with a_branch padded by NOPs.
-	template <std::size_t SiteLength, class Branch>
-	[[nodiscard]] std::expected<std::array<std::uint8_t, SiteLength>, std::string> WriteBranchPatch(
-		std::uintptr_t a_site,
-		const Branch& a_branch) noexcept
-	{
-		static_assert(sizeof(Branch) <= SiteLength);
-		std::array<std::uint8_t, SiteLength> patch;
-		patch.fill(REL::NOP);
-		std::memcpy(patch.data(), std::addressof(a_branch), sizeof(Branch));
-		if (auto written = WriteVerifiedPatch(a_site, patch); !written)
-			return std::unexpected(std::move(written.error()));
-		return patch;
-	}
-
 	// Replaces a resolved context call with a call to a same-signature thunk.
 	[[nodiscard]] std::expected<void, std::string> RedirectContextCall(
 		std::uintptr_t a_site,
@@ -155,6 +146,10 @@ namespace cs::engine
 		std::span<const ContextCallRedirect> a_redirects);
 	// Same for a site resolved from a ContextIndirectCallSiteAnchor.
 	[[nodiscard]] std::expected<void, std::string> RedirectContextIndirectCall(
+		std::uintptr_t a_site,
+		std::uintptr_t a_thunk) noexcept;
+	// Jumps instead, so the thunk returns to the tail-calling function's caller.
+	[[nodiscard]] std::expected<void, std::string> RedirectContextTailJump(
 		std::uintptr_t a_site,
 		std::uintptr_t a_thunk) noexcept;
 }

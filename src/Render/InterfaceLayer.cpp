@@ -22,6 +22,13 @@ namespace cs::render
 			.offset = { 0x29F, 0x477, 0x477 },
 			.target = { 0x118 }
 		};
+		// Scaleform binds its blend modes directly, bypassing SetDirtyStates.
+		constexpr engine::ContextTailJumpSiteAnchor kScaleformBlendBind{
+			.name = "Scaleform HAL::applyBlendModeImpl -> ID3D11DeviceContext::OMSetBlendState",
+			.function = Scaleform::ID::Render::D3D1x::HAL::applyBlendModeImpl,
+			.offset = { 0x54, 0x56, 0x56 },
+			.target = { 0x118, engine::ContextTailJump::Base::kR10 }
+		};
 
 		void BlendBindThunk(ID3D11DeviceContext* a_context, ID3D11BlendState* a_state, const FLOAT* a_factor, UINT a_mask)
 		{
@@ -33,7 +40,7 @@ namespace cs::render
 
 		constexpr UINT8 kRgbMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 
-		// Layer alpha accumulates coverage; false for destination-dependent blends.
+		// Layer alpha accumulates coverage; false for an unhandled DestBlend.
 		bool TranslateTarget(D3D11_RENDER_TARGET_BLEND_DESC& a_target, bool& a_changed)
 		{
 			if (!a_target.BlendEnable || a_target.BlendOp != D3D11_BLEND_OP_ADD)
@@ -95,12 +102,19 @@ namespace cs::render
 		static bool installed = false;
 		if (installed)
 			return true;
-		const auto site = engine::ResolveCallSite(kBlendBind);
-		if (!site) {
-			L->error("Interface blend translation unavailable: {}", site.error());
-			return false;
-		}
-		if (const auto redirected = engine::RedirectContextIndirectCall(*site, reinterpret_cast<std::uintptr_t>(&BlendBindThunk)); !redirected) {
+		const auto redirected = []() -> std::expected<void, std::string> {
+			const auto bind = engine::ResolveCallSite(kBlendBind);
+			if (!bind)
+				return std::unexpected(bind.error());
+			const auto scaleformBind = engine::ResolveCallSite(kScaleformBlendBind);
+			if (!scaleformBind)
+				return std::unexpected(scaleformBind.error());
+			const auto thunk = reinterpret_cast<std::uintptr_t>(&BlendBindThunk);
+			return engine::RedirectContextIndirectCall(*bind, thunk).and_then([&] {
+				return engine::RedirectContextTailJump(*scaleformBind, thunk);
+			});
+		}();
+		if (!redirected) {
 			L->error("Interface blend translation unavailable: {}", redirected.error());
 			return false;
 		}

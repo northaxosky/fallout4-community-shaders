@@ -13,7 +13,6 @@
 #include <cstring>
 #include <d3d11.h>
 #include <exception>
-#include <limits>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -106,16 +105,6 @@ namespace cs::engine
 			a_context->Dispatch(a_threadGroupCountX, a_threadGroupCountY, a_threadGroupCountZ);
 		}
 
-		bool IsRelativeBranchReachable(
-			std::uintptr_t a_source,
-			std::uintptr_t a_target) noexcept
-		{
-			const auto displacement =
-				static_cast<std::int64_t>(a_target) - static_cast<std::int64_t>(
-														  a_source + sizeof(REL::ASM::JMP5));
-			return displacement >= std::numeric_limits<std::int32_t>::min() && displacement <= std::numeric_limits<std::int32_t>::max();
-		}
-
 		bool InstallComputeDispatchBridge(ID3D11DeviceContext* a_immediateContext) noexcept
 		{
 			std::scoped_lock lock(g_computeDispatchBridgeInstallMutex);
@@ -132,51 +121,15 @@ namespace cs::engine
 				return false;
 			}
 			const auto site = *tail;
-
-			try {
-				auto& trampoline = REL::GetTrampoline();
-				if (trampoline.free_size() < sizeof(REL::ASM::JMP14)) {
-					L->error(
-						"RunComputeShader dispatch bridge installation failed: "
-						"insufficient trampoline space.");
-					return false;
-				}
-				const auto branch = trampoline.allocate_branch5(
-					reinterpret_cast<std::uintptr_t>(
-						&RunComputeShaderDispatchBridge));
-				if (!IsRelativeBranchReachable(
-						site, branch)) {
-					L->error(
-						"RunComputeShader dispatch bridge installation failed: "
-						"the allocated branch is outside rel32 range.");
-					return false;
-				}
-
-				const REL::ASM::JMP5 jump(site, branch);
-				const auto patch = WriteBranchPatch<7>(site, jump);
-				if (!patch) {
-					L->error(
-						"RunComputeShader dispatch bridge installation failed: {}",
-						patch.error());
-					return false;
-				}
-
-				g_computeDispatchBridgePatch = *patch;
-				g_computeDispatchContext.store(
-					a_immediateContext, std::memory_order_release);
-				g_computeDispatchBridgeTail.store(
-					site, std::memory_order_release);
-				return true;
-			} catch (const std::exception& e) {
-				L->error(
-					"RunComputeShader dispatch bridge installation failed: {}",
-					e.what());
-			} catch (...) {
-				L->error(
-					"RunComputeShader dispatch bridge installation failed: "
-					"unknown exception.");
+			if (const auto redirected = RedirectContextTailJump(site, reinterpret_cast<std::uintptr_t>(&RunComputeShaderDispatchBridge)); !redirected) {
+				L->error("RunComputeShader dispatch bridge installation failed: {}", redirected.error());
+				return false;
 			}
-			return false;
+
+			std::memcpy(g_computeDispatchBridgePatch.data(), reinterpret_cast<const void*>(site), g_computeDispatchBridgePatch.size());
+			g_computeDispatchContext.store(a_immediateContext, std::memory_order_release);
+			g_computeDispatchBridgeTail.store(site, std::memory_order_release);
+			return true;
 		}
 	}
 

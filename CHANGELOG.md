@@ -22,6 +22,7 @@
 - Cloud Shadows: lit effects such as smoke and mist take cloud shadows from the sun.
 - Frame Generation: new Interpolate UI setting generates frames from the final image, so the interface moves at the output frame rate.
 - Shader Fixes: new default-loaded feature for vanilla shader bugs; ambient lighting no longer leaves black pixels, and the 0.6.0 water NaN and shoreline fringe fixes no longer need a CS water feature.
+- HDR Display: the level-up perk chart and similar menus no longer show the scene through them.
 
 ## 0.6.0
 
