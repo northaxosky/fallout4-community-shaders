@@ -77,7 +77,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [Vanilla PBR](deviations/VanillaPBR.md) | Extension | — | FO4-original gloss/intensity mappings, deferred direct GGX, and the Dynamic Cubemaps live cube inside the native envmap formula, based on upstream PR #2332 | Pt | H | M | High |
 | Volumetric Lighting | Extension | — | Ext: native GFSDK godray controls and output-relative resolution (`feat/volumetric-lighting`), night-time (moon) godrays. N/A: Skyrim froxel VL patches (FO4 has no froxel renderer; volumetrics come from Exponential Height Fog) | NS | M | M | Med |
 | [Water Effects](deviations/WaterEffects.md) | Port | Exterior/secondary caustics, interior heights*, debug, water parallax (height from water-normal alpha) | N/A: FLOWMAP parallax (no FO4 flowmap path) | Pt | H | M | High |
-| Wetness Effects | — | Unclassified; see the slice note | — | NS | — | — | — |
+| Wetness Effects | Mixed | Weather accumulation, wet albedo/shore, water-surface rain ripples, shelter | Ext: MRT6 film (normals/roughness/coat), ground ripples/splashes, flowmap ripples | NS | H | M | High |
 
 [FrameGeneration](deviations/FrameGeneration.md) and [MotionVectorFixes](deviations/MotionVectorFixes.md)
 are FO4-only rule-4 port features. Two upstream features are covered without a row: Developer Tools (mechanical)
@@ -108,8 +108,7 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
 - **Grass.** Grass wind/collision/placement is already reconstructed in `DFPrepass.hlsl`; remaining stock
   grass variants are port work. FO4 grass already bends around four engine colliders (`CollideGrass`); the
   Grass Collision contact field replaces that call as a translation point and never stacks on it.
-- **Wetness Effects.** Unclassified. FO4 renders native rain wetness; a port needs a film target (extension
-  slice) and Dynamic Cubemaps reflections.
+- **Wetness Effects.** Prior FO4 port bd2197d2f was dropped: the features that feed wetness did not exist yet.
 - **Shadow receivers.** FO4 water has no refraction sun term; particles draw through Effect PARTICLES routes,
   so upstream's particle shadow consumer needs an FO4 sun term (extension); water takes shadows on its sun
   specular only.
