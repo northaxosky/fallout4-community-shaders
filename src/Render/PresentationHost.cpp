@@ -136,9 +136,8 @@ namespace cs::render
 		_proxy.attach(new DXGISwapChainProxy(*this, *_presenter->Chain()));
 		_published = true;
 		features::ReShadeRuntime::GuardWindow(a_desc.OutputWindow);
-		if (_frameGeneration && _bridge->GetCaptureDevice() && _callbacks.bindD3D12CaptureTarget) {
-			_captureDevice12.copy_from(_bridge->GetCaptureDevice());
-			_callbacks.bindD3D12CaptureTarget(_captureDevice12.get(), a_desc.OutputWindow);
+		if (_frameGeneration && _bridge->NativeDevice() && _callbacks.bindD3D12CaptureTarget) {
+			_callbacks.bindD3D12CaptureTarget(_bridge->NativeDevice(), a_desc.OutputWindow);
 			_captureBound = true;
 		}
 		_presentationBound = true;
@@ -155,10 +154,9 @@ namespace cs::render
 	HRESULT PresentationHost::Rollback() noexcept
 	{
 		if (_captureBound && _callbacks.unbindD3D12CaptureTarget) {
-			_callbacks.unbindD3D12CaptureTarget(_captureDevice12.get());
+			_callbacks.unbindD3D12CaptureTarget(_bridge->NativeDevice());
 		}
 		_captureBound = false;
-		_captureDevice12 = nullptr;
 		if (_callbacks.clearCapture) {
 			_callbacks.clearCapture();
 		}
@@ -337,7 +335,7 @@ namespace cs::render
 	{
 		if (_presentationBound && _presenter && _callbacks.bindPresentation) {
 			const bool d3d12 = _frameGeneration != nullptr;
-			_callbacks.bindPresentation({ .device = d3d12 ? static_cast<IUnknown*>(_captureDevice12.get()) : _chainDevice11.get(),
+			_callbacks.bindPresentation({ .device = d3d12 ? static_cast<IUnknown*>(_bridge->NativeDevice()) : _chainDevice11.get(),
 				.api = d3d12 ? temporal::DeviceApi::kD3D12 : temporal::DeviceApi::kD3D11,
 				.adapterVendorId = _adapterVendorId,
 				.swapChain = _presenter->Chain(),

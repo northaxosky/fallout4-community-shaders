@@ -221,7 +221,7 @@ namespace cs::render
 		_rcas.ResetD3D12();
 		_retirementQueue = nullptr;
 		_queue = nullptr;
-		_captureDevice12 = nullptr;
+		_nativeDevice12 = nullptr;
 		_device12 = nullptr;
 		_deviceFactory = nullptr;
 		_context11 = nullptr;
@@ -344,11 +344,11 @@ namespace cs::render
 					agilityDiagnostics.activationResult));
 		}
 		_runtime->UpgradeDevice(_device12, *actualAdapter);
-		(void)_runtime->NativeDevice(_device12.get(), _captureDevice12.put());
-		if (!_captureDevice12) {
+		(void)_runtime->NativeDevice(_device12.get(), _nativeDevice12.put());
+		if (!_nativeDevice12) {
 			L->warn(
-				"Native D3D12 capture target is unavailable; RenderDoc temporal "
-				"captures will remain disabled");
+				"Native D3D12 device is unavailable; RenderDoc temporal "
+				"captures and Anti-Lag 2 will remain disabled");
 		}
 		cs::render::annotation::SetName(_device12.get(),
 			"Upscaling/FrameGeneration.Device");
