@@ -347,6 +347,11 @@ namespace cs::render::temporal
 		[[nodiscard]] const std::optional<RequestedTopology>& Request() const noexcept { return _request; }
 		[[nodiscard]] const std::optional<RequestedTopology>& StartupRequest() const noexcept { return _startupRequest; }
 		[[nodiscard]] const std::optional<SessionTopology>& Session() const noexcept { return _session; }
+		[[nodiscard]] bool IsAdmitted(SuperResolutionMethod a_method) const noexcept
+		{
+			const auto index = static_cast<std::size_t>(a_method);
+			return _session && _session->valid && index < _session->admittedSr.size() && _session->admittedSr[index];
+		}
 		[[nodiscard]] const EffectiveConfiguration& Effective() const noexcept { return _effective; }
 		[[nodiscard]] const PendingRestart& Pending() const noexcept { return _pending; }
 		[[nodiscard]] bool TransitionInFlight() const noexcept

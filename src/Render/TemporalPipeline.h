@@ -266,7 +266,7 @@ namespace cs::render
 		QuerySuperResolutionRenderSize(
 			temporal::SuperResolutionMethod a_method,
 			const temporal::SuperResolutionSizeRequest& a_request);
-		[[nodiscard]] bool IsSuperResolutionRuntimeReady(
+		[[nodiscard]] bool IsSuperResolutionAdmitted(
 			temporal::SuperResolutionMethod a_method) const noexcept;
 		[[nodiscard]] std::unique_ptr<cs::buffer::Texture2D>
 		CreateSuperResolutionTexture(

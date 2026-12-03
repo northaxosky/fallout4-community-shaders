@@ -357,17 +357,17 @@ namespace cs::render
 			.Field(
 				"dlss_available",
 				render::TemporalPipeline::Get()
-					.IsSuperResolutionRuntimeReady(
+					.IsSuperResolutionAdmitted(
 						render::temporal::SuperResolutionMethod::kDLSS))
 			.Field(
 				"fsr_available",
 				render::TemporalPipeline::Get()
-					.IsSuperResolutionRuntimeReady(
+					.IsSuperResolutionAdmitted(
 						render::temporal::SuperResolutionMethod::kFSR3))
 			.Field(
 				"fsr4_available",
 				render::TemporalPipeline::Get()
-					.IsSuperResolutionRuntimeReady(
+					.IsSuperResolutionAdmitted(
 						render::temporal::SuperResolutionMethod::kFSR4))
 			.Field("upscaling_active", IsUpscalingActive())
 			.Field("dynamic_resolution_available", renderTargetManager != nullptr)

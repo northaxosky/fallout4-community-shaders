@@ -172,22 +172,6 @@ namespace cs::render
 			return false;
 		}
 
-		if (temporal::IsFsrFamily(a_upscalemethod)) {
-			return render::TemporalPipeline::Get()
-			           .IsSuperResolutionRuntimeReady(a_upscalemethod) &&
-			       sharpenerTexture &&
-			       publicationTexture &&
-			       sharpenerTexture->resource.get() != upscalingTexture->resource.get() &&
-			       publicationTexture->resource.get() != upscalingTexture->resource.get() &&
-			       MatchesTextureContract(
-					   sharpenerTexture,
-					   sceneColorDesc,
-					   sceneColorDesc.Format) &&
-			       MatchesTextureContract(
-					   publicationTexture,
-					   sceneColorDesc,
-					   sceneColorDesc.Format);
-		}
 		return sharpenerTexture &&
 		       publicationTexture &&
 		       sharpenerTexture->resource.get() != upscalingTexture->resource.get() &&

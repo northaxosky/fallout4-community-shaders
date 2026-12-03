@@ -42,7 +42,7 @@ namespace cs::render::temporal
 		};
 
 		template <class Initialize>
-		[[nodiscard]] SuperResolutionAdmission InitializeSelectedSuperResolution(
+		[[nodiscard]] SuperResolutionAdmission AdmitSuperResolution(
 			const RequestedTopology& a_request,
 			Initialize&& a_initialize)
 		{
@@ -50,32 +50,20 @@ namespace cs::render::temporal
 			if (!a_request.upscalingEligible)
 				return admission;
 
-			admission.methods[static_cast<std::size_t>(SuperResolutionMethod::kNone)] = true;
-			admission.methods[static_cast<std::size_t>(SuperResolutionMethod::kTAA)] = true;
-			const auto initialize = [&](SuperResolutionMethod a_method) -> ProviderResult {
-				const auto index = static_cast<std::size_t>(a_method);
-				if (index >= admission.methods.size()) {
-					return {
-						.code = ProviderResultCode::kUnavailable,
-						.message = "Invalid startup super-resolution method."
-					};
+			for (std::size_t index = 0; index < admission.methods.size(); ++index) {
+				const auto method = static_cast<SuperResolutionMethod>(index);
+				if (!IsExternalUpscaler(method)) {
+					admission.methods[index] = true;
+					continue;
 				}
-				if (a_method == SuperResolutionMethod::kNone || a_method == SuperResolutionMethod::kTAA)
-					return { .code = ProviderResultCode::kSuccess };
-				auto result = a_initialize(a_method);
+				const auto result = a_initialize(method);
 				admission.methods[index] = result.Succeeded();
-				return result;
-			};
-
-			const auto requested = initialize(a_request.superResolution);
-			if (requested.Succeeded())
-				return admission;
-
-			admission.detail = std::format(
-				"Requested super resolution is unavailable: {} (SDK {}).",
-				requested.message, requested.sdkResult);
-			if (IsExternalUpscaler(a_request.superResolution))
-				admission.detail += " Native TAA remains active for this startup.";
+				if (method == a_request.superResolution && !result.Succeeded()) {
+					admission.detail = std::format(
+						"Requested super resolution is unavailable: {} (SDK {}). Native TAA remains active for this startup.",
+						result.message, result.sdkResult);
+				}
+			}
 			return admission;
 		}
 	}
@@ -601,38 +589,35 @@ namespace cs::render
 			pending->qualityMode != current.qualityMode;
 		if (srResourcesChange &&
 			temporal::IsExternalUpscaler(pending->superResolution)) {
-			temporal::SuperResolutionInitContext init{};
-			init.device = _impl->bridge.GetD3D12Device();
 			auto* provider =
 				_impl->SuperResolutionProvider(pending->superResolution);
-			auto initialized = provider ? provider->Initialize(init) : temporal::ProviderResult{ .code = temporal::ProviderResultCode::kUnavailable, .message = "The requested super-resolution provider is unavailable." };
-			const auto* state = cs::engine::GetGraphicsState();
-			if (initialized.Succeeded() && !state) {
-				initialized = {
+			auto validation = temporal::ProviderResult::Ok();
+			if (const auto* state = cs::engine::GetGraphicsState(); !state) {
+				validation = {
 					.code = temporal::ProviderResultCode::kFailure,
 					.message =
 						"The requested super-resolution configuration has no current output "
 						"extent.",
 					.failureDomain = temporal::FailureDomain::kEngine
 				};
-			} else if (initialized.Succeeded()) {
+			} else {
 				const auto size = provider->QueryRenderSize(
 					{ .outputWidth = state->screenWidth,
 						.outputHeight = state->screenHeight,
 						.qualityMode = pending->qualityMode });
 				if (!size.Succeeded()) {
-					initialized = size.result;
+					validation = size.result;
 				}
 			}
-			if (!initialized.Succeeded()) {
+			if (!validation.Succeeded()) {
 				std::scoped_lock lock(_impl->mutex);
 				_impl->topology.RejectPendingTransition(pending->revision);
 				_impl->failureDomain =
-					initialized.failureDomain ==
+					validation.failureDomain ==
 							temporal::FailureDomain::kNone ?
 						temporal::FailureDomain::kSuperResolution :
-						initialized.failureDomain;
-				_impl->failure = initialized.message.empty() ? "The requested super-resolution configuration was rejected." : initialized.message;
+						validation.failureDomain;
+				_impl->failure = validation.message.empty() ? "The requested super-resolution configuration was rejected." : validation.message;
 				return;
 			}
 		}
@@ -1190,51 +1175,19 @@ namespace cs::render
 		if (temporalProxyPath && a_device) {
 			_impl->host.SetOutwardD3D11Device(*a_device);
 		}
-		auto srAdmission = temporal::InitializeSelectedSuperResolution(
+		auto srAdmission = temporal::AdmitSuperResolution(
 			request,
-			[&](temporal::SuperResolutionMethod a_method)
-				-> temporal::ProviderResult {
-				temporal::SuperResolutionInitContext init{};
-				init.device = a_device ? *a_device : nullptr;
-				if (temporal::IsExternalUpscaler(a_method)) {
-					if (!_impl->bridge.IsReady()) {
-						return {
-							.code =
-								temporal::ProviderResultCode::kUnavailable,
-							.message =
-								"Native super resolution has no usable D3D12 "
-								"transport after presentation initialization."
-						};
-					}
-					init.device = _impl->bridge.GetD3D12Device();
-					return _impl->SuperResolutionProvider(a_method)
-				        ->Initialize(init);
+			[&](temporal::SuperResolutionMethod a_method) -> temporal::ProviderResult {
+				if (!_impl->bridge.IsReady()) {
+					return {
+						.code = temporal::ProviderResultCode::kUnavailable,
+						.message = "Native super resolution has no usable D3D12 transport after presentation initialization."
+					};
 				}
-				return {
-					.code = temporal::ProviderResultCode::kUnavailable,
-					.message =
-						"The selected super-resolution method has no usable provider."
-				};
+				return _impl->SuperResolutionProvider(a_method)->Initialize({ .device = _impl->bridge.GetD3D12Device() });
 			});
 		if (!srAdmission.detail.empty())
 			L->warn("{}", srAdmission.detail);
-		if (request.upscalingEligible && _impl->streamline.featureDLSS &&
-			_impl->streamline.slDLSSGetOptimalSettings) {
-			srAdmission.methods[static_cast<std::size_t>(
-				temporal::SuperResolutionMethod::kDLSS)] = true;
-		}
-		if (request.upscalingEligible && temporalProxyPath &&
-			_impl->streamline.featureFSR &&
-			_impl->streamline.slFSRGetOptimalSettings) {
-			srAdmission.methods[static_cast<std::size_t>(
-				temporal::SuperResolutionMethod::kFSR3)] = true;
-			srAdmission.methods[static_cast<std::size_t>(
-				temporal::SuperResolutionMethod::kFSR4)] =
-				_impl->streamline
-					.ValidateFSRAlgorithm(
-						sl::FSRAlgorithm::eFSR4)
-					.Succeeded();
-		}
 
 		temporal::SessionTopology session;
 		session.valid = true;
@@ -1957,10 +1910,7 @@ namespace cs::render
 		temporal::SuperResolutionMethod a_method,
 		const temporal::SuperResolutionSizeRequest& a_request)
 	{
-		const auto status = GetStatus();
-		const auto index = static_cast<std::size_t>(a_method);
-		if (!status.session.valid || index >= status.session.admittedSr.size() ||
-			!status.session.admittedSr[index]) {
+		if (!IsSuperResolutionAdmitted(a_method)) {
 			return {
 				.result = {
 					.code = temporal::ProviderResultCode::kUnavailable,
@@ -1978,22 +1928,11 @@ namespace cs::render
 		}
 	}
 
-	bool TemporalPipeline::IsSuperResolutionRuntimeReady(
+	bool TemporalPipeline::IsSuperResolutionAdmitted(
 		temporal::SuperResolutionMethod a_method) const noexcept
 	{
-		switch (a_method) {
-		case temporal::SuperResolutionMethod::kFSR3:
-			return _impl->streamline.featureFSR &&
-			       _impl->streamline.slFSRGetOptimalSettings;
-		case temporal::SuperResolutionMethod::kFSR4:
-			return _impl->streamline
-			    .ValidateFSRAlgorithm(sl::FSRAlgorithm::eFSR4)
-			    .Succeeded();
-		case temporal::SuperResolutionMethod::kDLSS:
-			return _impl->streamline.featureDLSS;
-		default:
-			return true;
-		}
+		std::scoped_lock lock(_impl->mutex);
+		return _impl->topology.IsAdmitted(a_method);
 	}
 
 	std::unique_ptr<cs::buffer::Texture2D>
