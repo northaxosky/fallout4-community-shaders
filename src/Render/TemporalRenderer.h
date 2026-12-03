@@ -144,8 +144,7 @@ namespace cs::render
 		struct ResourceConfiguration
 		{
 			temporal::SuperResolutionMethod method = temporal::SuperResolutionMethod::kTAA;
-			temporal::SuperResolutionSizeRequest size;
-			Extent render;
+			Extent output;
 
 			bool operator==(const ResourceConfiguration&) const noexcept = default;
 		};

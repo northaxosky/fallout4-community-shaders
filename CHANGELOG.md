@@ -25,6 +25,7 @@
 - HDR Display: the level-up perk chart and similar menus no longer show the scene through them.
 - Frame Generation: with vsync off, frames no longer wait for vblank when High FPS Physics Fix is absent, so variable refresh rate works in borderless mode.
 - Upscaling: when the D3D12 device for DLSS and FSR fails to start, those methods show as unavailable and TAA runs instead of a reduced-resolution image.
+- Upscaling: changing the quality mode no longer hitches.
 
 ## 0.6.0
 

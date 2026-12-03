@@ -584,10 +584,9 @@ namespace cs::render
 			}
 		}
 
-		const bool srResourcesChange =
-			pending->superResolution != current.superResolution ||
-			pending->qualityMode != current.qualityMode;
-		if (srResourcesChange &&
+		const bool srMethodChange = pending->superResolution != current.superResolution;
+		const bool srChange = srMethodChange || pending->qualityMode != current.qualityMode;
+		if (srChange &&
 			temporal::IsExternalUpscaler(pending->superResolution)) {
 			auto* provider =
 				_impl->SuperResolutionProvider(pending->superResolution);
@@ -622,7 +621,7 @@ namespace cs::render
 			}
 		}
 
-		if (srResourcesChange &&
+		if (srMethodChange &&
 			temporal::IsExternalUpscaler(current.superResolution)) {
 			const auto destroy = DestroySuperResolutionResources(
 				current.superResolution);
@@ -662,7 +661,7 @@ namespace cs::render
 					effective.frameGenerationEnabled &&
 						!_impl->frameGenerationQuarantined,
 					std::memory_order_release);
-				if (srResourcesChange) {
+				if (srChange) {
 					_impl->resetEpochs.RequestSuperResolution();
 					_impl->resetEpochs.RequestFrameGeneration();
 				} else if (frameGenerationConfigurationChange) {

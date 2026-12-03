@@ -7,14 +7,9 @@ namespace cs::render
 	TemporalRenderer::ResourceConfiguration TemporalRenderer::GetResourceConfiguration(temporal::SuperResolutionMethod a_method) const noexcept
 	{
 		const auto* state = cs::engine::GetGraphicsState();
-		const auto [width, height] = GetRenderSize();
 		return {
 			.method = a_method,
-			.size = {
-				.outputWidth = state ? state->screenWidth : 0,
-				.outputHeight = state ? state->screenHeight : 0,
-				.qualityMode = settings.qualityMode },
-			.render = { width, height }
+			.output = { state ? state->screenWidth : 0, state ? state->screenHeight : 0 }
 		};
 	}
 
@@ -264,20 +259,15 @@ namespace cs::render
 		const auto previousUpscaleMode = _resourceConfiguration ?
 		                                     _resourceConfiguration->method :
 		                                     temporal::SuperResolutionMethod::kTAA;
-		const auto previousQualityMode = _resourceConfiguration ?
-		                                     _resourceConfiguration->size.qualityMode :
-		                                     std::numeric_limits<std::uint32_t>::max();
-
-		// Provider contexts are quality-sized.
 		if (_resourceConfiguration == configuration &&
 			HasRequiredResources(a_upscalemethod)) {
 			return true;
 		}
 
-		L->debug("Resource change detected - Upscale: {} ({}) -> {} ({}), quality: {} -> {}",
+		L->debug("Resource change detected - Upscale: {} ({}) -> {} ({}), output {}x{}",
 			static_cast<int>(previousUpscaleMode), magic_enum::enum_name(previousUpscaleMode),
 			static_cast<int>(a_upscalemethod), magic_enum::enum_name(a_upscalemethod),
-			previousQualityMode, settings.qualityMode);
+			configuration.output.width, configuration.output.height);
 
 		const auto release =
 			render::TemporalPipeline::Get().DestroySuperResolutionResources(previousUpscaleMode);

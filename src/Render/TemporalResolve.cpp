@@ -53,7 +53,7 @@ namespace cs::render
 		if (!context || !state) {
 			return render::temporal::ProviderResultCode::kFailure;
 		}
-		// Resources are recreated across render-size and load transitions.
+		// Resources are recreated on method and output-size changes.
 		if (!upscalingTexture || !superResolutionDepthTexture ||
 			!reactiveMaskTexture || !transparencyCompositionMaskTexture) {
 			return render::temporal::ProviderResultCode::kSkipped;
