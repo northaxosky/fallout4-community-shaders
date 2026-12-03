@@ -1847,12 +1847,9 @@ namespace cs::render
 				configuration.frameGenerationEnabled &&
 				_impl->frameGenerationEnabled.load(std::memory_order_acquire);
 			ready = _impl->host.IsFrameGenerationReady();
-			const auto& frame = _impl->frames[_impl->currentFrameSlot];
-			active = temporal::IsFrameGenerationActive(
-				configured, effective, ready, _impl->latency.Frame(),
-				state ? std::optional<std::uint64_t>{ state->frameCount } : frame.Identity().engineFrame ? std::optional<std::uint64_t>{ frame.Identity().engineFrame } :
-																										   std::nullopt,
-				frame);
+			// The presenter states it every present, so any sampling point agrees.
+			active = configured && effective && ready &&
+			         !_impl->resetEpochs.FrameGenerationInterrupted();
 		}
 		return {
 			.ready = ready,
