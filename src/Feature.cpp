@@ -10,6 +10,7 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/FeatureKeys.h"
 #include "Settings/PresetManager.h"
+#include "Settings/SettingsRegistry.h"
 
 #include <toml++/toml.hpp>
 
@@ -262,6 +263,14 @@ namespace cs
 			};
 		}
 		return value;
+	}
+
+	void FeatureManager::SanitizeOverrides(const Feature& a_feature, toml::table& a_overrides, std::vector<std::string>& a_warnings)
+	{
+		auto schema = a_feature.GetSettingsSchema();
+		if (a_feature.SupportsEnableToggle())
+			schema.push_back(settings::EnabledField(a_feature.DefaultEnabled()));
+		feature_config::Sanitize(schema, a_overrides, "features." + a_feature.GetConfigKey(), a_warnings);
 	}
 
 	std::optional<settings::PreparedLiveSettings> FeatureManager::PrepareLiveSettingsFromOverrides(

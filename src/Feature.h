@@ -400,6 +400,8 @@ namespace cs
 			std::string_view a_phase,
 			std::string& a_error,
 			const settings::ComparisonKey* a_key = nullptr);
+		// Drops override values the feature cannot read; one warning each.
+		static void SanitizeOverrides(const Feature& a_feature, toml::table& a_overrides, std::vector<std::string>& a_warnings);
 		// Absent keys mean the default; `enabled` composes in.
 		std::optional<settings::PreparedLiveSettings> PrepareLiveSettingsFromOverrides(
 			Feature& a_feature,

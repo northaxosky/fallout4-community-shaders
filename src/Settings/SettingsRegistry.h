@@ -141,6 +141,13 @@ namespace cs::settings
 		return registry;
 	}
 
+	inline FieldView EnabledField(bool a_default)
+	{
+		auto field = MakeSchemaView(core::kEnabled).front();
+		field.defaultValue = a_default;
+		return field;
+	}
+
 	inline void AddFeatureSections(
 		Registry& a_registry,
 		std::string_view a_key,
@@ -149,11 +156,8 @@ namespace cs::settings
 		std::optional<bool> a_enabledDefault = std::nullopt)
 	{
 		auto activation = MakeSchemaView(core::kActivation);
-		if (a_enabledDefault) {
-			auto enabled = MakeSchemaView(core::kEnabled);
-			enabled.front().defaultValue = *a_enabledDefault;
-			activation.push_back(std::move(enabled.front()));
-		}
+		if (a_enabledDefault)
+			activation.push_back(EnabledField(*a_enabledDefault));
 		a_registry.push_back({ { "features", std::string(a_key) }, std::move(activation) });
 		if (!a_schema.empty())
 			a_registry.push_back({ { "features", std::string(a_key), "settings" }, std::move(a_schema) });
