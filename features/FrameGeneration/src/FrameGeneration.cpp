@@ -152,8 +152,8 @@ namespace cs::features
 			render::temporal::FrameGenerationMethod a_method)
 		{
 			using render::temporal::FrameGenerationMethod;
-			const std::string_view mode = a_method == FrameGenerationMethod::kDLSSG ? "presenting_queue_order" : a_method == FrameGenerationMethod::kFSR3 || a_method == FrameGenerationMethod::kFSR4 ? "vendor_completion_fence" :
-			                                                                                                                                                                                            "none";
+			const std::string_view mode = a_method == FrameGenerationMethod::kDLSSG ? "presenting_queue_order" : render::temporal::IsFsrFamily(a_method) ? "vendor_completion_fence" :
+			                                                                                                                                               "none";
 			a_sink.Field("input_retirement_mode", mode);
 			for (const auto& field : kRetirementCounterFields) {
 				a_sink.Field(field.name, (a_diagnostics.*field.value).load(std::memory_order_relaxed));

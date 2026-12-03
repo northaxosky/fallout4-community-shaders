@@ -243,7 +243,7 @@ namespace cs::render
 		if (selected == DebugView::kMotionVectors) {
 			const auto method = GetUpscaleMethod();
 			ID3D11ShaderResourceView* view = nullptr;
-			if (method == temporal::UpscaleMethod::kDLSS &&
+			if (method == temporal::SuperResolutionMethod::kDLSS &&
 				motionVectorCopyTexture) {
 				view = motionVectorCopyTexture->srv.get();
 			} else if (IsExternalUpscaler(method)) {

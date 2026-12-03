@@ -12,11 +12,11 @@ namespace cs::render
 		return &TemporalPipeline::Get().Renderer();
 	}
 
-	temporal::UpscaleMethod TemporalRenderer::GetUpscaleMethod() const
+	temporal::SuperResolutionMethod TemporalRenderer::GetUpscaleMethod() const
 	{
 		const auto effective =
 			render::TemporalPipeline::Get().GetEffectiveConfiguration();
-		return effective.superResolutionEnabled ? effective.superResolution : temporal::UpscaleMethod::kNone;
+		return effective.superResolutionEnabled ? effective.superResolution : temporal::SuperResolutionMethod::kNone;
 	}
 
 	bool TemporalRenderer::IsUpscalingActive() const
@@ -91,19 +91,19 @@ namespace cs::render
 
 	bool TemporalRenderer::IsTemporalActive() const
 	{
-		return GetUpscaleMethod() != temporal::UpscaleMethod::kNone;
+		return GetUpscaleMethod() != temporal::SuperResolutionMethod::kNone;
 	}
 
 	void TemporalRenderer::ConfigureTAA()
 	{
 		auto upscaleMethod = GetUpscaleMethod();
 
-		SetTemporalEnabled(upscaleMethod != temporal::UpscaleMethod::kNone);
+		SetTemporalEnabled(upscaleMethod != temporal::SuperResolutionMethod::kNone);
 	}
 
 	temporal::ProviderResult TemporalRenderer::PrepareRenderSize(
 		RE::BSGraphics::State* a_state,
-		temporal::UpscaleMethod a_method)
+		temporal::SuperResolutionMethod a_method)
 	{
 		if (!a_state || !a_state->screenWidth || !a_state->screenHeight) {
 			_renderSize.SetNative(0, 0);
@@ -203,7 +203,7 @@ namespace cs::render
 		const float mipBias = upscalerActive ? CalculateMipBias(
 												   static_cast<float>(renderWidth),
 												   screenSize.x,
-												   upscaleMethod == temporal::UpscaleMethod::kDLSS) :
+												   upscaleMethod == temporal::SuperResolutionMethod::kDLSS) :
 		                                       0.0f;
 		_mipBias.store(mipBias, std::memory_order_relaxed);
 	}

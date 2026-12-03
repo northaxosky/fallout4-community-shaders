@@ -88,10 +88,10 @@ namespace cs::render::renderer_detail
 	constexpr auto kVatsMaskTarget = RE::BSGraphics::RenderTargetID::kMenuBackground;
 	constexpr auto kRefractionNormalTarget = RE::BSGraphics::RenderTargetID::kRefractionNormals;
 
-	inline std::string_view UpscaleMethodName(temporal::UpscaleMethod a_method) noexcept
+	inline std::string_view UpscaleMethodName(temporal::SuperResolutionMethod a_method) noexcept
 	{
 		// Renderer telemetry historically names disabled super resolution "None".
-		return a_method == temporal::UpscaleMethod::kNone ?
+		return a_method == temporal::SuperResolutionMethod::kNone ?
 		           "None" :
 		           temporal::presentation::Name(a_method);
 	}

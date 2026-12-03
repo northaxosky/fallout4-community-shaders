@@ -143,14 +143,14 @@ namespace cs::render
 		temporal::RenderSizeState _renderSize;
 		struct ResourceConfiguration
 		{
-			temporal::UpscaleMethod method = temporal::UpscaleMethod::kTAA;
+			temporal::SuperResolutionMethod method = temporal::SuperResolutionMethod::kTAA;
 			temporal::SuperResolutionSizeRequest size;
 			Extent render;
 
 			bool operator==(const ResourceConfiguration&) const noexcept = default;
 		};
 		std::optional<ResourceConfiguration> _resourceConfiguration;
-		ResourceConfiguration GetResourceConfiguration(temporal::UpscaleMethod a_method) const noexcept;
+		ResourceConfiguration GetResourceConfiguration(temporal::SuperResolutionMethod a_method) const noexcept;
 
 		bool IsUpscalingActive() const;
 		struct FrameGenerationFrame
@@ -162,13 +162,13 @@ namespace cs::render
 		// Built on first use in a world frame; callers hold _frameGenerationMutex.
 		FrameGenerationFrame& CurrentFrameGenerationFrame() noexcept;
 		void SetFrameGenerationInputsReady(bool a_ready) noexcept;
-		temporal::UpscaleMethod GetUpscaleMethod() const;
+		temporal::SuperResolutionMethod GetUpscaleMethod() const;
 
-		bool CheckResources(temporal::UpscaleMethod a_upscalemethod);
-		bool CreateUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod);
-		void DestroyUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod);
-		bool HasRequiredResources(temporal::UpscaleMethod a_upscalemethod) const noexcept;
-		winrt::com_ptr<ID3D11ComputeShader> encodeTexturesCS[static_cast<std::size_t>(temporal::UpscaleMethod::kCount)];
+		bool CheckResources(temporal::SuperResolutionMethod a_upscalemethod);
+		bool CreateUpscalingTextureResources(temporal::SuperResolutionMethod a_upscalemethod);
+		void DestroyUpscalingTextureResources(temporal::SuperResolutionMethod a_upscalemethod);
+		bool HasRequiredResources(temporal::SuperResolutionMethod a_upscalemethod) const noexcept;
+		winrt::com_ptr<ID3D11ComputeShader> encodeTexturesCS[static_cast<std::size_t>(temporal::SuperResolutionMethod::kCount)];
 		ID3D11ComputeShader* GetEncodeTexturesCS();
 		winrt::com_ptr<ID3D11ComputeShader> reactiveMaskCS;
 		ID3D11ComputeShader* GetReactiveMaskCS();
@@ -235,7 +235,7 @@ namespace cs::render
 			ID3D11UnorderedAccessView* a_uav,
 			std::uint32_t a_width,
 			std::uint32_t a_height);
-		bool PreflightExternalResolve(temporal::UpscaleMethod a_method);
+		bool PreflightExternalResolve(temporal::SuperResolutionMethod a_method);
 		bool ApplySpatialFallback(
 			ID3D11Texture2D* a_sceneColor,
 			const D3D11_TEXTURE2D_DESC& a_sceneColorDesc,
@@ -271,7 +271,7 @@ namespace cs::render
 		void CaptureSelectedDebugSnapshot();
 		[[nodiscard]] temporal::ProviderResult PrepareRenderSize(
 			RE::BSGraphics::State* a_state,
-			temporal::UpscaleMethod a_method);
+			temporal::SuperResolutionMethod a_method);
 		void PublishDynamicResolution();
 		void ReleaseRenderScale();
 

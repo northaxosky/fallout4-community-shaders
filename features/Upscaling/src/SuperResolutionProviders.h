@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Render/TemporalProvider.h"
+#include "Render/TemporalRenderSettings.h"
 
 namespace cs::features
 {
@@ -10,15 +11,8 @@ namespace cs::features
 		public render::temporal::ISuperResolutionProvider
 	{
 	public:
-		enum class Method : std::uint8_t
-		{
-			kDLSS,
-			kFSR3,
-			kFSR4
-		};
-
 		StreamlineSuperResolution(
-			Streamline& a_runtime, Method a_method) noexcept;
+			Streamline& a_runtime, render::temporal::SuperResolutionMethod a_method) noexcept;
 
 		[[nodiscard]] const char* Name() const noexcept override;
 		[[nodiscard]] render::temporal::ProviderResult Initialize(
@@ -32,7 +26,7 @@ namespace cs::features
 
 	private:
 		Streamline& _runtime;
-		Method _method;
+		render::temporal::SuperResolutionMethod _method;
 		render::temporal::SuperResolutionSizeCache _sizeCache;
 	};
 }

@@ -10,8 +10,14 @@ namespace cs::features
 {
 	namespace
 	{
+		using render::temporal::FrameGenerationMethod;
 		using render::temporal::ProviderResult;
 		using render::temporal::ProviderResultCode;
+
+		sl::FSRGAlgorithm FsrgAlgorithm(FrameGenerationMethod a_method) noexcept
+		{
+			return a_method == FrameGenerationMethod::kFSR4 ? sl::FSRGAlgorithm::eFSR4 : sl::FSRGAlgorithm::eFSR3;
+		}
 
 		ProviderResult Failure(std::string a_message)
 		{
@@ -31,20 +37,21 @@ namespace cs::features
 	}  // namespace
 
 	StreamlinePresentation::StreamlinePresentation(
-		Streamline& a_runtime, Method a_method) noexcept
+		Streamline& a_runtime, FrameGenerationMethod a_method) noexcept
 		: _runtime(a_runtime), _method(a_method) {}
 
 	const char* StreamlinePresentation::Name() const noexcept
 	{
 		switch (_method) {
-		case Method::kDLSSG:
+		case FrameGenerationMethod::kDLSSG:
 			return "DLSS-G";
-		case Method::kFSRG:
+		case FrameGenerationMethod::kFSR3:
 			return "FSR 3 Frame Generation";
-		case Method::kFSR4:
+		case FrameGenerationMethod::kFSR4:
 			return "FSR 4 ML Frame Generation";
+		default:
+			return "Unknown Frame Generation";
 		}
-		return "Unknown Frame Generation";
 	}
 
 	ProviderResult StreamlinePresentation::CreatePresentation(
@@ -59,7 +66,7 @@ namespace cs::features
 		}
 		if (!IsAvailable()) {
 			return Failure(
-				_method == Method::kDLSSG ? "DLSS-G, Reflex, or PCL is unavailable." : "Native FSR-G or its completion-fence API is unavailable.");
+				_method == FrameGenerationMethod::kDLSSG ? "DLSS-G, Reflex, or PCL is unavailable." : "Native FSR-G or its completion-fence API is unavailable.");
 		}
 		winrt::com_ptr<IDXGIFactory4> factory;
 		factory.copy_from(a_context.factory);
@@ -103,7 +110,7 @@ namespace cs::features
 	ProviderResult
 	StreamlinePresentation::SetPresentationActive(bool a_active)
 	{
-		const auto result = _method == Method::kDLSSG ? _runtime.SetDLSSGPresentationActive(a_active) : _runtime.SetFSRGPresentationActive(a_active);
+		const auto result = _method == FrameGenerationMethod::kDLSSG ? _runtime.SetDLSSGPresentationActive(a_active) : _runtime.SetFSRGPresentationActive(a_active);
 		if (result.Succeeded()) {
 			_presentationActive = a_active;
 		}
@@ -118,7 +125,7 @@ namespace cs::features
 		_width = a_width;
 		_height = a_height;
 		_bufferCount = a_bufferCount;
-		if (_method == Method::kDLSSG) {
+		if (_method == FrameGenerationMethod::kDLSSG) {
 			_ready = _runtime.ConfigureDLSSG(
 				false, _configuration, a_width, a_height,
 				a_width, a_height, a_bufferCount, _color, _recomposeUi, true);
@@ -130,7 +137,7 @@ namespace cs::features
 			request.outputHeight = a_height;
 			request.color = _color;
 			request.peakLuminanceNits = _peakLuminanceNits;
-			const auto algorithm = _method == Method::kFSR4 ? sl::FSRGAlgorithm::eFSR4 : sl::FSRGAlgorithm::eFSR3;
+			const auto algorithm = FsrgAlgorithm(_method);
 			_ready =
 				_runtime.ValidateFSRGAlgorithm(algorithm).Succeeded() &&
 				_runtime.ConfigureFSRG(false, request, algorithm) &&
@@ -149,13 +156,13 @@ namespace cs::features
 		_peakLuminanceNits = a_request.peakLuminanceNits;
 		_color = a_request.color;
 		_recomposeUi = a_request.uiColorAndAlpha.resource != nullptr;
-		const bool configured = _method == Method::kDLSSG ? (_configuration = a_request.configuration,
-																_runtime.ConfigureDLSSG(a_request.enabled,
-																	_configuration, a_request.renderWidth,
-																	a_request.renderHeight, a_request.outputWidth,
-																	a_request.outputHeight, _bufferCount, _color, _recomposeUi, true)) :
-		                                                    _runtime.ConfigureFSRG(a_request.enabled, a_request,
-																_method == Method::kFSR4 ? sl::FSRGAlgorithm::eFSR4 : sl::FSRGAlgorithm::eFSR3);
+		const bool configured = _method == FrameGenerationMethod::kDLSSG ? (_configuration = a_request.configuration,
+																			   _runtime.ConfigureDLSSG(a_request.enabled,
+																				   _configuration, a_request.renderWidth,
+																				   a_request.renderHeight, a_request.outputWidth,
+																				   a_request.outputHeight, _bufferCount, _color, _recomposeUi, true)) :
+		                                                                   _runtime.ConfigureFSRG(a_request.enabled, a_request,
+																			   FsrgAlgorithm(_method));
 		if (!configured) {
 			return Failure(std::string(Name()) + " options were rejected.");
 		}
@@ -168,7 +175,7 @@ namespace cs::features
 			           Failure(std::string(Name()) +
 							   " invalid input tags could not be cleared.");
 		}
-		const bool tagged = _method == Method::kDLSSG ? _runtime.TagDLSSGFrame(a_request) : _runtime.TagFSRGFrame(a_request);
+		const bool tagged = _method == FrameGenerationMethod::kDLSSG ? _runtime.TagDLSSGFrame(a_request) : _runtime.TagFSRGFrame(a_request);
 		return tagged ? ProviderResult::Ok() : Failure(std::string(Name()) + " input preparation failed.");
 	}
 
@@ -180,7 +187,7 @@ namespace cs::features
 				std::string(Name()) +
 				" could not invalidate its current input tags.");
 		}
-		if (_method == Method::kDLSSG) {
+		if (_method == FrameGenerationMethod::kDLSSG) {
 			if (!_runtime.HasDLSSGResources()) {
 				return ProviderResult::Ok();
 			}
@@ -197,7 +204,7 @@ namespace cs::features
 			request.color = _color;
 			request.peakLuminanceNits = _peakLuminanceNits;
 			if (!_runtime.ConfigureFSRG(false, request,
-					_method == Method::kFSR4 ? sl::FSRGAlgorithm::eFSR4 : sl::FSRGAlgorithm::eFSR3)) {
+					FsrgAlgorithm(_method))) {
 				return Failure(std::string(Name()) +
 							   " could not be disabled.");
 			}
@@ -213,7 +220,7 @@ namespace cs::features
 				a_presentResult)) {
 			return {};
 		}
-		if (_method == Method::kDLSSG) {
+		if (_method == FrameGenerationMethod::kDLSSG) {
 			_runtime.ObserveDLSSGPresent(a_syncInterval);
 		}
 		if (!_enabled) {
@@ -221,7 +228,7 @@ namespace cs::features
 		}
 		render::temporal::PresentStatus status;
 		bool succeeded = false;
-		if (_method == Method::kDLSSG) {
+		if (_method == FrameGenerationMethod::kDLSSG) {
 			status.generatedFrames = _runtime.ConsumeDLSSGGeneratedFrameCount();
 			status.presentedFrames = _runtime.ConsumeDLSSGPresentedFrameCount();
 			if (_presentationActive && _presentQueue) {
@@ -232,7 +239,7 @@ namespace cs::features
 			succeeded = _runtime.LastDLSSGStateSucceeded();
 		} else {
 			status.inputCompletion = _runtime.PollFSRGInputCompletion(
-				_method == Method::kFSR4 ? sl::FSRGAlgorithm::eFSR4 : sl::FSRGAlgorithm::eFSR3);
+				FsrgAlgorithm(_method));
 			succeeded = status.inputCompletion.has_value();
 		}
 		if (!succeeded) {
@@ -244,7 +251,7 @@ namespace cs::features
 
 	ProviderResult StreamlinePresentation::DestroyAfterDrain() noexcept
 	{
-		const auto destroy = _method == Method::kDLSSG ? _runtime.DestroyDLSSGResources() : _runtime.DestroyFSRGResources();
+		const auto destroy = _method == FrameGenerationMethod::kDLSSG ? _runtime.DestroyDLSSGResources() : _runtime.DestroyFSRGResources();
 		if (!destroy.Succeeded()) {
 			return destroy;
 		}
@@ -257,35 +264,35 @@ namespace cs::features
 		const render::temporal::FrameGenerationConfiguration&
 			a_configuration) const
 	{
-		return _method == Method::kDLSSG ? _runtime.ValidateDLSSGConfiguration(
-											   a_configuration) :
-		       _method == Method::kFSR4  ? _runtime.ValidateFSRGAlgorithm(
-											   sl::FSRGAlgorithm::eFSR4) :
-		                                   ProviderResult::Ok();
+		return _method == FrameGenerationMethod::kDLSSG ? _runtime.ValidateDLSSGConfiguration(
+															  a_configuration) :
+		       _method == FrameGenerationMethod::kFSR4  ? _runtime.ValidateFSRGAlgorithm(
+															  sl::FSRGAlgorithm::eFSR4) :
+		                                                  ProviderResult::Ok();
 	}
 
 	bool StreamlinePresentation::PresentsSceneOnlyBackBuffer() const noexcept
 	{
-		return _method != Method::kDLSSG;
+		return _method != FrameGenerationMethod::kDLSSG;
 	}
 
 	bool StreamlinePresentation::IsAvailable() const noexcept
 	{
-		return _method == Method::kDLSSG ? _runtime.featureDLSSG && _runtime.featurePCL &&
-		                                       _runtime.featureReflex &&
-		                                       _runtime.slSetFeatureLoaded &&
-		                                       _runtime.slDLSSGSetOptions &&
-		                                       _runtime.slDLSSGGetState :
-		                                   _runtime.featureFSRG && _runtime.slFSRGSetOptions &&
-		                                       _runtime.slFSRGGetState && _runtime.slFSRGQuiesce &&
-		                                       (_method != Method::kFSR4 ||
-												   _runtime.ValidateFSRGAlgorithm(
-															   sl::FSRGAlgorithm::eFSR4)
-													   .Succeeded()) &&
-		                                       _runtime.slSetFeatureLoaded &&
-		                                       _runtime.slSetTagForFrame &&
-		                                       _runtime.slSetConstants &&
-		                                       _runtime.slEvaluateFeature;
+		return _method == FrameGenerationMethod::kDLSSG ? _runtime.featureDLSSG && _runtime.featurePCL &&
+		                                                      _runtime.featureReflex &&
+		                                                      _runtime.slSetFeatureLoaded &&
+		                                                      _runtime.slDLSSGSetOptions &&
+		                                                      _runtime.slDLSSGGetState :
+		                                                  _runtime.featureFSRG && _runtime.slFSRGSetOptions &&
+		                                                      _runtime.slFSRGGetState && _runtime.slFSRGQuiesce &&
+		                                                      (_method != FrameGenerationMethod::kFSR4 ||
+																  _runtime.ValidateFSRGAlgorithm(
+																			  sl::FSRGAlgorithm::eFSR4)
+																	  .Succeeded()) &&
+		                                                      _runtime.slSetFeatureLoaded &&
+		                                                      _runtime.slSetTagForFrame &&
+		                                                      _runtime.slSetConstants &&
+		                                                      _runtime.slEvaluateFeature;
 	}
 
 	bool StreamlinePresentation::IsReady() const noexcept
