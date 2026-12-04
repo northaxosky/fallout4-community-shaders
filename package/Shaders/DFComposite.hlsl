@@ -47,7 +47,7 @@ namespace VanillaPBR
 #	endif
 
 	static bool LiveEnvironmentUsed = false;
-	static float3 LiveAmbient = 0.0;
+	static float LiveAmbient = 0.0;
 	static float LiveNdotV = 1.0;
 	static float LiveRoughness = 1.0;
 	static float LiveScreenVisibility = 1.0;
@@ -58,7 +58,8 @@ namespace VanillaPBR
 	{
 		FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView);
 		float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
-		LiveAmbient = FO4Ambient::Diffuse(FO4SharedData::GetAmbientLinear(normalWS), normalView);
+		// Brightness only: the live sample already carries the light's color.
+		LiveAmbient = Color::RGBToLuminance(FO4Ambient::Diffuse(FO4SharedData::GetAmbientLinear(normalWS), normalView));
 		LiveNdotV = saturate(dot(normalView, normalize(-viewPosition)));
 		LiveRoughness = Roughness(gloss, false, 0.0, materialClass);
 #	ifdef SSGI
@@ -67,12 +68,12 @@ namespace VanillaPBR
 	}
 
 	// Replaces nativeLight * nativeAO: sunlight reflects as the direct highlight.
-	float3 LiveReflectionWeight(float3 nativeLight, float nativeAO, bool screenSpaceOccluded = false)
+	float LiveReflectionWeight(float3 nativeLight, float nativeAO, bool screenSpaceOccluded = false)
 	{
 		// Native AO and SSGI visibility occlude the reflection once, as specular.
 		float ao = screenSpaceOccluded ? nativeAO : nativeAO * LiveScreenVisibility;
 		// Never brighter than native, should the shared ambient miss a producer.
-		return min(LiveAmbient, nativeLight) * SpecularAOLagarde(LiveNdotV, ao, LiveRoughness);
+		return min(LiveAmbient, Color::RGBToLuminance(nativeLight)) * SpecularAOLagarde(LiveNdotV, ao, LiveRoughness);
 	}
 
 	// FO4: screen-space reflections keep the native weighting.
@@ -159,7 +160,7 @@ namespace VanillaPBR
 		EnvironmentDebug = mode == 1 ? live :
 		                   mode == 2 ? AuthoredEnvironment(probe, probeSampler, direction, lod, slice, rain) :
 		                   mode == 4 ? (useLive ? LiveLODDebug : 0.0) :
-		                   mode == 5 ? (useLive ? LiveAmbient : 0.0) :
+		                   mode == 5 ? (useLive ? LiveAmbient.xxx : 0.0) :
 		                   mode == 6 ? (useLive ? SpecularAOLagarde(LiveNdotV, LiveScreenVisibility, LiveRoughness).xxx : 0.0) :
 		                               result;
 #	endif
