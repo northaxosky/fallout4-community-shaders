@@ -10,7 +10,8 @@ namespace ScreenSpaceGI
 	{
 		bool Enabled;
 		bool Tiled;
-		uint2 pad;
+		bool Specular;
+		uint pad;
 	};
 }
 #endif

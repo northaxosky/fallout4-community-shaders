@@ -72,12 +72,20 @@ namespace ScreenSpaceGI
 		sh2 lobe = SphericalHarmonics::FauxSpecularLobe(normalWS, viewWS, roughness);
 		float ao = saturate((1.0 - OcclusionTexture.Load(texel)) / max(1.0 - vertexAOStore, EPSILON_DIVISION));
 		ao = SpecularOcclusion(saturate(dot(normalWS, viewWS)), roughness * roughness, ao);
-		float ilY = SphericalHarmonics::FuncProductIntegral(BounceLumaTexture.Load(texel), lobe);
-		float2 ilCoCg = BounceChromaTexture.Load(texel);
-		float3 il = max(0, Color::YCoCgToRGB(float3(ilY, ilCoCg / Math::PI)));
-		float4 hq = SpecularTexture.Load(texel);
-		ao *= 1.0 - hq.a;
-		il += hq.rgb;
+		float3 il;
+		// FO4: a consumer flag selects HQ specular; upstream nulls the SH SRVs.
+		[branch] if (Specular)
+		{
+			float4 hq = SpecularTexture.Load(texel);
+			ao *= 1.0 - hq.a;
+			il = hq.rgb;
+		}
+		else
+		{
+			float ilY = SphericalHarmonics::FuncProductIntegral(BounceLumaTexture.Load(texel), lobe);
+			float2 ilCoCg = BounceChromaTexture.Load(texel);
+			il = max(0, Color::YCoCgToRGB(float3(ilY, ilCoCg / Math::PI)));
+		}
 		irradiance *= ao;
 		il = Color::RGBToYCoCg(il);
 		if (il.x > 0.0)

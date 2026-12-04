@@ -41,8 +41,10 @@ namespace cs::features
 
 		struct alignas(16) ConsumerCB
 		{
-			std::uint32_t Enabled{}, Tiled{}, pad[2]{};
+			std::uint32_t Enabled{}, Tiled{}, Specular{}, pad{};
+			bool operator==(const ConsumerCB&) const = default;
 		};
+		static_assert(sizeof(ConsumerCB) == 16);
 		using Texture = std::unique_ptr<cs::buffer::Texture2D>;
 		using TexturePair = std::array<Texture, 2>;
 		struct MipTexture

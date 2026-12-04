@@ -425,8 +425,8 @@ namespace cs::features
 
 	void ScreenSpaceGI::UpdateConsumer(bool a_enabled, bool a_tiled)
 	{
-		const ConsumerCB data{ a_enabled, a_tiled, {} };
-		if (_consumerData && _consumerData->Enabled == data.Enabled && _consumerData->Tiled == data.Tiled)
+		const ConsumerCB data{ a_enabled, a_tiled, _settings.enableExperimentalSpecularGI, {} };
+		if (_consumerData == data)
 			return;
 		_consumer->Update(data);
 		_consumerData = data;
@@ -449,11 +449,9 @@ namespace cs::features
 		ID3D11ShaderResourceView* views[cs::render::kSsgiCompositionSlot.count]{};
 		if (ready) {
 			auto& t = _textures;
-			const bool hq = _settings.enableExperimentalSpecularGI;
 			views[0] = t.aoOutput->srv.get();
-			// Upstream Deferred.cpp:362-364 binds null diffuse GI in HQ mode.
-			views[1] = hq ? nullptr : t.luma[_outputGI]->srv.get();
-			views[2] = hq ? nullptr : t.chroma[_outputGI]->srv.get();
+			views[1] = t.luma[_outputGI]->srv.get();
+			views[2] = t.chroma[_outputGI]->srv.get();
 			views[3] = t.normalGloss->srv.get();
 		}
 		cs::engine::BindFrameShaderResources(a_context, cs::engine::ShaderStage::kPixel, cs::render::kSsgiCompositionSlot.first, cs::render::kSsgiCompositionSlot.count, views);
