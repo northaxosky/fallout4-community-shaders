@@ -16,5 +16,4 @@
 
 ## Upstream bugs
 
-- `gi.cs.hlsl`: the experimental specular half-angle calculation uses inconsistent angular units.
 - `Deferred.cpp`: experimental HQ specular binds null diffuse Y/CoCg SRVs although `DeferredCompositeCS.hlsl` still samples them.
