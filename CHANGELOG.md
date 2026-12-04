@@ -35,6 +35,7 @@
 - Unified Water: a water cache load that stalls now logs which step it is stuck on every 10 seconds.
 - Image Based Lighting: new Reflection Cubemap Distance Fallback settings, on by default, fade distant ambient and fog from the environment IBL to the sky IBL in the Luminance Ratio and Color Ratio DALC modes.
 - Effects: with Image Based Lighting, Skylighting or a shadow feature on, lit smoke, steam and fog cards take the scene's sun and ambient light instead of the weather's flat effect lighting color, and darken in dim light.
+- Dynamic Cubemaps: reflections no longer pick up points floating between foreground and background at object edges.
 
 ## 0.6.0
 

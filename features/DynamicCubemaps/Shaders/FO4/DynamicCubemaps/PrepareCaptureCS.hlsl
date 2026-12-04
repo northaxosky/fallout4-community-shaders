@@ -9,7 +9,6 @@ Texture2D<float4> AlbedoTexture : register(t2);
 Texture2D<float4> DiffuseTexture : register(t3);
 Texture2D<float4> TiledDiffuseTexture : register(t4);
 Texture2D<float4> EmissiveTexture : register(t5);
-SamplerState LinearSampler : register(s0);
 RWTexture2DArray<float4> CapturePosition : register(u0);
 RWTexture2DArray<float4> CaptureColor : register(u1);
 RWTexture2DArray<float2> CaptureUV : register(u2);
@@ -31,17 +30,19 @@ cbuffer PrepareData : register(b0)
 	if (viewDirection.z <= 0.0 || !all(isfinite(uv)) || FrameBuffer::IsOutsideFrame(uv))
 		return;
 
-	float2 sampleUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv);
-	// FO4: reject the footprint; bilinear depth blends first person into world.
-	float4 depths = DepthTexture.GatherRed(LinearSampler, sampleUV);
+	uint depthWidth, depthHeight;
+	DepthTexture.GetDimensions(depthWidth, depthHeight);
+	// FO4: point-sampled; filtered depth across an edge is on neither surface.
+	int3 sampleTexel = int3(FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv) * float2(depthWidth, depthHeight), 0);
 #if defined(REFLECTIONS)
 	bool excludeSky = false;
 #else
 	bool excludeSky = true;
 #endif
-	if ((excludeSky && any(depths >= 1.0)) || FO4Depth::AnyFirstPerson(depths))
+	float depth = DepthTexture.Load(sampleTexel);
+	// FO4: first person occupies the near depth partition.
+	if ((excludeSky && depth >= 1.0) || FO4Depth::IsFirstPerson(depth))
 		return;
-	float depth = DepthTexture.SampleLevel(LinearSampler, sampleUV, 0);
 
 	float3 positionView;
 	// FO4's infinite far projection needs a finite sky position for upstream capture history.
@@ -55,11 +56,11 @@ cbuffer PrepareData : register(b0)
 		return;
 
 	float3 position = FrameBuffer::ViewToWorld(positionView, false) * 0.001;
-	float3 radiance = ColorTexture.SampleLevel(LinearSampler, sampleUV, 0).rgb;
+	float3 radiance = ColorTexture.Load(sampleTexel).rgb;
 	// FO4 has no diffuse-only main target; the composite's inputs exclude reflected light.
 	if (depth < 1.0) {
-		float3 diffuse = DiffuseTexture.SampleLevel(LinearSampler, sampleUV, 0).rgb + TiledDiffuseTexture.SampleLevel(LinearSampler, sampleUV, 0).rgb;
-		radiance = 3.0 * AlbedoTexture.SampleLevel(LinearSampler, sampleUV, 0).rgb * diffuse + EmissiveTexture.SampleLevel(LinearSampler, sampleUV, 0).rgb;
+		float3 diffuse = DiffuseTexture.Load(sampleTexel).rgb + TiledDiffuseTexture.Load(sampleTexel).rgb;
+		radiance = 3.0 * AlbedoTexture.Load(sampleTexel).rgb * diffuse + EmissiveTexture.Load(sampleTexel).rgb;
 	}
 	if (!all(isfinite(position)) || !all(isfinite(radiance)))
 		return;

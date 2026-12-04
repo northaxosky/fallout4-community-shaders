@@ -778,8 +778,6 @@ namespace cs::features
 		context->CSSetUnorderedAccessViews(0, static_cast<UINT>(preparedUavs.size()), preparedUavs.data(), nullptr);
 		ID3D11Buffer* buffer = _prepareBuffer.get();
 		context->CSSetConstantBuffers(0, 1, &buffer);
-		ID3D11SamplerState* sampler = _computeSampler.get();
-		context->CSSetSamplers(0, 1, &sampler);
 
 		const bool captureSky = a_reflections && !_fakeReflections.load(std::memory_order_relaxed);
 		{
