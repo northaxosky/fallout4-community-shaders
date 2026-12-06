@@ -28,7 +28,7 @@
 - Upscaling: when the D3D12 device for DLSS and FSR fails to start, those methods show as unavailable and TAA runs instead of a reduced-resolution image.
 - Upscaling: changing the quality mode no longer hitches.
 - Upscaling, Frame Generation, HDR Display: exclusive fullscreen (`bFull Screen=1`) presents natively with TAA, without frame generation or HDR output, instead of as a fullscreen-sized window.
-- Upscaling: entering VATS, highlighting a workshop object, or previewing an item in loot, barter and cooking menus with Windows HDR on no longer turns off upscaling and frame generation until restart.
+- Upscaling: with Windows HDR on, VATS, workshop highlights and item previews no longer turn off upscaling and frame generation until restart.
 - Item previews: the scanline highlight in loot, barter and cooking menus covers only the item again instead of the whole screen.
 
 ## 0.6.0
