@@ -297,7 +297,7 @@ namespace cs::render
 			std::uint64_t a_frame) noexcept;
 		void ReportLatencyResult(const temporal::ProviderResult& a_result) noexcept;
 		void ApplyPendingConfiguration();
-		// Records a per-frame failure that a later generated present ends.
+		// Records the failure of one frame-generation frame.
 		void PostFrameFailure(temporal::FailureDomain a_domain,
 			std::string a_message) noexcept;
 		void Report(temporal::FailureDomain a_domain, std::string a_message,

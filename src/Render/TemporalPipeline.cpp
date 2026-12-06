@@ -217,7 +217,7 @@ namespace cs::render
 			std::string message;
 		};
 		Failure standingFailure;
-		// Shadows standingFailure until a generated present ends it.
+		// Shadows standingFailure while frame generation is failing.
 		Failure frameFailure;
 		// The newest standing failure outranks an earlier per-frame one.
 		void SetStandingFailure(temporal::FailureDomain a_domain, std::string a_message)
@@ -1372,6 +1372,7 @@ namespace cs::render
 		_impl->topology.RetrySuperResolution(
 			_impl->configurationRevision.fetch_add(1, std::memory_order_acq_rel) + 1);
 		_impl->bridge.SuperResolutionPolicy().Retry();
+		_impl->frameFailure = {};
 	}
 
 	void TemporalPipeline::RequestSuperResolutionReset() noexcept
