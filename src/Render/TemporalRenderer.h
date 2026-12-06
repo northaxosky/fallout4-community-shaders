@@ -228,6 +228,8 @@ namespace cs::render
 		void EndRenderUI();
 		bool PerformUpscaling();
 		bool CaptureInputColor(ID3D11DeviceContext* a_context, ID3D11Texture2D* a_sceneColor, std::uint32_t a_width, std::uint32_t a_height);
+		ID3D11Buffer* UpdateUpscalingData(
+			std::uint32_t a_width, std::uint32_t a_height, float2 a_jitter = {});
 		void DispatchRenderSizeCompute(
 			ID3D11DeviceContext* a_context,
 			ID3D11ComputeShader* a_shader,

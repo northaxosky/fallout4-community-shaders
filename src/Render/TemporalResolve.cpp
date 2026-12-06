@@ -94,12 +94,8 @@ namespace cs::render
 				context->CSSetShaderResources(0, ARRAYSIZE(views), views);
 				context->CSSetShader(encodeShader, nullptr, 0);
 
-				UpscalingDataCB upscalingData;
-				upscalingData.trueSamplingDim =
-					float2((float)renderWidth, (float)renderHeight);
-				upscalingDataCB->Update(upscalingData);
-				auto upscalingBuffer = upscalingDataCB->CB();
-				context->CSSetConstantBuffers(0, 1, &upscalingBuffer);
+				auto* constants = UpdateUpscalingData(renderWidth, renderHeight);
+				context->CSSetConstantBuffers(0, 1, &constants);
 
 				ID3D11UnorderedAccessView* uavs[3] = {
 					transparencyCompositionMaskTexture->uav.get(),
@@ -317,16 +313,22 @@ namespace cs::render
 		DispatchRenderSizeCompute(context, shader, views, reactiveMaskTexture->uav.get(), width, height);
 	}
 
+	ID3D11Buffer* TemporalRenderer::UpdateUpscalingData(
+		std::uint32_t a_width, std::uint32_t a_height, float2 a_jitter)
+	{
+		upscalingDataCB->Update(UpscalingDataCB{
+			.trueSamplingDim = { static_cast<float>(a_width), static_cast<float>(a_height) },
+			.jitter = a_jitter });
+		return upscalingDataCB->CB();
+	}
+
 	void TemporalRenderer::DispatchRenderSizeCompute(
 		ID3D11DeviceContext* a_context, ID3D11ComputeShader* a_shader,
 		std::span<ID3D11ShaderResourceView* const> a_views, ID3D11UnorderedAccessView* a_uav,
 		std::uint32_t a_width, std::uint32_t a_height)
 	{
 		cs::engine::ComputeOMScope scope(a_context, static_cast<UINT>(a_views.size()), 0, 1, 1);
-		UpscalingDataCB data;
-		data.trueSamplingDim = float2(static_cast<float>(a_width), static_cast<float>(a_height));
-		upscalingDataCB->Update(data);
-		auto* constants = upscalingDataCB->CB();
+		auto* constants = UpdateUpscalingData(a_width, a_height);
 		a_context->CSSetConstantBuffers(0, 1, &constants);
 		a_context->CSSetShaderResources(0, static_cast<UINT>(a_views.size()), a_views.data());
 		a_context->CSSetUnorderedAccessViews(0, 1, &a_uav, nullptr);
@@ -517,12 +519,7 @@ namespace cs::render
 			auto* fallbackRTV = publicationTexture->rtv.get();
 			context->OMSetRenderTargets(1, &fallbackRTV, nullptr);
 
-			const UpscalingDataCB data{
-				.trueSamplingDim = { static_cast<float>(a_sourceWidth),
-					static_cast<float>(a_sourceHeight) }
-			};
-			upscalingDataCB->Update(data);
-			auto* constants = upscalingDataCB->CB();
+			auto* constants = UpdateUpscalingData(a_sourceWidth, a_sourceHeight);
 			context->PSSetConstantBuffers(0, 1, &constants);
 			auto* source = upscalingTexture->srv.get();
 			context->PSSetShaderResources(0, 1, &source);
@@ -624,10 +621,7 @@ namespace cs::render
 		a_context->PSSetSamplers(0, ARRAYSIZE(samplers), samplers);
 
 		const auto [renderWidth, renderHeight] = GetRenderSize();
-		upscalingDataCB->Update(UpscalingDataCB{
-			.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) },
-			.jitter = jitter });
-		auto constants = upscalingDataCB->CB();
+		auto* constants = UpdateUpscalingData(renderWidth, renderHeight, jitter);
 		a_context->PSSetConstantBuffers(0, 1, &constants);
 
 		// Depth-stencil copies must cover the whole subresource.
@@ -679,9 +673,7 @@ namespace cs::render
 		                  EnsureShaderReadableCopy(vatsMaskFull, vatsSourceSRV, "Upscaling/VatsMaskFull", true);
 
 		const auto [renderWidth, renderHeight] = GetRenderSize();
-		upscalingDataCB->Update(UpscalingDataCB{
-			.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) } });
-		auto constants = upscalingDataCB->CB();
+		auto* constants = UpdateUpscalingData(renderWidth, renderHeight);
 		a_context->PSSetConstantBuffers(0, 1, &constants);
 
 		CopyRenderRegion(a_context, motionVectorSourceCopy->resource.get(), motionTexture, renderWidth, renderHeight);
