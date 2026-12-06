@@ -219,6 +219,12 @@ namespace cs::render
 		Failure standingFailure;
 		// Shadows standingFailure until a generated present ends it.
 		Failure frameFailure;
+		// The newest standing failure outranks an earlier per-frame one.
+		void SetStandingFailure(temporal::FailureDomain a_domain, std::string a_message)
+		{
+			standingFailure = { .domain = a_domain, .message = std::move(a_message) };
+			frameFailure = {};
+		}
 		std::atomic<TemporalCreationState> creationState{
 			TemporalCreationState::kUnregistered
 		};
@@ -502,6 +508,8 @@ namespace cs::render
 		_impl->bridge.SuperResolutionPolicy().Retry();
 		_impl->host.RetryFrameGeneration();
 		std::scoped_lock lock(_impl->mutex);
+		// The retried latch makes the last frame failure moot.
+		_impl->frameFailure = {};
 		_impl->requestedRenderSettings = upscaling->settings;
 		const auto superResolution =
 			static_cast<temporal::SuperResolutionMethod>(
@@ -580,13 +588,11 @@ namespace cs::render
 				std::scoped_lock lock(_impl->mutex);
 				_impl->topology.RejectPendingTransition(
 					pending->revision);
-				_impl->standingFailure = {
-					.domain = validation.failureDomain ==
-					                  temporal::FailureDomain::kNone ?
-					              temporal::FailureDomain::kFrameGeneration :
-					              validation.failureDomain,
-					.message = validation.message.empty() ? "The requested frame-generation options are unavailable." : validation.message
-				};
+				_impl->SetStandingFailure(
+					validation.failureDomain == temporal::FailureDomain::kNone ?
+						temporal::FailureDomain::kFrameGeneration :
+						validation.failureDomain,
+					validation.message.empty() ? "The requested frame-generation options are unavailable." : validation.message);
 				return;
 			}
 		}
@@ -619,13 +625,11 @@ namespace cs::render
 			if (!validation.Succeeded()) {
 				std::scoped_lock lock(_impl->mutex);
 				_impl->topology.RejectPendingTransition(pending->revision);
-				_impl->standingFailure = {
-					.domain = validation.failureDomain ==
-					                  temporal::FailureDomain::kNone ?
-					              temporal::FailureDomain::kSuperResolution :
-					              validation.failureDomain,
-					.message = validation.message.empty() ? "The requested super-resolution configuration was rejected." : validation.message
-				};
+				_impl->SetStandingFailure(
+					validation.failureDomain == temporal::FailureDomain::kNone ?
+						temporal::FailureDomain::kSuperResolution :
+						validation.failureDomain,
+					validation.message.empty() ? "The requested super-resolution configuration was rejected." : validation.message);
 				return;
 			}
 		}
@@ -1116,8 +1120,8 @@ namespace cs::render
 			_impl->frameGenerationFallback += " Presenting through D3D11 without frame generation.";
 			L->warn("{}", _impl->frameGenerationFallback);
 			std::scoped_lock lock(_impl->mutex);
-			_impl->standingFailure = { .domain = temporal::FailureDomain::kFrameGeneration,
-				.message = _impl->frameGenerationFallback };
+			_impl->SetStandingFailure(temporal::FailureDomain::kFrameGeneration,
+				_impl->frameGenerationFallback);
 		}
 		if (_impl->host.IsHdrDegraded()) {
 			FeatureManager::Get().ReportDegraded(
@@ -1287,7 +1291,11 @@ namespace cs::render
 					stored.message == a_message) {
 					return;
 				}
-				stored = { .domain = a_domain, .message = a_message };
+				if (a_perFrame) {
+					stored = { .domain = a_domain, .message = a_message };
+				} else {
+					_impl->SetStandingFailure(a_domain, a_message);
+				}
 				const auto& effective = _impl->topology.Effective();
 				auto impact = temporal::ClassifyFailure(
 					a_domain, effective.superResolution, effective.frameGeneration);
