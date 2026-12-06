@@ -214,13 +214,16 @@ namespace cs::render
 
 	bool TemporalRenderer::EnsureShaderReadableCopy(
 		std::unique_ptr<cs::buffer::Texture2D>& a_copy,
-		ID3D11Texture2D* a_source,
-		DXGI_FORMAT a_viewFormat,
+		ID3D11ShaderResourceView* a_source,
 		std::string_view a_name,
 		bool a_renderTarget)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
-		a_source->GetDesc(&desc);
+		if (!TryDescribeTextureView(a_source, desc)) {
+			return false;
+		}
+		D3D11_SHADER_RESOURCE_VIEW_DESC sourceView{};
+		a_source->GetDesc(&sourceView);
 		if (a_copy) {
 			D3D11_TEXTURE2D_DESC current{};
 			a_copy->resource->GetDesc(&current);
@@ -236,11 +239,14 @@ namespace cs::render
 		desc.MiscFlags = 0;
 		auto copy = std::make_unique<cs::buffer::Texture2D>(desc);
 		if (a_renderTarget) {
-			copy->CreateRTV();
+			D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+			rtvDesc.Format = sourceView.Format;
+			rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+			copy->CreateRTV(rtvDesc);
 		}
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-		srvDesc.Format = a_viewFormat;
+		srvDesc.Format = sourceView.Format;
 		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		srvDesc.Texture2D.MipLevels = 1;
 		copy->CreateSRV(srvDesc);

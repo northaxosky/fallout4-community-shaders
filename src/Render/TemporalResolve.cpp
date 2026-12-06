@@ -279,9 +279,9 @@ namespace cs::render
 		}
 		auto* context = cs::engine::GetImmediateContext();
 		auto* sceneColor = cs::engine::GetRenderTargetTexture(kSceneColorTarget);
-		if (!context || !sceneColor ||
-			!EnsureShaderReadableCopy(preAlphaSceneCopy, sceneColor,
-				DXGI_FORMAT_R11G11B10_FLOAT, "Upscaling/PreAlphaScene")) {
+		auto* sceneColorSRV = cs::engine::GetRenderTargetSRV(kSceneColorTarget);
+		if (!context || !sceneColor || !sceneColorSRV ||
+			!EnsureShaderReadableCopy(preAlphaSceneCopy, sceneColorSRV, "Upscaling/PreAlphaScene")) {
 			return;
 		}
 		cs::render::annotation::ScopedEvent captureScope("Upscaling::CapturePreAlphaScene");
@@ -608,20 +608,17 @@ namespace cs::render
 			cs::engine::GetRenderTargetTexture(kRefractionNormalTarget);
 		auto* refractionNormalsRTV =
 			cs::engine::GetRenderTargetRTV(kRefractionNormalTarget);
+		auto* refractionNormalsSRV =
+			cs::engine::GetRenderTargetSRV(kRefractionNormalTarget);
 		auto* depthUpscalePS = GetDepthRefractionUpscalePS();
 		if (!depthTexture || !depthDSV || !depthSRV || !refractionNormalsTexture ||
-			!refractionNormalsRTV || !depthUpscalePS) {
+			!refractionNormalsRTV || !refractionNormalsSRV || !depthUpscalePS) {
 			return;
 		}
 
-		D3D11_SHADER_RESOURCE_VIEW_DESC depthSRVDesc{};
-		depthSRV->GetDesc(&depthSRVDesc);
-		D3D11_TEXTURE2D_DESC refractionNormalsDesc{};
-		refractionNormalsTexture->GetDesc(&refractionNormalsDesc);
-		if (!EnsureShaderReadableCopy(sceneDepthCopy, depthTexture, depthSRVDesc.Format,
-				"Upscaling/SceneDepthCopy") ||
-			!EnsureShaderReadableCopy(refractionNormalsCopy, refractionNormalsTexture,
-				refractionNormalsDesc.Format, "Upscaling/RefractionNormalsCopy")) {
+		if (!EnsureShaderReadableCopy(sceneDepthCopy, depthSRV, "Upscaling/SceneDepthCopy") ||
+			!EnsureShaderReadableCopy(refractionNormalsCopy, refractionNormalsSRV,
+				"Upscaling/RefractionNormalsCopy")) {
 			return;
 		}
 		cs::render::annotation::ScopedEvent annotationScope("Upscaling::UpscaleDepth");
@@ -661,21 +658,19 @@ namespace cs::render
 	{
 		auto* motionTexture = cs::engine::GetRenderTargetTexture(kMotionVectorTarget);
 		auto* motionRTV = cs::engine::GetRenderTargetRTV(kMotionVectorTarget);
+		auto* motionSRV = cs::engine::GetRenderTargetSRV(kMotionVectorTarget);
 		auto* maskTexture = cs::engine::GetRenderTargetTexture(kMaterialClassTarget);
 		auto* maskRTV = cs::engine::GetRenderTargetRTV(kMaterialClassTarget);
+		auto* maskSRV = cs::engine::GetRenderTargetSRV(kMaterialClassTarget);
 		auto* chainInputsPS = GetChainInputsUpscalePS();
-		if (!motionTexture || !motionRTV || !maskTexture || !maskRTV || !chainInputsPS) {
+		if (!motionTexture || !motionRTV || !motionSRV || !maskTexture || !maskRTV || !maskSRV ||
+			!chainInputsPS) {
 			return;
 		}
 
-		D3D11_TEXTURE2D_DESC motionDesc{};
-		D3D11_TEXTURE2D_DESC maskDesc{};
-		motionTexture->GetDesc(&motionDesc);
-		maskTexture->GetDesc(&maskDesc);
-		if (!EnsureShaderReadableCopy(motionVectorSourceCopy, motionTexture, motionDesc.Format,
+		if (!EnsureShaderReadableCopy(motionVectorSourceCopy, motionSRV,
 				"Upscaling/MotionVectorSourceCopy") ||
-			!EnsureShaderReadableCopy(pipboyMaskCopy, maskTexture, maskDesc.Format,
-				"Upscaling/PipboyMaskCopy")) {
+			!EnsureShaderReadableCopy(pipboyMaskCopy, maskSRV, "Upscaling/PipboyMaskCopy")) {
 			return;
 		}
 		cs::render::annotation::ScopedEvent annotationScope("Upscaling::UpscaleMotionAndMasks");
@@ -683,11 +678,9 @@ namespace cs::render
 		// Logical 15 doubles as the menu background; VATS gets its own copy.
 		auto* vatsEffect = cs::engine::GetImageSpaceEffect(
 			RE::ImageSpaceManager::ImageSpaceEffectEnum::EFFECT_VATS_TARGET);
-		auto* vatsSource = cs::engine::GetRenderTargetTexture(kVatsMaskTarget);
 		auto* vatsSourceSRV = cs::engine::GetRenderTargetSRV(kVatsMaskTarget);
-		const bool vats = vatsEffect && vatsEffect->IsActive() && vatsSource && vatsSourceSRV &&
-		                  EnsureShaderReadableCopy(vatsMaskFull, vatsSource, DXGI_FORMAT_R8G8B8A8_UNORM,
-							  "Upscaling/VatsMaskFull", true);
+		const bool vats = vatsEffect && vatsEffect->IsActive() && vatsSourceSRV &&
+		                  EnsureShaderReadableCopy(vatsMaskFull, vatsSourceSRV, "Upscaling/VatsMaskFull", true);
 
 		const auto [renderWidth, renderHeight] = GetRenderSize();
 		upscalingDataCB->Update(UpscalingDataCB{

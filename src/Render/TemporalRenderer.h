@@ -220,8 +220,7 @@ namespace cs::render
 		void GenerateReactiveMask();
 		static bool EnsureShaderReadableCopy(
 			std::unique_ptr<cs::buffer::Texture2D>& a_copy,
-			ID3D11Texture2D* a_source,
-			DXGI_FORMAT a_viewFormat,
+			ID3D11ShaderResourceView* a_source,
 			std::string_view a_name,
 			bool a_renderTarget = false);
 
