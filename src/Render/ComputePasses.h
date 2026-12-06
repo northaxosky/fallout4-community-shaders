@@ -4,7 +4,9 @@
 
 #include <d3d11.h>
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -12,7 +14,16 @@
 
 namespace cs::render
 {
-	// SRV and UAV texture; mips above one get no UAV, so make per-mip views.
+	// D3D11 caps mips at bit_width(largest side); minimize shrinks targets to 8x8.
+	constexpr UINT MipChainLength(UINT a_width, UINT a_height, UINT a_maxMips)
+	{
+		return (std::max)(1u, (std::min)(a_maxMips, static_cast<UINT>(std::bit_width((std::max)(a_width, a_height)))));
+	}
+	static_assert(MipChainLength(8, 8, 5) == 4);
+	static_assert(MipChainLength(1920, 1080, 5) == 5);
+	static_assert(MipChainLength(0, 0, 5) == 1);
+
+	// SRV and UAV texture; mips cap at the size; above one, make per-mip UAVs.
 	[[nodiscard]] std::unique_ptr<buffer::Texture2D> CreateComputeTexture(
 		UINT a_width, UINT a_height, DXGI_FORMAT a_format,
 		std::string_view a_name, UINT a_mips = 1);

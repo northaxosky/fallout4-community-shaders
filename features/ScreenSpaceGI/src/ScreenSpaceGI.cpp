@@ -187,7 +187,8 @@ namespace cs::features
 			auto* device = cs::engine::GetDevice();
 			const auto mip = [&](MipTexture& a_texture, DXGI_FORMAT a_format, const char* a_name) {
 				a_texture.texture = CreateComputeTexture(width, height, a_format, a_name, 5);
-				for (UINT i = 0; i < 5; ++i) {
+				// Mips the target cannot hold keep null UAVs, which the passes bind as no-ops.
+				for (UINT i = 0; i < a_texture.texture->desc.MipLevels; ++i) {
 					D3D11_UNORDERED_ACCESS_VIEW_DESC desc{};
 					desc.Format = a_format;
 					desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;

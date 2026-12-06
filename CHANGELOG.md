@@ -30,6 +30,7 @@
 - Upscaling, Frame Generation, HDR Display: exclusive fullscreen (`bFull Screen=1`) presents natively with TAA, without frame generation or HDR output, instead of as a fullscreen-sized window.
 - Upscaling: with Windows HDR on, VATS, workshop highlights and item previews no longer turn off upscaling and frame generation until restart.
 - Item previews: the scanline highlight in loot, barter and cooking menus covers only the item again instead of the whole screen.
+- Screen Space GI: minimizing the game window no longer logs a resource error every frame and drops the effect.
 
 ## 0.6.0
 
