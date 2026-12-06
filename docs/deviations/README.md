@@ -28,6 +28,8 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Pending | Interior effects with external emittance but no source take scene light (`SuppressExternalEmittance`) | Not applied | FO4's `SetExternalEmittanceRecurse` path has no producer for the flag yet |
 | Divergence | Stock shader families | Effect, DistantTree and Sky are replaced for feature consumers; Utility, Particle, BloodSplatter and Lighting stay stock | No current feature consumes the stock ones |
 | Forced | Startup shader compilation blocks the main thread at `kDataLoaded` | The main menu holds Continue, Load and New Game behind a spinner until compilation ends; loads that bypass the menu are not held | FO4 presents on the main thread, so blocking it freezes the window |
+| N/A | Shadow Caster Flag Fix | | FO4's shadow-map pass list already skips geometry without Cast Shadows |
+| N/A | Region Light Emittance Fix | | FO4 blends the current weather at full weight, so the missing previous weather carries none |
 | Divergence | `D3D11CreateDeviceAndSwapChain` requests `{ 11_1 }` only | Native creation requests `{ 11_1, 11_0 }`; host-owned presentation still requires `11_1` | Feature-level 11.0 GPUs crashed at startup |
 
 ## Features
