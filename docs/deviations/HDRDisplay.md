@@ -8,7 +8,7 @@
 | Forced | No LUT stage | The gamma LUT grades values above 1 by radial scaling: the color is divided by its largest channel above 1, graded, and scaled back | FO4 grades through 3D LUTs after the tonemap and clamps there |
 | Divergence | The pause freeze-frame and TAA history stay 8-bit | The menu background, freeze-frame and TAA history targets are fp16 | The stores copy from the scene target, and the history's gamma luma exceeds 1 in HDR, which UNORM8 clamps |
 | Divergence | ReShade has no HDR handling | The hosted runtime runs on the scene before the UI, as scRGB on an fp16 copy | Effects get the HDR scene |
-| Divergence | The UI composites over the scene in gamma space | Frame generation gets a pre-UI HUD-less frame and the final frame, both in the output encoding (PQ with HDR on, gamma 2.2 with it off) | Real and generated frames must match |
+| Divergence | The UI composites over the scene in gamma space | Frame-generation inputs are encoded as the output is: PQ with HDR on, gamma 2.2 with it off | Real and generated frames must match |
 | Pending | Sun scaling, Bink video white, AutoHDR | Omitted | Their consumers are not ported |
 | Divergence | HDR is detected on the swap chain's containing output | Detected on the monitor of the game window | The proxy chain exposes no containing output |
 | Divergence | HDR TAA replaces the speed-change history decay with a PQ luma change | TAA keeps the speed-change decay in HDR | The term is on-screen speed, not luma; without it history survives camera moves and trails dark edges |

@@ -1414,17 +1414,10 @@ namespace cs::features
 			a_request.frameTimeMilliseconds;
 		options.viewSpaceToMetersFactor = 0.01428222656f;
 		options.onlyPresentGenerated = sl::Boolean::eFalse;
-		if (render::temporal::IsContainerPostTonemap(a_request.color)) {
-			// FFX recomposes a tagged premultiplied interface over each frame.
-			options.uiPremultipliedAlpha = sl::Boolean::eTrue;
-			options.uiDoubleBuffering = sl::Boolean::eTrue;
-			if (render::temporal::IsHdr10PostTonemap(a_request.color)) {
-				options.colorSpace = sl::FSRColorSpace::ePQ;
-				options.minLuminance = 0.0f;
-				options.maxLuminance = a_request.peakLuminanceNits;
-			} else {
-				options.colorSpace = sl::FSRColorSpace::eGamma22;
-			}
+		if (render::temporal::IsHdr10PostTonemap(a_request.color)) {
+			options.colorSpace = sl::FSRColorSpace::ePQ;
+			options.minLuminance = 0.0f;
+			options.maxLuminance = a_request.peakLuminanceNits;
 		} else {
 			options.colorSpace = sl::FSRColorSpace::eGamma22;
 		}

@@ -77,7 +77,6 @@ namespace cs::render::hdr
 			.paperWhite = a_settings.FrameWhite(),
 			.peakNits = a_settings.peakNits,
 			.skipUIComposite = 1.0f,
-			.uiBrightness = a_settings.uiBrightness,
 			.windowsHdr = a_settings.windowsHdr ? 1.0f : 0.0f
 		};
 		return SUCCEEDED(engine::WriteDiscard(&a_context, _constants.get(), constants));
@@ -105,7 +104,7 @@ namespace cs::render::hdr
 		if (!UpdateConstants(a_context, a_settings))
 			return;
 		annotation::ScopedEvent annotationScope("Render::HdrCompose", false);
-		ID3D11ShaderResourceView* inputs[]{ &a_frame, &a_frame };
+		ID3D11ShaderResourceView* inputs[]{ &a_frame, nullptr };
 		Run(a_context, *_shader, inputs, a_output, a_width, a_height);
 	}
 

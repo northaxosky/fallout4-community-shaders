@@ -577,10 +577,8 @@ namespace cs::features
 		}
 		// The output depth matches the final image; the scene depth is render-sized.
 		auto* depth = cs::render::UpdateOutputCanonicalDepth(context, *camera);
-		winrt::com_ptr<ID3D11Resource> resource;
-		frameBuffer->GetResource(resource.put());
-		winrt::com_ptr<ID3D11Texture2D> texture;
-		if (!depth || !resource || FAILED(resource->QueryInterface(IID_PPV_ARGS(texture.put())))) {
+		auto* texture = cs::engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
+		if (!depth || !texture) {
 			_counters.overlaySkipped.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}

@@ -12,7 +12,7 @@ namespace cs::features::hdr_display
 
 		constexpr auto kSdrFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 		constexpr auto kHdrFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
-		constexpr UINT kComposeBind = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
+		constexpr UINT kComposeBind = D3D11_BIND_UNORDERED_ACCESS;
 		constexpr UINT kFrameBind = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 	}
 
@@ -33,6 +33,9 @@ namespace cs::features::hdr_display
 	const buffer::Texture2D* CaptureComposer::Compose(
 		ID3D11ShaderResourceView& a_source, const render::hdr::OutputSettings& a_settings)
 	{
+		auto& pipeline = render::TemporalPipeline::Get();
+		if (!pipeline.IsHdrContainerActive())
+			return nullptr;
 		winrt::com_ptr<ID3D11Resource> resource;
 		a_source.GetResource(resource.put());
 		const auto texture = resource.try_as<ID3D11Texture2D>();
@@ -43,7 +46,7 @@ namespace cs::features::hdr_display
 		const auto* target = a_settings.enabled ?
 		                         Target(_hdr, kHdrFormat, desc.Width, desc.Height, kComposeBind, "HDRDisplay/CaptureHdr") :
 		                         Target(_sdr, kSdrFormat, desc.Width, desc.Height, kComposeBind, "HDRDisplay/CaptureSdr");
-		if (!target || !render::TemporalPipeline::Get().ComposeToTarget(a_source, *target->uav, desc.Width, desc.Height, a_settings))
+		if (!target || !pipeline.ComposeToTarget(a_source, *target->uav, desc.Width, desc.Height, a_settings))
 			return nullptr;
 		return target;
 	}
