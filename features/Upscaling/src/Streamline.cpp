@@ -393,10 +393,10 @@ namespace cs::features
 		if (a_loadDlssG) {
 			featuresToLoad[featureCount++] = sl::kFeatureDLSS_G;
 		}
-		featuresToLoad[featureCount++] = sl::kFeaturePCL;
-		// D3D11 sessions pace through NVAPI on the presenting device instead.
+		// PCL only feeds sl.reflex; D3D11 sessions pace through NVAPI instead.
 		if (a_loadReflex) {
 			featuresToLoad[featureCount++] = sl::kFeatureReflex;
+			featuresToLoad[featureCount++] = sl::kFeaturePCL;
 		}
 		if (a_loadFsrG) {
 			featuresToLoad[featureCount++] = sl::kFeatureFSR_G;
@@ -614,9 +614,9 @@ namespace cs::features
 		if (_fsrFeatureRequested) {
 			checkFeatureAvailability(sl::kFeatureFSR, "FSR", featureFSR);
 		}
-		checkFeatureAvailability(sl::kFeaturePCL, "PCL", featurePCL);
 		if (_reflexFeatureRequested) {
 			checkFeatureAvailability(sl::kFeatureReflex, "Reflex", featureReflex);
+			checkFeatureAvailability(sl::kFeaturePCL, "PCL", featurePCL);
 		}
 		if (_dlssGFeatureRequested) {
 			checkFeatureAvailability(sl::kFeatureDLSS_G, "DLSS-G", featureDLSSG);
