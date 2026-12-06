@@ -10,7 +10,6 @@
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/D3D11FlipPresenter.h"
-#include "Render/InterfaceLayer.h"
 #include "Render/TemporalPipeline.h"
 
 namespace cs::render
@@ -127,7 +126,6 @@ namespace cs::render
 					_proxyBuffer = std::move(surfaces.proxy);
 					_hdrOutput = std::move(surfaces.hdrOutput);
 					_scRgbOutput = std::move(surfaces.scRgbOutput);
-					_hdrScene = std::move(surfaces.hdrScene);
 				}
 			}
 		} catch (const std::exception& e) {
@@ -185,13 +183,11 @@ namespace cs::render
 			// The GPU may still read these; the presenter retains its own.
 			InteropBridge::Retain(_proxyBuffer);
 			InteropBridge::Retain(_hdrOutput);
-			InteropBridge::Retain(_hdrScene);
 		}
 		_frameGeneration = nullptr;
 		_presenter.reset();
 		_proxyBuffer.reset();
 		_hdrOutput.reset();
-		_hdrScene.reset();
 		_scRgbOutput.reset();
 		if (std::exchange(_presentationBound, false) && _callbacks.unbindPresentation) {
 			_callbacks.unbindPresentation();
@@ -225,8 +221,6 @@ namespace cs::render
 		surfaces.proxy = SharedD3D11D3D12Texture::Create(
 			_device11.get(), device12, desc, "Upscaling/FrameGenerationProxy");
 		if (_hdrContainer) {
-			surfaces.hdrScene = SharedD3D11D3D12Texture::Create(
-				_device11.get(), device12, desc, "HDRDisplay/Scene");
 			desc.Format = _presenter->Desc().Format;
 			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 			surfaces.hdrOutput = SharedD3D11D3D12Texture::Create(
@@ -252,9 +246,6 @@ namespace cs::render
 		if (_proxyBuffer && _proxyBuffer->rtv11) {
 			_context11->ClearRenderTargetView(_proxyBuffer->rtv11.get(), clear);
 		}
-		if (_hdrScene && _hdrScene->rtv11) {
-			_context11->ClearRenderTargetView(_hdrScene->rtv11.get(), clear);
-		}
 	}
 
 	IDXGISwapChain* PresentationHost::GetProxy() const noexcept
@@ -279,7 +270,7 @@ namespace cs::render
 	bool PresentationHost::IsReady() const noexcept
 	{
 		return _published && _presenter && _presenter->IsReady() && _context11 &&
-		       _proxyBuffer && (!_hdrContainer || (_hdrOutput && _hdrScene)) && (!IsScRgbChain() || _scRgbOutput);
+		       _proxyBuffer && (!_hdrContainer || _hdrOutput) && (!IsScRgbChain() || _scRgbOutput);
 	}
 
 	bool PresentationHost::IsFrameGenerationReady() const noexcept
@@ -364,19 +355,12 @@ namespace cs::render
 		return features::ScRgbProxy{ .srv = a_color->srv11.get(), .rtv = a_color->rtv11.get(), .whiteNits = a_whiteNits };
 	}
 
-	hdr::SceneTarget PresentationHost::GetHdrSceneTarget() const noexcept
-	{
-		if (!_hdrContainer || !_hdrScene)
-			return {};
-		return { _hdrScene->texture11.get(), _hdrScene->srv11.get(), _hdrScene->rtv11.get() };
-	}
-
-	bool PresentationHost::ComposeToTarget(ID3D11ShaderResourceView& a_scene, ID3D11ShaderResourceView* a_interface,
-		ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept
+	bool PresentationHost::ComposeToTarget(ID3D11ShaderResourceView& a_frame, ID3D11UnorderedAccessView& a_output,
+		UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept
 	{
 		if (!_hdrContainer || !_hdrCompose.IsReady() || !_context11)
 			return false;
-		_hdrCompose.Dispatch(*_context11, a_scene, a_interface, a_output, a_width, a_height, a_settings);
+		_hdrCompose.Dispatch(*_context11, a_frame, a_output, a_width, a_height, a_settings);
 		return true;
 	}
 
@@ -410,14 +394,9 @@ namespace cs::render
 	void PresentationHost::RenderReShadeEffects(ID3D11DeviceContext& a_context,
 		ID3D11Resource& a_color, ID3D11ShaderResourceView* a_depth, float a_hdrWhiteNits) noexcept
 	{
-		// Only the proxy, or the scene standing in for it, is what the game presents.
-		const SharedD3D11D3D12Texture* color = nullptr;
-		if (_proxyBuffer && &a_color == static_cast<ID3D11Resource*>(_proxyBuffer->texture11.get()))
-			color = _proxyBuffer.get();
-		else if (_hdrScene && &a_color == static_cast<ID3D11Resource*>(_hdrScene->texture11.get()))
-			color = _hdrScene.get();
-		if (color && PrepareReShade()) {
-			const auto scRgb = ScRgbFor(color, a_hdrWhiteNits, a_hdrWhiteNits > 0.0f);
+		// Only the proxy is what the game presents.
+		if (_proxyBuffer && &a_color == static_cast<ID3D11Resource*>(_proxyBuffer->texture11.get()) && PrepareReShade()) {
+			const auto scRgb = ScRgbFor(_proxyBuffer.get(), a_hdrWhiteNits, a_hdrWhiteNits > 0.0f);
 			_reshade.RenderEffects(a_context, a_color, a_depth, scRgb ? &*scRgb : nullptr);
 		}
 	}
@@ -440,21 +419,16 @@ namespace cs::render
 			.context = _context11.get(),
 			.compose = &_hdrCompose,
 			.proxy = _proxyBuffer.get(),
-			.scene = _hdrScene.get(),
 			.output = _hdrOutput.get(),
 			.scRgbOutput = _scRgbOutput.get(),
 			.width = _presenter->Desc().Width,
 			.height = _presenter->Desc().Height,
 			.hdr = _hdrContainer && _callbacks.queryHdrOutput ? _callbacks.queryHdrOutput() : hdr::OutputSettings{},
-			.hdrContainer = _hdrContainer,
-			// Consumed once per present; the scene texture holds this frame's scene.
-			.separated = _hdrContainer && InterfaceLayer::Get().ConsumeSeparated() && _hdrScene
+			.hdrContainer = _hdrContainer
 		};
 		if (PrepareReShade()) {
-			// A separated frame's proxy holds only the interface, composed after.
-			const auto* color = frame.separated ? frame.scene : frame.proxy;
-			const auto scRgb = ScRgbFor(color, frame.hdr.paperWhite, frame.hdr.enabled);
-			_reshade.Present(*_context11, *color->texture11, scRgb ? &*scRgb : nullptr);
+			const auto scRgb = ScRgbFor(frame.proxy, frame.hdr.FrameWhite(), frame.hdr.enabled);
+			_reshade.Present(*_context11, *frame.proxy->texture11, scRgb ? &*scRgb : nullptr);
 		}
 		return frame;
 	}
@@ -746,7 +720,6 @@ namespace cs::render
 			_proxyBuffer = std::move(pending.proxy);
 			_hdrOutput = std::move(pending.hdrOutput);
 			_scRgbOutput = std::move(pending.scRgbOutput);
-			_hdrScene = std::move(pending.hdrScene);
 		}
 		_proxyDesc.BufferDesc.Width = resized.Width;
 		_proxyDesc.BufferDesc.Height = resized.Height;

@@ -15,10 +15,11 @@
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
+#include "Render/FrameBoundary.h"
 #include "Render/FrameState.h"
 #include "Render/HookRegistry.h"
-#include "Render/InterfaceLayer.h"
 #include "Render/RenderHooks.h"
+#include "Render/RendererContext.h"
 #include "Render/ScreenshotSites.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/TemporalPipeline.h"
@@ -27,6 +28,7 @@
 
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace cs::features
 {
@@ -48,6 +50,12 @@ namespace cs::features
 		};
 		constexpr auto kHdrSceneFormat = static_cast<RE::BSGraphics::Format>(DXGI_FORMAT_R16G16B16A16_FLOAT);
 
+		// The frame is gamma 2.2, so a linear scale is a power of the same factor.
+		[[nodiscard]] float GammaScale(float a_linear) noexcept
+		{
+			return std::pow(a_linear, 1.0f / 2.2f);
+		}
+
 		struct RenderTargetManager_CreateRenderTarget
 		{
 			static void thunk(RE::BSGraphics::RenderTargetManager* a_manager, RE::BSGraphics::RenderTargetID a_id,
@@ -65,18 +73,18 @@ namespace cs::features
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// Split, the frame buffer holds only the interface; compose it for the copy.
+		// The SDR copy shows the scene at white and the interface lifted, as on screen.
 		struct ScreenshotCopy
 		{
 			static void thunk(std::int32_t a_source, std::int32_t a_destination)
 			{
-				engine::RenderTargetSwap composed;
-				if (const auto* frame = HDRDisplay::GetSingleton()->ComposeCapture(false, true)) {
-					composed.Apply(RE::BSGraphics::RenderTargetID::kFrameBuffer,
+				engine::RenderTargetSwap unseeded;
+				if (const auto* frame = HDRDisplay::GetSingleton()->UnseedFrame()) {
+					unseeded.Apply(RE::BSGraphics::RenderTargetID::kFrameBuffer,
 						frame->resource.get(), frame->srv.get(), frame->rtv.get());
 				}
 				func(a_source, a_destination);
-				composed.Restore();
+				unseeded.Restore();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -88,7 +96,7 @@ namespace cs::features
 				return;
 			const std::array sites{ engine::screenshot::kSwapCopy, engine::screenshot::kCameraPathCopy };
 			if (const auto result = engine::InstallCallSites<ScreenshotCopy>(sites); !result)
-				L->error("Engine screenshots stay unsplit: {}", result.error());
+				L->error("Engine screenshots keep the interface seed: {}", result.error());
 			else
 				installed = true;
 		}
@@ -144,11 +152,27 @@ namespace cs::features
 		       render::TemporalPipeline::Get().IsHdrContainerActive();
 	}
 
-	const buffer::Texture2D* HDRDisplay::ComposeCapture(bool a_hdr, bool a_interface)
+	const buffer::Texture2D* HDRDisplay::ComposeCapture(bool a_hdr, ID3D11ShaderResourceView* a_scene)
 	{
 		auto settings = GetOutputSettings();
 		settings.enabled = a_hdr;
-		return _capture.Compose(settings, a_interface);
+		if (a_scene)
+			settings.uiBrightness = 1.0f;
+		auto* source = a_scene ? a_scene : engine::GetRenderTargetSRV(RE::BSGraphics::RenderTargetID::kFrameBuffer);
+		return source ? _capture.Compose(*source, settings) : nullptr;
+	}
+
+	const buffer::Texture2D* HDRDisplay::UnseedFrame()
+	{
+		const float seed = _seed.load(std::memory_order_acquire);
+		auto* context = engine::GetImmediateContext();
+		auto* frame = engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
+		if (seed == 1.0f || !context || !frame)
+			return nullptr;
+		const auto* copy = _capture.Copy(*context, *frame);
+		if (!copy || !ScaleTarget(*context, *copy->rtv, copy->desc.Width, copy->desc.Height, GammaScale(seed)))
+			return nullptr;
+		return copy;
 	}
 
 	render::hdr::OutputSettings HDRDisplay::GetOutputSettings() const noexcept
@@ -158,7 +182,7 @@ namespace cs::features
 			.windowsHdr = _windowsHdrOn.load(std::memory_order_acquire),
 			.paperWhite = static_cast<float>(_settings.paperWhite),
 			.peakNits = static_cast<float>(_settings.peakNits),
-			.uiBrightness = _settings.uiBrightness
+			.uiBrightness = _seed.load(std::memory_order_acquire)
 		};
 	}
 
@@ -170,35 +194,96 @@ namespace cs::features
 			FailLoad("HDR Display could not hook render target creation.");
 			return;
 		}
-		if (!render::InterfaceLayer::Get().Install()) {
-			FailLoad("HDR Display could not hook the engine blend binds.");
-			return;
-		}
 		InstallScreenshotCopy();
 		if (!engine::RegisterFeatureShaderBindings(*this)) {
 			FailLoad("HDR Display could not register its imagespace shader define.");
 			return;
 		}
-		if (!engine::RegisterPreImagespace(*this, [this] { OnPreImagespace(); }) ||
-			!engine::RegisterPreInterface(*this, [this] { SeparateInterface(); }, engine::HookPriority::OutermostPost) || !engine::RegisterPostImagespace(*this, [this] { SeparateInterface(); })) {
-			FailLoad("HDR Display needs the imagespace hooks.");
+		// After the pre-UI consumers; the pause path may skip the pre-interface point.
+		if (!engine::RegisterPreImagespace(*this, [this] { ArmSeed(); }) ||
+			!engine::RegisterPreInterface(*this, [this] { SeedInterface(); }, engine::HookPriority::OutermostPost) || !engine::RegisterPostImagespace(*this, [this] { SeedInterface(); }) || !render::RegisterPostSwap(*this, [this] {
+				_seedArmed = false;
+				_seed.store(1.0f, std::memory_order_release); })) {
+			FailLoad("HDR Display needs the imagespace and frame boundary hooks.");
 			return;
 		}
 	}
 
-	void HDRDisplay::OnPreImagespace()
+	void HDRDisplay::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		// The host shell blurs the back buffer, so it must hold the whole frame.
-		render::InterfaceLayer::Get().BeginScene(
-			render::TemporalPipeline::Get().IsHdrContainerActive() && !render::GetFrameState().shellOpen);
+		try {
+			_scalePass.Create(a_device);
+			D3D11_BLEND_DESC blendDesc{};
+			auto& target = blendDesc.RenderTarget[0];
+			target.BlendEnable = TRUE;
+			// dst * src.rgb; alpha is kept.
+			target.SrcBlend = D3D11_BLEND_ZERO;
+			target.DestBlend = D3D11_BLEND_SRC_COLOR;
+			target.BlendOp = D3D11_BLEND_OP_ADD;
+			target.SrcBlendAlpha = D3D11_BLEND_ZERO;
+			target.DestBlendAlpha = D3D11_BLEND_ONE;
+			target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+			DX::ThrowIfFailed(a_device->CreateBlendState(&blendDesc, _scaleBlend.put()));
+			render::annotation::SetName(_scaleBlend.get(), "HDRDisplay/Scale.Blend");
+			D3D11_BUFFER_DESC constants{};
+			constants.ByteWidth = 16;
+			constants.Usage = D3D11_USAGE_DYNAMIC;
+			constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			constants.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			DX::ThrowIfFailed(a_device->CreateBuffer(&constants, nullptr, _scaleConstants.put()));
+			render::annotation::SetName(_scaleConstants.get(), "HDRDisplay/Scale.Constants");
+			_scalePS = util::CompilePixelShader("HDRDisplay/ScalePS", L"Data\\Shaders\\HDRDisplay\\ScalePS.hlsl");
+		} catch (const std::exception& e) {
+			L->error("The interface brightness pass could not be built: {}", e.what());
+		}
+		if (!_scalePS || !_scalePass.Ready() || !_scaleBlend || !_scaleConstants)
+			FailLoad("HDR Display could not build its interface brightness pass.");
 	}
 
-	void HDRDisplay::SeparateInterface()
+	void HDRDisplay::ArmSeed() noexcept
 	{
-		auto& layer = render::InterfaceLayer::Get();
-		if (!layer.IsSceneActive())
+		_seedArmed = true;
+		_seed.store(1.0f, std::memory_order_release);
+	}
+
+	void HDRDisplay::SeedInterface()
+	{
+		if (!std::exchange(_seedArmed, false))
 			return;
-		layer.EndScene();
+		const float brightness = _settings.uiBrightness;
+		// Upstream leaves the interface unscaled in the main menu and loading screens.
+		if (brightness == 1.0f || !IsHdrActive() || render::GetFrameState().mainOrLoading)
+			return;
+		auto* context = engine::GetImmediateContext();
+		auto* target = engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kFrameBuffer);
+		auto* frame = engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
+		if (!context || !target || !frame)
+			return;
+		D3D11_TEXTURE2D_DESC desc{};
+		frame->GetDesc(&desc);
+		render::annotation::ScopedEvent annotationScope("HDRDisplay/SeedInterface");
+		if (ScaleTarget(*context, *target, desc.Width, desc.Height, GammaScale(1.0f / brightness)))
+			_seed.store(brightness, std::memory_order_release);
+	}
+
+	bool HDRDisplay::ScaleTarget(ID3D11DeviceContext& a_context, ID3D11RenderTargetView& a_target,
+		UINT a_width, UINT a_height, float a_scale)
+	{
+		if (!_scalePS)
+			return false;
+		const std::array<float, 4> constants{ a_scale };
+		if (FAILED(engine::WriteDiscard(&a_context, _scaleConstants.get(), constants)))
+			return false;
+		const render::FullscreenPass::Scope pass(_scalePass, &a_context, &a_target, a_width, a_height);
+		if (!pass.IsActive())
+			return false;
+		constexpr float kBlendFactor[4]{};
+		a_context.OMSetBlendState(_scaleBlend.get(), kBlendFactor, 0xFFFFFFFFu);
+		auto* buffer = _scaleConstants.get();
+		a_context.PSSetConstantBuffers(0, 1, &buffer);
+		pass.Draw(_scalePS.get());
+		return true;
 	}
 
 	void HDRDisplay::WriteSharedFrameData(render::SharedDataCB& a_shared)

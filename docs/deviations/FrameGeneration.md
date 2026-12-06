@@ -2,7 +2,7 @@
 
 | Kind | Upstream | FO4 | Why |
 |---|---|---|---|
-| Divergence | Separate premultiplied UI texture | Pre-UI SDR HUD-less color plus final-color packet | Different capture/composition architecture |
+| Divergence | Separate premultiplied UI texture | Pre-UI HUD-less color plus final color, both in the output encoding | Different capture/composition architecture |
 | Pending | Premultiplied UI-redirection producer/consumer | Not ported | |
 | Divergence | Geometry-derived motion/depth on transparent first-person pixels | Color-difference heuristic blends motion toward zero and depth toward `min(depth, 0.1)` | Prepass motion has BLEND coverage gaps |
 | Divergence | Upstream frame-limit policy; Reflex off while FG is active | Fixed/dynamic generated-frame controls; Reflex forced on under DLSS-G, off under FSR-G | DLSS-G requires Reflex |

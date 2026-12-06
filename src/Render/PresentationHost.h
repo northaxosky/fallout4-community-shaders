@@ -54,11 +54,9 @@ namespace cs::render
 		[[nodiscard]] SharedD3D11D3D12Texture* GetProxyTexture() const noexcept { return _proxyBuffer.get(); }
 		[[nodiscard]] SharedD3D11D3D12Texture* GetDepthTexture() const noexcept;
 		[[nodiscard]] SharedD3D11D3D12Texture* GetMotionTexture() const noexcept;
-		// Empty unless the HDR container is active.
-		[[nodiscard]] hdr::SceneTarget GetHdrSceneTarget() const noexcept;
 		// Encodes with the compose pass; false unless the HDR container is active.
-		[[nodiscard]] bool ComposeToTarget(ID3D11ShaderResourceView& a_scene, ID3D11ShaderResourceView* a_interface,
-			ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept;
+		[[nodiscard]] bool ComposeToTarget(ID3D11ShaderResourceView& a_frame, ID3D11UnorderedAccessView& a_output,
+			UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept;
 		[[nodiscard]] const temporal::PresentInputRetirementDiagnostics&
 		GetInputRetirementDiagnostics() const noexcept { return _retirementDiagnostics; }
 
@@ -108,12 +106,10 @@ namespace cs::render
 			std::unique_ptr<SharedD3D11D3D12Texture> proxy;
 			// HDR container only: the composed signal presented in place of the proxy.
 			std::unique_ptr<SharedD3D11D3D12Texture> hdrOutput;
-			// HDR container only: the scene, while the proxy collects just the interface.
-			std::unique_ptr<SharedD3D11D3D12Texture> hdrScene;
 			// fp16 scRGB chains only: the signal converted for the chain.
 			std::unique_ptr<SharedD3D11D3D12Texture> scRgbOutput;
 
-			[[nodiscard]] bool Complete(bool a_hdr, bool a_scRgb) const noexcept { return proxy && (!a_hdr || (hdrOutput && hdrScene)) && (!a_scRgb || scRgbOutput); }
+			[[nodiscard]] bool Complete(bool a_hdr, bool a_scRgb) const noexcept { return proxy && (!a_hdr || hdrOutput) && (!a_scRgb || scRgbOutput); }
 		};
 		[[nodiscard]] HRESULT CreateSurfaces(UINT a_width, UINT a_height, Surfaces& a_surfaces) const;
 		void ClearSurfaces() noexcept;
@@ -145,7 +141,6 @@ namespace cs::render
 		std::optional<temporal::ProviderResult> _presenterFallback;
 		std::unique_ptr<SharedD3D11D3D12Texture> _proxyBuffer;
 		std::unique_ptr<SharedD3D11D3D12Texture> _hdrOutput;
-		std::unique_ptr<SharedD3D11D3D12Texture> _hdrScene;
 		std::unique_ptr<SharedD3D11D3D12Texture> _scRgbOutput;
 		hdr::Compose _hdrCompose;
 		winrt::com_ptr<DXGISwapChainProxy> _proxy;

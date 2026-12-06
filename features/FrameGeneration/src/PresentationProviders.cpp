@@ -128,7 +128,7 @@ namespace cs::features
 		if (_method == FrameGenerationMethod::kDLSSG) {
 			_ready = _runtime.ConfigureDLSSG(
 				false, _configuration, a_width, a_height,
-				a_width, a_height, a_bufferCount, _color, _recomposeUi, true);
+				a_width, a_height, a_bufferCount, _color, true);
 		} else {
 			render::temporal::FrameGenerationRequest request;
 			request.renderWidth = a_width;
@@ -155,12 +155,11 @@ namespace cs::features
 		}
 		_peakLuminanceNits = a_request.peakLuminanceNits;
 		_color = a_request.color;
-		_recomposeUi = a_request.uiColorAndAlpha.resource != nullptr;
 		const bool configured = _method == FrameGenerationMethod::kDLSSG ? (_configuration = a_request.configuration,
 																			   _runtime.ConfigureDLSSG(a_request.enabled,
 																				   _configuration, a_request.renderWidth,
 																				   a_request.renderHeight, a_request.outputWidth,
-																				   a_request.outputHeight, _bufferCount, _color, _recomposeUi, true)) :
+																				   a_request.outputHeight, _bufferCount, _color, true)) :
 		                                                                   _runtime.ConfigureFSRG(a_request.enabled, a_request,
 																			   FsrgAlgorithm(_method));
 		if (!configured) {
@@ -192,7 +191,7 @@ namespace cs::features
 				return ProviderResult::Ok();
 			}
 			if (!_runtime.ConfigureDLSSG(false, _configuration,
-					_width, _height, _width, _height, _bufferCount, _color, _recomposeUi, true)) {
+					_width, _height, _width, _height, _bufferCount, _color, true)) {
 				return Failure("DLSS-G could not be disabled.");
 			}
 		} else {
@@ -269,11 +268,6 @@ namespace cs::features
 		       _method == FrameGenerationMethod::kFSR4  ? _runtime.ValidateFSRGAlgorithm(
 															  sl::FSRGAlgorithm::eFSR4) :
 		                                                  ProviderResult::Ok();
-	}
-
-	bool StreamlinePresentation::PresentsSceneOnlyBackBuffer() const noexcept
-	{
-		return _method != FrameGenerationMethod::kDLSSG;
 	}
 
 	bool StreamlinePresentation::IsAvailable() const noexcept

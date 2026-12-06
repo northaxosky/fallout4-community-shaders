@@ -35,7 +35,6 @@ namespace cs::features
 		ValidateConfiguration(
 			const render::temporal::FrameGenerationConfiguration&
 				a_configuration) const override;
-		[[nodiscard]] bool PresentsSceneOnlyBackBuffer() const noexcept override;
 		[[nodiscard]] bool IsAvailable() const noexcept override;
 		[[nodiscard]] bool IsReady() const noexcept override;
 
@@ -54,8 +53,6 @@ namespace cs::features
 		render::temporal::FrameGenerationConfiguration _configuration;
 		render::temporal::ColorContract _color = render::temporal::kFo4PostTonemapSdrContract;
 		float _peakLuminanceNits = 0.0f;
-		// Whether the last prepared frame tagged a separate UI layer.
-		bool _recomposeUi = false;
 	};
 
 }  // namespace cs::features

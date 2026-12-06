@@ -362,20 +362,12 @@ namespace cs::render
 	bool TemporalRenderer::CopyHUDLessColor(
 		const render::TemporalPipeline::FrameGenerationCaptureResources& capture)
 	{
+		auto& pipeline = render::TemporalPipeline::Get();
 		auto* context = cs::engine::GetImmediateContext();
-		auto* frameBufferRTV =
-			cs::engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kFrameBuffer);
+		auto* frameBuffer =
+			cs::engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
 		const auto& hudless = capture.hudlessColor;
-		if (!context || !frameBufferRTV || !hudless.resource) {
-			SetFrameGenerationInputsReady(false);
-			return false;
-		}
-
-		winrt::com_ptr<ID3D11Resource> frameBufferResource;
-		frameBufferRTV->GetResource(frameBufferResource.put());
-		winrt::com_ptr<ID3D11Texture2D> frameBuffer;
-		if (!frameBufferResource ||
-			FAILED(frameBufferResource->QueryInterface(IID_PPV_ARGS(frameBuffer.put())))) {
+		if (!context || !frameBuffer || !hudless.resource) {
 			SetFrameGenerationInputsReady(false);
 			return false;
 		}
@@ -384,26 +376,30 @@ namespace cs::render
 		D3D11_TEXTURE2D_DESC targetDesc{};
 		frameBuffer->GetDesc(&sourceDesc);
 		hudless.resource->GetDesc(&targetDesc);
-		if (sourceDesc.Width != targetDesc.Width || sourceDesc.Height != targetDesc.Height ||
-			sourceDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
-			targetDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) {
-			render::TemporalPipeline::Get().FailFrameGenerationFrame(
-				"pre-UI RT0 is incompatible with SDR HUDLessColor");
+		// The HDR container's fp16 frame is encoded like the final frame instead.
+		const bool compatible = capture.hdrContainer ? hudless.uav != nullptr :
+		                                               sourceDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM &&
+		                                                   targetDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+		if (sourceDesc.Width != targetDesc.Width || sourceDesc.Height != targetDesc.Height || !compatible) {
+			pipeline.FailFrameGenerationFrame("pre-UI RT0 is incompatible with HUDLessColor");
 			return false;
 		}
+		bool written = true;
 		if (!temporal::WriteFrameGenerationInput(
-				[]() {
-					return render::TemporalPipeline::Get()
-			            .AcquireFrameGenerationInputWrite();
-				},
+				[&]() { return pipeline.AcquireFrameGenerationInputWrite(); },
 				[&]() {
 					cs::render::annotation::ScopedEvent annotationScope(
 						"FrameGeneration::CaptureHUDLess_RT0_PostImagespace");
-					cs::engine::CopyResourcePreservingOM(
-						context,
-						hudless.resource,
-						frameBuffer.get());
+					if (capture.hdrContainer) {
+						written = pipeline.EncodeHudless(*hudless.uav, targetDesc.Width, targetDesc.Height);
+					} else {
+						cs::engine::CopyResourcePreservingOM(context, hudless.resource, frameBuffer);
+					}
 				})) {
+			return false;
+		}
+		if (!written) {
+			pipeline.FailFrameGenerationFrame("the HDR HUDLessColor could not be encoded");
 			return false;
 		}
 		CaptureFrameGenerationDebugSnapshot({ FrameGenerationDebugResource::kHudless });
@@ -422,8 +418,7 @@ namespace cs::render
 		_hudlessCapturePending = false;
 		render::TemporalPipeline::Get().SetHudlessCapturePending(false);
 
-		// The HDR scene is fp16 gamma; the presenter encodes its own HUD-less.
-		if (_hudlessColorRequired && !capture.hdrContainer && !CopyHUDLessColor(capture)) {
+		if (_hudlessColorRequired && !CopyHUDLessColor(capture)) {
 			return;
 		}
 		SetFrameGenerationInputsReady(true);

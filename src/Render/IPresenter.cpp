@@ -15,14 +15,11 @@ namespace cs::render
 		if (!hdrContainer) {
 			return proxy;
 		}
-		const auto* source = separated ? scene : proxy;
-		if (!compose || !compose->IsReady() || !output || !source || !source->srv11 ||
-			!proxy || !proxy->srv11 || !output->uav11) {
+		if (!compose || !compose->IsReady() || !output || !proxy || !proxy->srv11 || !output->uav11) {
 			CS_LOG_EVERY_MS(L, 5000, spdlog::level::err, "HDR compose is unavailable; the frame is not presented.");
 			return nullptr;
 		}
-		compose->Dispatch(*context, *source->srv11, separated ? proxy->srv11.get() : nullptr,
-			*output->uav11, width, height, hdr);
+		compose->Dispatch(*context, *proxy->srv11, *output->uav11, width, height, hdr);
 		if (!scRgbOutput) {
 			return output;
 		}

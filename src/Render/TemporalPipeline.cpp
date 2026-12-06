@@ -1671,16 +1671,19 @@ namespace cs::render
 		return IsFrameGenerationProxyActive() && _impl->host.IsHdrContainer();
 	}
 
-	hdr::SceneTarget TemporalPipeline::GetHdrSceneTarget() const noexcept
-	{
-		return IsHdrContainerActive() ? _impl->host.GetHdrSceneTarget() : hdr::SceneTarget{};
-	}
-
-	bool TemporalPipeline::ComposeToTarget(ID3D11ShaderResourceView& a_scene, ID3D11ShaderResourceView* a_interface,
-		ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept
+	bool TemporalPipeline::ComposeToTarget(ID3D11ShaderResourceView& a_frame, ID3D11UnorderedAccessView& a_output,
+		UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept
 	{
 		return IsHdrContainerActive() &&
-		       _impl->host.ComposeToTarget(a_scene, a_interface, a_output, a_width, a_height, a_settings);
+		       _impl->host.ComposeToTarget(a_frame, a_output, a_width, a_height, a_settings);
+	}
+
+	bool TemporalPipeline::EncodeHudless(ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height) noexcept
+	{
+		const auto* proxy = _impl->host.GetProxyTexture();
+		return proxy && proxy->srv11 &&
+		       ComposeToTarget(*proxy->srv11, a_output, a_width, a_height,
+				   features::HDRDisplay::GetSingleton()->GetOutputSettings());
 	}
 
 	bool TemporalPipeline::CanGenerateFrame(const FrameState& a_frame) const noexcept
