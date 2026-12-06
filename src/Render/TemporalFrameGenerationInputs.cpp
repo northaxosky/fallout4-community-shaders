@@ -369,6 +369,7 @@ namespace cs::render
 		const auto& hudless = capture.hudlessColor;
 		if (!context || !frameBuffer || !hudless.resource) {
 			SetFrameGenerationInputsReady(false);
+			pipeline.FailFrameGenerationFrame("the pre-UI frame buffer or HUDLessColor is unavailable");
 			return false;
 		}
 
@@ -444,10 +445,9 @@ namespace cs::render
 			return;
 		}
 		auto* context = cs::engine::GetImmediateContext();
-		winrt::com_ptr<ID3D11Texture2D> frameBuffer;
-		D3D11_TEXTURE2D_DESC frameBufferDesc{};
+		auto* frameBuffer = cs::engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
 		const auto camera = cs::engine::GetCapturedWorldCameraRecord(GetEngineFrame());
-		if (!context || !TryGetFrameBufferTexture(frameBuffer, frameBufferDesc) || !camera) {
+		if (!context || !frameBuffer || !camera) {
 			return;
 		}
 		pipeline.RenderReShadeEffects(

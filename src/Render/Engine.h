@@ -17,6 +17,7 @@
 
 #include <DirectXMath.h>
 #include <d3d11.h>
+#include <winrt/base.h>
 
 #include <array>
 #include <cmath>
@@ -469,7 +470,18 @@ namespace cs::engine
 	[[nodiscard]] inline ID3D11Texture2D* GetRenderTargetTexture(RE::BSGraphics::RenderTargetID a_renderTarget)
 	{
 		auto* target = ResolveRenderTarget(a_renderTarget);
-		return target ? reinterpret_cast<ID3D11Texture2D*>(target->texture) : nullptr;
+		if (!target)
+			return nullptr;
+		if (target->texture)
+			return reinterpret_cast<ID3D11Texture2D*>(target->texture);
+		// The frame buffer keeps only views of the swap-chain buffer, which own it.
+		auto* rtv = reinterpret_cast<ID3D11RenderTargetView*>(target->rtView);
+		if (!rtv)
+			return nullptr;
+		winrt::com_ptr<ID3D11Resource> resource;
+		rtv->GetResource(resource.put());
+		const auto texture = resource.try_as<ID3D11Texture2D>();
+		return texture.get();
 	}
 
 	[[nodiscard]] inline ID3D11Texture2D* GetDepthStencilTexture(RE::BSGraphics::DepthStencilTargetID a_target)

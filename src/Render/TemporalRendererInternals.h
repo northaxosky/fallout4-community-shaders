@@ -275,25 +275,6 @@ namespace cs::render::renderer_detail
 		return true;
 	}
 
-	inline bool TryGetFrameBufferTexture(
-		winrt::com_ptr<ID3D11Texture2D>& a_texture,
-		D3D11_TEXTURE2D_DESC& a_desc) noexcept
-	{
-		auto* rtv = cs::engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kFrameBuffer);
-		if (!rtv) {
-			return false;
-		}
-
-		winrt::com_ptr<ID3D11Resource> resource;
-		rtv->GetResource(resource.put());
-		if (!resource || FAILED(resource->QueryInterface(IID_PPV_ARGS(a_texture.put())))) {
-			return false;
-		}
-
-		a_texture->GetDesc(&a_desc);
-		return true;
-	}
-
 	inline bool MatchesTextureContract(
 		const cs::buffer::Texture2D* a_texture,
 		const D3D11_TEXTURE2D_DESC& a_frameBufferDesc,
