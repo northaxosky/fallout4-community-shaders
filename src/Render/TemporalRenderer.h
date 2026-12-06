@@ -108,6 +108,7 @@ namespace cs::render
 		// One record per world frame decides frame generation.
 		[[nodiscard]] bool GeneratesThisFrame() noexcept;
 		// Present takes the record once; true when it asks for a generated frame.
+		// Captured inputs that never became ready fail the frame.
 		[[nodiscard]] bool TakeFrameGenerationFrame() noexcept;
 		[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> GetRenderSize() const noexcept;
 		[[nodiscard]] float2 GetAppliedJitter() const noexcept { return jitter; }
@@ -156,6 +157,7 @@ namespace cs::render
 		{
 			std::uint64_t worldFrame = 0;
 			bool generate = false;
+			bool inputsCaptured = false;
 			bool inputsReady = false;
 		};
 		// Built on first use in a world frame; callers hold _frameGenerationMutex.
@@ -477,7 +479,6 @@ namespace cs::render
 		cs::engine::ImageSpaceTriangleSwap _chainTriangle;
 		cs::engine::RenderTargetSwap _vatsMaskSwap;
 		bool _vatsMaskUpscaled = false;
-		bool _frameGenerationInputsCaptured = false;
 		bool _hudlessCapturePending = false;
 		// Fixed at capture so a live toggle cannot split one frame's inputs.
 		bool _hudlessColorRequired = true;

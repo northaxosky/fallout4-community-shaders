@@ -196,7 +196,10 @@ namespace cs::render
 
 	void TemporalRenderer::BeginFrameGenerationCaptureState() noexcept
 	{
-		_frameGenerationInputsCaptured = false;
+		{
+			std::scoped_lock lock(_frameGenerationMutex);
+			CurrentFrameGenerationFrame().inputsCaptured = false;
+		}
 		_hudlessCapturePending = false;
 		render::TemporalPipeline::Get()
 			.ResetFrameGenerationCaptureDiagnostics();
@@ -276,6 +279,8 @@ namespace cs::render
 		if (!context || !motion || !motionSRV || !depth || !depthSRV ||
 			!sharedMotion.resource || !sharedMotion.uav ||
 			!sharedDepth.resource || !sharedDepth.uav) {
+			render::TemporalPipeline::Get().FailFrameGenerationFrame(
+				"frame-generation depth or motion resources are unavailable");
 			return;
 		}
 		D3D11_TEXTURE2D_DESC sourceMotionDesc{};
@@ -354,7 +359,10 @@ namespace cs::render
 			alphaConditioned);
 		CaptureFrameGenerationDebugSnapshot({ FrameGenerationDebugResource::kDepth, FrameGenerationDebugResource::kMotion });
 
-		_frameGenerationInputsCaptured = true;
+		{
+			std::scoped_lock lock(_frameGenerationMutex);
+			CurrentFrameGenerationFrame().inputsCaptured = true;
+		}
 		_hudlessCapturePending = true;
 		_hudlessColorRequired = !capture.interpolateUi;
 	}
@@ -412,8 +420,7 @@ namespace cs::render
 		const auto capture =
 			render::TemporalPipeline::Get()
 				.GetFrameGenerationCaptureResources();
-		if (!_hudlessCapturePending || !_frameGenerationInputsCaptured ||
-			!capture.ready) {
+		if (!_hudlessCapturePending || !capture.ready) {
 			return;
 		}
 		_hudlessCapturePending = false;
@@ -467,7 +474,6 @@ namespace cs::render
 
 	void TemporalRenderer::ClearFrameGenerationCaptureState() noexcept
 	{
-		_frameGenerationInputsCaptured = false;
 		_hudlessCapturePending = false;
 		render::TemporalPipeline::Get()
 			.ResetFrameGenerationCaptureDiagnostics();

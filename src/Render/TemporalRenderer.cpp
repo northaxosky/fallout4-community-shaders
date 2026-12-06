@@ -54,11 +54,20 @@ namespace cs::render
 
 	bool TemporalRenderer::TakeFrameGenerationFrame() noexcept
 	{
-		std::scoped_lock lock(_frameGenerationMutex);
-		auto& record = CurrentFrameGenerationFrame();
-		const bool generate = record.generate && record.inputsReady;
-		record.generate = false;
-		record.inputsReady = false;
+		bool generate = false;
+		bool starved = false;
+		{
+			std::scoped_lock lock(_frameGenerationMutex);
+			auto& record = CurrentFrameGenerationFrame();
+			generate = record.generate && record.inputsReady;
+			starved = record.generate && record.inputsCaptured && !record.inputsReady;
+			record.generate = false;
+			record.inputsReady = false;
+		}
+		if (starved) {
+			render::TemporalPipeline::Get().FailFrameGenerationFrame(
+				"captured frame-generation inputs were incomplete at Present");
+		}
 		return generate;
 	}
 
