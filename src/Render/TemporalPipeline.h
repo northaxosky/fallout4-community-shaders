@@ -301,7 +301,7 @@ namespace cs::render
 		void PostFrameFailure(temporal::FailureDomain a_domain,
 			std::string a_message) noexcept;
 		void Report(temporal::FailureDomain a_domain, std::string a_message,
-			bool a_quarantine, bool a_endsOnGeneratedPresent) noexcept;
+			bool a_quarantine, bool a_perFrame) noexcept;
 
 		struct Impl;
 		std::unique_ptr<Impl> _impl;
