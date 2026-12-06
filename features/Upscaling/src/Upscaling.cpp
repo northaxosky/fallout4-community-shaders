@@ -194,7 +194,7 @@ namespace cs::features
 			} else if (selectedAvailability.kind !=
 					   render::temporal::presentation::AvailabilityKind::kAvailable) {
 				dmui::ui::TextWrapped(
-					"%s. %.*s remains active.",
+					"%s %.*s remains active.",
 					selectedAvailability.reason.c_str(),
 					static_cast<int>(effectiveName.size()),
 					effectiveName.data());
