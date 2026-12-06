@@ -146,7 +146,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
 	FO4_AMBIENT_SKYLIGHTING_SET(float2(pixel), positionView, normalView);
-	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
 
 	float normalDotView = dot(normalView, viewDirection);
 	float3 reflectionDirection =

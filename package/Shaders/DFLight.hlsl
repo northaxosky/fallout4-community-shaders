@@ -1660,7 +1660,7 @@ float2 goboUV = float2(omniUV.x,
 
 #	ifdef AMBIENT
 		FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 		float3 ambientSpecular = 0.0;
 		float NdotV_view = saturate(dot(normalView, viewDirNeg));
 		float ambientFresLog = log2(1.0 - NdotV_view);
@@ -2339,7 +2339,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 #	ifdef AMBIENT
 		FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 		float3 ambientSpecular = 0.0;
 #	endif
 
@@ -3469,7 +3469,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 #	ifdef AMBIENT
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 			float3 ambientSpecular = 0.0;
 #	endif
 
@@ -4810,7 +4810,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			ambientDiffuse.x = dot(DirectionalAmbient_row0, float4(normal, 1.0));
 			ambientDiffuse.y = dot(DirectionalAmbient_row1, float4(normal, 1.0));
 			ambientDiffuse.z = dot(DirectionalAmbient_row2, float4(normal, 1.0));
-			ambientDiffuse = FO4Ambient::Diffuse(pow(ShaderFixes::LogInput(ambientDiffuse), 2.2), normal);
+			ambientDiffuse = FO4Ambient::Diffuse(pow(ShaderFixes::LogInput(ambientDiffuse), 2.2), normal, posView);
 
 			bool isMaterial1 = abs(material.z * 255.0 - 1.0) < 0.25;
 #	endif
@@ -5185,7 +5185,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 
 #	ifdef AMBIENT
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 			float3 ambientSpecular = 0.0;
 #	endif
 
@@ -5752,7 +5752,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float3 viewDirection = normalize(-positionView);
 
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, positionView, normalView);
-			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
 			float ndotv = dot(normalView, viewDirection);
 			float3 reflectionDirection = 2.0 * ndotv * normalView - viewDirection;
 			float oneMinusNdotV = 1.0 - saturate(ndotv);

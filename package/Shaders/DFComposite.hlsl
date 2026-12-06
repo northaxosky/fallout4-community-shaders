@@ -59,7 +59,7 @@ namespace VanillaPBR
 		FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView);
 		float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
 		// Brightness only: the live sample already carries the light's color.
-		LiveAmbient = Color::RGBToLuminance(FO4Ambient::Diffuse(FO4SharedData::GetAmbientLinear(normalWS), normalView));
+		LiveAmbient = Color::RGBToLuminance(FO4Ambient::Diffuse(FO4SharedData::GetAmbientLinear(normalWS), normalView, viewPosition));
 		LiveNdotV = saturate(dot(normalView, normalize(-viewPosition)));
 		LiveRoughness = Roughness(gloss, false, 0.0, materialClass);
 #	ifdef SSGI
@@ -928,7 +928,7 @@ PS_OUTPUT main(PS_INPUT input)
 			FogColor1.xyz,
 			FogColor3.xyz,
 			fogIntensity);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(fogColorLow, fogColorHigh, fogBlend));
+		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(fogColorLow, fogColorHigh, fogBlend), positionView);
 		float combinedFog = fogIntensity * fogBlendWeight;
 		float fogMixFactor = combinedFog * nearEscape;
 
@@ -1332,7 +1332,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		float heightAlpha = 1.0 - heightWeight + heightWeight * FogColor2.w;
 		float3 lowFog = lerp(FogColor0.xyz, FogColor2.xyz, fogCurve);
 		float3 highFog = lerp(FogColor1.xyz, FogColor3.xyz, fogCurve);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightWeight));
+		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightWeight), viewPosition);
 		float fogAmount = fogCurve * heightAlpha;
 		fogAmount *= nearDistanceScale;
 
@@ -1567,7 +1567,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 
 		float3 cA = lerp(FogColor0.xyz, FogColor2.xyz, fk);
 		float3 cB = lerp(FogColor1.xyz, FogColor3.xyz, fk);
-		float3 fogC = FO4_FOG_VANILLA_COLOR(lerp(cA, cB, fogH));
+		float3 fogC = FO4_FOG_VANILLA_COLOR(lerp(cA, cB, fogH), pos.xyz);
 		float amt = (fk * alpha) * t2v;
 
 		float3 dir = pos.xyz * rsqrt(dd);
@@ -2160,7 +2160,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float3 fogColorBD = lerp(FogColor1.xyz,
 			FogColor3.xyz,
 			fogIntensity);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(fogColorAC, fogColorBD, fogBlend));
+		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(fogColorAC, fogColorBD, fogBlend), posView);
 
 		float combinedFog = fogIntensity * fogBlendWeight;
 
@@ -2754,7 +2754,7 @@ float4 main(PSInput input) : SV_Target0
 			lerp(FogColor0.xyz, FogColor2.xyz, fogCurve);
 		float3 highFog =
 			lerp(FogColor1.xyz, FogColor3.xyz, fogCurve);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightWeight));
+		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightWeight), worldPosition);
 		float fogAmount = fogCurve * heightAlpha * nearDistanceScale;
 
 		float3 worldDirection = normalize(worldPosition);
@@ -3319,7 +3319,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		float heightScale = 1.0 - heightFactor + heightFactor * FogColor2.w;
 		float3 lowFog = lerp(FogColor0.xyz, FogColor2.xyz, fogCurve);
 		float3 highFog = lerp(FogColor1.xyz, FogColor3.xyz, fogCurve);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightFactor));
+		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightFactor), reconstructed.xyz);
 		float fogMix = fogCurve * heightScale * nearEscape;
 
 		float3 viewDirection = normalize(reconstructed.xyz);

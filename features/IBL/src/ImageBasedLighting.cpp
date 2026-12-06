@@ -163,7 +163,10 @@ namespace cs::features
 			.EnvIBLSaturation = settings.EnvIBLSaturation,
 			.SkyIBLSaturation = settings.SkyIBLSaturation,
 			.FogAmount = settings.FogAmount,
-			.DALCMode = settings.DALCMode
+			.DALCMode = settings.DALCMode,
+			// FO4: without a host cube the sky SH is zero; the fade would go black.
+			.EnableReflectionFallback = (settings.EnableReflectionFallback && engine::GetSkyReflectionCubeSRV()) ? 1u : 0u,
+			.ReflectionFallbackDistance = settings.ReflectionFallbackDistance
 		};
 	}
 
@@ -269,6 +272,10 @@ namespace cs::features
 				dmui::ChoiceOption<std::uint32_t>{ 3, "DALC + Sky (Directional)", "dalc-sky-directional" }
 			};
 			field.Choice(&ibl::Settings::DALCMode, modes);
+		}
+		if (const ui::Section section{ "ibl-fallback", "Reflection Fallback" }; section) {
+			field(&ibl::Settings::EnableReflectionFallback);
+			field(&ibl::Settings::ReflectionFallbackDistance, { .format = "%.0f" });
 		}
 		if (const ui::Section section{ "ibl-fog", "Fog" }; section) {
 			field(&ibl::Settings::FogAmount, { .format = "%.2f" });

@@ -33,6 +33,7 @@
 - Screen Space GI: minimizing the game window no longer logs a resource error every frame and drops the effect.
 - Cloud Shadows: turning Cloud Shadows back on no longer flashes the previous sky's cloud shadows for a few frames.
 - Unified Water: a water cache load that stalls now logs which step it is stuck on every 10 seconds.
+- Image Based Lighting: new Reflection Cubemap Distance Fallback settings, on by default, fade distant ambient and fog from the environment IBL to the sky IBL in the Luminance Ratio and Color Ratio DALC modes.
 
 ## 0.6.0
 
