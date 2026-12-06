@@ -38,8 +38,7 @@ namespace cs::render
 	{
 		std::uint32_t engineFrame = 0;  // BSGraphics frameCount: counts presents
 		std::uint64_t worldFrame = 0;   // world prepasses begun so far
-		bool shellOpen = false;
-		bool paused = false;  // game paused, or no UI exists
+		bool paused = false;            // game paused, or no UI exists
 		bool mainOrLoading = false;
 		bool worldFrozen = false;  // active game in a menu or frozen time
 		ResetMask resets = 0;      // ResetReason bits applied to this world frame

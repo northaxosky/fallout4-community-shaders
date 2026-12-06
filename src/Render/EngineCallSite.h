@@ -35,24 +35,10 @@ namespace cs::engine
 	};
 	using ContextCallSiteAnchor = SiteAnchor<ContextVtableCall>;
 
-	// The call itself, call [r10+disp32], with the vtable pointer already loaded.
-	struct ContextIndirectCall
-	{
-		std::uint16_t offset = 0;
-	};
-	using ContextIndirectCallSiteAnchor = SiteAnchor<ContextIndirectCall>;
-
-	// A tail call, jmp [base+disp32], with the context vtable already in base.
+	// A tail call, jmp [rax+disp32], with the context vtable already loaded.
 	struct ContextTailJump
 	{
-		enum class Base : std::uint8_t
-		{
-			kRax,
-			kR10
-		};
-
 		std::uint16_t offset = 0;
-		Base base = Base::kRax;
 	};
 	using ContextTailJumpSiteAnchor = SiteAnchor<ContextTailJump>;
 
@@ -71,8 +57,6 @@ namespace cs::engine
 		std::span<const CallSiteAnchor> a_anchors);
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextCallSiteAnchor& a_anchor) noexcept;
-	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
-		const ContextIndirectCallSiteAnchor& a_anchor) noexcept;
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextTailJumpSiteAnchor& a_anchor) noexcept;
 
@@ -144,10 +128,6 @@ namespace cs::engine
 	// Resolves every site before redirecting any.
 	[[nodiscard]] std::expected<void, std::string> RedirectContextCalls(
 		std::span<const ContextCallRedirect> a_redirects);
-	// Same for a site resolved from a ContextIndirectCallSiteAnchor.
-	[[nodiscard]] std::expected<void, std::string> RedirectContextIndirectCall(
-		std::uintptr_t a_site,
-		std::uintptr_t a_thunk) noexcept;
 	// Jumps instead, so the thunk returns to the tail-calling function's caller.
 	[[nodiscard]] std::expected<void, std::string> RedirectContextTailJump(
 		std::uintptr_t a_site,

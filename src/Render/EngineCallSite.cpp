@@ -53,7 +53,7 @@ namespace cs::engine
 			       a_bytes[3] == 0xFF && a_bytes[4] == 0x50 && a_bytes[5] == a_vtableOffset;
 		}
 
-		constexpr std::size_t kIndirectCallLength = 7;
+		constexpr std::size_t kTailJumpLength = 7;
 
 		// A 3-byte opcode then disp32, the vtable offset.
 		struct Disp32Indirect
@@ -61,13 +61,8 @@ namespace cs::engine
 			std::array<std::uint8_t, 3> opcode;
 			std::string_view mnemonic;
 		};
-		// call qword ptr [r10+disp32]: 41 FF 92 <disp32>.
-		constexpr Disp32Indirect kR10IndirectCall{ { 0x41, 0xFF, 0x92 }, "call [r10" };
-		// jmp qword ptr [rax+disp32]: 48 FF A0 <disp32>; [r10+disp32]: 49 FF A2.
-		constexpr std::array<Disp32Indirect, 2> kTailJumps{ {
-			{ { 0x48, 0xFF, 0xA0 }, "jmp [rax" },
-			{ { 0x49, 0xFF, 0xA2 }, "jmp [r10" },
-		} };
+		// jmp qword ptr [rax+disp32]: 48 FF A0 <disp32>.
+		constexpr Disp32Indirect kRaxTailJump{ { 0x48, 0xFF, 0xA0 }, "jmp [rax" };
 
 		template <class Branch, std::size_t SiteLength>
 		std::expected<void, std::string> RedirectBranch(
@@ -137,7 +132,7 @@ namespace cs::engine
 			const SiteAnchor<Target>& a_anchor,
 			const Disp32Indirect& a_form) noexcept
 		{
-			const auto read = ReadSite<kIndirectCallLength>(a_anchor);
+			const auto read = ReadSite<kTailJumpLength>(a_anchor);
 			if (!read)
 				return std::unexpected(read.error());
 			const auto& [site, bytes] = *read;
@@ -217,15 +212,9 @@ namespace cs::engine
 	}
 
 	std::expected<std::uintptr_t, std::string> ResolveCallSite(
-		const ContextIndirectCallSiteAnchor& a_anchor) noexcept
-	{
-		return ResolveDisp32Site(a_anchor, kR10IndirectCall);
-	}
-
-	std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextTailJumpSiteAnchor& a_anchor) noexcept
 	{
-		return ResolveDisp32Site(a_anchor, kTailJumps[std::to_underlying(a_anchor.target.base)]);
+		return ResolveDisp32Site(a_anchor, kRaxTailJump);
 	}
 
 	std::expected<void, std::string> WriteVerifiedPatch(
@@ -302,17 +291,10 @@ namespace cs::engine
 		return {};
 	}
 
-	std::expected<void, std::string> RedirectContextIndirectCall(
-		std::uintptr_t a_site,
-		std::uintptr_t a_thunk) noexcept
-	{
-		return RedirectBranch<REL::ASM::CALL5, kIndirectCallLength>(a_site, a_thunk, "call");
-	}
-
 	std::expected<void, std::string> RedirectContextTailJump(
 		std::uintptr_t a_site,
 		std::uintptr_t a_thunk) noexcept
 	{
-		return RedirectBranch<REL::ASM::JMP5, kIndirectCallLength>(a_site, a_thunk, "tail jump");
+		return RedirectBranch<REL::ASM::JMP5, kTailJumpLength>(a_site, a_thunk, "tail jump");
 	}
 }

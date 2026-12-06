@@ -982,12 +982,6 @@ namespace cs::host
 		L->warn("DearModdingUI select page failed: no matching page");
 	}
 
-	bool HostClient::IsShellOpen() noexcept
-	{
-		// The host's own shell state; its game menu can disagree.
-		return Get()._client.IsMenuVisible().value_or(false);
-	}
-
 	void HostClient::LogFailure(std::string_view a_operation) const noexcept
 	{
 		L->warn(
