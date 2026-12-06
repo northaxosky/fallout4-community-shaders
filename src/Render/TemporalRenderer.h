@@ -107,8 +107,7 @@ namespace cs::render
 		void QuarantineAfterException(const char* a_where) noexcept;
 		// One record per world frame decides frame generation.
 		[[nodiscard]] bool GeneratesThisFrame() noexcept;
-		// Present takes the record once; true when it asks for a generated frame.
-		// Captured inputs that never became ready fail the frame.
+		// Present takes the record once; captured inputs never made ready fail it.
 		[[nodiscard]] bool TakeFrameGenerationFrame() noexcept;
 		[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> GetRenderSize() const noexcept;
 		[[nodiscard]] float2 GetAppliedJitter() const noexcept { return jitter; }

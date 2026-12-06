@@ -1550,6 +1550,11 @@ namespace cs::render
 				failure = frame.Failure();
 			} else if (consumedFrameGenerationReset) {
 				_impl->resetEpochs.ConsumeFrameGeneration(true);
+				// A generated present ends any earlier frame-generation failure.
+				if (_impl->failureDomain == temporal::FailureDomain::kFrameGeneration) {
+					_impl->failureDomain = temporal::FailureDomain::kNone;
+					_impl->failure.clear();
+				}
 			}
 			if (!testOnly && !retryable) {
 				_impl->frozenFrameConstants[a_slot].reset();
