@@ -97,7 +97,6 @@ namespace cs::render
 				UpscalingDataCB upscalingData;
 				upscalingData.trueSamplingDim =
 					float2((float)renderWidth, (float)renderHeight);
-				upscalingData.pad0 = { 0.0f, 0.0f };
 				upscalingDataCB->Update(upscalingData);
 				auto upscalingBuffer = upscalingDataCB->CB();
 				context->CSSetConstantBuffers(0, 1, &upscalingBuffer);
@@ -326,7 +325,6 @@ namespace cs::render
 		cs::engine::ComputeOMScope scope(a_context, static_cast<UINT>(a_views.size()), 0, 1, 1);
 		UpscalingDataCB data;
 		data.trueSamplingDim = float2(static_cast<float>(a_width), static_cast<float>(a_height));
-		data.pad0 = { 0.0f, 0.0f };
 		upscalingDataCB->Update(data);
 		auto* constants = upscalingDataCB->CB();
 		a_context->CSSetConstantBuffers(0, 1, &constants);
@@ -521,8 +519,7 @@ namespace cs::render
 
 			const UpscalingDataCB data{
 				.trueSamplingDim = { static_cast<float>(a_sourceWidth),
-					static_cast<float>(a_sourceHeight) },
-				.pad0 = { 0.0f, 0.0f }
+					static_cast<float>(a_sourceHeight) }
 			};
 			upscalingDataCB->Update(data);
 			auto* constants = upscalingDataCB->CB();
@@ -557,7 +554,7 @@ namespace cs::render
 		auto* state = cs::engine::GetGraphicsState();
 		auto* fullscreenVS = GetUpscaleVS();
 		if (!context || !state || !fullscreenVS || !cs::render::GetLinearClampSampler() ||
-			!jitterCB || !upscalingDataCB || !upscaleRasterizerState ||
+			!upscalingDataCB || !upscaleRasterizerState ||
 			!upscaleBlendState || !upscaleDepthStencilState) {
 			return;
 		}
@@ -627,12 +624,11 @@ namespace cs::render
 		a_context->PSSetSamplers(0, ARRAYSIZE(samplers), samplers);
 
 		const auto [renderWidth, renderHeight] = GetRenderSize();
-		JitterCB jitterData{};
-		jitterData.jitter = jitter;
-		jitterData.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) };
-		jitterCB->Update(jitterData);
-		auto bufferArray = jitterCB->CB();
-		a_context->PSSetConstantBuffers(0, 1, &bufferArray);
+		upscalingDataCB->Update(UpscalingDataCB{
+			.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) },
+			.jitter = jitter });
+		auto constants = upscalingDataCB->CB();
+		a_context->PSSetConstantBuffers(0, 1, &constants);
 
 		// Depth-stencil copies must cover the whole subresource.
 		a_context->CopyResource(sceneDepthCopy->resource.get(), depthTexture);
@@ -684,8 +680,7 @@ namespace cs::render
 
 		const auto [renderWidth, renderHeight] = GetRenderSize();
 		upscalingDataCB->Update(UpscalingDataCB{
-			.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) },
-			.pad0 = { 0.0f, 0.0f } });
+			.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) } });
 		auto constants = upscalingDataCB->CB();
 		a_context->PSSetConstantBuffers(0, 1, &constants);
 

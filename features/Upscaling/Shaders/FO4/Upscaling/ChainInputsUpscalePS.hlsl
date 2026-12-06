@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "FO4/Upscaling/UpscalingData.hlsli"
+
 struct PS_INPUT
 {
 	float4 Position: SV_POSITION;
 	float2 TexCoord: TEXCOORD;
-};
-
-cbuffer UpscalingData : register(b0)
-{
-	float2 TrueSamplingDim;
-	float2 pad0;
 };
 
 Texture2D<float2> MotionVectors : register(t0);

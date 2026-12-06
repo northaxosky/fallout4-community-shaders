@@ -125,19 +125,12 @@ namespace cs::render
 
 		float2 jitter = { 0, 0 };
 
-		struct JitterCB
-		{
-			float2 jitter;
-			float2 trueSamplingDim;
-		};
-
 		struct UpscalingDataCB
 		{
 			float2 trueSamplingDim;
-			float2 pad0;
+			float2 jitter;
 		};
 
-		cs::buffer::ConstantBuffer* jitterCB = nullptr;
 		cs::buffer::ConstantBuffer* upscalingDataCB = nullptr;
 
 		temporal::RenderSizeState _renderSize;

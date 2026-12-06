@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "FO4/Upscaling/IsFinite.hlsli"
-
-cbuffer UpscalingData : register(b0)
-{
-	float2 TrueSamplingDim;
-	float2 pad0;
-};
+#include "FO4/Upscaling/UpscalingData.hlsli"
 
 Texture2D<float4> Source : register(t0);
 RWTexture2D<float4> Output : register(u0);

@@ -427,11 +427,6 @@ namespace cs::render
 		cs::render::annotation::SetName(
 			upscaleDepthStencilState.get(), "Upscaling/DepthUpscale.DepthStencilState");
 
-		if (!jitterCB) {
-			jitterCB = new cs::buffer::ConstantBuffer(cs::buffer::ConstantBufferDesc<JitterCB>());
-			jitterCB->SetName("Upscaling/JitterConstants.Buffer");
-		}
-
 		if (!upscalingDataCB) {
 			upscalingDataCB =
 				new cs::buffer::ConstantBuffer(cs::buffer::ConstantBufferDesc<UpscalingDataCB>());
