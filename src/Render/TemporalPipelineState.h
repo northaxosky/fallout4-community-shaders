@@ -39,6 +39,12 @@ namespace cs::render::temporal
 		};
 	}
 
+	struct Failure
+	{
+		FailureDomain domain = FailureDomain::kNone;
+		std::string message;
+	};
+
 	struct RequestedTopology
 	{
 		bool upscalingEligible = false;
@@ -179,6 +185,7 @@ namespace cs::render::temporal
 			}
 
 			_superResolutionFailed = false;
+			_rejection = {};
 			_request->superResolutionEnabled = a_srEnabled;
 			_request->superResolution = a_sr;
 			_request->qualityMode = a_qualityMode;
@@ -293,7 +300,7 @@ namespace cs::render::temporal
 			return true;
 		}
 
-		void RejectPendingTransition(std::uint64_t a_revision) noexcept
+		void RejectPendingTransition(std::uint64_t a_revision, Failure a_reason) noexcept
 		{
 			if (_transitionInFlight &&
 				_transitionInFlight->revision == a_revision) {
@@ -301,6 +308,10 @@ namespace cs::render::temporal
 			} else if (_pendingTransition &&
 					   _pendingTransition->revision == a_revision) {
 				_pendingTransition.reset();
+			}
+			// A superseded request's rejection says nothing about its successor.
+			if (_request && _request->revision == a_revision) {
+				_rejection = std::move(a_reason);
 			}
 		}
 
@@ -356,6 +367,7 @@ namespace cs::render::temporal
 		}
 		[[nodiscard]] const EffectiveConfiguration& Effective() const noexcept { return _effective; }
 		[[nodiscard]] const PendingRestart& Pending() const noexcept { return _pending; }
+		[[nodiscard]] const Failure& Rejection() const noexcept { return _rejection; }
 		[[nodiscard]] bool TransitionInFlight() const noexcept
 		{
 			return _transitionInFlight.has_value();
@@ -419,6 +431,7 @@ namespace cs::render::temporal
 		std::optional<EffectiveConfiguration> _transitionInFlight;
 		EffectiveConfiguration _effective;
 		PendingRestart _pending;
+		Failure _rejection;
 		bool _superResolutionFailed = false;
 		bool _frameGenerationFailed = false;
 		std::string _frameGenerationFailureReason;

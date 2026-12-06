@@ -211,14 +211,9 @@ namespace cs::render
 		temporal::TopologyState topology;
 		temporal::DisplayState display;
 		temporal::ResetEpochs resetEpochs;
-		struct Failure
-		{
-			temporal::FailureDomain domain = temporal::FailureDomain::kNone;
-			std::string message;
-		};
-		Failure standingFailure;
+		temporal::Failure standingFailure;
 		// Shadows standingFailure while frame generation is failing.
-		Failure frameFailure;
+		temporal::Failure frameFailure;
 		// The newest standing failure outranks an earlier per-frame one.
 		void SetStandingFailure(temporal::FailureDomain a_domain, std::string a_message)
 		{
@@ -566,6 +561,17 @@ namespace cs::render
 		if (!pending) {
 			return;
 		}
+		const auto reject = [&](const temporal::ProviderResult& a_result,
+								temporal::FailureDomain a_domain, std::string_view a_message) {
+			std::string message = a_result.message.empty() ? std::string(a_message) : a_result.message;
+			L->warn("Rejected a live configuration: {}", message);
+			std::scoped_lock lock(_impl->mutex);
+			_impl->topology.RejectPendingTransition(pending->revision,
+				{ .domain = a_result.failureDomain == temporal::FailureDomain::kNone ?
+			                    a_domain :
+			                    a_result.failureDomain,
+					.message = std::move(message) });
+		};
 
 		// Frame generation is fixed at startup; only its configuration moves live.
 		auto* presentation = _impl->activePresentation;
@@ -585,14 +591,8 @@ namespace cs::render
 				return;
 			}
 			if (!validation.Succeeded()) {
-				std::scoped_lock lock(_impl->mutex);
-				_impl->topology.RejectPendingTransition(
-					pending->revision);
-				_impl->SetStandingFailure(
-					validation.failureDomain == temporal::FailureDomain::kNone ?
-						temporal::FailureDomain::kFrameGeneration :
-						validation.failureDomain,
-					validation.message.empty() ? "The requested frame-generation options are unavailable." : validation.message);
+				reject(validation, temporal::FailureDomain::kFrameGeneration,
+					"The requested frame-generation options are unavailable.");
 				return;
 			}
 		}
@@ -623,13 +623,8 @@ namespace cs::render
 				}
 			}
 			if (!validation.Succeeded()) {
-				std::scoped_lock lock(_impl->mutex);
-				_impl->topology.RejectPendingTransition(pending->revision);
-				_impl->SetStandingFailure(
-					validation.failureDomain == temporal::FailureDomain::kNone ?
-						temporal::FailureDomain::kSuperResolution :
-						validation.failureDomain,
-					validation.message.empty() ? "The requested super-resolution configuration was rejected." : validation.message);
+				reject(validation, temporal::FailureDomain::kSuperResolution,
+					"The requested super-resolution configuration was rejected.");
 				return;
 			}
 		}
@@ -1632,11 +1627,23 @@ namespace cs::render
 			status.session = *_impl->topology.Session();
 		}
 		status.display = _impl->display;
-		const auto& failure =
-			_impl->frameFailure.domain != temporal::FailureDomain::kNone ?
-				_impl->frameFailure :
-				_impl->standingFailure;
-		status.failureDomain = failure.domain;
+		const temporal::Failure admission{
+			.domain = status.session.rejectionReason.empty() ?
+			              temporal::FailureDomain::kNone :
+			              temporal::FailureDomain::kSuperResolution,
+			.message = status.session.rejectionReason
+		};
+		const temporal::Failure* failure = &admission;
+		// A rejected request keeps the old setup running, so live failures win.
+		for (const auto* candidate : std::array<const temporal::Failure*, 3>{
+				 &_impl->frameFailure, &_impl->standingFailure, &_impl->topology.Rejection() }) {
+			if (candidate->domain != temporal::FailureDomain::kNone) {
+				failure = candidate;
+				break;
+			}
+		}
+		status.failureDomain = failure->domain;
+		status.failure = failure->message;
 		status.creationState = _impl->creationState.load(std::memory_order_acquire);
 		status.requestFrozen = _impl->requestFrozen.load(std::memory_order_acquire);
 		status.d3d11Ready = _impl->d3d11Ready.load(std::memory_order_acquire);
@@ -1664,11 +1671,6 @@ namespace cs::render
 		status.traceSequence = _impl->traceSequence;
 		status.traceEntryCount = static_cast<std::uint32_t>(_impl->traceCount);
 		status.transitionInFlight = _impl->topology.TransitionInFlight();
-		status.failure =
-			failure.message.empty() ? status.session.rejectionReason : failure.message;
-		if (status.failureDomain == temporal::FailureDomain::kNone &&
-			!status.session.rejectionReason.empty())
-			status.failureDomain = temporal::FailureDomain::kSuperResolution;
 		return status;
 	}
 
