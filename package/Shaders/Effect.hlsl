@@ -812,7 +812,7 @@ PSOutput main(PSInput input)
 	float3 propertyBaseColor = propertyColor;
 	propertyBaseColor *= baseColor.xyz;
 	float3 lightColor = lerp(
-		baseColor.xyz,
+		FO4_EFFECT_UNLIT(baseColor.xyz, propertyColor),
 		propertyBaseColor,
 		LightingInfluence.xxx);
 	float alpha = baseColor.w;

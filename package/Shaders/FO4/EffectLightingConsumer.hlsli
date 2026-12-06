@@ -1,8 +1,8 @@
 #ifndef FO4_EFFECT_LIGHTING_CONSUMER
 #define FO4_EFFECT_LIGHTING_CONSUMER
 
-// Without a scaling feature the split recombines to its input.
-#if defined(LIGHTING) && (defined(SKYLIGHTING) || defined(TERRAIN_SHADOWS) || defined(VOLUMETRIC_SHADOWS) || defined(CLOUD_SHADOWS))
+// Scene lighting replaces DLightColor only with a feature that shapes it.
+#if defined(LIGHTING) && (defined(SKYLIGHTING) || defined(TERRAIN_SHADOWS) || defined(VOLUMETRIC_SHADOWS) || defined(CLOUD_SHADOWS) || defined(IBL))
 #	define FO4_EFFECT_LIGHTING
 #endif
 // FO4: soft falloff volume; TEXTURE implies TEXCOORD.
@@ -25,6 +25,12 @@
 
 namespace FO4EffectLighting
 {
+	// Unlit share kept under a light: all from unit luminance up, less below.
+	float GetAuthoredColorScale(float3 light)
+	{
+		return saturate(Color::RGBToLuminance(light));
+	}
+
 #	if defined(FO4_EFFECT_LIGHTING)
 	// FO4: features toggle live; a disabled scaler skips its lookups.
 	bool SunShadowEnabled()
@@ -51,14 +57,27 @@ namespace FO4EffectLighting
 #		endif
 	}
 
+	// FO4: with every consumer off effects keep DLightColor, as if unloaded.
+	bool SceneLightingEnabled()
+	{
+		bool enabled = SkylightingEnabled() || SunShadowEnabled();
+#		if defined(IBL)
+		enabled = enabled || SharedData::iblSettings.EnableIBL;
+#		endif
+		return enabled;
+	}
+
+	float GetUnlitScale(float3 light)
+	{
+		return SceneLightingEnabled() ? GetAuthoredColorScale(light) : 1.0;
+	}
+
 	float3 GetLightingColor(float3 dLightColor, float3 screenPosition)
 	{
-		// FO4: with every scaler off the split recombines to the unloaded input.
-		[branch] if (!SkylightingEnabled() && !SunShadowEnabled()) return dLightColor;
+		[branch] if (!SceneLightingEnabled()) return dLightColor;
 		float3 viewPosition = FO4Forward::ViewPosition(screenPosition);
 		float3 worldPosition = FrameBuffer::ViewToWorld(viewPosition);
 
-		float3 color = dLightColor * Color::EffectLightingScale;
 		const float3 sceneAmbientColor = ShadowSampling::GetAmbientLighting(worldPosition);
 
 #		if defined(SKYLIGHTING)
@@ -72,9 +91,10 @@ namespace FO4EffectLighting
 		}
 #		endif
 
-		float3 dirColor;
-		float3 ambientColor;
-		ShadowSampling::ExtractLightingWithAmbient(color, sceneAmbientColor, dirColor, ambientColor);
+		// Scene light, not DLightColor, so sun and ambient features reach effects.
+		// FO4: effectLightingMult is 1, so SuppressExternalEmittance changes nothing.
+		float3 dirColor = ShadowSampling::GetDirectionalLighting() * Color::EffectLightingScale;
+		float3 ambientColor = sceneAmbientColor * Color::EffectLightingScale;
 
 		float3 viewDirection = normalize(worldPosition.xyz);
 
@@ -136,11 +156,19 @@ namespace FO4EffectLighting
 		}
 
 		// FO4: no shadowVariance output or EXP_HEIGHT_FOG attenuation; neither exists.
-		float3 dirLight = ShadowSampling::GetDirectionalLighting();
 		float3 sceneLight = ShadowSampling::GetSceneLightingColor(worldPosition);
-		return color * (1.0 - saturate(dirLight * (1.0 - shadow) / max(sceneLight, EPSILON_DIVISION)));
+		float3 shadowedLight = max(sceneLight - ShadowSampling::GetDirectionalLighting() * (1.0 - shadow), 0.0);
+		// Luminance keeps hue: a per-channel ratio tints opposite a colored light.
+		return color * Color::RGBToLuminance(shadowedLight) / max(Color::RGBToLuminance(sceneLight), EPSILON_DIVISION) * GetAuthoredColorScale(sceneLight);
 	}
 #	endif
 }
+#endif
+
+// FO4: the unlit share keeps its stock tokens without scene lighting.
+#if defined(FO4_EFFECT_LIGHTING)
+#	define FO4_EFFECT_UNLIT(color, light) ((color) * FO4EffectLighting::GetUnlitScale(light))
+#else
+#	define FO4_EFFECT_UNLIT(color, light) (color)
 #endif
 #endif
