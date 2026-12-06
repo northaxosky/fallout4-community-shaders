@@ -32,6 +32,7 @@
 - Item previews: the scanline highlight in loot, barter and cooking menus covers only the item again instead of the whole screen.
 - Screen Space GI: minimizing the game window no longer logs a resource error every frame and drops the effect.
 - Cloud Shadows: turning Cloud Shadows back on no longer flashes the previous sky's cloud shadows for a few frames.
+- Unified Water: a water cache load that stalls now logs which step it is stuck on every 10 seconds.
 
 ## 0.6.0
 

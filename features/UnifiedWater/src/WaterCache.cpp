@@ -1,5 +1,6 @@
 #include "WaterCache.h"
 
+#include "Features/UnifiedWater/LoadWatchdog.h"
 #include "Log.h"
 #include "Plugin.h"
 #include "RE/T/TESDataHandler.h"
@@ -210,6 +211,7 @@ namespace cs::features::unified_water
 
 	bool WaterCache::LoadCaches()
 	{
+		LoadWatchdog::SetStep("loading worldspace caches", "a cache file in the water cache folder can't be read");
 		auto caches = std::make_shared<CacheMap>();
 		for (const auto world : GetValidWorldSpaces()) {
 			if (!world->editorID.c_str() || !*world->editorID.c_str())
@@ -228,6 +230,8 @@ namespace cs::features::unified_water
 
 	void WaterCache::ReadSnapshots()
 	{
+		// FO4: an extra step; cells are read from the plugins, not the engine.
+		LoadWatchdog::SetStep("reading water cell records", "a plugin's worldspace CELL records can't be read (plugin file locked, damaged or very large)");
 		// FO4: snapshot unsynchronized native cursors before terrain streaming.
 		engine::water::CellReader reader;
 		for (const auto world : GetValidWorldSpaces()) {
@@ -308,6 +312,7 @@ namespace cs::features::unified_water
 		_total.store(static_cast<std::uint32_t>(_snapshots.size()));
 		_completed.store(0);
 		_failed.store(0);
+		LoadWatchdog::SetStep("clearing old worldspace caches", "file access to the water cache folder is blocked (mod manager virtual file system or antivirus)");
 		std::error_code ec;
 		std::filesystem::create_directories(Path(), ec);
 		for (const auto& entry : std::filesystem::directory_iterator(Path(), ec))
@@ -318,6 +323,8 @@ namespace cs::features::unified_water
 
 	void WaterCache::GenerateCaches()
 	{
+		// FO4: no per-worldspace build log, so the hint names the write instead.
+		LoadWatchdog::SetStep("building worldspace caches", "writing a cache file to the water cache folder is blocked (mod manager virtual file system or antivirus)");
 		_monitor = std::jthread([this] {
 			// Use P-core logical count on Intel hybrid CPUs
 			const auto hw = Util::GetPerformanceCoreCount();

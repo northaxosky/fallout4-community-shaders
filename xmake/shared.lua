@@ -70,6 +70,8 @@ function main(target)
             "src/Features/RemoteControl/NvPerf.h",
             "src/Features/RemoteControl/NvPerf.cpp",
             "src/Features/RemoteControl/NvPerfHost.h",
+            "src/Features/UnifiedWater/LoadWatchdog.h",
+            "src/Features/UnifiedWater/LoadWatchdog.cpp",
             "src/Utils/PerfUtils.h",
             "src/Utils/WinApi.h",
             "src/Utils/WinApi.cpp",
