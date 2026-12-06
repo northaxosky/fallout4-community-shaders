@@ -21,14 +21,15 @@
 - Subsurface Scattering: skin on a mesh with a fixed or empty bound is no longer left unblurred.
 - Cloud Shadows: lit effects such as smoke and mist take cloud shadows from the sun.
 - Frame Generation: new Interpolate UI setting generates frames from the final image, so the interface moves at the output frame rate.
-- Shader Fixes: new default-loaded feature for vanilla shader bugs; ambient lighting no longer leaves black pixels, lit surfaces at grazing angles no longer show rare single-pixel specks, motion blur now works on OG 1.10.163, invalid G-buffer normals no longer reach the SAO, SSLR, VATS, mod menu and deferred composite shaders, hair highlights follow the full strand direction instead of a clamped one, and the 0.6.0 water NaN and shoreline fringe fixes no longer need a CS water feature.
+- Shader Fixes: new default-loaded feature for vanilla shader bugs; ambient lighting no longer leaves black pixels, lit surfaces at grazing angles no longer show rare single-pixel specks, motion blur now works on OG 1.10.163, invalid G-buffer normals no longer reach the SAO, SSLR and deferred composite shaders, hair highlights follow the full strand direction instead of a clamped one, and the 0.6.0 water NaN and shoreline fringe fixes no longer need a CS water feature.
 - HDR Display: menus and overlays blend exactly as in SDR.
 - Screenshot: capture without the interface now also works while the game is paused.
 - Frame Generation: with vsync off, frames no longer wait for vblank when High FPS Physics Fix is absent, so variable refresh rate works in borderless mode.
 - Upscaling: when the D3D12 device for DLSS and FSR fails to start, those methods show as unavailable and TAA runs instead of a reduced-resolution image.
 - Upscaling: changing the quality mode no longer hitches.
 - Upscaling, Frame Generation, HDR Display: exclusive fullscreen (`bFull Screen=1`) presents natively with TAA, without frame generation or HDR output, instead of as a fullscreen-sized window.
-- Upscaling: entering VATS or highlighting a workshop object with Windows HDR on no longer turns off upscaling and frame generation until restart.
+- Upscaling: entering VATS, highlighting a workshop object, or previewing an item in loot, barter and cooking menus with Windows HDR on no longer turns off upscaling and frame generation until restart.
+- Item previews: the scanline highlight in loot, barter and cooking menus covers only the item again instead of the whole screen.
 
 ## 0.6.0
 
