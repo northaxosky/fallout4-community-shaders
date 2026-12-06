@@ -60,6 +60,7 @@ function main(target)
         sources = {
             "src/Profiler.h",
             "src/Profiler.cpp",
+            "src/Features/CloudCaptureWindow.h",
             "src/Features/PerformanceOverlay/DrawCallRow.h",
             "src/Features/PerformanceOverlay/CircularBuffer.h",
             "src/Features/PerformanceOverlay/ABTesting/ABTestAggregator.h",

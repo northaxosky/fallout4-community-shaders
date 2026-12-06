@@ -47,6 +47,7 @@ namespace cs::engine
 		// Side-face LOD drawn from farther than this is stale.
 		constexpr float kLodRefreshDistance = 512.0f;
 		constexpr std::uint32_t kSideFaces = 0xF;
+		static_assert(kSkyReflectionCubeFramesPerCube == std::popcount(kSideFaces));
 		constexpr std::uint32_t kPolarFirstFace = 4;
 		constexpr std::uint32_t kDownFace = 5;
 		// World frames: menus do not age faces; a longer gap means stale faces.
