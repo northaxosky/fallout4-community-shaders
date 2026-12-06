@@ -1393,13 +1393,7 @@ namespace cs::render
 	bool TemporalPipeline::SuperResolutionResetPending() const noexcept
 	{
 		std::scoped_lock lock(_impl->mutex);
-		const bool frameGenerationConsumes =
-			_impl->renderer.GeneratesThisFrame();
-		const auto& effective = _impl->topology.Effective();
-		return _impl->resetEpochs.SuperResolutionPending() ||
-		       (frameGenerationConsumes &&
-				   UsesSharedStreamlineConstants(effective) &&
-				   _impl->resetEpochs.FrameGenerationPending());
+		return _impl->resetEpochs.SuperResolutionPending();
 	}
 
 	bool TemporalPipeline::ArmFrameGenerationReset() noexcept
@@ -1453,6 +1447,8 @@ namespace cs::render
 			a_request.frameTimeMilliseconds =
 				frozen->frameTimeMilliseconds;
 			a_request.camera = frozen->camera;
+			// One sl::Constants reset serves both consumers of this frame.
+			a_request.resetHistory = a_request.resetHistory || frozen->resetHistory;
 			return true;
 		}
 		return false;
