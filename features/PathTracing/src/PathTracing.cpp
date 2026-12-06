@@ -547,6 +547,7 @@ namespace cs::features
 			{
 				cs::render::annotation::ScopedEvent event("PathTracing::Execute");
 				DX::ThrowIfFailed(_context11->Signal(_fence11.get(), ++_fenceValue));
+				_context11->Flush();
 				DX::ThrowIfFailed(_directQueue->Wait(_fence12.get(), _fenceValue));
 				_api.Execute();
 				_counters.lastFrame.store(_api.PostExecution(), std::memory_order_relaxed);
