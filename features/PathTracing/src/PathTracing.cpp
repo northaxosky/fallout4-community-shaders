@@ -23,8 +23,6 @@
 #include "Render/TemporalRenderer.h"
 #include "Utils/CSUtil.h"
 
-#include "RE/S/Setting.h"
-
 namespace cs::features
 {
 	namespace
@@ -72,15 +70,6 @@ namespace cs::features
 
 		std::uint32_t Groups(std::uint32_t a_size) { return (a_size + 7u) / 8u; }
 
-		void SetIniBool(const char* a_name, bool a_value)
-		{
-			if (auto* setting = RE::GetINISetting(a_name)) {
-				setting->SetBinary(a_value);
-				L->info("{} set to {}", a_name, a_value);
-			} else
-				L->warn("INI setting {} not found", a_name);
-		}
-
 		struct CopyDepthMVConstants
 		{
 			std::uint32_t traceExtent[2];
@@ -126,14 +115,6 @@ namespace cs::features
 		render::temporal::ray_reconstruction::SetSource([this] { return RayReconstructionInputs(); });
 
 		L->info("Creation Engine Raytracing runtime bound");
-	}
-
-	void PathTracing::OnPostPostLoad()
-	{
-		if (!IsSwitchedOn())
-			return;
-		// CERT builds its acceleration structures from individual references, not precombines.
-		SetIniBool("bUseCombinedObjects:General", false);
 	}
 
 	void PathTracing::OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device)

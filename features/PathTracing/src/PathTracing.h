@@ -39,7 +39,6 @@ namespace cs::features
 
 		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
-		void OnPostPostLoad() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void OnEnabledChanged(bool a_enabled) noexcept override;
 		void DrawSettings() override;
