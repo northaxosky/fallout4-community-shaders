@@ -95,6 +95,9 @@ namespace cs::engine
 	// Scene is final, before the post-AA interface draws; not on pause frames.
 	CS_DECLARE_RENDER_HOOK(RegisterPreInterface);
 
+	// Once per Render_UI: after pre-interface, else before post-imagespace on pause.
+	CS_DECLARE_RENDER_HOOK(RegisterSceneFinal);
+
 	// After Render_UI returns, which includes the post-AA interface draws.
 	CS_DECLARE_RENDER_HOOK(RegisterPostImagespace);
 

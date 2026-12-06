@@ -63,9 +63,7 @@ namespace cs::features
 	private:
 		HDRDisplay() = default;
 
-		// Render_UI rewrites the frame buffer, so its seed is gone until reapplied.
-		void ArmSeed() noexcept;
-		// The scene is final: pre-scale it by 1 / interface brightness, once.
+		// The scene is final: pre-scale it by 1 / interface brightness.
 		void SeedInterface();
 		// Multiplies a_target by a_scale; false if the pass could not run.
 		[[nodiscard]] bool ScaleTarget(ID3D11DeviceContext& a_context, ID3D11RenderTargetView& a_target,
@@ -86,7 +84,6 @@ namespace cs::features
 		winrt::com_ptr<ID3D11PixelShader> _scalePS;
 		winrt::com_ptr<ID3D11BlendState> _scaleBlend;
 		winrt::com_ptr<ID3D11Buffer> _scaleConstants;
-		bool _seedArmed = false;  // Render thread only.
 		std::atomic<float> _seed{ 1.0f };
 		std::atomic_bool _displayKnown{ false };
 		std::atomic_bool _displaySupportsHdr{ false };

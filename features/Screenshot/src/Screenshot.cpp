@@ -98,7 +98,7 @@ namespace cs::features
 
 	void Screenshot::Load()
 	{
-		if (!engine::RegisterPreInterface(*this, [this] { OnPreInterface(); }) ||
+		if (!engine::RegisterSceneFinal(*this, [this] { OnSceneFinal(); }) ||
 			!render::RegisterPostSwap(*this, [this] { OnFrameBoundary(); })) {
 			FailLoad("Screenshot needs the interface and frame boundary hooks.");
 			return;
@@ -124,7 +124,7 @@ namespace cs::features
 		_observers.Add(std::move(a_observer));
 	}
 
-	void Screenshot::OnPreInterface()
+	void Screenshot::OnSceneFinal()
 	{
 		if (!_queuedThisFrame || !_settings.captureWithoutInterface)
 			return;

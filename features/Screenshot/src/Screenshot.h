@@ -93,7 +93,7 @@ namespace cs::features
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
 		// Before the interface draws: keeps the scene when the capture excludes it.
-		void OnPreInterface();
+		void OnSceneFinal();
 		void OnFrameBoundary();
 		[[nodiscard]] bool Capture();
 		[[nodiscard]] ID3D11Texture2D* SelectSource(bool a_interface, bool& a_hdr);

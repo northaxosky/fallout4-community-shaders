@@ -28,7 +28,6 @@
 
 #include <array>
 #include <cmath>
-#include <utility>
 
 namespace cs::features
 {
@@ -199,11 +198,7 @@ namespace cs::features
 			FailLoad("HDR Display could not register its imagespace shader define.");
 			return;
 		}
-		// After the pre-UI consumers; the pause path may skip the pre-interface point.
-		if (!engine::RegisterPreImagespace(*this, [this] { ArmSeed(); }) ||
-			!engine::RegisterPreInterface(*this, [this] { SeedInterface(); }, engine::HookPriority::OutermostPost) || !engine::RegisterPostImagespace(*this, [this] { SeedInterface(); }) || !render::RegisterPostSwap(*this, [this] {
-				_seedArmed = false;
-				_seed.store(1.0f, std::memory_order_release); })) {
+		if (!engine::RegisterSceneFinal(*this, [this] { SeedInterface(); }, engine::HookPriority::OutermostPost) || !render::RegisterPostSwap(*this, [this] { _seed.store(1.0f, std::memory_order_release); })) {
 			FailLoad("HDR Display needs the imagespace and frame boundary hooks.");
 			return;
 		}
@@ -241,16 +236,10 @@ namespace cs::features
 			FailLoad("HDR Display could not build its interface brightness pass.");
 	}
 
-	void HDRDisplay::ArmSeed() noexcept
-	{
-		_seedArmed = true;
-		_seed.store(1.0f, std::memory_order_release);
-	}
-
 	void HDRDisplay::SeedInterface()
 	{
-		if (!std::exchange(_seedArmed, false))
-			return;
+		// Render_UI rewrote the frame buffer, so an earlier seed is gone.
+		_seed.store(1.0f, std::memory_order_release);
 		const float brightness = _settings.uiBrightness;
 		// Upstream leaves the interface unscaled in the main menu and loading screens.
 		if (brightness == 1.0f || !IsHdrActive() || render::GetFrameState().mainOrLoading)
