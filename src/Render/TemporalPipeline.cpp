@@ -213,6 +213,7 @@ namespace cs::render
 		temporal::ResetEpochs resetEpochs;
 		temporal::FailureDomain failureDomain = temporal::FailureDomain::kNone;
 		std::string failure;
+		bool failureEndsOnGeneratedPresent = false;
 		std::atomic<TemporalCreationState> creationState{
 			TemporalCreationState::kUnregistered
 		};
@@ -321,6 +322,14 @@ namespace cs::render
 		{
 			const auto frame = latency.Frame();
 			return frame ? frame : cs::engine::GetFrameCount();
+		}
+
+		void SetFailure(temporal::FailureDomain a_domain, std::string a_message,
+			bool a_endsOnGeneratedPresent) noexcept
+		{
+			failureDomain = a_domain;
+			failure = std::move(a_message);
+			failureEndsOnGeneratedPresent = a_endsOnGeneratedPresent;
 		}
 
 		void Trace(TemporalTraceEvent a_event,
@@ -574,12 +583,13 @@ namespace cs::render
 				std::scoped_lock lock(_impl->mutex);
 				_impl->topology.RejectPendingTransition(
 					pending->revision);
-				_impl->failureDomain =
+				_impl->SetFailure(
 					validation.failureDomain ==
 							temporal::FailureDomain::kNone ?
 						temporal::FailureDomain::kFrameGeneration :
-						validation.failureDomain;
-				_impl->failure = validation.message.empty() ? "The requested frame-generation options are unavailable." : validation.message;
+						validation.failureDomain,
+					validation.message.empty() ? "The requested frame-generation options are unavailable." : validation.message,
+					false);
 				return;
 			}
 		}
@@ -612,12 +622,13 @@ namespace cs::render
 			if (!validation.Succeeded()) {
 				std::scoped_lock lock(_impl->mutex);
 				_impl->topology.RejectPendingTransition(pending->revision);
-				_impl->failureDomain =
+				_impl->SetFailure(
 					validation.failureDomain ==
 							temporal::FailureDomain::kNone ?
 						temporal::FailureDomain::kSuperResolution :
-						validation.failureDomain;
-				_impl->failure = validation.message.empty() ? "The requested super-resolution configuration was rejected." : validation.message;
+						validation.failureDomain,
+					validation.message.empty() ? "The requested super-resolution configuration was rejected." : validation.message,
+					false);
 				return;
 			}
 		}
@@ -984,7 +995,7 @@ namespace cs::render
 						[](const char* a_reason) {
 							auto& pipeline = TemporalPipeline::Get();
 							pipeline.RecordFrameGenerationFailure();
-							pipeline.PostFailure(
+							pipeline.PostFrameFailure(
 								temporal::FailureDomain::kFrameGeneration, a_reason);
 						},
 					.queryFrameState =
@@ -1108,8 +1119,8 @@ namespace cs::render
 			_impl->frameGenerationFallback += " Presenting through D3D11 without frame generation.";
 			L->warn("{}", _impl->frameGenerationFallback);
 			std::scoped_lock lock(_impl->mutex);
-			_impl->failureDomain = temporal::FailureDomain::kFrameGeneration;
-			_impl->failure = _impl->frameGenerationFallback;
+			_impl->SetFailure(temporal::FailureDomain::kFrameGeneration,
+				_impl->frameGenerationFallback, false);
 		}
 		if (_impl->host.IsHdrDegraded()) {
 			FeatureManager::Get().ReportDegraded(
@@ -1249,17 +1260,24 @@ namespace cs::render
 	void TemporalPipeline::PostFailure(temporal::FailureDomain a_domain,
 		std::string a_message) noexcept
 	{
-		Report(a_domain, std::move(a_message), false);
+		Report(a_domain, std::move(a_message), false, false);
+	}
+
+	void TemporalPipeline::PostFrameFailure(temporal::FailureDomain a_domain,
+		std::string a_message) noexcept
+	{
+		Report(a_domain, std::move(a_message), false, true);
 	}
 
 	void TemporalPipeline::Quarantine(temporal::FailureDomain a_domain,
 		std::string a_message) noexcept
 	{
-		Report(a_domain, std::move(a_message), true);
+		Report(a_domain, std::move(a_message), true, false);
 	}
 
 	void TemporalPipeline::Report(temporal::FailureDomain a_domain,
-		std::string a_message, bool a_quarantine) noexcept
+		std::string a_message, bool a_quarantine,
+		bool a_endsOnGeneratedPresent) noexcept
 	{
 		try {
 			std::array<TemporalTraceEntry, Impl::kTraceCapacity> trace;
@@ -1272,8 +1290,7 @@ namespace cs::render
 					_impl->failure == a_message) {
 					return;
 				}
-				_impl->failureDomain = a_domain;
-				_impl->failure = a_message;
+				_impl->SetFailure(a_domain, a_message, a_endsOnGeneratedPresent);
 				const auto& effective = _impl->topology.Effective();
 				auto impact = temporal::ClassifyFailure(
 					a_domain, effective.superResolution, effective.frameGeneration);
@@ -1481,7 +1498,7 @@ namespace cs::render
 			}
 		}
 		if (!valid) {
-			PostFailure(temporal::FailureDomain::kPresentation,
+			PostFrameFailure(temporal::FailureDomain::kPresentation,
 				failure.empty() ? "Frame-generation input packet was rejected" : failure);
 		}
 		return valid;
@@ -1508,7 +1525,7 @@ namespace cs::render
 			}
 		}
 		if (!prepared) {
-			PostFailure(temporal::FailureDomain::kPresentation,
+			PostFrameFailure(temporal::FailureDomain::kPresentation,
 				failure.empty() ? "Frame-generation presentation packet was rejected" : failure);
 		}
 		return prepared;
@@ -1550,8 +1567,8 @@ namespace cs::render
 				failure = frame.Failure();
 			} else if (consumedFrameGenerationReset) {
 				_impl->resetEpochs.ConsumeFrameGeneration(true);
-				// A generated present ends any earlier frame-generation failure.
-				if (_impl->failureDomain == temporal::FailureDomain::kFrameGeneration) {
+				// A generated present disproves only per-frame failures.
+				if (std::exchange(_impl->failureEndsOnGeneratedPresent, false)) {
 					_impl->failureDomain = temporal::FailureDomain::kNone;
 					_impl->failure.clear();
 				}
@@ -1561,7 +1578,7 @@ namespace cs::render
 			}
 		}
 		if (!failure.empty()) {
-			PostFailure(temporal::FailureDomain::kPresentation, failure);
+			PostFrameFailure(temporal::FailureDomain::kPresentation, failure);
 		}
 	}
 

@@ -297,8 +297,11 @@ namespace cs::render
 			std::uint64_t a_frame) noexcept;
 		void ReportLatencyResult(const temporal::ProviderResult& a_result) noexcept;
 		void ApplyPendingConfiguration();
+		// Records a per-frame failure that a later generated present ends.
+		void PostFrameFailure(temporal::FailureDomain a_domain,
+			std::string a_message) noexcept;
 		void Report(temporal::FailureDomain a_domain, std::string a_message,
-			bool a_quarantine) noexcept;
+			bool a_quarantine, bool a_endsOnGeneratedPresent) noexcept;
 
 		struct Impl;
 		std::unique_ptr<Impl> _impl;
