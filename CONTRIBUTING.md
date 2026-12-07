@@ -3,6 +3,9 @@
 Keep changes focused and preserve existing behavior. Rendering changes need in-game
 validation as well as a successful build.
 
+`AGENTS.md` holds the project rules, and `.claude\skills\` holds one workflow per task. Coding
+agents load both, and they apply to every contributor.
+
 ## Requirements
 
 - Windows x64
@@ -31,12 +34,9 @@ LFS assets.
 
 ## Upstream sync
 
-Fetch in `extern\community-shaders-shared`, merge the desired upstream tag/SHA into its
-`main`, and push that shared repository. Bump the FO4 CS submodule pin and validate the
-DLL build, all tests, formatting, and package. Review changes to consumed manifest paths with
-`git -C extern\community-shaders-shared log <old>..<new> -- <paths>`.
-FO4 never replaces an upstream shader path: consume unchanged files through `xmake\shared.lua`;
-host translations belong under `Shaders\FO4\` or in a minimal shared seam commit.
+`.claude\skills\shared-sync\SKILL.md` holds the procedure: merge upstream `dev` into
+`community-shaders-shared`, move the submodule pin and audit the new upstream commits.
+`.claude\skills\upstream-contribution\SKILL.md` covers a fix that belongs upstream.
 
 ## Stage SDK runtimes
 
@@ -94,6 +94,15 @@ Format only your changes with `-Path <files>` or `-Changed` (a full run takes ~3
 CI runs `scripts\format.ps1 -Check` on C++ and HLSL. Run
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` once to skip the bulk reformat in blame.
 
+## Pull requests
+
+- Work on a branch and open a pull request to `main`.
+- The title is `type(scope): summary`, and the scope is optional. `.github\workflows\pr-lint.yaml`
+  accepts `feat`, `fix`, `perf`, `refactor`, `build`, `ci`, `docs`, `chore`, `revert` and `test`.
+- CI runs script syntax checks, `scripts\format.ps1 -Check`, the build, and the `unit` and
+  `shaders` test groups.
+- A user-visible change adds one `- Feature: effect.` line under `## Unreleased` in `CHANGELOG.md`.
+
 ## Changelog
 
 `CHANGELOG.md` is the only maintained release history. It feeds the in-game
@@ -122,6 +131,6 @@ To deploy, set one destination before running `xmake install`:
 xmake install
 ```
 
-For development, `pwsh scripts\deploy-dev.ps1 [-Mod <folder>] [-Toml <file> | -Preset taa-all|dlss-all] [-NoRenderDoc] [-WhatIf]` builds, mirrors the isolated install into an MO2 mod folder, overwrites its settings TOML with the dev tools (RenderDoc, RemoteControl, CSEditor) always loaded, and verifies the DLL and PDB hashes.
+For development, `pwsh scripts\deploy-dev.ps1 -Mod <folder> [-Toml <file> | -Preset taa-all|dlss-all] [-NoRenderDoc] [-WhatIf]` builds, mirrors the isolated install into an MO2 mod folder, overwrites its settings TOML with RemoteControl and CSEditor loaded and RenderDoc loaded unless `-NoRenderDoc`, and verifies the DLL and PDB hashes.
 
 Launch through MO2/F4SE. Enable only the features being tested in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch.

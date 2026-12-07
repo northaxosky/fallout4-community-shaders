@@ -43,3 +43,11 @@ test-results/
 # OS
 .DS_Store
 Thumbs.db
+
+# Agent docs and skills that ship with the repository
+!AGENTS.md
+!.claude/
+.claude/*
+!.claude/skills/
+!.claude/skills/**
+.claude/skills/prepare-release/
