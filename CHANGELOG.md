@@ -37,6 +37,7 @@
 - Effects: with Image Based Lighting, Skylighting or a shadow feature on, lit smoke, steam and fog cards take the scene's sun and ambient light instead of the weather's flat effect lighting color, and darken in dim light.
 - Dynamic Cubemaps: reflections no longer pick up points floating between foreground and background at object edges.
 - Screen Space GI: with experimental HQ specular on, diffuse indirect lighting is no longer lost.
+- Screen Space GI: experimental HQ specular brightness changed; it no longer applies the surface's reflectance twice.
 
 ## 0.6.0
 
