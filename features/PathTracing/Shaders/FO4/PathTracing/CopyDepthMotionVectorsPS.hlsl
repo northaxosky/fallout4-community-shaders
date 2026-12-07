@@ -5,6 +5,7 @@ Texture2D<float> TracedDepth : register(t0);
 Texture2D<float4> TracedMotionVectors : register(t1);
 Texture2D<float4> Traced : register(t2);
 
+// Leading fields of the composite's PassCB; the rest is fog.
 cbuffer CopyCB : register(b0)
 {
 	uint2 TraceExtent;

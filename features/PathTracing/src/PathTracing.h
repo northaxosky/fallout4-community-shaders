@@ -73,6 +73,8 @@ namespace cs::features
 
 		void UpdateSkyHemisphere(ID3D11DeviceContext* a_context);
 		void Composite(ID3D11DeviceContext* a_context);
+		// Trace extent and the deferred composite's fog; fog stays off without this frame's camera.
+		void UpdatePassConstants(ID3D11DeviceContext* a_context);
 		void CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context);
 		void Disable(std::string a_reason) noexcept;
 
@@ -112,7 +114,8 @@ namespace cs::features
 		// The composite writes here, then copies over the scene color target.
 		winrt::com_ptr<ID3D11Texture2D> _compositeTexture;
 		winrt::com_ptr<ID3D11UnorderedAccessView> _compositeUAV;
-		winrt::com_ptr<ID3D11Buffer> _copyDepthMVCB;
+		// Shared by the composite and the depth/motion copy.
+		winrt::com_ptr<ID3D11Buffer> _passCB;
 		winrt::com_ptr<ID3D11ComputeShader> _cubeToHemiCS;
 		winrt::com_ptr<ID3D11ComputeShader> _compositeCS;
 		winrt::com_ptr<ID3D11VertexShader> _fullscreenVS;

@@ -22,6 +22,7 @@
 #include "Render/TemporalPipeline.h"
 #include "Render/TemporalRenderer.h"
 #include "Utils/CSUtil.h"
+#include "World/Sky.h"
 
 namespace cs::features
 {
@@ -70,11 +71,60 @@ namespace cs::features
 
 		std::uint32_t Groups(std::uint32_t a_size) { return (a_size + 7u) / 8u; }
 
-		struct CopyDepthMVConstants
+		// One buffer for both passes; CopyDepthMotionVectorsPS declares only the leading extent.
+		// The fog block matches FO4Fog::Params.
+		struct PassConstants
 		{
 			std::uint32_t traceExtent[2];
-			std::uint32_t pad[2];
+			std::uint32_t fogEnabled;
+			std::uint32_t pad;
+			DirectX::XMFLOAT4X4 clipToCameraRelative;
+			DirectX::XMFLOAT4 cameraRelative;
+			DirectX::XMFLOAT4 distanceAndLowHeightRamps;
+			DirectX::XMFLOAT4 color[4];
+			DirectX::XMFLOAT4 heightRamps;
+			DirectX::XMFLOAT4 sunDirection;
+			DirectX::XMFLOAT4 sunColor;
 		};
+		static_assert(sizeof(PassConstants) % 16 == 0);
+
+		// The deferred composite's sun glare power (BSDFCompositeShader::SetupGeometry).
+		constexpr float kSunGlarePower = 8.0f;
+
+		// The engine's cb12 fog block, as the per-frame constant writer packs it from State::fogState.
+		void PackFog(const RE::BSGraphics::FogStateType& a_fog, PassConstants& a_constants)
+		{
+			float nearDistance = a_fog.rangeData.x;
+			float farDistance = a_fog.rangeData.y;
+			if (nearDistance == 0.0f && farDistance == 0.0f) {
+				nearDistance = 1.0e8f;
+				farDistance = 1.0e9f;
+			}
+			const auto ramp = [](float a_mid, float a_range) {
+				float low = a_mid - a_range;
+				float high = a_mid + a_range;
+				if (low == 0.0f && high == 0.0f) {
+					low = 1.0e8f;
+					high = 1.0e9f;
+				}
+				return std::pair{ low, high };
+			};
+			const auto [lowLow, lowHigh] = ramp(a_fog.highLowRangeData.x, a_fog.highLowRangeData.y);
+			const auto [highLow, highHigh] = ramp(a_fog.highLowRangeData.z, a_fog.highLowRangeData.w);
+			const float distanceScale = 1.0f / (farDistance - nearDistance);
+			const float lowScale = 1.0f / (lowHigh - lowLow);
+			const float highScale = 1.0f / (highHigh - highLow);
+			a_constants.distanceAndLowHeightRamps = { distanceScale, lowScale, nearDistance * distanceScale, lowLow * lowScale };
+			a_constants.heightRamps = { lowScale, highScale, lowLow * lowScale, highLow * highScale };
+
+			const auto linear = [](const RE::NiColor& a_color, float a_w) {
+				return DirectX::XMFLOAT4{ std::pow(a_color.r, 2.2f), std::pow(a_color.g, 2.2f), std::pow(a_color.b, 2.2f), a_w };
+			};
+			a_constants.color[0] = linear(a_fog.nearLowColor, a_fog.power);
+			a_constants.color[1] = linear(a_fog.nearHighColor, a_fog.clamp);
+			a_constants.color[2] = linear(a_fog.farLowColor, a_fog.highDensityScale);
+			a_constants.color[3] = linear(a_fog.farHighColor, a_fog.padding);
+		}
 
 	}
 
@@ -297,10 +347,10 @@ namespace cs::features
 		BindOutputs();
 
 		D3D11_BUFFER_DESC copyBufferDesc{};
-		copyBufferDesc.ByteWidth = sizeof(CopyDepthMVConstants);
+		copyBufferDesc.ByteWidth = sizeof(PassConstants);
 		copyBufferDesc.Usage = D3D11_USAGE_DEFAULT;
 		copyBufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-		DX::ThrowIfFailed(_device11->CreateBuffer(&copyBufferDesc, nullptr, _copyDepthMVCB.put()));
+		DX::ThrowIfFailed(_device11->CreateBuffer(&copyBufferDesc, nullptr, _passCB.put()));
 
 		// Same format as the scene color so the result copies straight back.
 		auto compositeDesc = sceneDesc;
@@ -557,6 +607,37 @@ namespace cs::features
 		}
 	}
 
+	void PathTracing::UpdatePassConstants(ID3D11DeviceContext* a_context)
+	{
+		PassConstants constants{};
+		constants.traceExtent[0] = _width;
+		constants.traceExtent[1] = _height;
+
+		auto* state = cs::engine::GetGraphicsState();
+		const auto camera = state ? cs::engine::GetCapturedWorldCameraRecord(state->frameCount) : std::nullopt;
+		if (!camera) {
+			a_context->UpdateSubresource(_passCB.get(), 0, nullptr, &constants, 0, 0);
+			return;
+		}
+
+		constants.fogEnabled = 1;
+		// CERT's depth is the unjittered clip depth of the camera-relative position.
+		DirectX::XMStoreFloat4x4(&constants.clipToCameraRelative,
+			DirectX::XMMatrixInverse(nullptr, DirectX::XMLoadFloat4x4(&camera->ViewProjectionUnjittered)));
+		constants.cameraRelative = { camera->ViewToWorld[0].w, camera->ViewToWorld[1].w, camera->ViewToWorld[2].w, camera->PosAdjust.z };
+		PackFog(state->fogState, constants);
+
+		// The composite's glare is view space; world space gives the same dot product.
+		float sunX = 0.0f, sunY = 0.0f, sunZ = 0.0f;
+		if (const auto glare = cs::engine::GetSunGlare(); glare.intensity > 0.0f && cs::engine::TryGetSunDirectionWS(sunX, sunY, sunZ)) {
+			constants.sunDirection = { -sunX, -sunY, -sunZ, glare.intensity };
+			constants.sunColor = { glare.color.x, glare.color.y, glare.color.z, kSunGlarePower };
+		} else {
+			constants.sunColor.w = kSunGlarePower;
+		}
+		a_context->UpdateSubresource(_passCB.get(), 0, nullptr, &constants, 0, 0);
+	}
+
 	void PathTracing::OnPostForwardSky()
 	{
 		if (!_worldFrame || !_resourcesReady || !IsEnabled())
@@ -564,7 +645,7 @@ namespace cs::features
 		_worldFrame = false;
 		auto* context = _context11.get();
 		try {
-
+			UpdatePassConstants(context);
 			Composite(context);
 			CopyDepthAndMotionVectors(context);
 			_counters.executions.fetch_add(1, std::memory_order_relaxed);
@@ -606,21 +687,16 @@ namespace cs::features
 		}
 
 		cs::render::annotation::ScopedEvent event("PathTracing::Composite");
-		const CopyDepthMVConstants constants{
-			.traceExtent = { _width, _height },
-			.pad = { 0, 0 }
-		};
-		a_context->UpdateSubresource(_copyDepthMVCB.get(), 0, nullptr, &constants, 0, 0);
 		{
 			cs::render::ScopedContextState scope(a_context, _passState.get());
-			ID3D11ShaderResourceView* srvs[] = { _main.srv.get(), sceneSRV };
+			ID3D11ShaderResourceView* srvs[] = { _main.srv.get(), sceneSRV, _depth.srv.get() };
 			auto* sampler = _linearSampler.get();
 			auto* uav = _compositeUAV.get();
 			a_context->CSSetShader(_compositeCS.get(), nullptr, 0);
 			a_context->CSSetShaderResources(0, static_cast<UINT>(std::size(srvs)), srvs);
 			a_context->CSSetSamplers(0, 1, &sampler);
 			a_context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
-			auto* buffer = _copyDepthMVCB.get();
+			auto* buffer = _passCB.get();
 			a_context->CSSetConstantBuffers(0, 1, &buffer);
 			a_context->Dispatch(Groups(compositeDesc.Width), Groups(compositeDesc.Height), 1);
 		}
@@ -637,11 +713,6 @@ namespace cs::features
 			return;
 		cs::render::annotation::ScopedEvent event("PathTracing::CopyDepthMotionVectors");
 		cs::render::ScopedContextState scope(a_context, _passState.get());
-		const CopyDepthMVConstants constants{
-			.traceExtent = { _width, _height },
-			.pad = { 0, 0 }
-		};
-		a_context->UpdateSubresource(_copyDepthMVCB.get(), 0, nullptr, &constants, 0, 0);
 		D3D11_VIEWPORT viewport{};
 		viewport.Width = static_cast<float>(_width);
 		viewport.Height = static_cast<float>(_height);
@@ -656,7 +727,7 @@ namespace cs::features
 		a_context->PSSetShader(_copyDepthMVPS.get(), nullptr, 0);
 		ID3D11ShaderResourceView* srvs[] = { _depth.srv.get(), _motionVectors.srv.get(), _main.srv.get() };
 		a_context->PSSetShaderResources(0, static_cast<UINT>(std::size(srvs)), srvs);
-		auto* buffer = _copyDepthMVCB.get();
+		auto* buffer = _passCB.get();
 		a_context->PSSetConstantBuffers(0, 1, &buffer);
 		a_context->Draw(3, 0);
 	}
