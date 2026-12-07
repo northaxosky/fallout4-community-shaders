@@ -115,6 +115,11 @@ VS_OUTPUT main(VS_INPUT input)
 #	ifdef FO4CS_SUBSTRATE
 #		include "Common/Random.hlsli"
 #	endif
+#	ifdef HDR_OUTPUT
+#		include "Common/Color.hlsli"
+#		include "FO4/Permutation.hlsli"
+#		include "HDRDisplay/HDRSun.hlsli"
+#	endif
 
 float2 DitherTexel(float2 position)
 {
@@ -307,6 +312,9 @@ PS_OUTPUT main(PS_INPUT_TEXTURE input)
 {
 	PS_OUTPUT output;
 	float4 texel = texture0.Sample(sampler0, input.texcoord);
+#					ifdef HDR_OUTPUT
+	texel.xyz *= HDRSun::GetHdrSunGain(input.texcoord, texel);
+#					endif
 	float3 color = texel.xyz * input.color.xyz;
 	output.color.w = pow(texel.w, 2.2) * input.color.w;
 	if (PParams[0].y > 0.0) {
@@ -439,7 +447,11 @@ struct PS_INPUT_SUN_GLARE
 PS_OUTPUT main(PS_INPUT_SUN_GLARE input)
 {
 	PS_OUTPUT output;
-	float3 color = texture0.Sample(sampler0, input.texcoord).xyz * input.color.xyz;
+	float4 texel = texture0.Sample(sampler0, input.texcoord);
+#			ifdef HDR_OUTPUT
+	texel.xyz *= HDRSun::GetHdrSunGain(input.texcoord, texel);
+#			endif
+	float3 color = texel.xyz * input.color.xyz;
 	if (PParams[0].y > 0.0) {
 		color *= PParams[0].y;
 	}

@@ -3,10 +3,10 @@
 
 namespace cs::features::hdr_display_shader
 {
-	// Imagespace branches on HDR at run time; UI effects clamp for fp16 RT0.
+	// Imagespace branches at run time; UI clamps fp16 RT0; the sun gains nits.
 	inline const engine::ShaderDefineDeclaration kShaderDefines{
 		"HDR_OUTPUT",
-		{ engine::ShaderInjectionTarget::kImageSpace, engine::ShaderInjectionTarget::kEffect }
+		{ engine::ShaderInjectionTarget::kImageSpace, engine::ShaderInjectionTarget::kEffect, engine::ShaderInjectionTarget::kBsSky }
 	};
 
 	inline const engine::RegisterShaderContribution kRegisterShaderContribution{ "HDRDisplay", kShaderDefines };

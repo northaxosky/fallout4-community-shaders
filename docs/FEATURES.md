@@ -45,7 +45,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Grass Lighting | N/A | — | N/A: FO4 grass is a deferred prepass material relit by DFLight | — | L | — | High |
 | Grass Optimizations | Mixed | Culling policy, HiZ, complex detection (no standalone payoff) | Ext: instance/bucket renderer + indirect submission, mesh LOD | NS | H | L | Med |
 | Hair Specular | Mixed | Marschner R/TT/TRT replacing the class-1 lobes in `DFLight` and the tiled CS, color controls, depth self-shadow | Ext: blended hair. N/A: Kajiya-Kay mode (FO4's native dual-shift lobes) | NS | M | M | High |
-| [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, DLSS-G and FSR-G transport | AutoHDR requires Effects11 | Pt | H | L | Med |
+| [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, sun gain, DLSS-G and FSR-G transport | AutoHDR requires Effects11 | Pt | H | L | Med |
 | HorizonFix | N/A | — | Integration with a Skyrim-only companion DLL | — | L | — | High |
 | [IBL](deviations/IBL.md) | Port | Environment SH, sky SH*, ambient/fog/effect consumers, occlusion integration, specular IBL | N/A: static IBL, world-map toggle, ENB | Pt | H | L | Med |
 | Interior Sun | Port | Force sun shadows in sky-lit interiors (vanilla enables none), two-sided shadow casters, interior shadow distance, AI light raycasts* | N/A: cell flag gate (native `0x900`), portal caster culling (previs covers it) | NS | M | S/M | Med |
