@@ -13,7 +13,3 @@
 | Divergence | AOPower default 1, range 0-6 | Default 4, range 0-12 | Calibrated for interiors dominated by placed lights |
 | N/A | Cleared while a flat world map (FlatMapMarkersSSE) is open | | FO4 has no 3D world-map scene |
 | Pending | Specular consumers beyond native cube SH/HQ | Other specular provider families need adapters | |
-
-## Upstream bugs
-
-- `Deferred.cpp`: experimental HQ specular binds null diffuse Y/CoCg SRVs although `DeferredCompositeCS.hlsl` still samples them.

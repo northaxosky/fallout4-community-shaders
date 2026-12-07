@@ -22,8 +22,3 @@
 | N/A | Forward `Lighting.hlsl` sentinel path | | FO4 world and first-person emit no forward BSLighting passes |
 | Pending | Authored per-material selection and TruePBR/complex material reflectance | Needs an FO4 reflectance/selection contract and authored assets | |
 | Pending | Material authoring/export workflow replacing the Creator sentinel DDS export | Needs the selection contract first; 1x1 sentinel cubes cannot select native deferred materials | |
-
-## Upstream bugs
-
-- `Water.hlsl` `GetWaterSpecularColor`: interiors return the cube before SSR, dropping valid hits; FO4 blends SSR.
-- `CaptureCommon.hlsli` `SampleCapture`: bilinear depth can blend foreground/background or projection partitions into a nonexistent surface.
