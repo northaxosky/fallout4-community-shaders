@@ -207,12 +207,17 @@ namespace cs::engine
 	void BindInjectionConstantBuffers(ID3D11DeviceContext* a_context, UINT a_start, UINT a_count, ID3D11Buffer* const* a_values) noexcept
 	{
 		if (UsesDrawBindingCache(ShaderResourceType::kConstantBuffer, a_start, a_count)) {
-			RecordShaderInjectionD3DBinds(BindDrawConstantBuffers(a_context, ShaderStage::kPixel, a_start, a_count, a_values));
+			BindHostConstantBuffers(a_context, ShaderStage::kPixel, a_start, a_count, a_values);
 			return;
 		}
 		CaptureBindings(a_context, ShaderResourceType::kConstantBuffer, a_start, a_count);
 		SetStageBindings(a_context, ActiveBindingStage(), a_start, a_count, a_values);
 		RecordShaderInjectionD3DBinds();
+	}
+
+	void BindHostConstantBuffers(ID3D11DeviceContext* a_context, ShaderStage a_stage, UINT a_start, UINT a_count, ID3D11Buffer* const* a_values) noexcept
+	{
+		RecordShaderInjectionD3DBinds(BindDrawConstantBuffers(a_context, a_stage, a_start, a_count, a_values));
 	}
 
 	void CaptureShaderInjectionBlendState(ID3D11DeviceContext* a_context) noexcept

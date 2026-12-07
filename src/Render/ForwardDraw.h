@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <string_view>
 
 struct ID3D11Device;
@@ -26,7 +27,8 @@ namespace cs::render::forward_draw
 	// Mirrors Permutation::ExtraFlags in FO4\Permutation.hlsli.
 	enum ExtraFlags : std::uint32_t
 	{
-		kInWorld = 1u << 0
+		kInWorld = 1u << 0,
+		kIsSun = 1u << 4
 	};
 
 	// Mirrors cbuffer PerShader in FO4\Permutation.hlsli.
@@ -38,7 +40,8 @@ namespace cs::render::forward_draw
 	};
 	static_assert(sizeof(ForwardDrawCB) == 16);
 
-	inline constexpr std::array kTargets{ engine::ShaderInjectionTarget::kEffect, engine::ShaderInjectionTarget::kBsWater };
+	inline constexpr std::array kTargets{ engine::ShaderInjectionTarget::kEffect, engine::ShaderInjectionTarget::kBsSky,
+		engine::ShaderInjectionTarget::kBsWater };
 
 	[[nodiscard]] constexpr bool Covers(engine::ShaderInjectionTarget a_target) noexcept
 	{
@@ -52,13 +55,17 @@ namespace cs::render::forward_draw
 	struct Draw
 	{
 		RE::BSRenderPass* pass = nullptr;
+		engine::ShaderInjectionTarget target = engine::ShaderInjectionTarget::kCount;
 		bool inWorld = false;
+		// Sky sun or sun glare, as upstream's IsSun.
+		bool sun = false;
 		float effectRadius = 0.0f;
 	};
 
 	using Observer = void (*)(const Draw&);
 	// Startup only; runs before the engine SetupGeometry, quarantined.
-	void Subscribe(Feature* a_owner, std::string_view a_label, Observer a_observer);
+	void Subscribe(Feature* a_owner, std::string_view a_label,
+		std::initializer_list<engine::ShaderInjectionTarget> a_targets, Observer a_observer);
 
 	void Install();
 	void Initialize(ID3D11Device* a_device);

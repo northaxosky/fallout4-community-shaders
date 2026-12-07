@@ -83,6 +83,8 @@ namespace cs::engine
 	void BindInjectionShaderResources(ID3D11DeviceContext*, UINT, UINT, ID3D11ShaderResourceView* const*) noexcept;
 	void BindInjectionSamplers(ID3D11DeviceContext*, UINT, UINT, ID3D11SamplerState* const*) noexcept;
 	void BindInjectionConstantBuffers(ID3D11DeviceContext*, UINT, UINT, ID3D11Buffer* const*) noexcept;
+	// Engine-unbound slots persist; any stage binds them via the change cache.
+	void BindHostConstantBuffers(ID3D11DeviceContext*, ShaderStage, UINT, UINT, ID3D11Buffer* const*) noexcept;
 	// The active draw scope restores the blend state when its draw returns.
 	void CaptureShaderInjectionBlendState(ID3D11DeviceContext*) noexcept;
 	// The active draw scope restores the render targets and depth view.
