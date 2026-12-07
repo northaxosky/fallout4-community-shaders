@@ -9,15 +9,14 @@
 #include <cstdint>
 #include <mutex>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
-#include <toml++/toml.hpp>
-
-#include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Engine.h"
@@ -36,6 +35,8 @@
 #include "RE/B/BSRenderPass.h"
 #include "RE/N/NiRTTI.h"
 #include "RE/N/NiTexture.h"
+#include "RE/T/TESDataHandler.h"
+#include "RE/T/TESLandTexture.h"
 
 namespace cs::features
 {
@@ -43,11 +44,15 @@ namespace cs::features
 	{
 		auto* L = cs::log::Get("cs.feature.terrainvariation");
 
-		// FO4: only natural folders tile seamlessly; man-made ones and the atlas don't.
+		// FO4: natural folders hold mesh textures that tile like the terrain's.
 		constexpr std::array<std::string_view, 5> kNaturalFolders{
 			"landscape/rocks/", "landscape/dlc06rocks/", "landscape/ground/", "landscape/trees/", "landscape/dirtcliffs/"
 		};
-		constexpr std::string_view kAtlasStem = "rockriverstones";
+		// FO4: man-made sets and the river-stone atlas tile poorly on meshes.
+		constexpr std::array<std::string_view, 7> kExcludedFolders{
+			"landscape/roads/", "landscape/pier/", "landscape/grass/", "landscape/plants/", "landscape/glowingseaash/", "landscape/rrtracks/", "landscape/sinkhole/"
+		};
+		constexpr std::array<std::string_view, 2> kExcludedStems{ "rockriverstones", "stonewall" };
 
 		std::string CanonicaliseTexturePath(std::string_view a_path)
 		{
@@ -66,19 +71,42 @@ namespace cs::features
 			return canonical;
 		}
 
-		bool IsNaturalLandscapePath(std::string_view a_canonical)
+		std::string_view GetFileName(std::string_view a_canonical)
+		{
+			const auto separator = a_canonical.rfind('/');
+			return separator == std::string_view::npos ? a_canonical : a_canonical.substr(separator + 1);
+		}
+
+		// Covers textures/landscape/ and prefixed copies such as textures/pbr/landscape/
+		bool IsInLandscapeDirectory(std::string_view a_canonical)
+		{
+			return a_canonical.starts_with("landscape/") || a_canonical.find("/landscape/") != std::string_view::npos;
+		}
+
+		std::string_view StripDLCFolder(std::string_view a_canonical)
 		{
 			if (a_canonical.size() > 6 && a_canonical.starts_with("dlc0") && std::isdigit(static_cast<unsigned char>(a_canonical[4])) && a_canonical[5] == '/') {
 				a_canonical.remove_prefix(6);
 			}
-			if (!std::ranges::any_of(kNaturalFolders, [&](std::string_view a_folder) { return a_canonical.starts_with(a_folder); })) {
-				return false;
-			}
-			return !a_canonical.substr(a_canonical.rfind('/') + 1).starts_with(kAtlasStem);
+			return a_canonical;
 		}
 
-		// Guards meshTextureCache and meshTextureKeepAlive.
+		bool StartsWithAny(std::string_view a_text, std::span<const std::string_view> a_prefixes)
+		{
+			return std::ranges::any_of(a_prefixes, [&](std::string_view a_prefix) { return a_text.starts_with(a_prefix); });
+		}
+
+		bool IsExcludedLandscapePath(std::string_view a_canonical)
+		{
+			return StartsWithAny(StripDLCFolder(a_canonical), kExcludedFolders) || StartsWithAny(GetFileName(a_canonical), kExcludedStems);
+		}
+
+		// Guards the land texture sets, meshTextureCache and meshTextureKeepAlive.
 		std::shared_mutex meshTextureMutex;
+		// Canonical diffuse paths of every land texture record, relative to textures/.
+		std::unordered_set<std::string> landscapeDiffusePaths;
+		// File names of those diffuses, matched under any landscape/ directory.
+		std::unordered_set<std::string> landscapeDiffuseFileNames;
 		// Keyed on the interned BSFixedString pointer of a diffuse texture name.
 		std::unordered_map<const char*, bool> meshTextureCache;
 		// Keeps every cached key interned so its pointer cannot be recycled.
@@ -101,8 +129,11 @@ namespace cs::features
 			const std::unique_lock lock(meshTextureMutex);
 			auto [it, inserted] = meshTextureCache.try_emplace(key, false);
 			if (inserted) {
+				// Landscape textures qualify wherever they live; mesh copies match by file name.
 				const auto canonical = CanonicaliseTexturePath(key);
-				it->second = IsNaturalLandscapePath(canonical);
+				const bool landTexture = landscapeDiffusePaths.contains(canonical) ||
+				                         (IsInLandscapeDirectory(canonical) && landscapeDiffuseFileNames.contains(std::string(GetFileName(canonical))));
+				it->second = !IsExcludedLandscapePath(canonical) && (landTexture || StartsWithAny(StripDLCFolder(canonical), kNaturalFolders));
 				meshTextureKeepAlive.push_back(a_name);
 			}
 
@@ -141,11 +172,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool TerrainVariation::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void TerrainVariation::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
@@ -156,20 +182,40 @@ namespace cs::features
 			FailLoad("Terrain Variation prepass draw classifier installation failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
+	}
+
+	void TerrainVariation::OnDataLoaded()
+	{
+		auto* dataHandler = RE::TESDataHandler::GetSingleton();
+		if (!dataHandler) {
+			L->warn("No data handler; mesh support matches the natural landscape folders only");
+			return;
+		}
+
+		const std::unique_lock lock(meshTextureMutex);
+		landscapeDiffusePaths.clear();
+		landscapeDiffuseFileNames.clear();
+		meshTextureCache.clear();
+		meshTextureKeepAlive.clear();
+
+		const auto& landTextures = dataHandler->GetFormArray<RE::TESLandTexture>();
+		for (const auto* landTexture : landTextures) {
+			const auto* textureSet = landTexture ? landTexture->textureSet : nullptr;
+			const char* path = textureSet ? textureSet->textures[0].textureName.c_str() : nullptr;
+			if (path == nullptr || *path == '\0')
+				continue;
+			auto canonical = CanonicaliseTexturePath(path);
+			landscapeDiffuseFileNames.emplace(GetFileName(canonical));
+			landscapeDiffusePaths.insert(std::move(canonical));
+		}
+		L->info("Collected {} landscape diffuse texture paths ({} file names) from {} land texture records", landscapeDiffusePaths.size(), landscapeDiffuseFileNames.size(), landTextures.size());
 	}
 
 	void TerrainVariation::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink
-			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed));
+			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassLaneComponent::kY, "mesh");
-	}
-
-	std::string_view TerrainVariation::GetRegistrationFailureMessage() const
-	{
-		return "shader contributions did not all register";
 	}
 
 	bool TerrainVariation::ValidateInjectionPrerequisites(std::string& a_error)
@@ -198,10 +244,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(TerrainVariation::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<TerrainVariation> _autoRegister;
 	}
 }

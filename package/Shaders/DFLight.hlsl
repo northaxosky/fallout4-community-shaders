@@ -12,12 +12,21 @@
 #	include "FO4/ExtendedMaterialsConsumer.hlsli"
 #endif
 #include "FO4/AmbientConsumer.hlsli"
+#include "FO4/ShaderFixes.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
 #include "FO4/SphereMapNormal.hlsli"
 
 #include "FO4/LightLimitFixRaster.hlsli"
 #if defined(VANILLA_PBR)
 #	include "FO4/VanillaPBR.hlsli"
+
+// FO4: lights address the G-buffer by uv; dynamic resolution scales it.
+float3 VanillaPBRMetalHue(float2 uv)
+{
+	uint width, height;
+	VanillaPBR::EnvironmentGBufferTexture.GetDimensions(width, height);
+	return VanillaPBR::MetalHue(int2(uv * float2(width, height)));
+}
 #endif
 
 #if defined(DIRECTIONAL) && defined(WATER_EFFECTS) && !defined(SHADOW_ONLY)
@@ -32,735 +41,288 @@
 
 #ifdef BSDFLIGHT_PS_DEFERRED
 
-#	define LIGHT_TYPE_DIRECTIONAL 1
-#	define LIGHT_TYPE_POINT 2
-#	define LIGHT_TYPE_SPOT 3
-
-#	ifndef LIGHT_TYPE
-#		define LIGHT_TYPE LIGHT_TYPE_DIRECTIONAL
-#	endif
-
-#	if LIGHT_TYPE != LIGHT_TYPE_DIRECTIONAL && LIGHT_TYPE != LIGHT_TYPE_POINT && LIGHT_TYPE != LIGHT_TYPE_SPOT
-#		error "LIGHT_TYPE must be DIRECTIONAL (1), POINT (2), or SPOT (3)"
-#	endif
-
 #	if defined(HALFOMNI) && !defined(POINTOMNI)
 #		error "HALFOMNI only ever occurs with POINTOMNI; this macro set is malformed"
 #	endif
 
-#	if LIGHT_TYPE == LIGHT_TYPE_POINT && defined(POINTOMNI) && defined(SHADOW)
-#		error "POINTOMNI with SHADOW requires LIGHT_TYPE=3"
+#	if defined(SPOT) && defined(POINTSPOT)
+#		error "the deferred family takes exactly one of SPOT or POINTSPOT"
+#	endif
+#	if defined(POINTOMNI) && (defined(SPOT) || defined(POINTSPOT))
+#		error "no native blob carries POINTOMNI together with SPOT or POINTSPOT"
+#	endif
+#	if defined(POINTOMNI) && !defined(SHADOW)
+#		error "POINTOMNI without SHADOW has no deferred-family ABI"
+#	endif
+#	if !defined(SPOT) && !defined(POINTSPOT) && !defined(POINTOMNI)
+#		error "the deferred family requires SPOT, POINTSPOT, or POINTOMNI with SHADOW"
+#	endif
+#	if defined(SPOT) && defined(SHADOW)
+#		error "no native SPOT blob carries SHADOW"
+#	endif
+#	if defined(POINTSPOT) && !defined(SHADOW)
+#		error "POINTSPOT implies SHADOW=1 in every native blob"
+#	endif
+#	if defined(SPOT) && defined(ATTENUATION_ONLY)
+#		error "no native SPOT blob carries ATTENUATION_ONLY"
+#	endif
+#	if defined(POINTOMNI) && defined(ATTENUATION_ONLY)
+#		error "no native POINTOMNI blob carries ATTENUATION_ONLY"
+#	endif
+#	if (defined(FILTER_PCF1) + defined(FILTER_PCF9) + defined(FILTER_PCSS) + defined(FILTER_POISSON) + defined(FILTER_PCSSPOISSON)) > 1
+#		error "FILTER_* macros are mutually exclusive"
+#	endif
+#	if defined(SPOT) && (defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_PCSS) || defined(FILTER_POISSON) || defined(FILTER_PCSSPOISSON))
+#		error "no native SPOT blob carries a FILTER_* macro"
 #	endif
 
-#	if LIGHT_TYPE == LIGHT_TYPE_SPOT
-#		if defined(SPOT) && defined(POINTSPOT)
-#			error "LIGHT_TYPE=3 takes exactly one of SPOT or POINTSPOT, never both"
-#		endif
-#		if defined(POINTOMNI) && (defined(SPOT) || defined(POINTSPOT))
-#			error "no native blob carries POINTOMNI together with SPOT or POINTSPOT"
-#		endif
-#		if defined(POINTOMNI) && !defined(SHADOW)
-#			error "POINTOMNI without SHADOW is a LIGHT_TYPE=2 ABI; do not route it here"
-#		endif
-#		if !defined(SPOT) && !defined(POINTSPOT) && !defined(POINTOMNI)
-#			error "LIGHT_TYPE=3 requires SPOT=1, POINTSPOT=1, or POINTOMNI=1 with SHADOW=1"
-#		endif
-#		if defined(SPOT) && defined(SHADOW)
-#			error "no native SPOT blob carries SHADOW"
-#		endif
-#		if defined(POINTSPOT) && !defined(SHADOW)
-#			error "POINTSPOT implies SHADOW=1 in every native blob"
-#		endif
-#		if defined(SPOT) && defined(ATTENUATION_ONLY)
-#			error "no native SPOT blob carries ATTENUATION_ONLY"
-#		endif
-#		if defined(POINTOMNI) && defined(ATTENUATION_ONLY)
-#			error "no native POINTOMNI blob carries ATTENUATION_ONLY"
-#		endif
-#		if (defined(FILTER_PCF1) + defined(FILTER_PCF9) + defined(FILTER_PCSS) + defined(FILTER_POISSON) + defined(FILTER_PCSSPOISSON)) > 1
-#			error "FILTER_* macros are mutually exclusive"
-#		endif
-#		if defined(SPOT) && (defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_PCSS) || defined(FILTER_POISSON) || defined(FILTER_PCSSPOISSON))
-#			error "no native SPOT blob carries a FILTER_* macro"
-#		endif
-
-#		if defined(POINTSPOT) || (defined(POINTOMNI) && defined(SHADOW))
-#			define FO4_PROJECTED_SHADOW_FAMILY 1
-#		endif
-#		if (defined(POINTSPOT) || (defined(POINTOMNI) && defined(SHADOW))) && defined(FILTER_PCF1) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(SPECULAR)
-#			define FO4_DEFERRED_PCF1_IGNORE_PAIR 1
-#		endif
-#		if defined(SPOT) && defined(IGNOREROUGHNESS) && !defined(SPECULAR)
-#			define FO4_DEFERRED_SPOT_IGNORE_ROUGHNESS 1
-#		endif
-#		if defined(SPOT) && defined(IGNORERIM) && !defined(IGNOREROUGHNESS) && !defined(GOBOPROJECTION) && !defined(SPECULAR)
-#			define FO4_DEFERRED_SPOT_IGNORE_RIM 1
-#		endif
-#		if defined(SPOT) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_SPOT_BASE 1
-#		endif
-#		if defined(SPOT) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_SPOT_GOBO_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF1) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_PCF1_POINTSPOT_BASE 1
-#		endif
-#		if (defined(POINTSPOT) || (defined(POINTOMNI) && defined(SHADOW))) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF1_SPEC_IGNORE 1
-#		endif
-#		if defined(SPOT) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_SPOT_SPEC_IGNORE 1
-#		endif
-#		if defined(SPOT) && defined(SPECULAR) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_SPOT_SPEC_GOBO_IGNORE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(GOBOPROJECTION) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(GOBOPROJECTION) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_POINTSPOT_SPEC_IGNORE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_OMNI_SPEC_IGNORE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(HALFOMNI) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_OMNI_SPEC_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE 1
-#		endif
-#		if defined(SPOT) && defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_SPOT_SPEC_BASE 1
-#		endif
-#		if defined(SPOT) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_SPOT_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(HALFOMNI) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF1) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF1) && defined(SPECULAR) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF1_OMNI_SPEC_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && !defined(FILTER_PCF1) && !defined(FILTER_PCF9) && !defined(FILTER_POISSON) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && !defined(HALFOMNI) && !defined(FILTER_PCF1) && !defined(FILTER_PCF9) && !defined(FILTER_POISSON) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_RAW_OMNI_SPEC_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_OMNI_SPEC_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(HALFOMNI) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(FO4_DEFERRED_PCF1_SPEC_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_IGNORE)
-#			define FO4_DEFERRED_SPEC_IGNORE 1
-#		endif
-#		if defined(FO4_DEFERRED_SPEC_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE)
-#			define FO4_DEFERRED_SPEC_ORDER 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF1) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_PCF1_OMNI_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF1) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF1_POINTSPOT_GOBO_BASE 1
-#		endif
-#		if defined(FO4_DEFERRED_PCF1_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_GOBO_BASE)
-#			define FO4_DEFERRED_PCF1_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && !defined(FILTER_PCF1) && !defined(FILTER_PCF9) && !defined(FILTER_POISSON) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_RAW_OMNI_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && !defined(FILTER_PCF1) && !defined(FILTER_PCF9) && !defined(FILTER_POISSON) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_RAW_POINTSPOT_BASE 1
-#		endif
-#		if defined(FO4_DEFERRED_RAW_OMNI_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_BASE)
-#			define FO4_DEFERRED_RAW_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION) && !defined(FILTER_POISSON)
-#			define FO4_DEFERRED_HALFOMNI_BASE 1
-#		endif
-#		if defined(OG) && defined(FO4_DEFERRED_HALFOMNI_BASE) && defined(FO4_DEFERRED_RAW_BASE)
+#	if defined(POINTSPOT) || (defined(POINTOMNI) && defined(SHADOW))
+#		define FO4_PROJECTED_SHADOW_FAMILY 1
+#	endif
+#	if (defined(POINTSPOT) || (defined(POINTOMNI) && defined(SHADOW))) && defined(FILTER_PCF1) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(SPECULAR)
+#		define FO4_DEFERRED_PCF1_IGNORE_PAIR 1
+#	endif
+#	if defined(SPOT) && defined(IGNOREROUGHNESS) && !defined(SPECULAR)
+#		define FO4_DEFERRED_SPOT_IGNORE_ROUGHNESS 1
+#	endif
+#	if defined(SPOT) && defined(IGNORERIM) && !defined(IGNOREROUGHNESS) && !defined(GOBOPROJECTION) && !defined(SPECULAR)
+#		define FO4_DEFERRED_SPOT_IGNORE_RIM 1
+#	endif
+#	if defined(SPOT) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_SPOT_BASE 1
+#	endif
+#	if defined(SPOT) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_SPOT_GOBO_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF1) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_PCF1_POINTSPOT_BASE 1
+#	endif
+#	if (defined(POINTSPOT) || (defined(POINTOMNI) && defined(SHADOW))) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF1_SPEC_IGNORE 1
+#	endif
+#	if defined(SPOT) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_SPOT_SPEC_IGNORE 1
+#	endif
+#	if defined(SPOT) && defined(SPECULAR) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_SPOT_SPEC_GOBO_IGNORE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(GOBOPROJECTION) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(GOBOPROJECTION) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_POINTSPOT_SPEC_IGNORE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_OMNI_SPEC_IGNORE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(HALFOMNI) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && defined(SPECULAR) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_OMNI_SPEC_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE 1
+#	endif
+#	if defined(SPOT) && defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_SPOT_SPEC_BASE 1
+#	endif
+#	if defined(SPOT) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_SPOT_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(HALFOMNI) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF1) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF1) && defined(SPECULAR) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF1_OMNI_SPEC_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && !defined(FILTER_PCF1) && !defined(FILTER_PCF9) && !defined(FILTER_POISSON) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && !defined(HALFOMNI) && !defined(FILTER_PCF1) && !defined(FILTER_PCF9) && !defined(FILTER_POISSON) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_RAW_OMNI_SPEC_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_OMNI_SPEC_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(HALFOMNI) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(FO4_DEFERRED_PCF1_SPEC_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_IGNORE)
+#		define FO4_DEFERRED_SPEC_IGNORE 1
+#	endif
+#	if defined(FO4_DEFERRED_SPEC_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE)
+#		define FO4_DEFERRED_SPEC_ORDER 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF1) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_PCF1_OMNI_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF1) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF1_POINTSPOT_GOBO_BASE 1
+#	endif
+#	if defined(FO4_DEFERRED_PCF1_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_GOBO_BASE)
+#		define FO4_DEFERRED_PCF1_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && !defined(FILTER_PCF1) && !defined(FILTER_PCF9) && !defined(FILTER_POISSON) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_RAW_OMNI_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && !defined(FILTER_PCF1) && !defined(FILTER_PCF9) && !defined(FILTER_POISSON) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_RAW_POINTSPOT_BASE 1
+#	endif
+#	if defined(FO4_DEFERRED_RAW_OMNI_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_BASE)
+#		define FO4_DEFERRED_RAW_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION) && !defined(FILTER_POISSON)
+#		define FO4_DEFERRED_HALFOMNI_BASE 1
+#	endif
+#	if defined(OG) && defined(FO4_DEFERRED_HALFOMNI_BASE) && defined(FO4_DEFERRED_RAW_BASE)
 // OG half-omni raw sampling is unconditional because only the comparison branches.
-#			define FO4_DEFERRED_OG_HALFOMNI_RAW 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_HALFOMNI_PCF1_SPEC_IGNORE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF1) && defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF9) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_POISSON) && !defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_HALFOMNI_POISSON_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_POISSON) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE 1
-#		endif
-#		if (defined(FO4_DEFERRED_HALFOMNI_BASE) && !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE)
-#			define FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH 1
-#		endif
-#		if defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
-#			define FO4_DEFERRED_SPEC_ORDER 1
-#		endif
-#		if defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
-#			define FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
-#			define FO4_DEFERRED_PCF9_OMNI_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_OMNI_GOBO_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && !defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_POINTSPOT_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && !defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_POINTSPOT_BASE 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_OMNI_BASE 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
-#			define FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE 1
-#		endif
-#		if defined(FO4_DEFERRED_PCF1_BASE) || defined(FO4_DEFERRED_SPOT_BASE) || defined(FO4_DEFERRED_SPOT_GOBO_BASE) || defined(FO4_DEFERRED_RAW_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_BASE)
-#			define FO4_DEFERRED_BASE_ROUGHNESS 1
-#		endif
-#		if defined(FO4_DEFERRED_BASE_ROUGHNESS) || defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
-#			define FO4_DEFERRED_PACKED_RIM 1
-#		endif
-#		if defined(FO4_DEFERRED_SPOT_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_SPOT_IGNORE_RIM) || defined(FO4_DEFERRED_SPOT_BASE) || defined(FO4_DEFERRED_SPOT_GOBO_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE)
-#			define FO4_DEFERRED_SPOT_NATIVE_CONE 1
-#		endif
-#		if defined(FO4_DEFERRED_SPOT_IGNORE_RIM) || defined(FO4_DEFERRED_BASE_ROUGHNESS) || defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
-#			define FO4_DEFERRED_NATIVE_ROUGHNESS_BRDF 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION) && !defined(SPECULAR)
-#			define FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(SPECULAR)
-#			define FO4_DEFERRED_PCF9_OMNI_GOBO_IGNORE_PAIR 1
-#		endif
-#		if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(HALFOMNI) && !defined(SPECULAR)
-#			define FO4_DEFERRED_POISSON_OMNI_GOBO_IGNORE_PAIR 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(GOBOPROJECTION) && !defined(SPECULAR)
-#			define FO4_DEFERRED_PCF9_POINTSPOT_IGNORE_PAIR 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(GOBOPROJECTION) && !defined(SPECULAR)
-#			define FO4_DEFERRED_POISSON_POINTSPOT_IGNORE_PAIR 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(SPECULAR)
-#			define FO4_DEFERRED_POISSON_POINTSPOT_GOBO_IGNORE_PAIR 1
-#		endif
-#		if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(SPECULAR)
-#			define FO4_DEFERRED_PCF9_POINTSPOT_GOBO_IGNORE_PAIR 1
-#		endif
-#		if defined(FO4_DEFERRED_PCF1_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_POINTSPOT_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_IGNORE_PAIR) || defined(FO4_DEFERRED_POISSON_POINTSPOT_IGNORE_PAIR) || defined(FO4_DEFERRED_POISSON_OMNI_GOBO_IGNORE_PAIR) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_IGNORE_PAIR)
-#			define FO4_DEFERRED_PROJECTED_IGNORE_PAIR 1
-#		endif
-#		if defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF1_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || (defined(FO4_DEFERRED_PCF1_SPEC_IGNORE) && defined(POINTSPOT) && defined(GOBOPROJECTION))
-#			define FO4_DEFERRED_POINTSPOT_NATIVE_GOBO 1
-#		endif
-#		if defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE)
-#			define FO4_DEFERRED_OMNI_NATIVE_PACK 1
-#		endif
-#		if defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_SPOT_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS)
-#			define FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE 1
-#		endif
-#		if defined(FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE) || defined(FO4_DEFERRED_SPOT_IGNORE_RIM) || defined(FO4_DEFERRED_BASE_ROUGHNESS)
-#			define FO4_DEFERRED_BRANCH_LOCAL_NDOTL 1
-#		endif
+#		define FO4_DEFERRED_OG_HALFOMNI_RAW 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_HALFOMNI_PCF1_SPEC_IGNORE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF1) && defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF1) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF9) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_PCF9) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_POISSON) && !defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_HALFOMNI_POISSON_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_POISSON) && defined(SPECULAR) && !defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && defined(FILTER_POISSON) && defined(SPECULAR) && defined(GOBOPROJECTION) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE 1
+#	endif
+#	if (defined(FO4_DEFERRED_HALFOMNI_BASE) && !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE)
+#		define FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH 1
+#	endif
+#	if defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
+#		define FO4_DEFERRED_SPEC_ORDER 1
+#	endif
+#	if defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
+#		define FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION)
+#		define FO4_DEFERRED_PCF9_OMNI_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_OMNI_GOBO_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && !defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_POINTSPOT_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && !defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_POINTSPOT_BASE 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && !defined(HALFOMNI) && !defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_OMNI_BASE 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(GOBOPROJECTION) && !defined(SPECULAR) && !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
+#		define FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE 1
+#	endif
+#	if defined(FO4_DEFERRED_PCF1_BASE) || defined(FO4_DEFERRED_SPOT_BASE) || defined(FO4_DEFERRED_SPOT_GOBO_BASE) || defined(FO4_DEFERRED_RAW_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_BASE)
+#		define FO4_DEFERRED_BASE_ROUGHNESS 1
+#	endif
+#	if defined(FO4_DEFERRED_BASE_ROUGHNESS) || defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
+#		define FO4_DEFERRED_PACKED_RIM 1
+#	endif
+#	if defined(FO4_DEFERRED_SPOT_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_SPOT_IGNORE_RIM) || defined(FO4_DEFERRED_SPOT_BASE) || defined(FO4_DEFERRED_SPOT_GOBO_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE)
+#		define FO4_DEFERRED_SPOT_NATIVE_CONE 1
+#	endif
+#	if defined(FO4_DEFERRED_SPOT_IGNORE_RIM) || defined(FO4_DEFERRED_BASE_ROUGHNESS) || defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
+#		define FO4_DEFERRED_NATIVE_ROUGHNESS_BRDF 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(IGNOREROUGHNESS) && !defined(IGNORERIM) && !defined(GOBOPROJECTION) && !defined(SPECULAR)
+#		define FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_PCF9) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(SPECULAR)
+#		define FO4_DEFERRED_PCF9_OMNI_GOBO_IGNORE_PAIR 1
+#	endif
+#	if defined(POINTOMNI) && defined(SHADOW) && defined(FILTER_POISSON) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(HALFOMNI) && !defined(SPECULAR)
+#		define FO4_DEFERRED_POISSON_OMNI_GOBO_IGNORE_PAIR 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(GOBOPROJECTION) && !defined(SPECULAR)
+#		define FO4_DEFERRED_PCF9_POINTSPOT_IGNORE_PAIR 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(GOBOPROJECTION) && !defined(SPECULAR)
+#		define FO4_DEFERRED_POISSON_POINTSPOT_IGNORE_PAIR 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_POISSON) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(SPECULAR)
+#		define FO4_DEFERRED_POISSON_POINTSPOT_GOBO_IGNORE_PAIR 1
+#	endif
+#	if defined(POINTSPOT) && defined(SHADOW) && defined(FILTER_PCF9) && defined(GOBOPROJECTION) && defined(IGNOREROUGHNESS) && defined(IGNORERIM) && !defined(SPECULAR)
+#		define FO4_DEFERRED_PCF9_POINTSPOT_GOBO_IGNORE_PAIR 1
+#	endif
+#	if defined(FO4_DEFERRED_PCF1_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_POINTSPOT_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_IGNORE_PAIR) || defined(FO4_DEFERRED_POISSON_POINTSPOT_IGNORE_PAIR) || defined(FO4_DEFERRED_POISSON_OMNI_GOBO_IGNORE_PAIR) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_IGNORE_PAIR)
+#		define FO4_DEFERRED_PROJECTED_IGNORE_PAIR 1
+#	endif
+#	if defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF1_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || (defined(FO4_DEFERRED_PCF1_SPEC_IGNORE) && defined(POINTSPOT) && defined(GOBOPROJECTION))
+#		define FO4_DEFERRED_POINTSPOT_NATIVE_GOBO 1
+#	endif
+#	if defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE)
+#		define FO4_DEFERRED_OMNI_NATIVE_PACK 1
+#	endif
+#	if defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_SPOT_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS)
+#		define FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE 1
+#	endif
+#	if defined(FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE) || defined(FO4_DEFERRED_SPOT_IGNORE_RIM) || defined(FO4_DEFERRED_BASE_ROUGHNESS)
+#		define FO4_DEFERRED_BRANCH_LOCAL_NDOTL 1
+#	endif
 
-#		if defined(FO4_PROJECTED_SHADOW_FAMILY) && (defined(FILTER_PCSS) || defined(FILTER_PCSSPOISSON))
-#			error "POINTSPOT and POINTOMNI do not support PCSS filters"
-#		endif
-
+#	if defined(FO4_PROJECTED_SHADOW_FAMILY) && (defined(FILTER_PCSS) || defined(FILTER_PCSSPOISSON))
+#		error "POINTSPOT and POINTOMNI do not support PCSS filters"
 #	endif
 
 #	include "Common/DeferredContracts.hlsli"
 
-#	if LIGHT_TYPE == LIGHT_TYPE_DIRECTIONAL
-
 cbuffer PerFrame_CB12 : register(b12)
 {
 	DEFERRED_PERFRAME_CB12_SHARED_BLOCK;
 
+#	ifndef ATTENUATION_ONLY
+
 	float4 HairSpecularScaleAndPower;
 
 	float4 HairSpecularShift;
-
-	float4 WorldWetnessAndRainTransition;
-};
-
-cbuffer PerCall_CB2 : register(b2)
-{
-	float4 VPOSOffset_row0;
-
-	float4 LightVector;
-
-	float4 LightColor_row0;
-
-#		ifdef AMBIENT_IBL_IN_LIGHT
-
-	float4 LightColor_row1[3];
-
-	float4 DirectionalAmbient_row0;
-	float4 DirectionalAmbient_row1;
-	float4 DirectionalAmbient_row2;
-
-	float4 SplitDistances;
-#		else
-
-	float4 LightColor_row1[7];
-#		endif
-
-	float4 FadeDistances;
-
-	float4 ShadowMapProj_row0;  // Cascade 0 projection.
-	float4 ShadowMapProj_row1;
-	float4 ShadowMapProj_row2;
-
-	float4 ShadowMapProj_row3;  // Cascade 1 projection.
-	float4 ShadowMapProj_row4;
-	float4 ShadowMapProj_row5;
-
-	float4 ShadowMapProj_row6[3];
-
-	float4 ShadowSampleParam_row0;
-
-	float4 ShadowWorldScale_row0;
-
-	float4 ShadowWorldScale_row1;
-
-	float4 ShadowWorldScale_row2;
-
-	float4 ShadowFadeParam_row0;
-#		if defined(OG)
-	// OG directional sampling scale lives at cb2[27].
-	float4 ShadowFadeParam_row1[2];
-	float4 DynamicResolutionParam;
-#		endif
-};
-
-Texture2D<float4> g_tGbufferAlbedo : register(t0);
-
-Texture2D<float4> g_tGbufferNormal : register(t1);
-
-Texture2D<float4> g_tGbufferMaterial : register(t2);
-
-Texture2D<float4> g_tMainDepth : register(t3);
-
-Texture2DArray<float4> g_tCascadeShadowAtlas : register(t5);
-
-SamplerState g_sGbufferAlbedo : register(s0);
-SamplerState g_sGbufferNormal : register(s1);
-SamplerState g_sGbufferMaterial : register(s2);
-SamplerState g_sMainDepth : register(s3);
-SamplerComparisonState g_sCascadeShadowCmp : register(s5);
-
-static const float2 SUN_SHADOW_POISSON[32] = {
-	float2(0.493393, 0.394269),
-	float2(0.798547, 0.885922),
-	float2(0.247322, 0.926450),
-	float2(0.051454, 0.140782),
-	float2(0.831843, 0.009552),
-	float2(0.428632, 0.017151),
-	float2(0.015656, 0.749779),
-	float2(0.758385, 0.496170),
-	float2(0.223487, 0.562151),
-	float2(0.011628, 0.406995),
-	float2(0.241462, 0.304636),
-	float2(0.430311, 0.727226),
-	float2(0.981811, 0.278359),
-	float2(0.407056, 0.500534),
-	float2(0.123478, 0.463546),
-	float2(0.809534, 0.682272),
-	float2(0.675802, 0.653920),
-	float2(0.238014, 0.069338),
-	float2(0.000671, 0.611103),
-	float2(0.621876, 0.499039),
-	float2(0.712882, 0.115299),
-	float2(0.913663, 0.819391),
-	float2(0.295450, 0.809687),
-	float2(0.985015, 0.117801),
-	float2(0.630757, 0.313211),
-	float2(0.362621, 0.185705),
-	float2(0.164464, 0.787591),
-	float2(0.003845, 0.938841),
-	float2(0.522752, 0.146275),
-	float2(0.987518, 0.938994),
-	float2(0.770104, 0.315531),
-	float2(0.044832, 0.268838),
-
-};
-
-static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
-
-float3 DecodeOctahedralNormal(float2 enc01)
-{
-	float2 enc = FO4GBuffer::UnpackSphereMapXY(enc01);
-	float encLenSq = dot(enc, enc);
-	float z = -(1.0 - encLenSq * 0.5);
-	float recon = 1.0 - encLenSq * 0.25;
-	float scale = sqrt(recon);
-	return float3(enc * scale, z);
-}
-
-#		ifdef AMBIENT_IBL_IN_LIGHT
-float3 EvaluateAmbientGradient(float3 direction)
-{
-	float4 directionH = float4(direction, 1.0);
-	float3 encoded;
-	encoded.x = dot(DirectionalAmbient_row0, directionH);
-	encoded.y = dot(DirectionalAmbient_row1, directionH);
-	encoded.z = dot(DirectionalAmbient_row2, directionH);
-	return exp2(log2(encoded) * 2.2);
-}
-#		endif
-
-float ComputeCascadePCF(float3 posView, float4 row0, float4 row1, float4 row2,
-	float cascadeIdx, float cascadeDepthRcp, float kernelScale,
-	float biasScale)
-{
-	float4 posLightH;
-	posLightH.x = dot(row0, float4(posView, 1.0));
-	posLightH.y = dot(row1, float4(posView, 1.0));
-	posLightH.z = dot(row2, float4(posView, 1.0));
-
-	float zRef = posLightH.z - cascadeDepthRcp * biasScale;
-
-	float accum = 0.0;
-	[loop] for (int r = 0; r < 8; ++r)
-	{
-		float2 jitter0 = (SUN_SHADOW_POISSON[r * 2 + 0] - 0.5) * kernelScale;
-		float2 jitter1 = (SUN_SHADOW_POISSON[r * 2 + 1] - 0.5) * kernelScale;
-
-		float2 uv0 = posLightH.xy + jitter0 * 2.0;
-		float2 uv1 = posLightH.xy + jitter1 * 2.0;
-		accum += g_tCascadeShadowAtlas.SampleCmpLevelZero(g_sCascadeShadowCmp,
-			float3(uv0, cascadeIdx),
-			zRef);
-		accum += g_tCascadeShadowAtlas.SampleCmpLevelZero(g_sCascadeShadowCmp,
-			float3(uv1, cascadeIdx),
-			zRef);
-	}
-	return accum * 0.0625;
-}
-
-struct PS_INPUT
-{
-	float4 position: SV_POSITION;
-#		if !defined(OG)
-	// OG light interfaces omit POSITION14 because the native VS never writes it.
-	float4 posUnused: POSITION14;
-#		endif
-};
-
-struct PS_OUTPUT
-{
-	float4 diffuse: SV_Target0;
-	float4 specular: SV_Target1;
-};
-
-PS_OUTPUT main(PS_INPUT input)
-{
-	PS_OUTPUT output;
-
-#		if defined(OG)
-	// OG samples scaled pixels but reconstructs clip coordinates from unscaled pixels.
-	float4 uv4 = FO4_LIGHT_UV4;
-#		else
-	float4 uv4 = input.position.xyxy * VPOSOffset_row0.xyzw;
-#		endif
-	float2 uv = uv4.xy;
-
-	float ddx_ = ddx_coarse(uv4.x);
-	float ddy_ = ddy_coarse(uv4.y);
-	float depth = g_tMainDepth.SampleGrad(g_sMainDepth, uv,
-								  ddx_.xx, ddy_.xx)
-	                  .x;
-
-	bool isNearPath = (depth <= 0.01);
-	float linearizedDepth = isNearPath ? (depth * 100.0) : (depth * 1.01 - 0.01);
-	float4 reprojRow0 = isNearPath ? FirstPersonClipToView_row0 : ClipToView_row0;
-	float4 reprojRow1 = isNearPath ? FirstPersonClipToView_row1 : ClipToView_row1;
-	float4 reprojRow2 = isNearPath ? FirstPersonClipToView_row2 : ClipToView_row2;
-	float4 reprojRow3 = isNearPath ? FirstPersonClipToView_row3 : ClipToView_row3;
-
-	float2 uvNDC = uv4.zw * float2(2.0, -2.0) + float2(-1.0, 1.0);
-	float4 pos4 = float4(uvNDC, linearizedDepth, 1.0);
-	float4 posViewH;
-	posViewH.x = dot(reprojRow0, pos4);
-	posViewH.y = dot(reprojRow1, pos4);
-	posViewH.z = dot(reprojRow2, pos4);
-	posViewH.w = dot(reprojRow3, pos4);
-	float3 posView = posViewH.xyz / posViewH.www;
-
-	float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
-	float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
-	float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
-
-	float3 normalView = DecodeOctahedralNormal(normalEnc);
-
-#		ifdef AMBIENT_IBL_IN_LIGHT
-	FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-	float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
-	float3 ambientSpecular = 0.0;
-#		endif
-
-	float roughness01 = 1.0 - matSample.x;
-	float posViewLenSq = dot(-posView, -posView);
-	float posViewLen = rsqrt(posViewLenSq);
-	float3 viewDirNeg = -posView * posViewLen;
-
-	bool cascade0Active = (linearizedDepth < FadeDistances.y);
-	bool cascade1Active = (FadeDistances.x < linearizedDepth);
-
-	float kernelScale = ShadowSampleParam_row0.z * 3.0;
-
-	float cascade0Pcf = 1.0;
-	if (cascade0Active) {
-		float c0DepthRcp = 1.0 / (ShadowWorldScale_row0.w - ShadowWorldScale_row0.z);
-		cascade0Pcf = ComputeCascadePCF(posView,
-			ShadowMapProj_row0, ShadowMapProj_row1,
-			ShadowMapProj_row2,
-			0.0, c0DepthRcp, kernelScale, 0.275);
-	}
-
-	float cascade1Pcf = 1.0;
-	if (cascade1Active) {
-		float c1DepthRcp = 1.0 / (ShadowWorldScale_row1.w - ShadowWorldScale_row1.z);
-		cascade1Pcf = ComputeCascadePCF(posView,
-			ShadowMapProj_row3, ShadowMapProj_row4,
-			ShadowMapProj_row5,
-			1.0, c1DepthRcp, kernelScale, 1.0);
-	}
-
-	float blendRange = FadeDistances.y - FadeDistances.x;
-	float t = saturate((linearizedDepth - FadeDistances.x) / blendRange);
-	float blendW = t * t * (3.0 - 2.0 * t);
-	float shadowPcf = lerp(cascade0Pcf, cascade1Pcf, blendW);
-
-	if (!cascade1Active)
-		shadowPcf = cascade0Pcf;
-	if (!cascade0Active)
-		shadowPcf = cascade1Pcf;
-
-	float distNorm = saturate(dot(posView, posView) / ShadowFadeParam_row0.x);
-	float dist2 = distNorm * distNorm;
-	float dist4 = dist2 * dist2;
-	float fadeFactor = 1.0 - dist4 * dist4;
-	shadowPcf = fadeFactor * (shadowPcf - 1.0) + 1.0;
-
-	float3 albedoPremult = albedoSample.w * albedoSample.xyz;
-	float NdotL_raw = dot(normalView, LightVector.xyz);
-	float NdotL_pos = max(NdotL_raw, 0.0);
-	float NdotL_clamped = min(NdotL_pos, 1.0);
-	float oneMinusGloss = 1.0 - saturate(WorldWetnessAndRainTransition.y);
-	float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
-	float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
-	float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
-
-	bool isMaterial1 = (abs(matSample.w * 255.0 - 1.0) < 0.25);
-
-	float3 brdfSpecular = float3(0, 0, 0);
-	float brdfModulator = 0.0;
-	float brdfShadowMix = 0.0;
-	if (isMaterial1) {
-		float skinNdotL = dot(matSample.xyz, LightVector.xyz);
-		float skinNdotV = dot(matSample.xyz, viewDirNeg);
-		float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
-		float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
-
-		float sinA1, cosA1;
-		sincos(HairSpecularShift.y, sinA1, cosA1);
-		float rot1 = -skinNdotL * cosA1 - sinScaleL * sinA1;
-		float rot1Perp = sqrt(1.0 - rot1 * rot1);
-		float vis1 = max(rot1 * skinNdotV + sinScaleV * rot1Perp, 0.0);
-		float pow1 = exp2(log2(vis1) * HairSpecularScaleAndPower.w);
-		float sssIntensity = saturate(HairSpecularScaleAndPower.z * pow1 + NdotL_pos);
-		brdfShadowMix = min(albedoSample.w, sssIntensity);
-
-		float sinA2, cosA2;
-		sincos(HairSpecularShift.x, sinA2, cosA2);
-		float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
-		float rot2Perp = sqrt(1.0 - rot2 * rot2);
-		float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
-		float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
-
-		brdfSpecular = NdotL_clamped * (pow2 * LightColor_row0.xyz);
-		brdfModulator = 0.0;
-	} else {
-		float depthScale = matSample.z * 100.0;
-		float specExpBase = exp2(matSample.x * 10.0 + 1.0);
-		float specExpScale = 1.0 - schlickFres * 0.98;
-		float specExp = specExpScale * specExpBase;
-
-		float NdotV_raw = dot(viewDirNeg, normalView);
-#		ifdef AMBIENT_IBL_IN_LIGHT
-		float3 reflectionDir = 2.0 * NdotV_raw * normalView - viewDirNeg;
-		float oneMinusNdotV = 1.0 - saturate(NdotV_raw);
-		float ambientSpecularFactor =
-			exp2(log2(oneMinusNdotV) * (3.0 - matSample.x)) * 0.25;
-		ambientSpecular =
-			matSample.y * ambientSpecularFactor *
-			FO4Ambient::Specular(EvaluateAmbientGradient(reflectionDir));
-#		endif
-		float3 tangentV = viewDirNeg - normalView * NdotV_raw;
-		float3 tangentL = LightVector.xyz - normalView * NdotL_raw;
-		float tangentVL = max(dot(tangentV, tangentL), 0.0);
-
-		float roughSq = roughness01 * roughness01;
-		float visA = roughSq / (roughSq + 0.57);
-		float visB = roughSq / (roughSq + 0.09);
-		visB *= 0.45;
-		visA = 1.0 - 0.5 * visA;
-
-		float tangentDenom = max(NdotL_raw, NdotV_raw);
-		float tangentSin = sqrt(saturate((1.0 - NdotV_raw * NdotV_raw) * (1.0 - NdotL_raw * NdotL_raw)));
-		float visibilityGeom = tangentVL * visB;
-		visibilityGeom = visibilityGeom * (tangentSin / tangentDenom) + visA;
-		brdfShadowMix = NdotL_pos * visibilityGeom;
-
-		// clang-format off
-#		if defined(VANILLA_PBR)
-		[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
-		brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-												 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w);
-		} else {
-#		endif
-		float3 halfVec = LightVector.xyz - posView * posViewLen;
-		halfVec *= rsqrt(dot(halfVec, halfVec));
-
-		float NdotV_sat = saturate(NdotV_raw);
-		float VdotH = saturate(dot(viewDirNeg, halfVec));
-		float NdotH = saturate(dot(halfVec, normalView));
-
-		float distributionNorm = (specExpBase * specExpScale + 2.0) * 0.159155;
-		float distribution = exp2(log2(NdotH) * specExp);
-		distributionNorm *= distribution;
-
-		float VdotH_nonneg = max(VdotH, 0.0);
-		float minN = min(NdotL_clamped, NdotV_sat);
-		float twoNdotH = NdotH + NdotH;
-		bool usePeakRatio = (VdotH_nonneg >= twoNdotH * minN);
-		bool useUnityRatio = (NdotV_sat == minN);
-		float ratioNLNV = NdotL_clamped / NdotV_sat;
-		float ratio = useUnityRatio ? 1.0 : ratioNLNV;
-		float visibility = (twoNdotH * ratio) / VdotH_nonneg;
-		float fallbackVisibility = 1.0 / NdotV_sat;
-		visibility = usePeakRatio ? visibility : fallbackVisibility;
-
-		float oneMinusVdotH = 1.0 - VdotH;
-		float oneMinusVdotH2 = oneMinusVdotH * oneMinusVdotH;
-		float oneMinusVdotH4 = oneMinusVdotH2 * oneMinusVdotH2;
-		float oneMinusVdotH5 = oneMinusVdotH * oneMinusVdotH4;
-		float fresnelTerm = (1.0 - oneMinusVdotH5) * 0.2 + oneMinusVdotH5;
-		fresnelTerm = min(fresnelTerm, 1.0);
-
-		float specMag = visibility * fresnelTerm;
-		specMag = distributionNorm * specMag;
-		specMag *= 0.25;
-		specMag = min(specMag, 15.0);
-		specMag *= matSample.y;
-		specMag *= FO4_DIRECTIONAL_SPECULAR_SCALE;
-
-		brdfSpecular = NdotL_clamped * (specMag * LightColor_row0.xyz);
-#		if defined(VANILLA_PBR)
-		}
-#		endif
-		// clang-format on
-		brdfModulator = depthScale;
-	}
-
-	float NdotV_view = saturate(dot(normalView, viewDirNeg));
-	float ambientFres = 1.0 - NdotV_view;
-	ambientFres = exp2(log2(ambientFres) * 0.01);
-
-	float fresEdge = saturate(dot(viewDirNeg, -LightVector.xyz));
-	float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
-
-	float3 finalDiffuse = LightColor_row0.xyz * ambientTerm;
-	finalDiffuse += LightColor_row0.xyz * brdfShadowMix;
-
-	float backfaceWrap = saturate(-NdotL_raw);
-	finalDiffuse += LightColor_row0.xyz * (albedoPremult * backfaceWrap);
-
-	float forwardBlend = saturate((brdfModulator + NdotL_raw) / (brdfModulator + 1.0));
-	forwardBlend = max(forwardBlend - NdotL_clamped, 0.0);
-	finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
-
-	float specMix = (1.0 - schlickFres * 0.5);
-	output.specular.xyz = shadowPcf * specMix * brdfSpecular;
-#		ifdef AMBIENT_IBL_IN_LIGHT
-	output.specular.xyz += ambientSpecular;
-#		endif
-	output.specular.w = 1.0;
-
-	output.diffuse.xyz = shadowPcf * finalDiffuse;
-#		ifdef AMBIENT_IBL_IN_LIGHT
-	output.diffuse.xyz += ambientDiffuse;
-#		endif
-	output.diffuse.xyz /= 3.0;
-	output.diffuse.w = 0.0;
-
-	return output;
-}
 
 #	endif
-
-#	if LIGHT_TYPE == LIGHT_TYPE_POINT
-
-cbuffer PerFrame_CB12 : register(b12)
-{
-	DEFERRED_PERFRAME_CB12_SHARED_BLOCK;
-
-	float4 HairSpecularScaleAndPower;
-
-	float4 HairSpecularShift;
 };
 
 cbuffer PerCall_CB2 : register(b2)
@@ -773,297 +335,7 @@ cbuffer PerCall_CB2 : register(b2)
 
 	float4 LightAttenuation_row0;
 
-	float4 LightAttenuation_row1[7];
-
-	float4 ShadowMapProj_row0;  // Light-space projection.
-	float4 ShadowMapProj_row1;
-	float4 ShadowMapProj_row2;
-	float4 ShadowMapProj_row3;
-#		if defined(OG)
-	// OG omni-cookie sampling scale lives at cb2[22].
-	float4 ShadowMapProj_row4[7];
-	float4 DynamicResolutionParam;
-#		endif
-};
-
-Texture2D<float4> g_tGbufferAlbedo : register(t0);
-
-Texture2D<float4> g_tGbufferNormal : register(t1);
-
-Texture2D<float4> g_tGbufferMaterial : register(t2);
-
-Texture2D<float4> g_tMainDepth : register(t3);
-
-Texture2D<float4> g_tLightCookie : register(t7);
-
-SamplerState g_sGbufferAlbedo : register(s0);
-SamplerState g_sGbufferNormal : register(s1);
-SamplerState g_sGbufferMaterial : register(s2);
-SamplerState g_sMainDepth : register(s3);
-SamplerState g_sLightCookie : register(s7);
-
-float3 DecodeOctahedralNormal(float2 enc01)
-{
-	float2 enc = FO4GBuffer::UnpackSphereMapXY(enc01);
-	float encLenSq = dot(enc, enc);
-	float z = -(1.0 - encLenSq * 0.5);
-	float recon = 1.0 - encLenSq * 0.25;
-	float scale = sqrt(recon);
-	return float3(enc * scale, z);
-}
-
-float2 ProjectCookieUV(float3 dirLightSpace, float unprojectedZ)
-{
-	float3 d = normalize(dirLightSpace);
-	bool negativeHemisphere = (unprojectedZ * 0.5 + 0.5) < 0.0;
-	d.z += negativeHemisphere ? -1.0 : 1.0;
-	d = normalize(d);
-	float2 uv = d.xy / d.zz;
-	uv = uv * 0.5 + 0.5;
-	uv.y = negativeHemisphere ? (1.0 - uv.y) * 0.5 + 0.5 : uv.y * 0.5;
-	return uv;
-}
-
-struct PS_INPUT
-{
-	float4 position: SV_POSITION;
-#		if !defined(OG)
-	// OG light interfaces omit POSITION14 because the native VS never writes it.
-	float4 posUnused: POSITION14;
-#		endif
-};
-
-struct PS_OUTPUT
-{
-	float4 diffuse: SV_Target0;
-	float4 specular: SV_Target1;
-};
-
-PS_OUTPUT main(PS_INPUT input)
-{
-	PS_OUTPUT output;
-
-#		if defined(OG)
-	// OG samples scaled pixels but reconstructs clip coordinates from unscaled pixels.
-	float4 uv4 = FO4_LIGHT_UV4;
-#		else
-	float4 uv4 = input.position.xyxy * VPOSOffset_row0.xyzw;
-#		endif
-	float2 uv = uv4.xy;
-
-	float ddx_ = ddx_coarse(uv.x);
-	float ddy_ = ddy_coarse(uv.y);
-	float depth = g_tMainDepth.SampleGrad(g_sMainDepth, uv,
-								  ddx_.xx, ddy_.xx)
-	                  .x;
-
-	bool isNearPath = (depth <= 0.01);
-	float linearizedDepth = isNearPath ? (depth * 100.0) : (depth * 1.01 - 0.01);
-	float4 reprojRow0 = isNearPath ? FirstPersonClipToView_row0 : ClipToView_row0;
-	float4 reprojRow1 = isNearPath ? FirstPersonClipToView_row1 : ClipToView_row1;
-	float4 reprojRow2 = isNearPath ? FirstPersonClipToView_row2 : ClipToView_row2;
-	float4 reprojRow3 = isNearPath ? FirstPersonClipToView_row3 : ClipToView_row3;
-
-	float2 uvNDC = uv4.zw * float2(2.0, -2.0) + float2(-1.0, 1.0);
-	float4 pos4 = float4(uvNDC, linearizedDepth, 1.0);
-	float4 posViewH;
-	posViewH.x = dot(reprojRow0, pos4);
-	posViewH.y = dot(reprojRow1, pos4);
-	posViewH.z = dot(reprojRow2, pos4);
-	posViewH.w = dot(reprojRow3, pos4);
-	float3 posView = posViewH.xyz / posViewH.www;
-
-	float3 toLight = LightVector.xyz - posView;
-	float toLightLenSq = dot(toLight, toLight);
-	float d = sqrt(toLightLenSq);
-	float dNorm = saturate(d / LightVector.w);
-	float dPowZ = exp2(log2(dNorm) * LightAttenuation_row0.z);
-	float falloffLin = saturate(LightAttenuation_row0.y * dPowZ + LightAttenuation_row0.x);
-	float attenuation = exp2(log2(1.0 - falloffLin) * 2.2);
-	attenuation = FO4LocalLightAttenuation(d, attenuation);
-
-	bool nearZero = FO4LocalLightNegligible(attenuation);
-
-	if (nearZero) {
-		output.diffuse = float4(0, 0, 0, 0);
-		output.specular = float4(0, 0, 0, 0);
-		return output;
-	}
-
-	float3 lightDir = toLight * rsqrt(toLightLenSq);
-
-	float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
-	float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
-
-	float3 normalView = DecodeOctahedralNormal(normalEnc);
-
-	float roughness01 = 1.0 - matSample.x;
-
-	float posViewLenInv = rsqrt(dot(posView, posView));
-	float3 viewDirNeg = -posView * posViewLenInv.xxx;
-
-	float NdotL_raw = dot(normalView, lightDir);
-	float NdotL_sat = max(NdotL_raw, 0.0);
-	float NdotL_clamped = saturate(NdotL_sat);
-
-	bool isMaterial1 = (abs(matSample.w * 255.0 - 1.0) < 0.25);
-
-	float3 brdfSpecular = float3(0, 0, 0);
-	float brdfShadowMix = 0.0;
-	if (isMaterial1) {
-		float albedoW = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv).w;
-		float skinNdotL = dot(matSample.xyz, lightDir);
-		float skinNdotV = dot(matSample.xyz, viewDirNeg);
-		float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
-		float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
-
-		float sinA1, cosA1;
-		sincos(HairSpecularShift.y, sinA1, cosA1);
-		float rot1 = -skinNdotL * cosA1 - sinScaleL * sinA1;
-		float rot1Perp = sqrt(1.0 - rot1 * rot1);
-		float vis1 = max(rot1 * skinNdotV + sinScaleV * rot1Perp, 0.0);
-		float pow1 = exp2(log2(vis1) * HairSpecularScaleAndPower.w);
-		float sssIntensity =
-			saturate(HairSpecularScaleAndPower.z * pow1 + NdotL_sat);
-		brdfShadowMix = min(albedoW, sssIntensity);
-
-		float sinA2, cosA2;
-		sincos(HairSpecularShift.x, sinA2, cosA2);
-		float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
-		float rot2Perp = sqrt(1.0 - rot2 * rot2);
-		float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
-		float pow2 =
-			exp2(log2(vis2) * HairSpecularScaleAndPower.y) *
-			HairSpecularScaleAndPower.x;
-
-		brdfSpecular = NdotL_clamped * (pow2 * FO4LocalLightColor(LightColor_row0.xyz));
-	} else {
-		float specExp = exp2(matSample.x * 10.0 + 1.0);
-		float NdotV_raw = dot(viewDirNeg, normalView);
-		float3 tangentV = viewDirNeg - normalView * NdotV_raw;
-		float3 tangentL = lightDir - normalView * NdotL_raw;
-		float tangentVL = max(dot(tangentV, tangentL), 0.0);
-
-		float roughSq = roughness01 * roughness01;
-		float visA = roughSq / (roughSq + 0.57);
-		float visB = roughSq / (roughSq + 0.09);
-		visB *= 0.45;
-		visA = 1.0 - 0.5 * visA;
-
-		float tangentDenom = max(NdotL_raw, NdotV_raw);
-		float tangentSin = sqrt(saturate((1.0 - NdotV_raw * NdotV_raw) * (1.0 - NdotL_raw * NdotL_raw)));
-		float visibilityGeom = tangentVL * visB;
-		visibilityGeom = visibilityGeom * (tangentSin / tangentDenom) + visA;
-		brdfShadowMix = NdotL_sat * visibilityGeom;
-
-		// clang-format off
-#		if defined(VANILLA_PBR)
-		[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
-		brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-																	 matSample.x, matSample.y, false, 0.0, matSample.w);
-		} else {
-#		endif
-		float3 halfVec = lightDir + viewDirNeg;
-		halfVec *= rsqrt(dot(halfVec, halfVec));
-
-		float NdotV_sat = saturate(NdotV_raw);
-		float VdotH = saturate(dot(viewDirNeg, halfVec));
-		float NdotH = saturate(dot(halfVec, normalView));
-
-		float distributionNorm = (specExp + 2.0) * 0.159155;
-		float distribution = exp2(log2(NdotH) * specExp);
-		distributionNorm *= distribution;
-
-		float VdotH_nonneg = max(VdotH, 0.0);
-		float minN = min(NdotL_clamped, NdotV_sat);
-		float twoNdotH = NdotH + NdotH;
-		bool usePeakRatio = (VdotH_nonneg >= twoNdotH * minN);
-		bool useUnityRatio = (NdotV_sat == minN);
-		float ratioNLNV = NdotL_clamped / NdotV_sat;
-		float ratio = useUnityRatio ? 1.0 : ratioNLNV;
-		float visibility = (twoNdotH * ratio) / VdotH_nonneg;
-		float fallbackVisibility = 1.0 / NdotV_sat;
-		visibility = usePeakRatio ? visibility : fallbackVisibility;
-
-		float oneMinusVdotH = 1.0 - VdotH;
-		float oneMinusVdotH2 = oneMinusVdotH * oneMinusVdotH;
-		float oneMinusVdotH4 = oneMinusVdotH2 * oneMinusVdotH2;
-		float oneMinusVdotH5 = oneMinusVdotH * oneMinusVdotH4;
-		float fresnelTerm =
-			(1.0 - oneMinusVdotH5) * 0.2 + oneMinusVdotH5;
-		fresnelTerm = min(fresnelTerm, 1.0);
-
-		float specMag = visibility * fresnelTerm;
-		specMag = distributionNorm * specMag;
-		specMag *= 0.25;
-		specMag = min(specMag, 15.0);
-		specMag *= matSample.y;
-		specMag *= 3.141593;
-
-		brdfSpecular =
-			NdotL_clamped * (specMag * FO4LocalLightColor(LightColor_row0.xyz));
-#		if defined(VANILLA_PBR)
-		}
-#		endif
-		// clang-format on
-	}
-
-	float NdotV_view = saturate(dot(normalView, viewDirNeg));
-	float edge = exp2(log2(1.0 - NdotV_view) * 0.01);
-	float toLightDotView = saturate(dot(viewDirNeg, -lightDir));
-	float ambientTerm = toLightDotView * edge * NdotL_clamped * roughness01;
-
-	float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
-	diffuseAccum += FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
-
-	float4 posViewHomog = float4(posView, 1.0);
-	float3 lsDir;
-	lsDir.x = dot(ShadowMapProj_row0, posViewHomog);
-	lsDir.y = dot(ShadowMapProj_row1, posViewHomog);
-	lsDir.z = dot(ShadowMapProj_row2, posViewHomog);
-	float lsW = dot(ShadowMapProj_row3, posViewHomog);
-	float2 cookieUV = ProjectCookieUV(lsDir / lsW.xxx, lsDir.z);
-	float3 cookieRGB = g_tLightCookie.Sample(g_sLightCookie, cookieUV).xyz;
-
-	diffuseAccum *= cookieRGB;
-	float3 specAccum = cookieRGB * brdfSpecular;
-
-	output.specular.xyz = attenuation * specAccum;
-	output.specular.w = 1.0;
-	output.diffuse.xyz = (attenuation * diffuseAccum) / 3.0;
-	output.diffuse.w = 0.0;
-
-	return output;
-}
-
-#	endif
-
-#	if LIGHT_TYPE == LIGHT_TYPE_SPOT
-
-cbuffer PerFrame_CB12 : register(b12)
-{
-	DEFERRED_PERFRAME_CB12_SHARED_BLOCK;
-
-#		ifndef ATTENUATION_ONLY
-
-	float4 HairSpecularScaleAndPower;
-
-	float4 HairSpecularShift;
-
-#		endif
-};
-
-cbuffer PerCall_CB2 : register(b2)
-{
-	float4 VPOSOffset_row0;
-
-	float4 LightVector;  // Light position; w is the radius.
-
-	float4 LightColor_row0;
-
-	float4 LightAttenuation_row0;
-
-#		ifdef SPOT
+#	ifdef SPOT
 
 	float4 LightAttenuation_row1;
 
@@ -1071,25 +343,25 @@ cbuffer PerCall_CB2 : register(b2)
 
 	float4 SpotData_row1[5];
 
-#			ifdef GOBOPROJECTION
+#		ifdef GOBOPROJECTION
 
 	float4 ShadowMapProj_row0;  // Gobo projection.
 	float4 ShadowMapProj_row1;
 	float4 ShadowMapProj_row2;
 	float4 ShadowMapProj_row3;
-#			else
+#		else
 
 	float4 SpotData_row6[4];
-#			endif
-
-#			if defined(GOBOPROJECTION)
-	float4 ShadowMapProj_row4[5];
-#			else
-	float4 SpotData_row10[5];
-#			endif
 #		endif
 
-#		ifdef FO4_PROJECTED_SHADOW_FAMILY
+#		if defined(GOBOPROJECTION)
+	float4 ShadowMapProj_row4[5];
+#		else
+	float4 SpotData_row10[5];
+#		endif
+#	endif
+
+#	ifdef FO4_PROJECTED_SHADOW_FAMILY
 
 	float4 LightAttenuation_row1[7];
 
@@ -1103,57 +375,57 @@ cbuffer PerCall_CB2 : register(b2)
 	float4 ShadowSampleParam_row1[3];
 
 	float4 ShadowFadeParam;
-#		endif
+#	endif
 
 	float4 ShadowLightParam;
-#		if defined(OG)
+#	if defined(OG)
 	// OG projected-light sampling scale lives at cb2[22].
 	float4 ShadowLightParam_row1;
 	float4 DynamicResolutionParam;
-#		endif
+#	endif
 };
 
-#		ifndef ATTENUATION_ONLY
+#	ifndef ATTENUATION_ONLY
 
 Texture2D<float4> g_tGbufferAlbedo : register(t0);
 
 Texture2D<float4> g_tGbufferNormal : register(t1);
 
 Texture2D<float4> g_tGbufferMaterial : register(t2);
-#		endif
+#	endif
 
 Texture2D<float4> g_tMainDepth : register(t3);
 
-#		ifdef FO4_PROJECTED_SHADOW_FAMILY
-#			if defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_POISSON)
+#	ifdef FO4_PROJECTED_SHADOW_FAMILY
+#		if defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_POISSON)
 
 Texture2DArray<float4> g_tSpotShadowAtlas : register(t5);
 SamplerComparisonState g_sSpotShadowCmp : register(s5);
-#			else
+#		else
 
 Texture2DArray<float4> g_tSpotShadowAtlas : register(t4);
 SamplerState g_sSpotShadow : register(s4);
-#			endif
 #		endif
+#	endif
 
-#		ifdef GOBOPROJECTION
+#	ifdef GOBOPROJECTION
 
 Texture2D<float4> g_tLightCookie : register(t7);
 SamplerState g_sLightCookie : register(s7);
-#		endif
+#	endif
 
-#		ifndef ATTENUATION_ONLY
+#	ifndef ATTENUATION_ONLY
 SamplerState g_sGbufferAlbedo : register(s0);
 SamplerState g_sGbufferNormal : register(s1);
 SamplerState g_sGbufferMaterial : register(s2);
-#		endif
+#	endif
 SamplerState g_sMainDepth : register(s3);
 
-#		ifdef FILTER_POISSON
-#			include "Common/ShadowPoissonKernel.hlsli"
-#		endif
+#	ifdef FILTER_POISSON
+#		include "Common/ShadowPoissonKernel.hlsli"
+#	endif
 
-#		ifndef ATTENUATION_ONLY
+#	ifndef ATTENUATION_ONLY
 
 float3 DecodeOctahedralNormal(float2 enc01)
 {
@@ -1162,24 +434,24 @@ float3 DecodeOctahedralNormal(float2 enc01)
 	float recon = 1.0 - encLenSq * 0.25;
 	float z = 1.0 - encLenSq * 0.5;
 	float scale = sqrt(recon);
-#			ifdef SPECULAR
+#		ifdef SPECULAR
 	float3 normal;
 	normal.xy = enc * scale;
 	normal.z = -z;
 	return normal;
-#			else
+#		else
 	return float3(enc * scale, -z);
-#			endif
-}
 #		endif
+}
+#	endif
 
 struct PS_INPUT
 {
 	float4 position: SV_POSITION;
-#		if !defined(OG)
+#	if !defined(OG)
 	// OG light interfaces omit POSITION14 because the native VS never writes it.
 	float4 posUnused: POSITION14;
-#		endif
+#	endif
 };
 
 struct PS_OUTPUT
@@ -1192,12 +464,12 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT output;
 
-#		if defined(OG)
+#	if defined(OG)
 	// OG samples scaled pixels but reconstructs clip coordinates from unscaled pixels.
 	float4 uv4 = FO4_LIGHT_UV4;
-#		else
+#	else
 	float4 uv4 = input.position.xyxy * VPOSOffset_row0.xyzw;
-#		endif
+#	endif
 	float2 uv = uv4.xy;
 
 	float ddx_ = ddx_coarse(uv.x);
@@ -1225,12 +497,12 @@ PS_OUTPUT main(PS_INPUT input)
 		reprojRow3 = ClipToView_row3;
 	}
 
-#		if defined(OG)
+#	if defined(OG)
 	// OG flips clip Y by subtraction to match the native instruction schedule.
 	float2 uvScreen = float2(uv4.z, 1.0 - uv4.w);
-#		else
+#	else
 	float2 uvScreen = uv4.zw * float2(1.0, -1.0) + float2(0.0, 1.0);
-#		endif
+#	endif
 	float2 uvNDC = uvScreen * 2.0 - 1.0;
 	float4 pos4 = float4(uvNDC, linearizedDepth, 1.0);
 	float4 posViewH;
@@ -1243,36 +515,36 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 toLight = LightVector.xyz - posView;
 	float toLightLenSq = dot(toLight, toLight);
 	float d = sqrt(toLightLenSq);
-#		ifdef SPOT
+#	ifdef SPOT
 	float3 lightDir = toLight * rsqrt(toLightLenSq);
-#		endif
+#	endif
 	float dNorm = saturate(d / LightVector.w);
 	float dPowZ = exp2(log2(dNorm) * LightAttenuation_row0.z);
 	float falloffLin = saturate(LightAttenuation_row0.y * dPowZ + LightAttenuation_row0.x);
 	float attenuation = exp2(log2(1.0 - falloffLin) * 2.2);
 	attenuation = FO4LocalLightAttenuation(d, attenuation);
 
-#		ifdef SPOT
+#	ifdef SPOT
 
 	float coneCos = saturate(dot(-lightDir, SpotData.xyz));
-#			ifdef FO4_DEFERRED_SPOT_NATIVE_CONE
+#		ifdef FO4_DEFERRED_SPOT_NATIVE_CONE
 	float coneNumerator = 1.0 - coneCos;
 	float coneDenom = 1.0 - SpotData.w;
 	float coneT = coneNumerator / coneDenom;
-#			else
+#		else
 	float coneDenom = 1.0 - SpotData.w;
 	float coneT = (1.0 - coneCos) / coneDenom;
-#			endif
+#		endif
 	float coneEdge = saturate(1.0 - coneT);
 	float coneFall = exp2(log2(coneEdge) * ShadowLightParam.x);
 	coneFall = min(coneFall, 1.0);
 
-#			ifdef FO4_DEFERRED_SPOT_NATIVE_CONE
+#		ifdef FO4_DEFERRED_SPOT_NATIVE_CONE
 	attenuation = attenuation * coneFall;
-#			else
+#		else
 	attenuation = coneFall * attenuation;
-#			endif
 #		endif
+#	endif
 
 	bool nearZero = FO4LocalLightNegligible(attenuation);
 
@@ -1282,40 +554,41 @@ PS_OUTPUT main(PS_INPUT input)
 		return output;
 	}
 
-#		ifdef FO4_PROJECTED_SHADOW_FAMILY
+#	ifdef FO4_PROJECTED_SHADOW_FAMILY
 
 	float3 lightDir = toLight * rsqrt(toLightLenSq);
-#		endif
+#	endif
 
-#		ifndef ATTENUATION_ONLY
+#	ifndef ATTENUATION_ONLY
 
-	float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
-#			if defined(OG)
+	float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+	float4 matSample = ShaderFixes::VanillaMaterial(matStored);
+#		if defined(OG)
 	// OG reads albedo alpha before the normal because sampling is outside the material branch.
 	float albedoTopW = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv).w;
-#			endif
+#		endif
 	float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
 	float3 normalView = DecodeOctahedralNormal(normalEnc);
 
 	float roughness01 = 1.0 - matSample.x;
-#		endif
+#	endif
 
-#		ifndef FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE
+#	ifndef FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE
 
 	float posViewLenInv = rsqrt(dot(-posView, -posView));
 	float3 viewDirNeg = -posView * posViewLenInv.xxx;
-#		endif
+#	endif
 
-#		ifdef FO4_PROJECTED_SHADOW_FAMILY
+#	ifdef FO4_PROJECTED_SHADOW_FAMILY
 	float4 posViewHomog = float4(posView, 1.0);
-#			ifndef FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH
+#		ifndef FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH
 	float4 shadowCoord;
-#			endif
+#		endif
 	float shadowRef;
 	float shadowFactor;
 
-#			if defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
+#		if defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
 	// OG samples the selected hemisphere unconditionally because only its comparison branches.
 	float3 shadowProj;
 	shadowProj.x = dot(ShadowMapProj_row0, posViewHomog);
@@ -1346,11 +619,11 @@ PS_OUTPUT main(PS_INPUT input)
 	{
 		shadowFactor = 0.0;
 	}
-#			endif
+#		endif
 
-#			if defined(POINTOMNI) && defined(SHADOW) && !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
+#		if defined(POINTOMNI) && defined(SHADOW) && !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
 	float3 shadowProj;
-#				ifdef FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH
+#			ifdef FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH
 	shadowProj.z = dot(ShadowMapProj_row2, posViewHomog);
 	float zHalf = shadowProj.z * 0.5 + 0.5;
 	bool halfAccepted = (zHalf >= 0.0);
@@ -1359,16 +632,16 @@ PS_OUTPUT main(PS_INPUT input)
 		shadowProj.x = dot(ShadowMapProj_row0, posViewHomog);
 		shadowProj.y = dot(ShadowMapProj_row1, posViewHomog);
 		float shadowProjW = dot(ShadowMapProj_row3, posViewHomog);
-#				else
+#			else
 	shadowProj.x = dot(ShadowMapProj_row0, posViewHomog);
 	shadowProj.y = dot(ShadowMapProj_row1, posViewHomog);
 	shadowProj.z = dot(ShadowMapProj_row2, posViewHomog);
 	float shadowProjW = dot(ShadowMapProj_row3, posViewHomog);
 	float zHalf = shadowProj.z * 0.5 + 0.5;
-#				endif
+#			endif
 		shadowProj /= shadowProjW.xxx;
 
-#				ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
+#			ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
 		float shadowProjLenSq = dot(shadowProj, shadowProj);
 		float shadowProjInvLen = rsqrt(shadowProjLenSq);
 		bool halfAccepted = (zHalf >= 0.0);
@@ -1381,78 +654,78 @@ PS_OUTPUT main(PS_INPUT input)
 			omniUV = omniUV * 0.5 + 0.5;
 			float selectedY = 1.0 - omniUV.y;
 			shadowCoord.xz = float2(omniUV.x, selectedY) * ShadowLightParam.zz;
-#					ifdef FILTER_POISSON
+#				ifdef FILTER_POISSON
 			float poissonScale = ShadowSampleParam_row0.z * 3.0;
-#					endif
+#				endif
 			shadowRef -= ShadowSampleParam_row0.x;
 			shadowCoord.z = 1.0 - shadowCoord.z;
 			shadowCoord.w = 0.0;
-#				else
+#			else
 	float radial = length(shadowProj);
 	float3 normalizedShadowProj = normalize(shadowProj);
-#					if defined(HALFOMNI) && !defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH)
+#				if defined(HALFOMNI) && !defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH)
 
 	bool halfAccepted = (zHalf >= 0.0);
 	float3 pole = float3(0.0, 0.0, 1.0);
-#					elif defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH)
+#				elif defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH)
 	float3 pole = float3(0.0, 0.0, 1.0);
-#					else
+#				else
 	bool backHemisphere = (zHalf < 0.0);
 	float3 pole = backHemisphere ? float3(0.0, 0.0, -1.0) : float3(0.0, 0.0, 1.0);
-#					endif
+#				endif
 	float3 paraboloid = normalize(normalizedShadowProj + pole);
-#					ifdef FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH
+#				ifdef FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH
 	shadowCoord.xy = paraboloid.xy / paraboloid.zz;
 	shadowRef = saturate(radial / LightVector.w);
 	shadowCoord.xy = shadowCoord.xy * 0.5 + 0.5;
 	float selectedY = 1.0 - shadowCoord.y;
 	shadowCoord.xz = float2(shadowCoord.x, selectedY) * ShadowLightParam.zz;
-#						ifdef FILTER_POISSON
+#					ifdef FILTER_POISSON
 	float poissonScale = ShadowSampleParam_row0.z * 3.0;
-#						endif
-#						ifndef FO4_DEFERRED_RAW_BASE
+#					endif
+#					ifndef FO4_DEFERRED_RAW_BASE
 	shadowRef -= ShadowSampleParam_row0.x;
-#						endif
+#					endif
 	shadowCoord.z = 1.0 - shadowCoord.z;
 	shadowCoord.w = 0.0;
-#					else
+#				else
 	float2 omniUV = paraboloid.xy / paraboloid.zz;
 	shadowRef = saturate(radial / LightVector.w);
 	omniUV = omniUV * 0.5 + 0.5;
 
-#						ifndef HALFOMNI
+#					ifndef HALFOMNI
 	bool frontHemisphere = (zHalf >= 0.0);
-#						endif
-#						ifdef HALFOMNI
+#					endif
+#					ifdef HALFOMNI
 	float selectedY = omniUV.y;
 	shadowCoord.x = omniUV.x * ShadowLightParam.z;
 	shadowCoord.z = 1.0 - selectedY * ShadowLightParam.z;
 	shadowCoord.w = 0.0;
-#						else
+#					else
 	float mirroredY = 1.0 - omniUV.y;
 	float selectedY = frontHemisphere ? mirroredY : omniUV.y;
 	float2 scaledUV = float2(omniUV.x, selectedY) * ShadowLightParam.z;
-#							ifdef FO4_DEFERRED_OMNI_NATIVE_PACK
+#						ifdef FO4_DEFERRED_OMNI_NATIVE_PACK
 	selectedY = 1.0 - selectedY * ShadowLightParam.z;
 	float finalY = frontHemisphere ? selectedY : scaledUV.y;
-#							else
+#						else
 	float alternateY = 1.0 - selectedY * ShadowLightParam.z;
 	float finalY = frontHemisphere ? alternateY : scaledUV.y;
-#							endif
+#						endif
 	shadowCoord.x = scaledUV.x;
 	float2 backCoord = float2(1.0 - finalY, 1.0);
 	float2 frontCoord = float2(finalY, 0.0);
 	shadowCoord.zw = backHemisphere ? backCoord : frontCoord;
-#						endif
-#					endif
-#					if defined(FILTER_POISSON) && !defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH) && !defined(FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH)
-	float poissonScale = ShadowSampleParam_row0.z * 3.0;
-#					endif
-#					if !defined(FO4_DEFERRED_RAW_BASE) && !defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH)
-	shadowRef -= ShadowSampleParam_row0.x;
 #					endif
 #				endif
-#			elif !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
+#				if defined(FILTER_POISSON) && !defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH) && !defined(FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH)
+	float poissonScale = ShadowSampleParam_row0.z * 3.0;
+#				endif
+#				if !defined(FO4_DEFERRED_RAW_BASE) && !defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH)
+	shadowRef -= ShadowSampleParam_row0.x;
+#				endif
+#			endif
+#		elif !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
 
 	float3 shadowProj;
 	shadowProj.x = dot(ShadowMapProj_row0, posViewHomog);
@@ -1463,17 +736,17 @@ PS_OUTPUT main(PS_INPUT input)
 
 	shadowCoord.xz = shadowProj.xy * 0.5 + 0.5;
 	shadowCoord.w = 0.0;
-#				ifdef FILTER_POISSON
+#			ifdef FILTER_POISSON
 	float poissonScale = ShadowSampleParam_row0.z * 3.0;
-#				endif
-#				if defined(FO4_DEFERRED_RAW_POINTSPOT_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE)
-	shadowRef = shadowProj.z;
-#				else
-	shadowRef = shadowProj.z - ShadowSampleParam_row0.x;
-#				endif
 #			endif
+#			if defined(FO4_DEFERRED_RAW_POINTSPOT_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE)
+	shadowRef = shadowProj.z;
+#			else
+	shadowRef = shadowProj.z - ShadowSampleParam_row0.x;
+#			endif
+#		endif
 
-#			if defined(FILTER_POISSON)
+#		if defined(FILTER_POISSON)
 
 			float poissonSum = 0.0;
 			[loop] for (int p = 0; p < 8; ++p)
@@ -1487,158 +760,158 @@ PS_OUTPUT main(PS_INPUT input)
 										   g_sSpotShadowCmp, float3(tapUV.zw, shadowCoord.w), shadowRef);
 			}
 			shadowFactor = poissonSum * 0.0625;
-#			elif defined(FILTER_PCF9)
+#		elif defined(FILTER_PCF9)
 
 	float pcfSum = 0.0;
 	for (int i = 0; i < 3; ++i) {
 		for (int j = 0; j < 3; ++j) {
-#				if defined(ATTENUATION_ONLY) || defined(FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_OMNI_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE)
+#			if defined(ATTENUATION_ONLY) || defined(FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_OMNI_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE)
 			float tapI = (float)i - 1.0;
 			float tapJ = (float)j - 1.0;
 			float2 tapOffset = float2(tapI, tapJ) * ShadowSampleParam_row0.zw;
-#				else
+#			else
 			float2 tapOffset = float2(i - 1, j - 1) * ShadowSampleParam_row0.zw;
-#				endif
+#			endif
 			pcfSum += g_tSpotShadowAtlas.SampleCmpLevelZero(
 				g_sSpotShadowCmp, float3(tapOffset + shadowCoord.xz, shadowCoord.w), shadowRef);
 		}
 	}
 	shadowFactor = pcfSum / 9.0;
-#			elif defined(FILTER_PCF1)
+#		elif defined(FILTER_PCF1)
 	shadowFactor = g_tSpotShadowAtlas.SampleCmpLevelZero(
 		g_sSpotShadowCmp, shadowCoord.xzw, shadowRef);
-#			elif !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
+#		elif !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
 
 	float shadowDepth = g_tSpotShadowAtlas.Sample(
 											  g_sSpotShadow, shadowCoord.xzw)
 	                        .x;
-#				if defined(FO4_DEFERRED_RAW_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE)
+#			if defined(FO4_DEFERRED_RAW_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE)
 	shadowRef -= ShadowSampleParam_row0.x;
-#				endif
-	shadowFactor = (shadowDepth >= shadowRef) ? 1.0 : 0.0;
 #			endif
+	shadowFactor = (shadowDepth >= shadowRef) ? 1.0 : 0.0;
+#		endif
 
-#			ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
+#		ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
 		} else {
 			shadowFactor = 0.0;
 		}
-#			elif defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH)
+#		elif defined(FO4_DEFERRED_HALFOMNI_NATIVE_BRANCH)
 }
 else
 {
 	shadowFactor = 0.0;
 }
-#			elif defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
+#		elif defined(POINTOMNI) && defined(SHADOW) && defined(HALFOMNI) && !defined(FO4_DEFERRED_OG_HALFOMNI_RAW)
 	shadowFactor = halfAccepted ? shadowFactor : 0.0;
-#			endif
+#		endif
 
-#			if !(defined(POINTOMNI) && defined(SHADOW))
+#		if !(defined(POINTOMNI) && defined(SHADOW))
 
 		float2 projFade = (float2(shadowCoord.x, 1.0 - shadowCoord.z) - ShadowLightParam.y) / ShadowLightParam.z;
 		float projDist = sqrt(dot(projFade, projFade));
 		float edgeFall = exp2(log2(projDist) * ShadowLightParam.x);
 		edgeFall = min(edgeFall, 1.0);
 		shadowFactor *= (1.0 - edgeFall);
-#			endif
+#		endif
 
 		float shadowDistNorm = saturate(dot(posView, posView) / ShadowFadeParam.x);
 		float shadowDist2 = shadowDistNorm * shadowDistNorm;
 		float shadowDist4 = shadowDist2 * shadowDist2;
-#			if (defined(ATTENUATION_ONLY) && (defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_POISSON))) || defined(OG) || defined(FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_PCF1_BASE) || defined(FO4_DEFERRED_RAW_BASE) || defined(FO4_DEFERRED_PCF1_SPEC_IGNORE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
+#		if (defined(ATTENUATION_ONLY) && (defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_POISSON))) || defined(OG) || defined(FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_PCF1_BASE) || defined(FO4_DEFERRED_RAW_BASE) || defined(FO4_DEFERRED_PCF1_SPEC_IGNORE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
 		// OG multiplies the distance fade first to preserve native operand order.
 		float shadowDistanceFactor = 1.0 - shadowDist4 * shadowDist4;
 		shadowFactor = shadowDistanceFactor * shadowFactor;
-#			else
+#		else
 shadowFactor *= (1.0 - shadowDist4 * shadowDist4);
-#			endif
-
-#			if (defined(ATTENUATION_ONLY) && (defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_POISSON))) || defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_PCF1_BASE) || defined(FO4_DEFERRED_RAW_BASE) || defined(FO4_DEFERRED_PCF1_SPEC_IGNORE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
-		attenuation = shadowFactor * attenuation;
-#			else
-attenuation = attenuation * shadowFactor;
-#			endif
 #		endif
 
-#		ifndef ATTENUATION_ONLY
-#			ifndef FO4_DEFERRED_BRANCH_LOCAL_NDOTL
+#		if (defined(ATTENUATION_ONLY) && (defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_POISSON))) || defined(FO4_DEFERRED_PROJECTED_IGNORE_PAIR) || defined(FO4_DEFERRED_PCF9_OMNI_IGNORE_ROUGHNESS) || defined(FO4_DEFERRED_PCF1_BASE) || defined(FO4_DEFERRED_RAW_BASE) || defined(FO4_DEFERRED_PCF1_SPEC_IGNORE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_IGNORE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_IGNORE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_IGNORE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
+		attenuation = shadowFactor * attenuation;
+#		else
+attenuation = attenuation * shadowFactor;
+#		endif
+#	endif
+
+#	ifndef ATTENUATION_ONLY
+#		ifndef FO4_DEFERRED_BRANCH_LOCAL_NDOTL
 		float NdotL_raw = dot(normalView, lightDir);
 		float NdotL_sat = max(NdotL_raw, 0.0);
 		float NdotL_clamped = saturate(NdotL_sat);
-#			endif
+#		endif
 
 		bool isMaterial1 = (abs(matSample.w * 255.0 - 1.0) < 0.25);
 
 		float3 brdfSpecular = float3(0, 0, 0);
 		float brdfShadowMix = 0.0;
-#			if defined(OG)
+#		if defined(OG)
 		// OG keeps the material branch because albedo sampling is already hoisted.
 		[branch]
-#			endif
+#		endif
 			if (isMaterial1)
 		{
-#			if defined(OG)
+#		if defined(OG)
 			// OG uses the top-level alpha read to preserve native sampling order.
 			float albedoW = albedoTopW;
-#			else
+#		else
 	float albedoW = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv).w;
-#			endif
-#			ifdef FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE
+#		endif
+#		ifdef FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE
 			float posViewLenInv = rsqrt(dot(-posView, -posView));
 			float3 viewDirNeg = -posView * posViewLenInv.xxx;
-#			endif
-			float skinNdotL = dot(matSample.xyz, lightDir);
-			float skinNdotV = dot(matSample.xyz, viewDirNeg);
+#		endif
+			float skinNdotL = dot(ShaderFixes::HairDirection(matStored), lightDir);
+			float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 			float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 			float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
-#			ifdef FO4_DEFERRED_BRANCH_LOCAL_NDOTL
+#		ifdef FO4_DEFERRED_BRANCH_LOCAL_NDOTL
 			float NdotL_sat = max(dot(normalView, lightDir), 0.0);
-#			endif
+#		endif
 
 			float sinA1, cosA1;
 			sincos(HairSpecularShift.y, sinA1, cosA1);
 			float rot1 = -skinNdotL * cosA1 - sinScaleL * sinA1;
 			float rot1Perp = sqrt(1.0 - rot1 * rot1);
-#			if defined(FO4_DEFERRED_BRANCH_LOCAL_NDOTL) || defined(FO4_DEFERRED_SPEC_ORDER)
+#		if defined(FO4_DEFERRED_BRANCH_LOCAL_NDOTL) || defined(FO4_DEFERRED_SPEC_ORDER)
 			float vis1 = max(rot1 * skinNdotV + rot1Perp * sinScaleV, 0.0);
-#			else
+#		else
 	float vis1 = max(rot1 * skinNdotV + sinScaleV * rot1Perp, 0.0);
-#			endif
+#		endif
 			float pow1 = exp2(log2(vis1) * HairSpecularScaleAndPower.w);
 			float sssIntensity =
 				saturate(HairSpecularScaleAndPower.z * pow1 + NdotL_sat);
 			brdfShadowMix = min(albedoW, sssIntensity);
 
-#			ifdef SPECULAR
+#		ifdef SPECULAR
 			float sinA2, cosA2;
 			sincos(HairSpecularShift.x, sinA2, cosA2);
 			float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 			float rot2Perp = sqrt(1.0 - rot2 * rot2);
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
-#				else
+#			else
 	float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
-#				endif
+#			endif
 			float pow2 =
 				exp2(log2(vis2) * HairSpecularScaleAndPower.y) *
 				HairSpecularScaleAndPower.x;
 
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			brdfSpecular = (pow2 * FO4LocalLightColor(LightColor_row0.xyz)) * NdotL_clamped;
-#				else
+#			else
 	brdfSpecular = NdotL_clamped * (pow2 * FO4LocalLightColor(LightColor_row0.xyz));
-#				endif
 #			endif
+#		endif
 		}
 		else
 		{
-#			if defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
+#		if defined(FO4_DEFERRED_SPOT_SPEC_BASE) || defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) || defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) || defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) || defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
 			float specExp = exp2(matSample.x * 10.0 + 1.0);
-#			endif
-#			ifdef IGNOREROUGHNESS
+#		endif
+#		ifdef IGNOREROUGHNESS
 
 			brdfShadowMix = max(dot(lightDir, normalView), 0.0);
-#			else
-#				ifdef FO4_DEFERRED_NATIVE_ROUGHNESS_BRDF
+#		else
+#			ifdef FO4_DEFERRED_NATIVE_ROUGHNESS_BRDF
 	float NdotV_raw = dot(viewDirNeg, normalView);
 	float NdotL_raw = dot(lightDir, normalView);
 	float3 tangentV = viewDirNeg - normalView * NdotV_raw;
@@ -1656,18 +929,18 @@ attenuation = attenuation * shadowFactor;
 	float tangentSin = sqrt(saturate((1.0 - NdotV_raw * NdotV_raw) * (1.0 - NdotL_raw * NdotL_raw)));
 	float tangentDenom = max(NdotV_raw, NdotL_raw);
 	float tangentRatio = tangentSin / tangentDenom;
-#					if defined(FO4_DEFERRED_SPOT_BASE) || defined(FO4_DEFERRED_SPOT_GOBO_BASE) || defined(OG)
+#				if defined(FO4_DEFERRED_SPOT_BASE) || defined(FO4_DEFERRED_SPOT_GOBO_BASE) || defined(OG)
 	// OG computes NdotL first to preserve the native diffuse schedule.
 	float NdotL_sat = max(NdotL_raw, 0.0);
 	float tangentVL = max(tangentVLDot, 0.0);
-#					else
+#				else
 	float tangentVL = max(tangentVLDot, 0.0);
 	float NdotL_sat = max(NdotL_raw, 0.0);
-#					endif
+#				endif
 	float visibilityGeom = visB * tangentVL;
 	visibilityGeom = visibilityGeom * tangentRatio + visA;
-	brdfShadowMix = NdotL_sat * visibilityGeom;
-#				else
+	brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_sat * visibilityGeom);
+#			else
 	float NdotV_raw = dot(viewDirNeg, normalView);
 	float3 tangentV = viewDirNeg - normalView * NdotV_raw;
 	float3 tangentL = lightDir - normalView * NdotL_raw;
@@ -1683,27 +956,27 @@ attenuation = attenuation * shadowFactor;
 	float tangentSin = sqrt(saturate((1.0 - NdotV_raw * NdotV_raw) * (1.0 - NdotL_raw * NdotL_raw)));
 	float visibilityGeom = tangentVL * visB;
 	visibilityGeom = visibilityGeom * (tangentSin / tangentDenom) + visA;
-	brdfShadowMix = NdotL_sat * visibilityGeom;
-#				endif
+	brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_sat * visibilityGeom);
 #			endif
+#		endif
 
-#			ifdef SPECULAR
+#		ifdef SPECULAR
 			// clang-format off
-#				if defined(VANILLA_PBR)
+#			if defined(VANILLA_PBR)
 			[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 			brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-																		 matSample.x, matSample.y, false, 0.0, matSample.w);
+																		 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRMetalHue(uv));
 			} else {
-#				endif
-#				if !defined(FO4_DEFERRED_SPOT_SPEC_BASE) && !defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) && !defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
+#			endif
+#			if !defined(FO4_DEFERRED_SPOT_SPEC_BASE) && !defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) && !defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
 			float specExp = exp2(matSample.x * 10.0 + 1.0);
-#				endif
+#			endif
 
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			float3 halfVec = lightDir - posView * posViewLenInv;
-#				else
+#			else
 	float3 halfVec = lightDir + viewDirNeg;
-#				endif
+#			endif
 			halfVec *= rsqrt(dot(halfVec, halfVec));
 
 			float NdotV_spec = dot(viewDirNeg, normalView);
@@ -1711,40 +984,40 @@ attenuation = attenuation * shadowFactor;
 			float VdotH = saturate(dot(viewDirNeg, halfVec));
 			float NdotH = saturate(dot(halfVec, normalView));
 
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			float distributionNorm = (specExp + 2.0) * 0.15915494;
-#				else
+#			else
 	float distributionNorm = (specExp + 2.0) * 0.159155;
-#				endif
-#				if defined(OG)
+#			endif
+#			if defined(OG)
 			// OG exponent operands follow the native specular schedule.
 			float distribution = exp2(specExp * log2(NdotH));
-#				else
+#			else
 	float distribution = exp2(log2(NdotH) * specExp);
-#				endif
+#			endif
 			distributionNorm *= distribution;
 
 			float VdotH_nonneg = max(VdotH, asfloat(0x34000000));
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			float minN = min(NdotV_sat, NdotL_clamped);
-#				else
+#			else
 	float minN = min(NdotL_clamped, NdotV_sat);
-#				endif
+#			endif
 			float twoNdotH = NdotH + NdotH;
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			bool usePeakRatio = (VdotH_nonneg >= minN * twoNdotH);
 			bool useUnityRatio = (minN == NdotV_sat);
-#				else
+#			else
 	bool usePeakRatio = (VdotH_nonneg >= twoNdotH * minN);
 	bool useUnityRatio = (NdotV_sat == minN);
-#				endif
+#			endif
 			float ratioNLNV = NdotL_clamped / NdotV_sat;
 			float ratio = useUnityRatio ? 1.0 : ratioNLNV;
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			float visibility = (ratio * twoNdotH) / VdotH_nonneg;
-#				else
+#			else
 	float visibility = (twoNdotH * ratio) / VdotH_nonneg;
-#				endif
+#			endif
 			float fallbackVisibility = 1.0 / NdotV_sat;
 			visibility = usePeakRatio ? visibility : fallbackVisibility;
 
@@ -1756,70 +1029,70 @@ attenuation = attenuation * shadowFactor;
 				(1.0 - oneMinusVdotH5) * 0.2 + oneMinusVdotH5;
 			fresnelTerm = min(fresnelTerm, 1.0);
 
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			float specMag = fresnelTerm * visibility;
 			specMag *= distributionNorm;
-#				else
+#			else
 	float specMag = visibility * fresnelTerm;
 	specMag = distributionNorm * specMag;
-#				endif
+#			endif
 			specMag *= 0.25;
 			specMag = min(specMag, 15.0);
 			specMag *= matSample.y;
 			specMag *= 3.1415927;
 
-#				ifdef FO4_DEFERRED_SPEC_ORDER
+#			ifdef FO4_DEFERRED_SPEC_ORDER
 			brdfSpecular = (specMag * FO4LocalLightColor(LightColor_row0.xyz)) * NdotL_clamped;
-#				else
+#			else
 	brdfSpecular = NdotL_clamped * (specMag * FO4LocalLightColor(LightColor_row0.xyz));
-#				endif
-#				if defined(VANILLA_PBR)
-			}
-#				endif
-// clang-format on
 #			endif
+#			if defined(VANILLA_PBR)
+			}
+#			endif
+// clang-format on
+#		endif
 		}
 
-#			ifdef FO4_DEFERRED_BASE_ROUGHNESS
+#		ifdef FO4_DEFERRED_BASE_ROUGHNESS
 		float NdotL_raw = dot(normalView, lightDir);
 		float NdotL_clamped = saturate(NdotL_raw);
-#			endif
-#			ifndef FO4_DEFERRED_PACKED_RIM
+#		endif
+#		ifndef FO4_DEFERRED_PACKED_RIM
 		float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
-#			endif
+#		endif
 
-#			if !defined(IGNORERIM) && !defined(IGNOREROUGHNESS)
+#		if !defined(IGNORERIM) && !defined(IGNOREROUGHNESS)
 
 		float NdotV_view = saturate(dot(normalView, viewDirNeg));
 		float edge = exp2(log2(1.0 - NdotV_view) * 0.01);
 		float toLightDotView = saturate(dot(viewDirNeg, -lightDir));
-#				ifdef FO4_DEFERRED_PACKED_RIM
+#			ifdef FO4_DEFERRED_PACKED_RIM
 		float2 rimTerms = float2(edge, toLightDotView);
 		float ambientTerm =
 			rimTerms.x * rimTerms.y * NdotL_clamped * roughness01;
-#				else
+#			else
 float ambientTerm = toLightDotView * edge * NdotL_clamped * roughness01;
-#				endif
-#				ifdef FO4_DEFERRED_PACKED_RIM
+#			endif
+#			ifdef FO4_DEFERRED_PACKED_RIM
 		float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
 		diffuseAccum += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
-#				else
+#			else
 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm + diffuseAccum;
-#				endif
 #			endif
-#		else
+#		endif
+#	else
 
 	float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz);
 	float3 brdfSpecular = float3(0, 0, 0);
-#		endif
+#	endif
 
-#		ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
+#	ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
 		bool halfRejected = (zHalf < 0.0);
 		diffuseAccum = halfRejected ? float3(0.0, 0.0, 0.0) : diffuseAccum;
-#		endif
+#	endif
 
-#		ifdef GOBOPROJECTION
-#			ifdef SPOT
+#	ifdef GOBOPROJECTION
+#		ifdef SPOT
 
 		float4 goboHomog = float4(posView, 1.0);
 		float2 goboProj;
@@ -1827,61 +1100,59 @@ diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm + diffuseAc
 		goboProj.y = dot(ShadowMapProj_row1, goboHomog);
 		float goboW = dot(ShadowMapProj_row3, goboHomog);
 		float2 goboUV = (goboProj / goboW.xx) * 0.5 + 0.5;
-#			elif defined(POINTOMNI) && defined(SHADOW)
-#				ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
+#		elif defined(POINTOMNI) && defined(SHADOW)
+#			ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
 float3 goboParaboloid = normalize(
 	shadowProj * shadowProjInvLen + float3(0.0, 0.0, 1.0));
 float2 goboUV = (goboParaboloid.xy / goboParaboloid.zz) * 0.5 + 0.5;
-#				elif defined(HALFOMNI)
+#			elif defined(HALFOMNI)
 
 float2 goboUV = omniUV;
-#				else
+#			else
 
-#					ifdef FO4_DEFERRED_OMNI_NATIVE_PACK
+#				ifdef FO4_DEFERRED_OMNI_NATIVE_PACK
 float backGoboY = mirroredY * 0.5 + 0.5;
 float frontGoboY = omniUV.y * 0.5;
 float goboY = backHemisphere ? backGoboY : frontGoboY;
 float2 goboUV = float2(omniUV.x, goboY);
-#					else
+#				else
 float2 goboUV = float2(omniUV.x,
 	backHemisphere ? 1.0 - 0.5 * omniUV.y : 0.5 * omniUV.y);
-#					endif
 #				endif
-#			else
+#			endif
+#		else
 
-#				ifdef FO4_DEFERRED_POINTSPOT_NATIVE_GOBO
+#			ifdef FO4_DEFERRED_POINTSPOT_NATIVE_GOBO
 	float goboCenter = ShadowLightParam.y - 0.5;
 	float2 goboUV =
 		shadowProj.xy - goboCenter.xx * float2(2.0, -2.0);
 	float goboScale = ShadowLightParam.z + ShadowLightParam.z;
 	goboUV /= goboScale;
 	goboUV = goboUV * 0.5 + 0.5;
-#				else
+#			else
 	float2 goboUV = float2(projFade.x, -projFade.y) * 0.5 + 0.5;
-#				endif
 #			endif
+#		endif
 		float3 cookieRGB = g_tLightCookie.Sample(g_sLightCookie, goboUV).xyz;
 
 		diffuseAccum *= cookieRGB;
 		brdfSpecular *= cookieRGB;
-#		endif
+#	endif
 
 		output.specular.xyz = attenuation * brdfSpecular;
 		output.specular.w = 1.0;
-#		if (defined(ATTENUATION_ONLY) && (defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_POISSON))) || defined(FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE) || defined(FO4_DEFERRED_SPOT_IGNORE_RIM) || defined(FO4_DEFERRED_BASE_ROUGHNESS) || defined(FO4_DEFERRED_SPEC_ORDER)
+#	if (defined(ATTENUATION_ONLY) && (defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_POISSON))) || defined(FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE) || defined(FO4_DEFERRED_SPOT_IGNORE_RIM) || defined(FO4_DEFERRED_BASE_ROUGHNESS) || defined(FO4_DEFERRED_SPEC_ORDER)
 		output.diffuse = float4(diffuseAccum, 0.0);
 		output.diffuse *= attenuation;
 		output.diffuse /= 3.0;
-#		else
+#	else
 	output.diffuse.xyz = attenuation * diffuseAccum;
 	output.diffuse.w = 0.0;
 	output.diffuse /= asfloat(0x40400000);
-#		endif
+#	endif
 
 		return output;
 	}
-
-#	endif
 
 #endif
 
@@ -1899,7 +1170,7 @@ float2 goboUV = float2(omniUV.x,
 #	if !defined(DIRSPLITS) || DIRSPLITS != 2
 #		error "this source reconstructs DIRSPLITS=2 only"
 #	endif
-#	if defined(LIGHT_TYPE) || defined(DIRECTIONAL) || defined(POINTSPOT) || defined(SPOT) || defined(SHADOW) || defined(SHADOW_ONLY) || defined(SPECULAR) || defined(AMBIENT) || defined(BLENDSPLIT) || defined(OVERDRAW) || defined(CHARACTER_LIGHT) || defined(AMBIENT_IBL_IN_LIGHT) || defined(IGNORERIM) || defined(IGNOREROUGHNESS) || defined(GOBOPROJECTION) || defined(HALFOMNI) || defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_PCSS) || defined(FILTER_POISSON) || defined(FILTER_PCSSPOISSON)
+#	if defined(DIRECTIONAL) || defined(POINTSPOT) || defined(SPOT) || defined(SHADOW) || defined(SHADOW_ONLY) || defined(SPECULAR) || defined(AMBIENT) || defined(BLENDSPLIT) || defined(OVERDRAW) || defined(CHARACTER_LIGHT) || defined(IGNORERIM) || defined(IGNOREROUGHNESS) || defined(GOBOPROJECTION) || defined(HALFOMNI) || defined(FILTER_PCF1) || defined(FILTER_PCF9) || defined(FILTER_PCSS) || defined(FILTER_POISSON) || defined(FILTER_PCSSPOISSON)
 #		error "unsupported macro for the POINTOMNI attenuation-only family"
 #	endif
 
@@ -2187,7 +1458,7 @@ float2 goboUV = float2(omniUV.x,
 		encoded.x = dot(DirectionalAmbient_row0, directionH);
 		encoded.y = dot(DirectionalAmbient_row1, directionH);
 		encoded.z = dot(DirectionalAmbient_row2, directionH);
-		return exp2(log2(encoded) * 2.2);
+		return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 	}
 #	endif
 
@@ -2373,7 +1644,8 @@ float2 goboUV = float2(omniUV.x,
 		posViewH.w = dot(reprojRow3, pos4);
 		float3 posView = posViewH.xyz / posViewH.www;
 
-		float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 		float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -2384,16 +1656,17 @@ float2 goboUV = float2(omniUV.x,
 		float posViewLen = rsqrt(posViewLenSq);
 		float3 viewDirNeg = -posView * posViewLen;
 
+		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
+
 #	ifdef AMBIENT
 		FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 		float3 ambientSpecular = 0.0;
 		float NdotV_view = saturate(dot(normalView, viewDirNeg));
 		float ambientFresLog = log2(1.0 - NdotV_view);
 		bool isMaterial1 = (abs(matSample.w * 255.0 - 1.0) < 0.25);
 #	endif
 
-		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 		float slice = SplitDistances_row0.y;
 
 		float shadow = ComputeCascadeShadow(posView, slice);
@@ -2404,6 +1677,7 @@ float2 goboUV = float2(omniUV.x,
 		float fadeFactor = 1.0 - dist4 * dist4;
 		shadow = fadeFactor * (shadow - 1.0) + 1.0;
 
+		FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 		shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 		float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -2417,13 +1691,7 @@ float2 goboUV = float2(omniUV.x,
 		FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
 #	if defined(DIRECTIONAL) && defined(WATER_EFFECTS)
-		float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(
-			posView,
-			ViewToWorld_row0,
-			ViewToWorld_row1,
-			ViewToWorld_row2,
-			PosAdjust,
-			input.position.xy);
+		float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(posView, input.position.xy);
 #	endif
 
 		float3 albedoPremult = albedoSample.xyz * albedoSample.w;
@@ -2443,8 +1711,8 @@ float2 goboUV = float2(omniUV.x,
 		float brdfModulator = 0.0;
 		float brdfShadowMix = 0.0;
 		if (isMaterial1) {
-			float skinNdotL = dot(matSample.xyz, LightVector.xyz);
-			float skinNdotV = dot(matSample.xyz, viewDirNeg);
+			float skinNdotL = dot(ShaderFixes::HairDirection(matStored), LightVector.xyz);
+			float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 			float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 			float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 
@@ -2507,13 +1775,13 @@ float2 goboUV = float2(omniUV.x,
 			float tangentVL = max(tangentVLDot, 0.0);
 			float visibilityGeom = visB * tangentVL;
 			visibilityGeom = visibilityGeom * tangentRatio + visA;
-			brdfShadowMix = NdotL_pos * visibilityGeom;
+			brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 
 			// clang-format off
 #	if defined(VANILLA_PBR)
 			[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 			brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-													 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w);
+													 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
 			} else {
 #	endif
 			float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -2707,10 +1975,6 @@ float2 goboUV = float2(omniUV.x,
 #		define FO4_DS2_USES_WORLD_SCALE 1
 #	endif
 
-#	if defined(FILTER_PCF9) || defined(FILTER_POISSON)
-#		define FO4_DS2_USES_SAMPLE_PARAM 1
-#	endif
-
 	cbuffer PerFrame_CB12 : register(b12)
 	{
 		DEFERRED_PERFRAME_CB12_SHARED_BLOCK;
@@ -2851,7 +2115,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		encoded.x = dot(DirectionalAmbient_row0, directionH);
 		encoded.y = dot(DirectionalAmbient_row1, directionH);
 		encoded.z = dot(DirectionalAmbient_row2, directionH);
-		return exp2(log2(encoded) * 2.2);
+		return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 	}
 #	endif
 
@@ -3057,7 +2321,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		posViewH.w = dot(reprojRow3, pos4);
 		float3 posView = posViewH.xyz / posViewH.www;
 
-		float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+		float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 		float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -3070,13 +2335,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float posViewLen = rsqrt(posViewLenSq);
 		float3 viewDirNeg = -posView * posViewLen;
 
+		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
+
 #	ifdef AMBIENT
 		FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 		float3 ambientSpecular = 0.0;
 #	endif
 
-		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 #	ifdef FO4_DS2_TIGHT_AMBIENT_IGNORE
 		bool isMaterial1 = (abs(matSample.w * 255.0 - 1.0) < 0.25);
 #	endif
@@ -3212,6 +2478,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	float3 albedoPremult = albedoSample.w * albedoSample.xyz;
 #	endif
 
+			FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -3225,13 +2492,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
 #	if defined(DIRECTIONAL) && defined(WATER_EFFECTS)
-			float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(
-				posView,
-				ViewToWorld_row0,
-				ViewToWorld_row1,
-				ViewToWorld_row2,
-				PosAdjust,
-				input.position.xy);
+			float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(posView, input.position.xy);
 #	endif
 
 			float NdotL_raw = dot(normalView, LightVector.xyz);
@@ -3250,8 +2511,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float brdfModulator = 0.0;
 			float brdfShadowMix = 0.0;
 			if (isMaterial1) {
-				float skinNdotL = dot(matSample.xyz, LightVector.xyz);
-				float skinNdotV = dot(matSample.xyz, viewDirNeg);
+				float skinNdotL = dot(ShaderFixes::HairDirection(matStored), LightVector.xyz);
+				float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 				float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 				float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 
@@ -3358,14 +2619,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float visibilityGeom = tangentVL * visB;
 		visibilityGeom = visibilityGeom * (tangentSin / tangentDenom) + visA;
 #		endif
-		brdfShadowMix = NdotL_pos * visibilityGeom;
+		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 #	endif
 
 				// clang-format off
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w);
+														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
 				} else {
 #	endif
 				float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -3604,10 +2865,6 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		define FO4_DS3_USES_WORLD_SCALE 1
 #	endif
 
-#	if defined(FILTER_PCF9) || defined(FILTER_POISSON)
-#		define FO4_DS3_USES_SAMPLE_PARAM 1
-#	endif
-
 #	if defined(AMBIENT) && defined(BLENDSPLIT) && !defined(FILTER_PCF9) && !defined(FILTER_PCSS) && !defined(FILTER_PCSSPOISSON) && !defined(FILTER_POISSON)
 #		define FO4_DS3_TIGHT_AMBIENT_BLEND 1
 #	endif
@@ -3798,7 +3055,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			encoded.x = dot(DirectionalAmbient_row0, directionH);
 			encoded.y = dot(DirectionalAmbient_row1, directionH);
 			encoded.z = dot(DirectionalAmbient_row2, directionH);
-			return exp2(log2(encoded) * 2.2);
+			return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 		}
 #	endif
 
@@ -4194,7 +3451,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			posViewH.w = dot(reprojRow3, pos4);
 			float3 posView = posViewH.xyz / posViewH.www;
 
-			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 			float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
@@ -4207,13 +3465,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float posViewLen = rsqrt(posViewLenSq);
 			float3 viewDirNeg = -posView * posViewLen;
 
+			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
+
 #	ifdef AMBIENT
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 			float3 ambientSpecular = 0.0;
 #	endif
 
-			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 #	ifdef FO4_DS3_HOISTED_VIEW_LOG
 			float NdotV_view = saturate(dot(normalView, viewDirNeg));
 			float ambientFresLog = log2(1.0 - NdotV_view);
@@ -4224,6 +3483,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 			float shadow = ComputeDirectionalShadow(posView, linearizedDepth);
 
+			FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
@@ -4237,13 +3497,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
 #	if defined(DIRECTIONAL) && defined(WATER_EFFECTS)
-			float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(
-				posView,
-				ViewToWorld_row0,
-				ViewToWorld_row1,
-				ViewToWorld_row2,
-				PosAdjust,
-				input.position.xy);
+			float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(posView, input.position.xy);
 #	endif
 
 #	ifdef FO4_DS3_REASSOC_ORDER
@@ -4267,8 +3521,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float brdfModulator = 0.0;
 			float brdfShadowMix = 0.0;
 			if (isMaterial1) {
-				float skinNdotL = dot(matSample.xyz, LightVector.xyz);
-				float skinNdotV = dot(matSample.xyz, viewDirNeg);
+				float skinNdotL = dot(ShaderFixes::HairDirection(matStored), LightVector.xyz);
+				float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 				float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 				float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 
@@ -4381,14 +3635,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float visibilityGeom = tangentVL * visB;
 		visibilityGeom = visibilityGeom * (tangentSin / tangentDenom) + visA;
 #		endif
-		brdfShadowMix = NdotL_pos * visibilityGeom;
+		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 #	endif
 
 				// clang-format off
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w);
+														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
 				} else {
 #	endif
 				float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -4781,7 +4035,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 			float3 lightDir = toLight * rsqrt(toLightLenSq);
-			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 #	if defined(OG)
 			// OG reads albedo alpha before the normal because sampling is outside the material branch.
 			float albedoTopW = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv).w;
@@ -4821,8 +4076,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				float posViewLenInv = rsqrt(dot(-posView, -posView));
 				float3 viewDirNeg = -posView * posViewLenInv.xxx;
 #	endif
-				float skinNdotL = dot(matSample.xyz, lightDir);
-				float skinNdotV = dot(matSample.xyz, viewDirNeg);
+				float skinNdotL = dot(ShaderFixes::HairDirection(matStored), lightDir);
+				float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 				float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 				float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 #	ifndef SPECULAR
@@ -4886,14 +4141,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float tangentVL = max(tangentVLRaw, 0.0);
 		float visibilityGeom = visB * tangentVL;
 		visibilityGeom = visibilityGeom * tangentRatio + visA;
-		brdfShadowMix = NdotL_sat * visibilityGeom;
+		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_sat * visibilityGeom);
 #	endif
 #	ifdef SPECULAR
 				// clang-format off
 #		if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-																			 matSample.x, matSample.y, false, 0.0, matSample.w);
+																			 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRMetalHue(uv));
 				} else {
 #		endif
 				float3 halfVec = lightDir - posView * posViewLenInv;
@@ -5175,7 +4430,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 posView = posViewH.xyz / posViewH.www;
 
 			float materialCode = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy).w;
-			float2 normalEnc = FO4GBuffer::UnpackSphereMapXY(g_tGbufferNormal.Sample(g_sGbufferNormal, uv4.xy).xy);
+			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv4.xy).xy * 4.0 - 2.0;
 
 			float encodedZ = 1.0 - dot(normalEnc, normalEnc) * 0.5;
 			bool isMaterial1 = abs(materialCode * 255.0 - 1.0) < 0.25;
@@ -5392,12 +4647,6 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(POINTOMNI) || defined(HALFOMNI) || defined(SPOT) || defined(POINTSPOT)
 #		error "mixed light kinds; this family is DIRECTIONAL"
 #	endif
-#	if defined(LIGHT_TYPE)
-#		error "LIGHT_TYPE is not a native macro here"
-#	endif
-#	if defined(AMBIENT_IBL_IN_LIGHT)
-#		error "AMBIENT_IBL_IN_LIGHT is not a native macro here"
-#	endif
 #	if defined(GOBOPROJECTION)
 #		error "GOBOPROJECTION declares t7/s7 and is a different resource contract"
 #	endif
@@ -5561,7 +4810,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			ambientDiffuse.x = dot(DirectionalAmbient_row0, float4(normal, 1.0));
 			ambientDiffuse.y = dot(DirectionalAmbient_row1, float4(normal, 1.0));
 			ambientDiffuse.z = dot(DirectionalAmbient_row2, float4(normal, 1.0));
-			ambientDiffuse = FO4Ambient::Diffuse(pow(ambientDiffuse, 2.2), normal);
+			ambientDiffuse = FO4Ambient::Diffuse(pow(ShaderFixes::LogInput(ambientDiffuse), 2.2), normal, posView);
 
 			bool isMaterial1 = abs(material.z * 255.0 - 1.0) < 0.25;
 #	endif
@@ -5650,7 +4899,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		ambientReflected.x = dot(DirectionalAmbient_row0, float4(reflected, 1.0));
 		ambientReflected.y = dot(DirectionalAmbient_row1, float4(reflected, 1.0));
 		ambientReflected.z = dot(DirectionalAmbient_row2, float4(reflected, 1.0));
-		ambientSpecular = FO4Ambient::Specular((fresnel * pow(ambientReflected, 2.2)) * material.y);
+		ambientSpecular = FO4Ambient::Specular((fresnel * pow(ShaderFixes::LogInput(ambientReflected), 2.2)) * material.y);
 	}
 
 	output.specular = float4(splitShadow.xxx, 1.0) + float4(ambientSpecular, 0.0);
@@ -5828,7 +5077,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			encoded.x = dot(DirectionalAmbient_row0, directionH);
 			encoded.y = dot(DirectionalAmbient_row1, directionH);
 			encoded.z = dot(DirectionalAmbient_row2, directionH);
-			return exp2(log2(encoded) * 2.2);
+			return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 		}
 #	endif
 
@@ -5911,7 +5160,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 	float3 lightDir = LightVector.xyz;
 #	endif
 
-			float4 matSample = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matStored = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv);
+			float4 matSample = ShaderFixes::VanillaMaterial(matStored);
 #	ifdef DIRECTIONAL
 			float4 albedoSample = g_tGbufferAlbedo.Sample(g_sGbufferAlbedo, uv);
 #	elif defined(OG)
@@ -5931,13 +5181,13 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float3 viewDirNeg = -posView * posViewLen;
 #	endif
 
+			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
+
 #	ifdef AMBIENT
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
-			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 			float3 ambientSpecular = 0.0;
 #	endif
-
-			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 
 #	ifdef FO4_UNSHADOWED_AMBIENT_ROUGHNESS
 			float NdotV_raw = dot(normalView, viewDirNeg);
@@ -6007,8 +5257,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	else
 		float albedoAlpha = albedoSample.w;
 #	endif
-				float skinNdotL = dot(matSample.xyz, lightDir);
-				float skinNdotV = dot(matSample.xyz, viewDirNeg);
+				float skinNdotL = dot(ShaderFixes::HairDirection(matStored), lightDir);
+				float skinNdotV = dot(ShaderFixes::HairDirection(matStored), viewDirNeg);
 				float sinScaleL = sqrt(1.0 - min(skinNdotL * skinNdotL, 1.0));
 				float sinScaleV = sqrt(1.0 - min(skinNdotV * skinNdotV, 1.0));
 #	ifndef SPECULAR
@@ -6155,7 +5405,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #		else
 		visibilityGeom = visibilityGeom * tangentRatio + visA;
 #		endif
-		brdfShadowMix = NdotL_pos * visibilityGeom;
+		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 #	endif
 
 #	ifdef SPECULAR
@@ -6174,10 +5424,10 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 #			if defined(DIRECTIONAL)
 				brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w);
+														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
 #			else
 			brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-																		 matSample.x, matSample.y, false, 0.0, matSample.w);
+																		 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRMetalHue(uv));
 #			endif
 				} else {
 #		endif
@@ -6345,13 +5595,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			brdfSpecular *= parallaxShadowMult;
 #	endif
 #	if defined(DIRECTIONAL) && defined(WATER_EFFECTS)
-			float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(
-				posView,
-				ViewToWorld_row0,
-				ViewToWorld_row1,
-				ViewToWorld_row2,
-				PosAdjust,
-				input.position.xy);
+			float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(posView, input.position.xy);
 			finalDiffuse *= causticsMult;
 			FO4_SOFT_LOBE_SCALE(softDiffuse, causticsMult);
 			brdfSpecular *= causticsMult;
@@ -6451,7 +5695,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				dot(DirectionalAmbient_row0, directionH),
 				dot(DirectionalAmbient_row1, directionH),
 				dot(DirectionalAmbient_row2, directionH));
-			return exp2(log2(encoded) * 2.2);
+			return exp2(log2(ShaderFixes::LogInput(encoded)) * 2.2);
 		}
 
 		PS_OUTPUT main(PS_INPUT input)
@@ -6508,7 +5752,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float3 viewDirection = normalize(-positionView);
 
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, positionView, normalView);
-			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView);
+			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
 			float ndotv = dot(normalView, viewDirection);
 			float3 reflectionDirection = 2.0 * ndotv * normalView - viewDirection;
 			float oneMinusNdotV = 1.0 - saturate(ndotv);
@@ -6640,7 +5884,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				dot(DirectionalAmbient_row0, normalH),
 				dot(DirectionalAmbient_row1, normalH),
 				dot(DirectionalAmbient_row2, normalH));
-			float3 ambientLinear = exp2(log2(ambientEncoded) * 2.2);
+			float3 ambientLinear = exp2(log2(ShaderFixes::LogInput(ambientEncoded)) * 2.2);
 
 			float lobeA = saturate(dot(float3(-1.5, 1.0, 0.0) - eyeDirection, normalView));
 			float lobeB = saturate(dot(float3(1.0, 1.0, 0.0) - eyeDirection, normalView));
@@ -6649,7 +5893,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeB, CharacterLightParams.x,
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
-			float3 color = lightAmount * normalize(ambientLinear);
+			float3 color = lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
 
 			PS_OUTPUT output;
@@ -6770,7 +6014,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				dot(DirectionalAmbient_row0, normalH),
 				dot(DirectionalAmbient_row1, normalH),
 				dot(DirectionalAmbient_row2, normalH));
-			float3 ambientLinear = exp2(log2(ambientEncoded) * 2.2);
+			float3 ambientLinear = exp2(log2(ShaderFixes::LogInput(ambientEncoded)) * 2.2);
 
 			float lobeA = saturate(dot(float3(-1.5, 1.0, 0.0) - eyeDirection, normalView));
 			float lobeB = saturate(dot(float3(1.0, 1.0, 0.0) - eyeDirection, normalView));
@@ -6779,7 +6023,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeB, CharacterLightParams.x,
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
-			float3 color = lightAmount * normalize(ambientLinear);
+			float3 color = lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
 
 			PS_OUTPUT output;

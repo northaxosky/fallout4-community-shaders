@@ -6,6 +6,7 @@
 
 #if defined(PSHADER)
 #	include "FO4/FO4ShaderData.hlsli"
+#	include "FO4/Upscaling/UpscalingData.hlsli"
 
 typedef VS_OUTPUT PS_INPUT;
 
@@ -21,21 +22,22 @@ SamplerState LinearSampler : register(s0);
 Texture2D<float4> RefractionNormals : register(t0);
 Texture2D<float> DepthTex : register(t1);
 
-cbuffer JitterCB : register(b0)
-{
-	float2 jitter;
-	float2 pad0;
-};
-
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 
-	float2 originalUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
+	uint width;
+	uint height;
+	DepthTex.GetDimensions(width, height);
+	const float2 allocationDimensions = float2(width, height);
+	const float2 sourceScale = TrueSamplingDim / allocationDimensions;
+	const float2 maxSourceUv = (TrueSamplingDim - 0.5f) / allocationDimensions;
 
-	float2 uv = originalUV - (jitter * SharedData::BufferDim.zw);
+	float2 originalUV = clamp(input.TexCoord * sourceScale, 0.0f, maxSourceUv);
 
-	uv = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(uv, input.TexCoord);
+	float2 uv = originalUV - (Jitter * SharedData::BufferDim.zw);
+
+	uv = clamp(uv, 0.0f, maxSourceUv);
 
 	psout.RefractionNormals = RefractionNormals.SampleLevel(LinearSampler, uv, 0);
 	psout.Depth = DepthTex.SampleLevel(LinearSampler, uv, 0);

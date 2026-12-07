@@ -6,9 +6,9 @@
 #include "Render/ShaderDefineProvider.h"
 #include "Settings/LiveSettings.h"
 #include "Settings/SettingsMetadata.h"
+#include "Utils/CSUtil.h"
 
 #include <atomic>
-#include <exception>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -78,6 +78,8 @@ namespace cs
 		// Framework-owned live switch; opt-outs are always switched on.
 		virtual bool SupportsEnableToggle() const { return true; }
 		virtual bool DefaultEnabled() const { return true; }
+		// The `load` value when the TOML has none; existing users get it too.
+		virtual bool DefaultLoaded() const { return false; }
 		// Effective state: the switch, unless shader ownership suspends the feature.
 		bool IsEnabled() const noexcept
 		{
@@ -91,7 +93,11 @@ namespace cs
 		bool IsSuspended() const noexcept { return _suspended.load(std::memory_order_acquire); }
 
 		// Configure must remain side-effect-free.
-		virtual bool Configure(const toml::table&, std::string&) { return true; }
+		virtual bool Configure(const toml::table& a_table, std::string& a_error)
+		{
+			auto* live = GetLiveSettings();
+			return !live || live->Configure(a_table, a_error);
+		}
 		virtual void Load() {}
 		virtual ActivationResult Activate();
 		virtual void OnDataLoaded() {}
@@ -147,7 +153,10 @@ namespace cs
 		virtual void DrawDebug() {}
 
 		virtual std::span<const FeatureDebugView> GetDebugViews() const noexcept { return {}; }
-		virtual void SetDebugView(std::string_view) noexcept {}
+		// Selected GetDebugViews() index plus one; zero while none is selected.
+		std::uint32_t GetDebugView() const noexcept { return _debugView.load(std::memory_order_acquire); }
+		// Runs after every host selection, with the view it replaced.
+		virtual void OnDebugViewSelected(std::uint32_t) noexcept {}
 		// Render thread only; the texture is borrowed until the next render callback.
 		virtual FullscreenDebugData GetFullscreenDebugData() const noexcept { return {}; }
 
@@ -245,6 +254,7 @@ namespace cs
 		bool _loaded = false;
 		std::atomic_bool _enabled{ true };
 		std::atomic_bool _suspended{ false };
+		std::atomic_uint32_t _debugView{ 0 };
 		std::string _loadFailureReason;
 	};
 
@@ -271,11 +281,11 @@ namespace cs
 		std::atomic<std::uint8_t> _bits{ 0 };
 	};
 
-	// Owns the registration/operational flags and the common injection validation.
+	// Owns the operational flags and the common injection validation.
 	class ShaderInjectionFeature : public Feature
 	{
 	public:
-		// Registered, prerequisites, routes, variants; validated if all pass.
+		// Prerequisites, routes, variants; validated if all pass.
 		bool ValidateShaderInjections(std::string& a_error) final;
 		bool IsInjectionOperational() const noexcept { return _injectionsOperational.load(std::memory_order_acquire); }
 		std::string GetInjectionValidationError() const;
@@ -284,14 +294,12 @@ namespace cs
 		bool FollowsShaderOwnership() const override { return true; }
 
 	protected:
-		virtual std::string_view GetRegistrationFailureMessage() const { return "the shader contribution did not register"; }
 		// Runs before route validation; the feature's own readiness checks.
 		virtual bool ValidateInjectionPrerequisites(std::string&) { return true; }
 		// Runs after route validation, once the routes exist.
 		virtual bool PrepareInjectionVariants(std::string&) { return true; }
 		static bool RequireSharedData(std::string& a_error, std::string_view a_consequence = {});
 
-		std::atomic_bool _registrationsReady{ false };
 		// Permanently drops the feature's injections, e.g. after a quarantine.
 		void RevokeInjections() noexcept { _injectionsOperational.Set(InjectionGate::kValidated, false); }
 
@@ -360,10 +368,26 @@ namespace cs
 				return;
 			try {
 				a_fn();
-			} catch (const std::exception& e) {
-				QuarantineRuntimeCallback(a_feature, a_phase, e.what());
 			} catch (...) {
-				QuarantineRuntimeCallback(a_feature, a_phase, "non-standard exception");
+				QuarantineRuntimeCallback(a_feature, a_phase, util::CurrentExceptionMessage());
+			}
+		}
+
+		// Quarantines the feature on a throw, then rethrows to the caller.
+		template <class Fn, class OnFailure = void (*)(const std::string&)>
+		decltype(auto) QuarantineOnThrow(
+			Feature& a_feature,
+			std::string_view a_phase,
+			Fn&& a_fn,
+			OnFailure&& a_onFailure = [](const std::string&) {})
+		{
+			try {
+				return a_fn();
+			} catch (...) {
+				const auto reason = util::CurrentExceptionMessage();
+				QuarantineRuntimeCallback(a_feature, a_phase, reason);
+				a_onFailure(reason);
+				throw;
 			}
 		}
 
@@ -378,6 +402,8 @@ namespace cs
 			std::string_view a_phase,
 			std::string& a_error,
 			const settings::ComparisonKey* a_key = nullptr);
+		// Drops override values the feature cannot read; one warning each.
+		static void SanitizeOverrides(const Feature& a_feature, toml::table& a_overrides, std::vector<std::string>& a_warnings);
 		// Absent keys mean the default; `enabled` composes in.
 		std::optional<settings::PreparedLiveSettings> PrepareLiveSettingsFromOverrides(
 			Feature& a_feature,
@@ -438,6 +464,13 @@ namespace cs
 		std::atomic<Feature*> _fullscreenDebugFeature{ nullptr };
 		bool _d3d11ReadyDone = false;
 		std::string _ownershipSummary;
+	};
+
+	// A static instance registers T; kAllFeatureKeys order is lifecycle order.
+	template <class T>
+	struct AutoRegister
+	{
+		AutoRegister() { FeatureManager::Get().Register(T::GetSingleton()); }
 	};
 }
 

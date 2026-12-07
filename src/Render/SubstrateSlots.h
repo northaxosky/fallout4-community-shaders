@@ -90,9 +90,9 @@ namespace cs::render
 	// Reflections, environment, then the cube water and SSLR name themselves.
 	inline constexpr SlotBlock kDynamicCubemapsSlot{ SlotKind::kTexture, kSlotPixel, true, 30,
 		{ "EnvReflectionsTexture", "EnvTexture", "" } };
-	// Environment, reflections, then the box-mipped sharp twin.
-	inline constexpr SlotBlock kDynamicCubemapsCompositionSlot{ SlotKind::kTexture, kSlotPixel, true, 39,
-		{ "EnvTexture", "EnvReflectionsTexture", "SharpReflectionsTexture" } };
+	// The box-mipped twin of the reflections cube.
+	inline constexpr SlotBlock kDynamicCubemapsCompositionSlot{ SlotKind::kTexture, kSlotPixel, true, 41,
+		{ "SharpReflectionsTexture" } };
 	inline constexpr SlotBlock kParallaxShadowSlot{ SlotKind::kTexture, kSlotPixel, true, 66, { "ParallaxShadowTexture" } };
 	inline constexpr SlotBlock kLlfStrictSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 3, { "StrictLightData" } };
 	inline constexpr SlotBlock kLlfRasterSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 11, { "LightLimitFixDraw" } };
@@ -111,7 +111,6 @@ namespace cs::render
 		{ "TerrainBlendingMaskTexture" } };
 	inline constexpr SlotBlock kTerrainBlendingReplaySlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TerrainBlendingDraw" } };
-	inline constexpr SlotBlock kVanillaPbrLiveLODSlot{ SlotKind::kTexture, kSlotPixel, true, 42, { "LiveLODTexture" } };
 	// Stock DFComposite's probe cube.
 	inline constexpr SlotBlock kVanillaPbrAuthoredCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 8, { "g_tIblProbeCube" } };
 	inline constexpr SlotBlock kVolumetricShadowsMapSlot{ SlotKind::kTexture, kSlotPixel, true, 18, { "SharedShadowMap" } };
@@ -131,6 +130,10 @@ namespace cs::render
 		{ "SkylightingProbeCoverage", "SkylightingZenithDepth" } };
 	inline constexpr SlotBlock kTerrainShadowsHeightSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 60,
 		{ "ShadowHeightTexture" } };
+	inline constexpr SlotBlock kVanillaPbrEnvmapTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "EnvmapTableTexture" } };
+	// The prepass MRT2 envmap slot, for the light passes only.
+	inline constexpr SlotBlock kVanillaPbrEnvironmentSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 43,
+		{ "EnvironmentGBufferTexture" } };
 
 	// Compute, by owner.
 	inline constexpr SlotBlock kLlfTiledSlot{ SlotKind::kTexture, kSlotCompute, false, 8, { "LightLimitFixLights" } };
@@ -148,9 +151,10 @@ namespace cs::render
 		&kCloudOverlayConstantsSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kParallaxShadowSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
-		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrLiveLODSlot,
+		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kIblSHSlot, &kSsgiConsumerSlot,
-		&kSkylightingProbeSlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kLlfTiledSlot
+		&kSkylightingProbeSlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kVanillaPbrEnvironmentSlot,
+		&kLlfTiledSlot
 	};
 }

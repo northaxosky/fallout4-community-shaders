@@ -13,6 +13,7 @@
 #include "Render/ShaderInjection.h"
 #include "Render/SkyReflectionCube.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/CSUtil.h"
 
 #include <Windows.h>
 
@@ -48,28 +49,6 @@ namespace cs::engine
 		thread_local const ActiveBeginTechnique* t_activeBeginTechnique =
 			nullptr;
 
-		// Restores the previous value so nested engine calls on one thread unwind correctly.
-		template <class T>
-		class ThreadLocalPointerScope
-		{
-		public:
-			ThreadLocalPointerScope(T*& a_slot, T* a_value) noexcept :
-				_slot(a_slot),
-				_previous(a_slot)
-			{
-				_slot = a_value;
-			}
-
-			~ThreadLocalPointerScope() noexcept { _slot = _previous; }
-
-			ThreadLocalPointerScope(const ThreadLocalPointerScope&) = delete;
-			ThreadLocalPointerScope& operator=(const ThreadLocalPointerScope&) = delete;
-
-		private:
-			T*& _slot;
-			T* _previous;
-		};
-
 		struct BeginTechniqueHook
 		{
 			static bool thunk(
@@ -84,7 +63,8 @@ namespace cs::engine
 					.vertexShaderId = a_vertexShaderId,
 					.pixelShaderId = a_pixelShaderId
 				};
-				const ThreadLocalPointerScope scope(t_activeBeginTechnique, &active);
+				// Nested engine calls on one thread unwind to the outer technique.
+				const util::ScopedValue scope{ t_activeBeginTechnique, &active };
 				const bool result = func(
 					a_shader,
 					a_vertexShaderId,
@@ -333,7 +313,7 @@ namespace cs::engine
 					return;
 				}
 				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kImmediate);
-				const ThreadLocalPointerScope scope(t_prepassLane, &request);
+				const util::ScopedValue scope{ t_prepassLane, &request };
 				func(a_self, a_pass);
 			}
 
@@ -392,7 +372,7 @@ namespace cs::engine
 				if (!g_prepassLaneActive || !a_pass || (a_pass->passEnum & kPrepassLandscapeBit) != 0)
 					return func(a_self, a_pass);
 				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer);
-				const ThreadLocalPointerScope scope(t_prepassLane, &request);
+				const util::ScopedValue scope{ t_prepassLane, &request };
 				return func(a_self, a_pass);
 			}
 

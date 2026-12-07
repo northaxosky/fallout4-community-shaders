@@ -11,10 +11,5 @@
 | Forced | History persists across render-size changes | History resets when the working size changes | FO4 dynamic resolution keeps targets at allocation size |
 | Divergence | Fog gray is the shaded main color | Unblended 2D fog (no `COMPOSITE_SCENE_BLEND`) skips `ComposeDiffuse`; its desaturation luminance is the native diffuse | Output is fog color and alpha, so composing only shifted its gray term |
 | Divergence | AOPower default 1, range 0-6 | Default 4, range 0-12 | Calibrated for interiors dominated by placed lights |
+| N/A | Cleared while a flat world map (FlatMapMarkersSSE) is open | | FO4 has no 3D world-map scene |
 | Pending | Specular consumers beyond native cube SH/HQ | Other specular provider families need adapters | |
-
-## Upstream bugs
-
-- `gi.cs.hlsl`: the experimental specular half-angle calculation uses inconsistent angular units.
-- `Deferred.cpp`: experimental HQ specular binds null diffuse Y/CoCg SRVs although `DeferredCompositeCS.hlsl` still samples them.
-- `gi.cs.hlsl`: experimental specular radiance is also weighted by the diffuse new-bit count.

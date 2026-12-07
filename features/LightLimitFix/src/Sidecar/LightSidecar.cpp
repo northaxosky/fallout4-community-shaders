@@ -72,13 +72,24 @@ namespace cs::features::light_limit_fix
 		return changed;
 	}
 
+	void LightSidecar::Entry::RestoreNativeRadius()
+	{
+		owner->SetRadius(data.nativeRadius);
+		data.shaderData.radius = data.nativeRadius;
+	}
+
 	void LightSidecar::RestoreNativeRadii()
 	{
 		for (auto& [light, entry] : _lights) {
 			(void)light;
-			entry.owner->SetRadius(entry.data.nativeRadius);
-			entry.data.shaderData.radius = entry.data.nativeRadius;
+			entry.RestoreNativeRadius();
 		}
+	}
+
+	void LightSidecar::RestoreNativeRadius(const RE::NiLight& a_light)
+	{
+		if (const auto it = _lights.find(&a_light); it != _lights.end())
+			it->second.RestoreNativeRadius();
 	}
 
 	void LightSidecar::RemoveReference(RE::TESFormID a_reference)

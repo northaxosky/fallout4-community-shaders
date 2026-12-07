@@ -101,7 +101,7 @@ namespace cs::render
 		[[nodiscard]] ID3D11DeviceContext4* GetD3D11Context() const noexcept { return _context11.get(); }
 		[[nodiscard]] ID3D12Device* GetD3D12Device() const noexcept { return _device12.get(); }
 		// The device beneath the vendor wrapper; null if it could not be unwrapped.
-		[[nodiscard]] ID3D12Device* GetCaptureDevice() const noexcept { return _captureDevice12.get(); }
+		[[nodiscard]] ID3D12Device* NativeDevice() const noexcept { return _nativeDevice12.get(); }
 		[[nodiscard]] ID3D12CommandQueue* GetCommandQueue() const noexcept { return _queue.get(); }
 		[[nodiscard]] ID3D12CommandQueue* GetRetirementQueue() const noexcept { return _retirementQueue.get(); }
 		[[nodiscard]] ID3D12Fence* GetRetirementFence12() const noexcept { return _inputRetirementFence12.get(); }
@@ -116,7 +116,7 @@ namespace cs::render
 			SubmissionRing& a_ring, UINT& a_cursor, SubmissionRecord*& a_record) noexcept;
 
 		// D3D11 work recorded so far finishes before the next queue submission.
-		void QueueWaitsForD3D11();
+		[[nodiscard]] HRESULT JoinD3D11() noexcept;
 		// Signals the queue after a submission; the value retires that submission.
 		[[nodiscard]] std::uint64_t SignalQueue();
 		[[nodiscard]] HRESULT D3D11WaitsForQueue(std::uint64_t a_value) noexcept;
@@ -135,12 +135,15 @@ namespace cs::render
 		[[nodiscard]] HRESULT WaitForSubmission(const SubmissionRecord& a_record) noexcept;
 		[[nodiscard]] HRESULT WaitForGpu() noexcept;
 		[[nodiscard]] HRESULT WaitForInputRetirementGpu() noexcept;
+		// Blocks on the bridge event until a_fence reaches a_value.
+		[[nodiscard]] HRESULT WaitForFence(ID3D12Fence* a_fence, UINT64 a_value) noexcept;
+		[[nodiscard]] HRESULT SignalAndWait(ID3D12CommandQueue* a_queue, ID3D12Fence* a_fence, UINT64 a_value) noexcept;
 
 		winrt::com_ptr<ID3D11Device5> _device11;
 		winrt::com_ptr<ID3D11DeviceContext4> _context11;
 		winrt::com_ptr<ID3D12DeviceFactory> _deviceFactory;
 		winrt::com_ptr<ID3D12Device> _device12;
-		winrt::com_ptr<ID3D12Device> _captureDevice12;
+		winrt::com_ptr<ID3D12Device> _nativeDevice12;
 		winrt::com_ptr<ID3D12CommandQueue> _queue;
 		winrt::com_ptr<ID3D12CommandQueue> _retirementQueue;
 		D3D12GpuTimer _gpuTimer;

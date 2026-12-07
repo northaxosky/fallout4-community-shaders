@@ -5,17 +5,19 @@
 #include "HDRCapture.h"
 #include "HDRDisplaySettings.h"
 #include "Render/Engine.h"
+#include "Render/FullscreenPass.h"
 #include "Render/HdrCompose.h"
 #include "ShaderDefines.h"
 
 #include <Windows.h>
 #include <d3d11.h>
+#include <winrt/base.h>
 
 #include <atomic>
 
 namespace cs::features
 {
-	// HDR through the presenter's container; the UI lands alone in the proxy.
+	// HDR through the presenter's container; the UI draws onto the fp16 scene.
 	class HDRDisplay : public ShaderFeature<hdr_display_shader::kShaderDefines>
 	{
 	public:
@@ -33,12 +35,13 @@ namespace cs::features
 			return "HDR10 output for HDR displays with configurable paper white and peak brightness.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
+		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void WriteSharedFrameData(render::SharedDataCB& a_shared) override;
 		void DrawSettings() override;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
+		// uiBrightness is the interface seed the frame drawn so far carries.
 		[[nodiscard]] render::hdr::OutputSettings GetOutputSettings() const noexcept;
 
 		// First run only: HDR starts on when Windows HDR is on for the game's monitor.
@@ -52,18 +55,19 @@ namespace cs::features
 		// True while the frame renders HDR: enabled, with a container to present it.
 		[[nodiscard]] bool IsHdrActive() const noexcept;
 
-		// The split frame as PQ (a_hdr) or gamma 2.2; null when not split.
-		[[nodiscard]] const buffer::Texture2D* ComposeCapture(bool a_hdr, bool a_interface);
+		// The drawn frame, or a_scene (its pre-UI copy), as PQ (a_hdr) or gamma 2.2.
+		[[nodiscard]] const buffer::Texture2D* ComposeCapture(bool a_hdr, ID3D11ShaderResourceView* a_scene = nullptr);
+		// The drawn frame with the interface seed undone; null when it has none.
+		[[nodiscard]] const buffer::Texture2D* UnseedFrame();
 
 	private:
 		HDRDisplay() = default;
 
-		std::string_view GetRegistrationFailureMessage() const override { return "HDR Display could not register its imagespace shader define."; }
-
-		// Start of Render_UI: the interface layer redirects the target to the scene.
-		void OnPreImagespace();
-		// The scene is final; the interface takes the proxy. Idempotent for pauses.
-		void SeparateInterface();
+		// The scene is final: pre-scale it by 1 / interface brightness.
+		void SeedInterface();
+		// Multiplies a_target by a_scale; false if the pass could not run.
+		[[nodiscard]] bool ScaleTarget(ID3D11DeviceContext& a_context, ID3D11RenderTargetView& a_target,
+			UINT a_width, UINT a_height, float a_scale);
 
 		settings::LiveSettings<hdr_display::kSchema> _live{ { .normalize = [](Settings& a_settings) {
 																  // Paper white stays below peak, as upstream clamps it.
@@ -76,6 +80,11 @@ namespace cs::features
 				return defaults; } } };
 		const Settings& _settings = _live.Get();
 		hdr_display::CaptureComposer _capture;
+		render::FullscreenPass _scalePass;
+		winrt::com_ptr<ID3D11PixelShader> _scalePS;
+		winrt::com_ptr<ID3D11BlendState> _scaleBlend;
+		winrt::com_ptr<ID3D11Buffer> _scaleConstants;
+		std::atomic<float> _seed{ 1.0f };
 		std::atomic_bool _displayKnown{ false };
 		std::atomic_bool _displaySupportsHdr{ false };
 		std::atomic_bool _windowsHdrOn{ false };

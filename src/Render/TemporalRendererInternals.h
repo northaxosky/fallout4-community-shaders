@@ -88,10 +88,10 @@ namespace cs::render::renderer_detail
 	constexpr auto kVatsMaskTarget = RE::BSGraphics::RenderTargetID::kMenuBackground;
 	constexpr auto kRefractionNormalTarget = RE::BSGraphics::RenderTargetID::kRefractionNormals;
 
-	inline std::string_view UpscaleMethodName(TemporalRenderer::UpscaleMethod a_method) noexcept
+	inline std::string_view UpscaleMethodName(temporal::SuperResolutionMethod a_method) noexcept
 	{
 		// Renderer telemetry historically names disabled super resolution "None".
-		return a_method == TemporalRenderer::UpscaleMethod::kNone ?
+		return a_method == temporal::SuperResolutionMethod::kNone ?
 		           "None" :
 		           temporal::presentation::Name(a_method);
 	}
@@ -271,25 +271,6 @@ namespace cs::render::renderer_detail
 			return false;
 		}
 		a_texture.copy_from(texture);
-		a_texture->GetDesc(&a_desc);
-		return true;
-	}
-
-	inline bool TryGetFrameBufferTexture(
-		winrt::com_ptr<ID3D11Texture2D>& a_texture,
-		D3D11_TEXTURE2D_DESC& a_desc) noexcept
-	{
-		auto* rtv = cs::engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kFrameBuffer);
-		if (!rtv) {
-			return false;
-		}
-
-		winrt::com_ptr<ID3D11Resource> resource;
-		rtv->GetResource(resource.put());
-		if (!resource || FAILED(resource->QueryInterface(IID_PPV_ARGS(a_texture.put())))) {
-			return false;
-		}
-
 		a_texture->GetDesc(&a_desc);
 		return true;
 	}

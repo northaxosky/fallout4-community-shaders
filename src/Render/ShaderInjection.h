@@ -79,7 +79,6 @@ namespace cs::engine
 
 	// Render thread: publish the completed frame, including forward draws after composite.
 	void BeginShaderInjectionFrame(std::uint32_t a_frame) noexcept;
-	void RecordShaderInjectionD3DBinds(std::uint32_t a_count = 1) noexcept;
 	// Bind to the active scope's stage (pixel without a scope); capture overwritten engine slots.
 	void BindInjectionShaderResources(ID3D11DeviceContext*, UINT, UINT, ID3D11ShaderResourceView* const*) noexcept;
 	void BindInjectionSamplers(ID3D11DeviceContext*, UINT, UINT, ID3D11SamplerState* const*) noexcept;
@@ -157,7 +156,6 @@ namespace cs::engine
 		ID3D11DepthStencilView* _depth = nullptr;
 		bool _targetsCaptured = false;
 	};
-	using ScopedPixelShaderInjectionBindings = ScopedShaderInjectionBindings;
 
 	using ShaderInjectionDefines = std::map<std::string, std::string, std::less<>>;
 	using ShaderInjectionBindCallback = std::function<void(ID3D11DeviceContext*)>;
@@ -191,7 +189,6 @@ namespace cs::engine
 		std::size_t contributors = 0;
 		std::size_t observedComputeShaders = 0;
 		std::uint64_t computeBindCalls = 0;
-		ShaderInjectionDefines defines;
 		std::string publicationError;
 		std::uint64_t matches = 0;
 		std::uint64_t substitutions = 0;

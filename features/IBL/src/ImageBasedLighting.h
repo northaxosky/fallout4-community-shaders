@@ -12,7 +12,6 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 
 #include <winrt/base.h>
 
@@ -42,7 +41,6 @@ namespace cs::features
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void Prepass() override;
 		void DrawSettings() override;
-		void OnEnabledChanged(bool a_enabled) noexcept override;
 
 		bool DefaultEnabled() const override { return false; }
 		weather::Profiles* GetWeatherProfiles() override { return &_weather; }
@@ -53,13 +51,11 @@ namespace cs::features
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&) override;
 
 	private:
-		std::string_view GetRegistrationFailureMessage() const override;
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		ImageBasedLighting() = default;
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
-		void PublishSettings();
 		// The evaluated settings for the current frame; render thread only.
 		struct FrameState
 		{
@@ -76,10 +72,8 @@ namespace cs::features
 		// Zeroes the target when the source is absent.
 		void Project(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_source, buffer::Texture2D& a_target, std::string_view a_pass);
 
-		settings::LiveSettings<image_based_lighting::kSchema> _live{ { .finalize = [this](const Settings&) { PublishSettings(); } } };
+		settings::LiveSettings<image_based_lighting::kSchema> _live;
 		const Settings& _settings = _live.Get();
-		Settings _published;
-		mutable std::mutex _settingsMutex;
 		weather::VariableRegistry<std::remove_cv_t<decltype(image_based_lighting::kWeatherSchema)>> _weather{
 			image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables
 		};
@@ -91,8 +85,6 @@ namespace cs::features
 		std::atomic_bool _resourcesReady{ false };
 		// The sky cube provider runs before the pack.
 		std::atomic_bool _wantsSkyCube{ false };
-		// The SH textures hold projections until cleared once after a disable.
-		std::atomic_bool _clearPending{ false };
 
 		struct Counters
 		{

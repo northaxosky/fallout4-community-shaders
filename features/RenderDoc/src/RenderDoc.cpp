@@ -171,11 +171,6 @@ namespace cs::features
 
 	}
 
-	bool RenderDoc::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void RenderDoc::Load()
 	{
 		L->info("Settings: dll={} folder={} capture_frame_count={} capture_target={} capture={} alternate_capture={}",
@@ -249,7 +244,7 @@ namespace cs::features
 		ApplyCapturePath();
 		_captures.Attach(_api);
 		_captureCount.store(_captures.Count(), std::memory_order_relaxed);
-		shader_cache::SetDebugCompile(true);
+		shader_cache::SetDebugCompile(_settings.unoptimizedShaders ? shader_cache::DebugCompile::kUnoptimized : shader_cache::DebugCompile::kOptimized);
 		L->info("RenderDoc runtime loaded from '{}'", pathUtf8);
 		return true;
 	}
@@ -581,11 +576,6 @@ namespace cs::features
 		return kPerformanceWarning;
 	}
 
-	void RenderDoc::DrawOverlay()
-	{
-		ApplyPendingComments();
-	}
-
 	void RenderDoc::OnFrameBoundary()
 	{
 		ApplyPendingComments();
@@ -676,6 +666,7 @@ namespace cs::features
 
 			field(&Settings::dllPath, { .label = "DLL path" });
 			field(&Settings::captureFolder, { .label = "Capture folder" });
+			field(&Settings::unoptimizedShaders, { .label = "Unoptimized shaders" });
 
 			field(&Settings::captureFrameCount);
 			dmui::ui::TextDisabled("Required free space: %llu MiB.",
@@ -779,13 +770,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				cs::FeatureManager::Get().Register(RenderDoc::GetSingleton());
-			}
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<RenderDoc> _autoRegister;
 	}
 }

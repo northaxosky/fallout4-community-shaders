@@ -17,7 +17,6 @@ namespace cs::render::temporal
 		kFSR4,
 		kCount
 	};
-	using UpscaleMethod = SuperResolutionMethod;
 
 	enum class FrameGenerationMethod : std::uint8_t
 	{
@@ -31,18 +30,28 @@ namespace cs::render::temporal
 	inline constexpr std::uint32_t kMaxLatencyReductionValue = 2;
 
 	inline constexpr std::uint32_t kMaxUpscaleMethodValue =
-		static_cast<std::uint32_t>(UpscaleMethod::kFSR4);
+		static_cast<std::uint32_t>(SuperResolutionMethod::kFSR4);
 
-	constexpr bool IsExternalUpscaler(UpscaleMethod a_method) noexcept
+	constexpr bool IsExternalUpscaler(SuperResolutionMethod a_method) noexcept
 	{
 		switch (a_method) {
-		case UpscaleMethod::kFSR3:
-		case UpscaleMethod::kDLSS:
-		case UpscaleMethod::kFSR4:
+		case SuperResolutionMethod::kFSR3:
+		case SuperResolutionMethod::kDLSS:
+		case SuperResolutionMethod::kFSR4:
 			return true;
 		default:
 			return false;
 		}
+	}
+
+	constexpr bool IsFsrFamily(SuperResolutionMethod a_method) noexcept
+	{
+		return a_method == SuperResolutionMethod::kFSR3 || a_method == SuperResolutionMethod::kFSR4;
+	}
+
+	constexpr bool IsFsrFamily(FrameGenerationMethod a_method) noexcept
+	{
+		return a_method == FrameGenerationMethod::kFSR3 || a_method == FrameGenerationMethod::kFSR4;
 	}
 
 	struct UpscalingSettings
@@ -50,7 +59,7 @@ namespace cs::render::temporal
 		// Renderer-facing enablement is derived from upscaleMethod. It is not
 		// persisted as an independent user setting.
 		bool enabled = true;
-		std::uint32_t upscaleMethod = (std::uint32_t)UpscaleMethod::kDLSS;
+		std::uint32_t upscaleMethod = (std::uint32_t)SuperResolutionMethod::kDLSS;
 		std::uint32_t qualityMode = 1;  // 1=Quality, 2=Balanced, 3=Performance, 4=Ultra Performance, 0=Native AA
 		std::uint32_t streamlineLogLevel = 0;
 		float sharpnessFSR = 0.0f;

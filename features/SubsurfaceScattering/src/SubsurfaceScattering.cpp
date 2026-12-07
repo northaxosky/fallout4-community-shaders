@@ -55,11 +55,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool SubsurfaceScattering::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void SubsurfaceScattering::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, cs::engine::AttachPrepassExtraTargets)) {
@@ -81,7 +76,6 @@ namespace cs::features
 			FailLoad("Subsurface Scattering skin bounds hook could not register.");
 			return;
 		}
-		_registrationsReady = true;
 	}
 
 	void SubsurfaceScattering::OnDataLoaded()
@@ -105,7 +99,7 @@ namespace cs::features
 
 	void SubsurfaceScattering::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!_registrationsReady || !a_device)
+		if (!a_device)
 			return;
 		try {
 			_constants = std::make_unique<cs::buffer::ConstantBuffer>(cs::buffer::ConstantBufferDesc<sss::Constants>());
@@ -228,8 +222,9 @@ namespace cs::features
 
 	void SubsurfaceScattering::UpdateConsumer(bool a_produced)
 	{
-		const ConsumerCB data{ a_produced, {} };
-		if (_consumerData && _consumerData->Produced == data.Produced)
+		// Forcing the native flag on must not blur skin the user's INI left unblurred.
+		const ConsumerCB data{ .Produced = a_produced, .NativeDisabled = _native && !_native->screenSpaceSubsurfaceScattering };
+		if (_consumerData == data)
 			return;
 		_consumer->Update(data);
 		_consumerData = data;
@@ -254,23 +249,26 @@ namespace cs::features
 		// FO4: Prepare masks out first-person skin, so it never needs a dispatch.
 		if (accumulator->firstPerson || !cs::engine::IsWorldAccumulator(accumulator))
 			return;
+		const auto& bound = a_call.geometry->worldBound;
+		// A fixed, empty or non-finite bound may miss the skin; go full screen.
+		if (a_call.geometry->HasFlag(RE::NiAVObject::Flag::kFixedWorldBound) || !(bound.fRadius > 0.0f) || !std::isfinite(bound.fRadius + bound.center.x + bound.center.y + bound.center.z))
+			self->_skinFullScreen.store(true, std::memory_order_relaxed);
 		const auto index = self->_skinBoundCount.fetch_add(1, std::memory_order_relaxed);
-		if (index < kMaxSkinBounds) {
-			const auto& bound = a_call.geometry->worldBound;
+		if (index < kMaxSkinBounds)
 			self->_skinBounds[index] = { { bound.center.x, bound.center.y, bound.center.z }, bound.fRadius };
-		}
 	}
 
 	render::PixelRect SubsurfaceScattering::ResolveSkinRect()
 	{
 		// Overflow keeps counting, so a full buffer widens to the whole frame.
 		const auto count = _skinBoundCount.exchange(0, std::memory_order_relaxed);
+		const bool fullScreen = _skinFullScreen.exchange(false, std::memory_order_relaxed);
 		if (!count)
 			return {};
 		const auto extent = cs::render::GetRenderResolution().render;
 		const auto full = cs::render::PixelRect::Full(extent);
 		const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
-		if (!camera || !extent.IsValid() || count > kMaxSkinBounds)
+		if (!camera || !extent.IsValid() || count > kMaxSkinBounds || fullScreen)
 			return full;
 		// Separable taps reach 6 blur radii in world units past the skin.
 		const float reach = _settings.ssMode == sss::kSeparable ? 6.0f * (std::max)(_settings.baseProfileBlurRadius, _settings.humanProfileBlurRadius) : 0.0f;
@@ -351,7 +349,7 @@ namespace cs::features
 			constexpr float kClear[4]{};
 			context->ClearUnorderedAccessViewFloat(t.mask->uav.get(), kClear);
 			// Keeps the preview free of stale texels beyond the rect.
-			if (_preview == Preview::kDiffuse)
+			if (SelectedPreview() == Preview::kDiffuse)
 				context->ClearUnorderedAccessViewFloat(t.diffuseNoAlbedo->uav.get(), kClear);
 			pass.Run(_prepare.get(), { normals, material, albedo, rawDepth, profile },
 				{ t.mask->uav.get(), t.normal->uav.get(), t.albedo->uav.get() }, width, height, 8, "SubsurfaceScattering::Prepare");
@@ -390,17 +388,10 @@ namespace cs::features
 		return views;
 	}
 
-	void SubsurfaceScattering::SetDebugView(std::string_view a_view) noexcept
-	{
-		_preview = a_view == "mask"    ? Preview::kMask :
-		           a_view == "diffuse" ? Preview::kDiffuse :
-		                                 Preview::kNone;
-	}
-
 	FeatureDebugTexture SubsurfaceScattering::GetDebugTexture(Preview a_view) const
 	{
 		FeatureDebugTexture result{ .unavailableText = "Buffer not allocated." };
-		if (_preview == a_view && _resourcesReady) {
+		if (SelectedPreview() == a_view && _resourcesReady) {
 			result.texture = (a_view == Preview::kMask ? _textures.mask : _textures.diffuseNoAlbedo)->srv.get();
 			result.width = _textures.width;
 			result.height = _textures.height;
@@ -410,7 +401,7 @@ namespace cs::features
 
 	void SubsurfaceScattering::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
-		a_sink.Field("hooks_registered", _registrationsReady.load()).Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("typed_uav_unsupported", _unsupported.load()).Field("produced", _produced.load()).Field("dispatches", static_cast<std::int64_t>(_dispatches.load())).Field("skin_drawn", SkinDrawnThisFrame()).Field("world_skin_drawn", _skinRectPixels.load(std::memory_order_relaxed) != 0).Field("skin_rect_pixels", static_cast<std::int64_t>(_skinRectPixels.load(std::memory_order_relaxed))).Field("skipped_frames", static_cast<std::int64_t>(_skippedFrames.load(std::memory_order_relaxed))).Field("mode", _lastMode.load() == sss::kSeparable ? "separable" : "burley").Field("native_controls_applied", _nativeApplied.load()).Dimensions("working", _textures.width, _textures.height);
+		a_sink.Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("typed_uav_unsupported", _unsupported.load()).Field("produced", _produced.load()).Field("dispatches", static_cast<std::int64_t>(_dispatches.load())).Field("skin_drawn", SkinDrawnThisFrame()).Field("world_skin_drawn", _skinRectPixels.load(std::memory_order_relaxed) != 0).Field("skin_rect_pixels", static_cast<std::int64_t>(_skinRectPixels.load(std::memory_order_relaxed))).Field("skipped_frames", static_cast<std::int64_t>(_skippedFrames.load(std::memory_order_relaxed))).Field("mode", _lastMode.load() == sss::kSeparable ? "separable" : "burley").Field("native_controls_applied", _nativeApplied.load()).Dimensions("working", _textures.width, _textures.height);
 		cs::render::profiling::CollectPassTimings(a_sink, *this);
 	}
 
@@ -478,10 +469,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { cs::FeatureManager::Get().Register(SubsurfaceScattering::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<SubsurfaceScattering> _autoRegister;
 	}
 }

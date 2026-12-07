@@ -14,6 +14,7 @@
 #include "World/Sky.h"
 #include "World/Weather.h"
 
+#include <REX/TScopeExit.h>
 #include <d3d11.h>
 
 #include <algorithm>
@@ -43,9 +44,10 @@ namespace cs::engine
 		using FaceFlags = CubeCamera::FaceEnableFlags;
 
 		constexpr std::uint32_t kAllFaces = 0x3F;
-		// Beyond this the eye has left the dome the faces came from.
-		constexpr float kEyeJumpLimit = 512.0f;
+		// Side-face LOD drawn from farther than this is stale.
+		constexpr float kLodRefreshDistance = 512.0f;
 		constexpr std::uint32_t kSideFaces = 0xF;
+		static_assert(kSkyReflectionCubeFramesPerCube == std::popcount(kSideFaces));
 		constexpr std::uint32_t kPolarFirstFace = 4;
 		constexpr std::uint32_t kDownFace = 5;
 		// World frames: menus do not age faces; a longer gap means stale faces.
@@ -158,7 +160,6 @@ namespace cs::engine
 		std::uint32_t g_sideNext = 0;
 		std::uint32_t g_sidePending = kSideFaces;
 		bool g_lastLod = false;
-		std::optional<RE::NiPoint3> g_lastEye;
 		std::optional<RE::NiPoint3> g_lodEye;
 		const void* g_lodWorldSpace = nullptr;
 		WeatherSnapshot g_lodWeather;
@@ -191,7 +192,6 @@ namespace cs::engine
 			g_polarNext = 0;
 			g_sideNext = 0;
 			g_sidePending = kSideFaces;
-			g_lastEye.reset();
 			g_lodEye.reset();
 		}
 
@@ -335,54 +335,6 @@ namespace cs::engine
 			std::unique_ptr<cs::buffer::Texture2D> _published;
 		};
 		PublishedCube g_published;
-
-		// Mirrors Renderer::SetClearColor and RestorePreviousClearColor.
-		class ScopedClearColor
-		{
-		public:
-			ScopedClearColor(RE::BSGraphics::RendererShadowState& a_state, const float (&a_color)[4]) noexcept :
-				_state(a_state)
-			{
-				std::memcpy(_state.previousClearColor, _state.clearColor, sizeof(_state.clearColor));
-				std::memcpy(_state.clearColor, a_color, sizeof(_state.clearColor));
-			}
-
-			~ScopedClearColor()
-			{
-				std::memcpy(_state.clearColor, _state.previousClearColor, sizeof(_state.clearColor));
-			}
-
-			ScopedClearColor(const ScopedClearColor&) = delete;
-			ScopedClearColor& operator=(const ScopedClearColor&) = delete;
-
-		private:
-			RE::BSGraphics::RendererShadowState& _state;
-		};
-
-		// Update sets always-draw on the sky root while it renders the cube.
-		class ScopedSkyRootCubeFlag
-		{
-		public:
-			explicit ScopedSkyRootCubeFlag(RE::NiAVObject& a_root) noexcept :
-				_root(a_root),
-				_wasSet(a_root.HasFlag(RE::NiAVObject::Flag::kAlwaysDraw))
-			{
-				_root.flags.flags |= static_cast<std::uint64_t>(RE::NiAVObject::Flag::kAlwaysDraw);
-			}
-
-			~ScopedSkyRootCubeFlag()
-			{
-				if (!_wasSet)
-					_root.flags.flags &= ~static_cast<std::uint64_t>(RE::NiAVObject::Flag::kAlwaysDraw);
-			}
-
-			ScopedSkyRootCubeFlag(const ScopedSkyRootCubeFlag&) = delete;
-			ScopedSkyRootCubeFlag& operator=(const ScopedSkyRootCubeFlag&) = delete;
-
-		private:
-			RE::NiAVObject& _root;
-			bool _wasSet;
-		};
 
 		// ClickCubeMap sets only RT slot 0; sky shaders write a second output.
 		void UnbindAuxiliaryTargets(
@@ -579,33 +531,13 @@ namespace cs::engine
 			std::vector<Change> _changes;
 		};
 
-		// Faces leave cube mode set; end it so no later draw lands in the cube.
-		class ScopedCubeModeExit
-		{
-		public:
-			explicit ScopedCubeModeExit(RE::BSGraphics::RenderTargetManager& a_manager) noexcept :
-				_manager(a_manager)
-			{}
-
-			~ScopedCubeModeExit()
-			{
-				_manager.SetCurrentCubeMapRenderTarget(static_cast<std::int32_t>(RE::BSGraphics::CubeMapRenderTargetID::kNone), RE::BSGraphics::SetRenderTargetMode::kNoClear, 0);
-			}
-
-			ScopedCubeModeExit(const ScopedCubeModeExit&) = delete;
-			ScopedCubeModeExit& operator=(const ScopedCubeModeExit&) = delete;
-
-		private:
-			RE::BSGraphics::RenderTargetManager& _manager;
-		};
-
 		// Full side refresh when the scene the LOD was drawn from has changed.
 		void QueueLodRefresh(const RE::NiPoint3& a_eye, bool a_lod)
 		{
 			const auto* tes = RE::TES::GetSingleton();
 			const void* worldSpace = tes ? tes->worldSpace : nullptr;
 			const auto weather = SnapshotWeather();
-			const bool changed = a_lod != g_lastLod || !g_lodEye || g_lodEye->GetDistance(a_eye) > kEyeJumpLimit ||
+			const bool changed = a_lod != g_lastLod || !g_lodEye || g_lodEye->GetDistance(a_eye) > kLodRefreshDistance ||
 			                     worldSpace != g_lodWorldSpace || weather.current != g_lodWeather.current ||
 			                     weather.previous != g_lodWeather.previous;
 			if (!changed)
@@ -659,9 +591,24 @@ namespace cs::engine
 			const float (&a_clear)[4],
 			const RE::NiPoint3& a_eye)
 		{
-			const ScopedSkyRootCubeFlag skyFlag(a_skyRoot);
-			const ScopedClearColor clearColor(a_state, a_clear);
-			const ScopedCubeModeExit cubeMode(a_manager);
+			// Update sets always-draw on the sky root while it renders the cube.
+			constexpr auto kAlwaysDraw = static_cast<std::uint64_t>(RE::NiAVObject::Flag::kAlwaysDraw);
+			const bool alwaysDrawWasSet = a_skyRoot.HasFlag(RE::NiAVObject::Flag::kAlwaysDraw);
+			a_skyRoot.flags.flags |= kAlwaysDraw;
+			const REX::TScopeExit skyFlag{ [&]() noexcept {
+				if (!alwaysDrawWasSet)
+					a_skyRoot.flags.flags &= ~kAlwaysDraw;
+			} };
+			// Mirrors Renderer::SetClearColor and RestorePreviousClearColor.
+			std::memcpy(a_state.previousClearColor, a_state.clearColor, sizeof(a_state.clearColor));
+			std::memcpy(a_state.clearColor, a_clear, sizeof(a_state.clearColor));
+			const REX::TScopeExit clearColor{ [&]() noexcept {
+				std::memcpy(a_state.clearColor, a_state.previousClearColor, sizeof(a_state.clearColor));
+			} };
+			// Faces leave cube mode set; end it so no later draw lands in the cube.
+			const REX::TScopeExit cubeMode{ [&]() noexcept {
+				a_manager.SetCurrentCubeMapRenderTarget(static_cast<std::int32_t>(RE::BSGraphics::CubeMapRenderTargetID::kNone), RE::BSGraphics::SetRenderTargetMode::kNoClear, 0);
+			} };
 			const bool lod = AnyConsumerWantsLod();
 			QueueLodRefresh(a_eye, lod);
 			const auto polar = kPolarFirstFace + g_polarNext;
@@ -735,10 +682,6 @@ namespace cs::engine
 				g_counters.skippedNoCamera.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}
-			if (g_lastEye && g_lastEye->GetDistance(eye) > kEyeJumpLimit)
-				Invalidate();
-			g_lastEye = eye;
-
 			if (!EnsureCamera())
 				return;
 

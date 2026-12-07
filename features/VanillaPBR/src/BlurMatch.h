@@ -24,14 +24,16 @@ namespace spdlog
 
 namespace cs::features::vanilla_pbr
 {
-	// FO4: matches the live cube's mip to the blur baked into each authored cube.
+	// FO4: averages each authored cube and matches the live mip to its baked blur.
 	class BlurMatch
 	{
 	public:
+		// Load only; tracks which engine envmap slots took a new cube.
+		static bool InstallSlotTracking() noexcept;
 		// Render thread from here on; false leaves matching off.
 		bool Create(ID3D11Device* a_device, spdlog::logger& a_log) noexcept;
 		void CaptureAuthored(ID3D11DeviceContext* a_context) noexcept;
-		// Profiles this frame's share; a new generation restarts the live profile.
+		// Profiles this frame's share; null live still publishes the authored averages.
 		ID3D11ShaderResourceView* Update(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_live, std::uint32_t a_generation) noexcept;
 		// Drops the adopted cubes, so a disabled feature pins no game textures.
 		void Release() noexcept;
@@ -80,6 +82,10 @@ namespace cs::features::vanilla_pbr
 		std::uint32_t _slotCount = 0;
 		std::array<std::uint32_t, kBlurMatchMaxSlots> _slotMips{};
 		std::uint32_t _cursor = 0;
+		// Slots whose cube changed; profiled before the sweep resumes.
+		std::uint64_t _requeued = 0;
+		// Slots marked this frame; their cubes may still be the old ones.
+		std::uint64_t _markedSlots = 0;
 		std::array<LiveStream, 2> _live;
 		std::uint32_t _liveTarget = 0;
 		std::uint32_t _liveGeneration = 0;

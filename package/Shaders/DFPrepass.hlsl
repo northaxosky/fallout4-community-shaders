@@ -135,6 +135,7 @@
 #	endif
 
 #	include "FO4/FO4ShaderData.hlsli"
+#	include "FO4/ShaderFixes.hlsli"
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || DISMEMBERMENT_MEATCUFF)
@@ -142,7 +143,7 @@
 #	endif
 
 // FO4: the engine never draws instanced terrain, so it stays stock.
-#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && LAND_LOD_BLEND && !INSTANCED) || (defined(LOD_BLENDING) && LOD_LANDSCAPE && !BONE_TINTING))
+#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && LAND_LOD_BLEND && !INSTANCED) || (LOD_LANDSCAPE && !BONE_TINTING))
 #		define TERRAIN_VARIATION_LOD
 #	endif
 
@@ -980,9 +981,7 @@ struct PS_OUTPUT
 #	else
 	float4 albedoSample = 1.0;
 #	endif
-#	if defined(LOD_BLENDING)
-#		if LOD_LANDSCAPE && !BONE_TINTING
-#			if defined(TERRAIN_VARIATION)
+#	if defined(TERRAIN_VARIATION) && LOD_LANDSCAPE && !BONE_TINTING
 		// FO4: prepass albedo is raw, so the DiffuseToWorking result is unused.
 		[branch] if (FO4SharedData::EnabledTerrainVariation != 0 && SharedData::terrainVariationSettings.enableLODTerrainTilingFix)
 		{
@@ -990,7 +989,9 @@ struct PS_OUTPUT
 			StochasticSampleLOD(screenNoise, g_tAlbedo, g_sAlbedo, uv, sampledLodColor);
 			albedoSample.xyz = sampledLodColor.rgb;
 		}
-#			endif
+#	endif
+#	if defined(LOD_BLENDING)
+#		if LOD_LANDSCAPE && !BONE_TINTING
 		// FO4: maps Skyrim's LODLANDSCAPE onto the prepass LOD terrain variant.
 		if (FO4SharedData::EnabledLODBlending != 0)
 			albedoSample.xyz = pow(abs(albedoSample.xyz), SharedData::lodBlendingSettings.LODTerrainGamma) * SharedData::lodBlendingSettings.LODTerrainBrightness;
@@ -1452,9 +1453,8 @@ struct PS_OUTPUT
 	                                    2.0 -
 	                                1.0;
 		float3 hairVector = normalize(hairMaterialVector);
-		output.auxA.x = dot(tNorm, hairVector);
-		output.auxA.y = dot(bNorm, hairVector);
-		output.auxA.z = dot(nGeom, hairVector);
+		float3 hairDirection = float3(dot(tNorm, hairVector), dot(bNorm, hairVector), dot(nGeom, hairVector));
+		output.auxA.xyz = ShaderFixes::EncodeHairDirection(hairDirection);
 #	endif
 
 #	if PIPBOY_SCREEN && ADDITIONAL_ALPHA_MASK
@@ -1942,9 +1942,8 @@ cbuffer PerSkin_CB9 : register(b9)
 };
 #	endif
 
-// A terrain patch arrives either as a structured quad the instance indexes or as plain attributes.
+// A structured terrain patch is a quad the instance indexes.
 #	define STRUCTURED_TERRAIN (LANDSCAPE && INSTANCED)
-#	define ATTRIBUTE_TERRAIN (LANDSCAPE && !INSTANCED)
 
 // A terrain call spends its LOD axis on the patch fade, so only a non-terrain call drops height.
 #	define LOD_HEIGHT_DROP (LOD_LANDSCAPE && !LANDSCAPE)

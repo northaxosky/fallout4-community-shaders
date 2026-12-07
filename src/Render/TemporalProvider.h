@@ -424,13 +424,6 @@ namespace cs::render::temporal
 		[[nodiscard]] virtual ProviderResult DestroyAfterDrain() noexcept = 0;
 	};
 
-	enum class UiCompositionMode : std::uint8_t
-	{
-		kFinalColorOnly,
-		kHudlessAndFinal,
-		kHudlessAndPremultipliedLayer
-	};
-
 	enum class LatencyMarker : std::uint8_t
 	{
 		kInputSample,
@@ -614,6 +607,32 @@ namespace cs::render::temporal
 		{
 			return availability == CapabilityAvailability::kSupported;
 		}
+
+		// Publishes every field under a_prefix; transport adds the swapchain version.
+		template <class Sink>
+		void CollectTelemetry(Sink& a_sink, std::string_view a_prefix, bool a_transport) const
+		{
+			const auto key = [&](std::string_view a_name) { return std::string(a_prefix).append(a_name); };
+			a_sink.Field(key("capability"), static_cast<std::uint8_t>(availability))
+				.Field(key("unavailable_reason"), unavailableReason)
+				.Field(key("provider_version_major"), versionMajor)
+				.Field(key("provider_version_minor"), versionMinor)
+				.Field(key("provider_version_patch"), versionPatch);
+			if (a_transport) {
+				a_sink.Field(key("swapchain_version_major"), transportVersionMajor)
+					.Field(key("swapchain_version_minor"), transportVersionMinor)
+					.Field(key("swapchain_version_patch"), transportVersionPatch);
+			}
+			a_sink.Field(key("windows_11_or_greater"), windows11OrGreater)
+				.Field(key("shader_model_major"), shaderModelMajor)
+				.Field(key("shader_model_minor"), shaderModelMinor)
+				.Field(key("d3d12_runtime_source"), d3d12RuntimeSource)
+				.Field(key("d3d12_core_version_major"), d3d12CoreVersionMajor)
+				.Field(key("d3d12_core_version_minor"), d3d12CoreVersionMinor)
+				.Field(key("d3d12_core_version_patch"), d3d12CoreVersionPatch)
+				.Field(key("d3d12_core_version_revision"), d3d12CoreVersionRevision)
+				.Field(key("requested_d3d12_sdk_version"), requestedD3D12SDKVersion);
+		}
 	};
 
 	struct FidelityFXCapabilities
@@ -637,9 +656,8 @@ namespace cs::render::temporal
 		D3D12RecordingContext recording;
 		D3D12GpuView depth;
 		D3D12GpuView motionVectors;
+		// Null when the interface is interpolated with the scene.
 		D3D12GpuView hudlessColor;
-		D3D12GpuView finalColor;
-		D3D12GpuView uiColorAndAlpha;
 		std::uint64_t realFrame = 0;
 		std::uint32_t renderWidth = 0;
 		std::uint32_t renderHeight = 0;
@@ -652,7 +670,8 @@ namespace cs::render::temporal
 		float peakLuminanceNits = 0.0f;
 		bool enabled = false;
 		bool resetHistory = false;
-		UiCompositionMode uiMode = UiCompositionMode::kFinalColorOnly;
+		// Fixed at capture; tells the presenter to pass no HUD-less frame.
+		bool interpolateUi = false;
 		FrameGenerationConfiguration configuration;
 		ColorContract color;
 		FrameGenerationCamera camera;
@@ -710,11 +729,6 @@ namespace cs::render::temporal
 			const FrameGenerationConfiguration&) const
 		{
 			return { .code = ProviderResultCode::kSuccess };
-		}
-		// The provider composites the interface itself; the back buffer is scene only.
-		[[nodiscard]] virtual bool PresentsSceneOnlyBackBuffer() const noexcept
-		{
-			return false;
 		}
 		[[nodiscard]] virtual bool IsAvailable() const noexcept
 		{

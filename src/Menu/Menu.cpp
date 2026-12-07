@@ -1,136 +1,22 @@
 #include "Menu/Menu.h"
 
-#include "BuildIdentity.h"
-#include "Compat/Compat.h"
-#include "Feature.h"
 #include "Host/HostClient.h"
 #include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsLayout.h"
-#include "Plugin.h"
-#include "Render/Engine.h"
-#include "Render/FrameAnnotations.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/ShaderCacheClear.h"
-#include "Render/ShaderInjection.h"
 #include "RenderDoc.h"
 #include "Settings/FeatureConfig.h"
-#include "Settings/LiveSettings.h"
-#include "Settings/PresetManager.h"
 #include "Settings/SettingsRegistry.h"
-#include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
-#include "Utils/PathUtf8.h"
-#include "Utils/ShaderCache/CacheStorage.h"
 
-#include <algorithm>
-#include <array>
-#include <filesystem>
 #include <format>
-#include <ranges>
-#include <span>
-#include <vector>
-
-#include <d3d11.h>
 
 namespace
 {
 	auto* L = cs::log::Get("cs.menu");
-
-	constexpr std::string_view kPresetRoot =
-		"Data\\F4SE\\Plugins\\FO4CommunityShaders\\Presets";
-	constexpr std::uint64_t kImageRetryFrames = 60;
-	void SaveShaderOwnership(const cs::feature_config::ShaderOwnershipConfig& a_config)
-	{
-		toml::table targets;
-		for (const auto& target : cs::engine::GetShaderInjectionTargets())
-			targets.insert(target.name, a_config.targets[target.id]);
-		const auto saved = cs::feature_config::UpdateTopLevelSection(
-			"shader_ownership", toml::table{ { "enable_shaders", a_config.enableShaders }, { "targets", std::move(targets) } });
-		if (saved)
-			cs::render::PostToFrame([config = a_config] { cs::FeatureManager::Get().ApplyShaderOwnership(config); });
-		else
-			L->warn("Failed to save shader ownership: {}", saved.error);
-	}
-
-	const std::array kLogLevelOptions{
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::trace, "Trace", "trace" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::debug, "Debug", "debug" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::info, "Info", "info" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::warn, "Warn", "warn" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::err, "Error", "error" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::critical, "Critical", "critical" },
-		dmui::ChoiceOption<spdlog::level::level_enum>{
-			spdlog::level::off, "Off", "off" }
-	};
-
-	void OpenFileLocation(dmui::Client& a_client, const std::filesystem::path& a_file)
-	{
-		std::error_code error;
-		const auto absolute = std::filesystem::absolute(a_file, error);
-		if (error) {
-			L->warn(
-				"Cannot make the folder action's file path absolute: {}",
-				error.message());
-			cs::Menu::ShowToast(
-				"Could not prepare the file location; see log.",
-				4.0,
-				DMUI_STATUS_SEVERITY_ERROR);
-			return;
-		}
-
-		const auto target = cs::util::PathToUtf8(absolute);
-
-		std::uint32_t nativeError{};
-		if (!a_client.OpenExternal({ .targetKind = DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT,
-									   .target = target.c_str() },
-				&nativeError)) {
-			const auto result = a_client.LastResult();
-			L->warn(
-				"Cannot open the containing folder of '{}': {} (native error {})",
-				target, DMUI_ResultToString(result), nativeError);
-			cs::Menu::ShowToast(
-				std::format("Could not open the folder: {}. See log.", DMUI_ResultToString(result)),
-				4.0,
-				DMUI_STATUS_SEVERITY_ERROR);
-		}
-	}
-
-	dmui::TextTone StatusTone(DMUI_StatusSeverity a_severity)
-	{
-		switch (a_severity) {
-		case DMUI_STATUS_SEVERITY_SUCCESS:
-			return dmui::TextTone::kStatusSuccess;
-		case DMUI_STATUS_SEVERITY_WARNING:
-			return dmui::TextTone::kStatusWarning;
-		case DMUI_STATUS_SEVERITY_ERROR:
-			return dmui::TextTone::kStatusError;
-		default:
-			return dmui::TextTone::kStatusInfo;
-		}
-	}
-
-	const cs::FeatureDebugView* ResolveDebugView(
-		std::string_view a_feature,
-		std::string_view a_view)
-	{
-		for (const auto* feature : cs::FeatureManager::Get().GetAll()) {
-			if (!feature || feature->GetName() != a_feature)
-				continue;
-			const auto views = feature->GetDebugViews();
-			const auto found = std::ranges::find(views, a_view, &cs::FeatureDebugView::id);
-			return found == views.end() ? nullptr : &*found;
-		}
-		return nullptr;
-	}
 }
-
 namespace cs
 {
 	void Menu::StartupLoadSnapshot::Capture(const toml::table& a_root)
@@ -139,7 +25,7 @@ namespace cs
 		if (const auto* features = a_root["features"].as_table()) {
 			for (const auto& [key, node] : *features) {
 				if (const auto* feature = node.as_table())
-					_loads.emplace(std::string(key.str()), (*feature)["load"].value_or(false));
+					_loads.emplace(std::string(key.str()), feature_config::ParseActivation(key.str(), *feature));
 			}
 		}
 	}
@@ -150,22 +36,6 @@ namespace cs
 		const auto found = _loads.find(std::string(a_key));
 		const bool atStartup = found != _loads.end() && found->second;
 		return a_requested != atStartup;
-	}
-
-	bool Menu::ShouldImportImage(
-		bool a_hasHandle,
-		ImageImportFailure a_previousFailure,
-		bool a_sourceChanged,
-		bool a_querySucceeded,
-		bool a_imageReady,
-		bool a_retryDue) noexcept
-	{
-		return a_sourceChanged ||
-		       (a_hasHandle && (!a_querySucceeded || !a_imageReady)) ||
-		       (!a_hasHandle &&
-				   (a_previousFailure == ImageImportFailure::kNone ||
-					   (a_previousFailure == ImageImportFailure::kTransient &&
-						   a_retryDue)));
 	}
 
 	Menu::Menu()
@@ -189,9 +59,7 @@ namespace cs
 		if (!menu)
 			return;
 
-		settings::core::Menu selection;
-		if (std::string error; !settings::ParseTable(settings::core::kMenu, *menu, selection, error))
-			L->warn("menu.{}; ignoring the fullscreen debug view", error);
+		const auto selection = settings::ParseCoreSection(settings::core::kMenu, root, "menu");
 		if (const auto* previews = (*menu)["debug_view_previews"].as_table()) {
 			for (const auto& [feature, node] : *previews) {
 				if (const auto view = node.value<std::string>()) {
@@ -231,812 +99,6 @@ namespace cs
 		return true;
 	}
 
-	void Menu::ApplyDebugViewSelections()
-	{
-		debug_view::SelectionState valid;
-		const auto& fullscreen = _debugViews.Fullscreen();
-		if (!fullscreen.Empty()) {
-			const auto* view = ResolveDebugView(fullscreen.feature, fullscreen.view);
-			if (view && view->kind == FeatureDebugViewKind::kFullscreen) {
-				valid.Select(
-					fullscreen.feature,
-					fullscreen.view,
-					FeatureDebugViewKind::kFullscreen);
-			}
-		}
-		for (const auto& [feature, viewId] : _debugViews.Previews()) {
-			const auto* view = ResolveDebugView(feature, viewId);
-			if (view && view->kind == FeatureDebugViewKind::kTexturePreview)
-				valid.Select(feature, viewId, FeatureDebugViewKind::kTexturePreview);
-		}
-
-		_debugViews = std::move(valid);
-		render::PostToFrame([this] {
-			std::vector<FeatureDebugSelection> selections;
-			if (!_debugViews.Fullscreen().Empty()) {
-				selections.push_back({ .feature = _debugViews.Fullscreen().feature,
-					.view = _debugViews.Fullscreen().view });
-			}
-			for (const auto& [feature, view] : _debugViews.Previews())
-				selections.push_back({ .feature = feature, .view = view });
-			if (FeatureManager::Get().ApplyDebugViews(selections))
-				return;
-			L->warn("Invalid debug-view state; disabling debug views");
-			_debugViews.Clear();
-			FeatureManager::Get().ApplyDebugViews({});
-		});
-	}
-
-	void Menu::SetDebugViewSelection(const Feature& a_feature, std::string_view a_view)
-	{
-		SelectDebugView(a_feature, a_view);
-		(void)Save();
-	}
-
-	void Menu::SelectDebugView(const Feature& a_feature, std::string_view a_view)
-	{
-		_debugImages.erase(std::string(a_feature.GetName()));
-		if (a_view.empty()) {
-			_debugViews.ClearFeature(a_feature.GetName());
-		} else {
-			const auto views = a_feature.GetDebugViews();
-			const auto selected = std::ranges::find(views, a_view, &FeatureDebugView::id);
-			if (selected == views.end())
-				return;
-			_debugViews.Select(
-				std::string(a_feature.GetName()),
-				std::string(a_view),
-				selected->kind);
-		}
-		ApplyDebugViewSelections();
-	}
-
-	void Menu::DrawDebugViewSelector(const Feature& a_feature)
-	{
-		const auto views = a_feature.GetDebugViews();
-		if (views.empty())
-			return;
-
-		const auto selectedId = _debugViews.SelectedView(a_feature.GetName());
-		std::vector<dmui::ChoiceOption<std::string>> options;
-		options.reserve(views.size() + 1);
-		options.push_back({ {}, "Off", "off" });
-		for (const auto& view : views) {
-			options.push_back({ std::string(view.id),
-				std::string(view.label),
-				std::string(view.id) });
-		}
-		const auto selection = dmui::DrawChoice<std::string>(
-			"feature-debug-view",
-			std::string(selectedId),
-			std::span<const dmui::ChoiceOption<std::string>>{ options },
-			"Unavailable",
-			"Debug visualization");
-		if (selection.changed)
-			SetDebugViewSelection(a_feature, *selection.selected);
-		DrawDebugTexture(host::HostClient::Get().Client(), a_feature);
-	}
-
-	void Menu::DrawDebugTexture(dmui::Client& a_client, const Feature& a_feature)
-	{
-		const auto views = a_feature.GetDebugViews();
-		const auto selectedId = _debugViews.SelectedView(a_feature.GetName());
-		const auto selected = std::ranges::find(views, selectedId, &FeatureDebugView::id);
-		if (selected == views.end())
-			return;
-		if (selected->kind == FeatureDebugViewKind::kFullscreen) {
-			dmui::ui::TextWrapped(
-				"Close the menu to inspect it.");
-			return;
-		}
-		if (!selected->textureProvider)
-			return;
-
-		const auto texture = selected->textureProvider(a_feature);
-		if (!texture.texture || texture.width == 0 || texture.height == 0) {
-			dmui::ui::TextDisabled(
-				"%.*s",
-				static_cast<int>(texture.unavailableText.size()),
-				texture.unavailableText.data());
-			_debugImages.erase(std::string(a_feature.GetName()));
-			return;
-		}
-		auto& cached = _debugImages[std::string(a_feature.GetName())];
-		const bool generationChanged =
-			cached.generation != _debugImageGeneration;
-		const bool sourceChanged =
-			generationChanged ||
-			cached.source != texture.texture ||
-			cached.width != texture.width ||
-			cached.height != texture.height;
-		std::optional<DMUI_ImageInfo> imageInfo;
-		bool querySucceeded = true;
-		if (cached.image.Handle() && !sourceChanged) {
-			if (_hostFrameSerial < cached.retryAfterFrame) {
-				dmui::ui::TextDisabled("Preview unavailable. See FO4CommunityShaders.log.");
-				return;
-			}
-			imageInfo = a_client.QueryImage(cached.image.Handle());
-			querySucceeded = imageInfo.has_value();
-			if (!querySucceeded) {
-				const auto result = a_client.LastResult();
-				if (!cached.loggedFailure || *cached.loggedFailure != result) {
-					L->warn(
-						"Debug image query failed for {}: {}",
-						a_feature.GetName(),
-						DMUI_ResultToString(result));
-					cached.loggedFailure = result;
-				}
-			} else {
-				cached.loggedFailure.reset();
-			}
-		}
-		if (ShouldImportImage(
-				static_cast<bool>(cached.image.Handle()),
-				cached.importFailure,
-				sourceChanged,
-				querySucceeded,
-				imageInfo && imageInfo->status == DMUI_IMAGE_STATUS_READY,
-				_hostFrameSerial >= cached.retryAfterFrame)) {
-			const auto previousFailure =
-				sourceChanged ? std::optional<DMUI_Result>{} : cached.loggedFailure;
-			cached = {};
-			cached.loggedFailure = previousFailure;
-			auto imported = a_client.ImportD3D11Image(
-				texture.texture, texture.width, texture.height);
-			if (!imported) {
-				cached.source = texture.texture;
-				cached.width = texture.width;
-				cached.height = texture.height;
-				cached.generation = _debugImageGeneration;
-				const auto result = a_client.LastResult();
-				cached.importFailure =
-					result == DMUI_RESULT_UNSUPPORTED_RESOURCE ||
-							result == DMUI_RESULT_INVALID_ARGUMENT ?
-						ImageImportFailure::kPermanent :
-						ImageImportFailure::kTransient;
-				cached.retryAfterFrame = _hostFrameSerial + kImageRetryFrames;
-				if (!cached.loggedFailure || *cached.loggedFailure != result) {
-					D3D11_SHADER_RESOURCE_VIEW_DESC descriptor{};
-					texture.texture->GetDesc(&descriptor);
-					winrt::com_ptr<ID3D11Device> sourceDevice;
-					texture.texture->GetDevice(sourceDevice.put());
-					// The host rejects views created on another device.
-					L->warn(
-						"Debug image import failed for {} view {}: {} (result={}, format={}, dimension={}, device={}, renderer={})",
-						a_feature.GetName(),
-						selectedId,
-						DMUI_ResultToString(result),
-						result,
-						static_cast<unsigned>(descriptor.Format),
-						static_cast<unsigned>(descriptor.ViewDimension),
-						static_cast<const void*>(sourceDevice.get()),
-						static_cast<const void*>(cs::engine::GetDevice()));
-					cached.loggedFailure = result;
-				}
-				dmui::ui::TextDisabled(
-					"Preview unavailable. See FO4CommunityShaders.log.");
-				return;
-			}
-			cached.source = texture.texture;
-			cached.width = texture.width;
-			cached.height = texture.height;
-			cached.generation = _debugImageGeneration;
-			cached.image = std::move(*imported);
-		}
-		if (cached.importFailure != ImageImportFailure::kNone) {
-			dmui::ui::TextDisabled(
-				"Preview unavailable. See FO4CommunityShaders.log.");
-			return;
-		}
-
-		const DMUI_ImageDrawOptions options{
-			{ (std::max)(1.0f, dmui::ui::GetContentRegionAvail().x), 0.0f },
-			{ 0.0f, 0.0f },
-			{ 1.0f, 1.0f },
-			{ 1.0f, 1.0f, 1.0f, 1.0f },
-			1u,
-			0u
-		};
-		if (!dmui::ui::Image(cached.image.Handle(), options)) {
-			L->warn(
-				"Debug image draw failed for {}: {}",
-				a_feature.GetName(),
-				DMUI_ResultToString(dmui::ui::LastResult()));
-		}
-	}
-
-	void Menu::DrawHome(dmui::Client& a_client)
-	{
-		if (!CheckHostResult(
-				a_client,
-				dmui::DrawStyledText(
-					a_client,
-					"Fallout 4 Community Shaders",
-					{ .fontRole = DMUI_FONT_ROLE_TITLE }),
-				"draw home title"))
-			return;
-		dmui::ui::TextWrapped(
-			"Features ship disabled; "
-			"choose which features to load in Advanced, then restart. "
-			"Use Enabled on each loaded feature's page to toggle its effect live.");
-
-		DrawWhatsNew(a_client);
-		DrawCompatibility(a_client);
-		DrawFeatureOverview(a_client);
-		DrawLinks(a_client);
-		DrawFaq(a_client);
-	}
-
-	void Menu::DrawLinks(dmui::Client& a_client)
-	{
-		const ui::Section section{ "home-links", "Links" };
-		if (!section)
-			return;
-		// Host icon data is immutable, so one lookup per icon suffices.
-		static const char32_t githubGlyph =
-			a_client.ResolveIconGlyph("GitHub", "github-logo").value_or(0);
-		static const char32_t nexusGlyph =
-			a_client.ResolveIconGlyph("Nexus Mods", "download-simple").value_or(0);
-		static const char32_t discordGlyph =
-			a_client.ResolveIconGlyph("Discord", "discord-logo").value_or(0);
-		const std::array links{
-			dmui::Link{
-				.label = "GitHub",
-				.external = {
-					.targetKind = DMUI_EXTERNAL_TARGET_URI,
-					.target = "https://github.com/northaxosky/fallout4-community-shaders" },
-				.glyph = githubGlyph,
-				.action = dmui::LinkAction::kOpenExternal },
-			dmui::Link{ .label = "Nexus Mods", .external = { .targetKind = DMUI_EXTERNAL_TARGET_URI, .target = "https://www.nexusmods.com/fallout4/mods/109442" }, .glyph = nexusGlyph, .action = dmui::LinkAction::kOpenExternal }, dmui::Link{ .label = "Discord", .external = { .targetKind = DMUI_EXTERNAL_TARGET_URI, .target = "https://discord.com/invite/nkrQybAsyy" }, .glyph = discordGlyph, .action = dmui::LinkAction::kOpenExternal }
-		};
-		(void)CheckHostResult(
-			a_client,
-			a_client.DrawLinkRow("community-shaders-links", links),
-			"draw project links");
-	}
-
-	void Menu::DrawFaq(dmui::Client& a_client)
-	{
-		const ui::Section section{ "home-faq", "FAQ" };
-		if (!section)
-			return;
-		const std::array faq{
-			dmui::FaqEntry{
-				"Why is nothing enabled?",
-				"Every feature ships disabled. Check it under Advanced > Load on startup, then restart." },
-			dmui::FaqEntry{
-				"Where are settings stored?",
-				"FO4CommunityShaders.toml is created on first launch (in MO2, under Overwrite)." }
-		};
-		(void)CheckHostResult(
-			a_client,
-			a_client.DrawFaq("community-shaders-faq", faq),
-			"draw FAQ");
-	}
-
-	void Menu::DrawCompatibility(dmui::Client& a_client)
-	{
-		const auto findings = compat::Findings();
-		if (findings.empty())
-			return;
-		const ui::Section section{ "home-compatibility", "Compatibility" };
-		if (!section)
-			return;
-		(void)CheckHostResult(a_client, ui::DrawTable(a_client, "home-compatibility-table", [&] {
-			for (const auto& [index, finding] : std::views::enumerate(findings)) {
-				const auto id = std::format("compat-{}", index);
-				const auto label = std::string(finding.rule.mod);
-				if (!ui::DrawRow(a_client, id.c_str(), label.c_str(), finding.source.c_str(), [&](auto&) {
-						return CheckHostResult(
-							a_client,
-							dmui::DrawStyledText(a_client, finding.rule.reason, { .wrapped = true }),
-							"draw compatibility detail");
-					}))
-					return false;
-			}
-			return true;
-		}),
-			"draw compatibility table");
-	}
-
-	void Menu::DrawFeatureOverview(dmui::Client& a_client)
-	{
-		const ui::Section section{ "home-feature-status-section", "Feature status" };
-		if (!section)
-			return;
-		(void)CheckHostResult(a_client, ui::DrawTable(a_client, "home-feature-status", [&] {
-			for (const auto* feature : FeatureManager::Get().GetRegisteredFeatures()) {
-				if (!feature || !feature->IsInMenu())
-					continue;
-				const auto& state = feature->GetState();
-				const char* status = "Not loaded";
-				DMUI_StatusSeverity severity = DMUI_STATUS_SEVERITY_INFO;
-				switch (state.runtimeState) {
-				case FeatureRuntimeState::kActive:
-					status = "Loaded";
-					severity = DMUI_STATUS_SEVERITY_SUCCESS;
-					break;
-				case FeatureRuntimeState::kDegraded:
-					status = "Unavailable";
-					severity = DMUI_STATUS_SEVERITY_WARNING;
-					break;
-				case FeatureRuntimeState::kFailed:
-					status = "Failed";
-					severity = DMUI_STATUS_SEVERITY_ERROR;
-					break;
-				default:
-					break;
-				}
-				const auto id = std::format("feature-status-{}", feature->GetName());
-				const auto label = std::string(feature->GetDisplayName());
-				if (!ui::DrawRow(a_client, id.c_str(), label.c_str(), "", [&](auto&) {
-						if (!CheckHostResult(
-								a_client,
-								dmui::DrawStyledText(
-									a_client,
-									status,
-									{ .tone = StatusTone(severity) }),
-								"draw feature status"))
-							return false;
-						if (!state.detail.empty() &&
-							!CheckHostResult(
-								a_client,
-								dmui::DrawStyledText(
-									a_client,
-									state.detail,
-									{ .wrapped = true }),
-								"draw feature status detail"))
-							return false;
-						return true;
-					}))
-					return false;
-			}
-			return true;
-		}),
-			"draw feature status table");
-	}
-
-	void Menu::DrawShaderSettings(dmui::Client& a_client)
-	{
-		// Draw live ownership; the stored table may be invalid.
-		const auto stored = feature_config::ParseShaderOwnership(feature_config::GetRoot());
-		auto config = engine::GetShaderOwnershipConfig();
-		if (const ui::Section section{ "section-shader-ownership", "Shader Ownership" }; section) {
-			// A comparison restores the ownership it started from.
-			const dmui::DisabledScope disabled{ cs::settings::liveComparisonActive };
-			if (!CheckHostResult(a_client, ui::DrawTable(a_client, "advanced-shader-ownership", [&] {
-					if (!ui::DrawRow(a_client, "shader-ownership-status", "Use Custom Shaders", "", [&](auto&) {
-							const dmui::DisabledScope readOnly{ !stored.valid };
-							if (dmui::ui::Checkbox("##enable-shaders", &config.enableShaders))
-								SaveShaderOwnership(config);
-							return true;
-						}))
-						return false;
-
-					for (const auto& target : engine::GetShaderInjectionTargets()) {
-						if (!ui::DrawRow(a_client, target.name.data(), target.label.data(), "", [&](auto&) {
-								const dmui::DisabledScope readOnly{ !stored.valid };
-								if (dmui::ui::Checkbox("##enabled", &config.targets[target.id]))
-									SaveShaderOwnership(config);
-								return true;
-							}))
-							return false;
-					}
-					if (!stored.valid) {
-						if (!ui::DrawRow(a_client, "shader-ownership-error", "Configuration error", "", dmui::RowPresentation::Layout::kFullSpan, [&](auto&) -> bool { return dmui::DrawStyledText(a_client, stored.error, { .tone = dmui::TextTone::kStatusError }); }))
-							return false;
-						return ui::DrawRow(a_client, "shader-ownership-restore", "Restore default ownership", "Replaces the invalid stored table.", [&](auto&) {
-							if (dmui::ui::Button("Restore"))
-								SaveShaderOwnership(feature_config::DefaultShaderOwnership());
-							return true;
-						});
-					}
-					return true;
-				}),
-					"draw shader ownership table"))
-				return;
-		}
-
-		if (const ui::Section section{ "section-shader-cache", "Shader Cache" }; section) {
-			if (!CheckHostResult(a_client, ui::DrawTable(a_client, "advanced-shader-cache", [&] {
-					const auto cacheRoot = shader_cache::DefaultCacheRoot();
-					{
-						if (!ui::DrawRow(a_client, "shader-cache-location", "Cache directory", "", [&](auto&) {
-								return dmui::DrawStyledText(
-									a_client,
-									cacheRoot.string(),
-									{ .wrapped = true });
-							}))
-							return false;
-					}
-
-					return ui::DrawRow(a_client, "open-shader-cache", "Open cache folder",
-						"Under MO2 this may be in Overwrite.", [&](auto&) {
-							if (dmui::ui::Button("Open")) {
-								const auto identity = cacheRoot / shader_cache::kIdentityFileName;
-								std::error_code error;
-								if (!std::filesystem::exists(identity, error) && !error) {
-									ShowToast("The shader cache is not initialized. Restart to initialize it.", 4.0);
-								} else {
-									OpenFileLocation(a_client, identity);
-								}
-							}
-							return true;
-						});
-				}),
-					"draw shader cache table"))
-				return;
-		}
-	}
-
-	void Menu::DrawAdvanced(dmui::Client& a_client)
-	{
-		if (const ui::Section section{ "section-configuration", "Configuration" }; section) {
-			if (!CheckHostResult(a_client, ui::DrawTable(a_client, "advanced-configuration", [&] {
-					return ui::DrawRow(a_client, "open-configuration-folder", "Configuration file location", "", [&](auto&) {
-						if (dmui::ui::Button("Open")) {
-							OpenFileLocation(a_client, feature_config::kConfigPath);
-						}
-						return true;
-					});
-				}),
-					"draw configuration table"))
-				return;
-		}
-
-		if (const ui::Section section{ "section-load-on-startup", "Load on startup" }; section) {
-			dmui::ui::TextWrapped(
-				"Changes require a restart.");
-			if (!CheckHostResult(a_client, ui::DrawTable(a_client, "advanced-startup-loading", [&] {
-					auto features = FeatureManager::Get().GetRegisteredFeatures();
-					std::ranges::sort(
-						features,
-						{},
-						[](const Feature* a_feature) {
-							return a_feature->GetDisplayName();
-						});
-					for (auto* feature : features) {
-						if (!feature || !feature->IsInMenu())
-							continue;
-						const auto featureConfig =
-							feature_config::GetFeature(feature->GetConfigKey());
-						bool loadAtBoot = featureConfig &&
-					                      featureConfig->get("load") &&
-					                      featureConfig->get("load")->value_or(false);
-						const auto id =
-							std::format("load-on-startup-{}", feature->GetName());
-						const auto label = std::string(feature->GetDisplayName());
-						if (!ui::DrawRow(a_client, id.c_str(), label.c_str(), "", [&](auto&) {
-								if (dmui::ui::Checkbox("##load", &loadAtBoot)) {
-									const auto result = feature_config::UpdateFeatureLoad(
-										feature->GetConfigKey(), loadAtBoot);
-									if (!result) {
-										L->warn(
-											"Failed to save boot state for {}: {}",
-											feature->GetName(),
-											result.error);
-									}
-								}
-								if (_startupLoads.RequiresRestart(feature->GetConfigKey(), loadAtBoot)) {
-									dmui::ui::SameLine();
-									if (!DrawRestartRequired(a_client, "draw startup restart status"))
-										return false;
-								}
-								return true;
-							}))
-							return false;
-					}
-					return true;
-				}),
-					"draw startup loading table"))
-				return;
-		}
-
-		DrawShaderSettings(a_client);
-
-		if (const ui::Section section{ "section-logging", "Logging" }; section) {
-			if (!CheckHostResult(a_client, ui::DrawTable(a_client, "advanced-logging", [&] {
-					return ui::DrawRow(a_client, "global-log-level", "Global level", "", [&](auto&) {
-						const auto selected =
-							dmui::DrawChoice<spdlog::level::level_enum>(
-								"global-log-level-choice",
-								log::GlobalLevel(),
-								std::span<const dmui::ChoiceOption<
-									spdlog::level::level_enum>>{
-									kLogLevelOptions });
-						if (selected.changed) {
-							log::SetGlobalLevel(*selected.selected);
-							(void)log::SaveConfigToToml();
-						}
-						return true;
-					});
-				}),
-					"draw global logging table"))
-				return;
-
-			static std::string loggerSearch;
-			if (!a_client.DrawSearchInput(
-					"advanced-logger-search",
-					"Search logging channels...",
-					loggerSearch)) {
-				CheckHostResult(a_client, false, "draw logger search");
-				return;
-			}
-			if (!CheckHostResult(a_client, ui::DrawTable(a_client, "advanced-log-channels", [&] {
-					for (const auto& name : log::ListLoggers()) {
-						if (!dmui::ContainsFolded(name, loggerSearch))
-							continue;
-						auto* logger = log::Get(name.c_str());
-						const auto current =
-							logger ? logger->level() : log::GlobalLevel();
-						const auto id = "log-channel-" + name;
-						if (!ui::DrawRow(a_client, id.c_str(), name.c_str(), "", [&](auto&) {
-								const auto selected =
-									dmui::DrawChoice<spdlog::level::level_enum>(
-										"log-channel-level-choice",
-										current,
-										std::span<const dmui::ChoiceOption<
-											spdlog::level::level_enum>>{
-											kLogLevelOptions });
-								if (selected.changed) {
-									log::SetLevel(name.c_str(), *selected.selected);
-									(void)log::SaveConfigToToml();
-								}
-								return true;
-							}))
-							return false;
-					}
-					return true;
-				}),
-					"draw log channels table"))
-				return;
-		}
-
-		if (const ui::Section section{ "section-telemetry", "Telemetry" }; section) {
-			if (!CheckHostResult(a_client, ui::DrawTable(a_client, "advanced-telemetry", [&] {
-					{
-						if (!ui::DrawRow(a_client, "telemetry-enabled", "Emit telemetry", "", [&](auto&) {
-								bool enabled = telemetry::pump::Enabled();
-								if (dmui::ui::Checkbox("##enabled", &enabled)) {
-									telemetry::pump::SetEnabled(enabled);
-									(void)log::SaveConfigToToml();
-								}
-								return true;
-							}))
-							return false;
-					}
-					return ui::DrawRow(a_client, "telemetry-dump", "Dump now", "", [&](auto&) {
-						if (dmui::ui::Button("Dump"))
-							telemetry::pump::RequestDump();
-						return true;
-					});
-				}),
-					"draw telemetry table"))
-				return;
-		}
-
-		if (const ui::Section section{ "section-diagnostics", "Diagnostics" }; section) {
-			if (!CheckHostResult(a_client, ui::DrawTable(a_client, "advanced-diagnostics", [&] {
-					{
-						if (!ui::DrawRow(a_client, "frame-annotations", "Frame annotations",
-								"Names engine passes and draws in GPU captures such as RenderDoc. Adds CPU cost.", [&](auto&) {
-									bool requested = render::frame_annotations::Requested();
-									if (dmui::ui::Checkbox("##frame-annotations", &requested))
-										(void)render::frame_annotations::SetRequested(requested);
-									if (render::frame_annotations::Requested() != render::frame_annotations::Installed()) {
-										dmui::ui::SameLine();
-										if (!DrawRestartRequired(a_client, "draw frame annotations restart status"))
-											return false;
-									}
-									return true;
-								}))
-							return false;
-					}
-					const std::array values{
-						std::pair{ "Plugin version", Plugin::VERSION.string(".") },
-						std::pair{ "Build", std::string(CS_BUILD_DESCRIBE) },
-						std::pair{ "GPU adapter", util::AdapterDescription(engine::GetDevice()) }
-					};
-					for (std::size_t index = 0; index < values.size(); ++index) {
-						const auto id = std::format("diagnostic-{}", index);
-						if (!ui::DrawRow(a_client, id.c_str(), values[index].first, "", [&](auto&) {
-								return dmui::DrawStyledText(
-									a_client,
-									values[index].second,
-									{ .wrapped = true });
-							}))
-							return false;
-					}
-					return true;
-				}),
-					"draw diagnostics table"))
-				return;
-		}
-	}
-
-	void Menu::DrawPresets(dmui::Client& a_client)
-	{
-		auto& presets = PresetManager::Get();
-		const auto& list = presets.List();
-		if (presets.pendingComboIdentity.empty() && !list.empty())
-			presets.pendingComboIdentity = list.front().identity;
-
-		const ui::Section section{ "section-presets", "Presets" };
-		if (!section)
-			return;
-		(void)CheckHostResult(a_client, ui::DrawTable(a_client, "presets", [&] {
-			{
-				if (!ui::DrawRow(a_client, "active-preset", "Active preset", "", [&](auto&) {
-						return dmui::DrawStyledText(
-							a_client,
-							presets.activeName.empty() ?
-								"(none)" :
-								presets.activeName);
-					}))
-					return false;
-			}
-			if (!presets.lastError.empty()) {
-				if (!ui::DrawRow(a_client, "preset-error", "Preset error", "", dmui::RowPresentation::Layout::kFullSpan, [&](auto&) -> bool { return dmui::DrawStyledText(a_client, presets.lastError, { .tone = dmui::TextTone::kStatusError }); }))
-					return false;
-			}
-
-			{
-				if (!ui::DrawRow(a_client, "preset-selection", "Preset", "", [&](auto&) {
-						std::vector<dmui::ChoiceOption<std::string>> options;
-						options.reserve(list.size());
-						for (const auto& preset : list) {
-							options.push_back({ preset.identity,
-								std::format(
-									"{}: {}",
-									preset.builtin ? "B" : "U",
-									preset.name),
-								preset.identity });
-						}
-						const auto selection = dmui::DrawChoice<std::string>(
-							"preset-selection-choice",
-							presets.pendingComboIdentity,
-							std::span<const dmui::ChoiceOption<std::string>>{
-								options },
-							"(no presets found)");
-						if (selection.changed)
-							presets.pendingComboIdentity = *selection.selected;
-						return true;
-					}))
-					return false;
-			}
-
-			const auto* pending = presets.FindByIdentity(presets.pendingComboIdentity);
-			const auto* active = presets.FindByIdentity(presets.activeIdentity);
-			if (!ui::DrawRow(a_client, "preset-actions", "", "", dmui::RowPresentation::Layout::kFullSpan, [&](auto&) -> bool {
-		{
-			const dmui::DisabledScope disabled{ !pending };
-			if (dmui::ui::Button("Load") && pending) {
-				render::PostToFrame([&presets, meta = *pending] {
-					std::string error;
-					if (!presets.Apply(meta, error))
-						presets.lastError = "Load failed: " + error;
-					else
-						presets.lastError.clear();
-				});
-			}
-		}
-
-		dmui::ui::SameLine();
-		{
-			const dmui::DisabledScope disabled{ !active || active->builtin };
-			if (dmui::ui::Button("Save") && active && !active->builtin) {
-				const auto identity = active->identity;
-				const auto name = active->name;
-				const auto path = active->path;
-				std::string error;
-				if (!presets.Save(path, name, error, true)) {
-					presets.lastError = "Save failed: " + error;
-				} else {
-					presets.Refresh();
-					presets.activeIdentity = identity;
-					presets.activeName = name;
-					presets.pendingComboIdentity = identity;
-					presets.lastError.clear();
-				}
-				active = presets.FindByIdentity(presets.activeIdentity);
-			}
-		}
-
-		dmui::ui::SameLine();
-		if (dmui::ui::Button("Save As...") && !_dialog.Active()) {
-			const DMUI_DialogDescriptor descriptor{
-				DMUI_DIALOG_KIND_TEXT_ENTRY,
-				"Save Preset As",
-				"Enter a unique preset name using ASCII letters, digits, underscore, or hyphen.",
-				"Save",
-				"Cancel",
-				"Preset name (1-64 characters)",
-				"",
-				65u
-			};
-			StartDialog(a_client, descriptor, [](std::string_view a_text) -> std::optional<std::string> {
-				auto& manager = PresetManager::Get();
-				std::string error;
-				if (!ValidatePresetName(a_text, manager.List(), error))
-					return "Invalid name: " + error;
-				const std::string name(a_text);
-				const auto path = std::filesystem::path(kPresetRoot) / (name + ".toml");
-				if (!manager.Save(path, name, error))
-					return error;
-				manager.Refresh();
-				if (const auto* saved = manager.FindByName(name)) {
-					manager.activeIdentity = saved->identity;
-					manager.activeName = saved->name;
-					manager.pendingComboIdentity = saved->identity;
-				}
-				if (!manager.SaveCoreConfig())
-					return "Preset was saved, but active preset configuration could not be persisted.";
-				manager.lastError.clear();
-				ShowToast("Preset saved", 2.5, DMUI_STATUS_SEVERITY_SUCCESS, name);
-				return std::nullopt;
-			});
-		}
-
-		dmui::ui::SameLine();
-		{
-			const dmui::DisabledScope disabled{ !active || active->builtin };
-			if (dmui::ui::Button("Delete") && active && !active->builtin &&
-				!_dialog.Active()) {
-				const PresetMeta target{ active->name, active->identity, active->path, false };
-				const auto body = std::format(
-					"Delete preset '{}'? File is removed from disk. This cannot be undone.",
-					active->name);
-				const DMUI_DialogDescriptor descriptor{
-					DMUI_DIALOG_KIND_CONFIRM,
-					"Delete Preset",
-					body.c_str(),
-					"Delete",
-					"Cancel",
-					nullptr,
-					nullptr,
-					1u
-				};
-				StartDialog(a_client, descriptor, [target](std::string_view) -> std::optional<std::string> {
-					auto& manager = PresetManager::Get();
-					std::string error;
-					if (!manager.Delete(target, error))
-						return error;
-					manager.Refresh();
-					manager.activeIdentity.clear();
-					manager.activeName.clear();
-					manager.pendingComboIdentity.clear();
-					manager.autoLoadOnBoot = false;
-					if (!manager.SaveCoreConfig())
-						return "Preset was deleted, but preset configuration could not be persisted.";
-					manager.lastError.clear();
-					ShowToast("Preset deleted", 2.5, DMUI_STATUS_SEVERITY_SUCCESS, target.name);
-					return std::nullopt;
-				});
-			}
-		}
-
-		dmui::ui::SameLine();
-		if (dmui::ui::Button("Refresh")) {
-			presets.Refresh();
-			if (!presets.FindByIdentity(presets.pendingComboIdentity))
-				presets.pendingComboIdentity.clear();
-			presets.lastError.clear();
-		}
-			return true; }))
-				return false;
-
-			{
-				return ui::DrawRow(a_client, "preset-auto-load", "Auto-load on boot", "", [&](auto&) {
-					if (dmui::ui::Checkbox("##auto-load", &presets.autoLoadOnBoot))
-						(void)presets.SaveCoreConfig();
-					return true;
-				});
-			}
-		}),
-			"draw presets table");
-	}
-
 	void Menu::ObserveHostFrame(dmui::Client& a_client)
 	{
 		++_hostFrameSerial;
@@ -1073,10 +135,8 @@ namespace cs
 				return std::nullopt;
 			});
 		} else {
-			StartDialog(a_client, descriptor, [this](std::string_view) -> std::optional<std::string> {
-				std::string error;
-				if (!ClearShaderCache(error))
-					return error;
+			StartDialog(a_client, descriptor, [](std::string_view) -> std::optional<std::string> {
+				render::PostToFrame(&ClearShaderCache);
 				return std::nullopt;
 			});
 		}
@@ -1096,10 +156,8 @@ namespace cs
 		if (!_dialog.Open(a_client, a_descriptor, [submit = std::move(a_submit)](std::string_view a_text) -> std::optional<std::string> {
 				try {
 					return submit(a_text);
-				} catch (const std::exception& error) {
-					return std::format("Operation failed: {}", error.what());
 				} catch (...) {
-					return "Operation failed with a non-standard exception.";
+					return std::format("Operation failed: {}", util::CurrentExceptionMessage());
 				}
 			})) {
 			L->warn(
@@ -1108,7 +166,7 @@ namespace cs
 		}
 	}
 
-	bool Menu::ClearShaderCache(std::string& a_error)
+	void Menu::ClearShaderCache()
 	{
 		const auto cleared = engine::ClearShaderCache(engine::ShaderCacheScope::kMemoryAndDisk);
 		if (!cleared.succeeded) {
@@ -1117,12 +175,10 @@ namespace cs
 				"Failed to clear the shader cache (see log)",
 				4.0,
 				DMUI_STATUS_SEVERITY_ERROR);
-			a_error = "Failed to clear the shader cache; see the log.";
-			return false;
+			return;
 		}
 		L->info("Cleared {} shader cache entries from '{}'", cleared.removed, cleared.root.string());
 		ShowToast("Shader cache cleared", 2.5);
-		return true;
 	}
 
 	void Menu::RequestClearShaderCache() noexcept
@@ -1146,26 +202,33 @@ namespace cs
 			a_operation);
 	}
 
+	bool Menu::DrawSectionTable(
+		dmui::Client& a_client,
+		const ui::SectionTable& a_table,
+		const std::function<bool()>& a_draw)
+	{
+		const ui::Section section{ a_table.id, a_table.title };
+		if (!section)
+			return true;
+		if (a_table.note)
+			dmui::ui::TextWrapped("%s", a_table.note);
+		return CheckHostResult(a_client, ui::DrawTable(a_client, a_table.tableId, a_draw), a_table.operation);
+	}
+
 	bool Menu::CheckHostResult(
 		dmui::Client& a_client,
 		bool a_succeeded,
 		std::string_view a_operation)
 	{
-		const std::string operation(a_operation);
+		std::string operation(a_operation);
 		if (a_succeeded) {
 			_hostCallFailures.erase(operation);
 			return true;
 		}
 
 		const auto result = a_client.LastResult();
-		const auto previous = _hostCallFailures.find(operation);
-		if (previous == _hostCallFailures.end() || previous->second != result) {
-			L->warn(
-				"DearModdingUI {} failed: {}",
-				a_operation,
-				DMUI_ResultToString(result));
-			_hostCallFailures.insert_or_assign(operation, result);
-		}
+		if (_hostCallFailures[std::move(operation)].Update(result))
+			L->warn("DearModdingUI {} failed: {}", a_operation, DMUI_ResultToString(result));
 		return false;
 	}
 
@@ -1186,5 +249,4 @@ namespace cs
 			static_cast<std::uint32_t>(a_durationSec * 1000.0),
 			std::move(a_title));
 	}
-
 }

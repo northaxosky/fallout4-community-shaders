@@ -13,15 +13,12 @@
 #include "Render/ShaderInjection.h"
 #include "Render/SkyReflectionCube.h"
 #include "Settings/SettingsRegistry.h"
+#include "Utils/CSUtil.h"
 
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <cmath>
-#include <exception>
-#include <limits>
 #include <sstream>
-#include <system_error>
 
 namespace cs::telemetry
 {
@@ -36,71 +33,6 @@ namespace cs::telemetry
 		// without the post-composite anchor the pump never ticks
 		std::atomic_bool g_compositeSamplingAvailable{ true };
 
-		void AppendSeparatorAndKey(std::string& a_line, std::string_view a_key)
-		{
-			if (!a_line.empty())
-				a_line.push_back(' ');
-			a_line.append(a_key);
-			a_line.push_back('=');
-		}
-
-		void AppendInteger(std::string& a_line, std::int64_t a_value)
-		{
-			char buffer[32]{};
-			const auto result = std::to_chars(std::begin(buffer), std::end(buffer), a_value);
-			if (result.ec == std::errc{})
-				a_line.append(buffer, result.ptr);
-		}
-
-		void AppendDouble(std::string& a_line, double a_value)
-		{
-			char buffer[64]{};
-			const auto result = std::to_chars(
-				std::begin(buffer), std::end(buffer), a_value, std::chars_format::general);
-			if (result.ec == std::errc{})
-				a_line.append(buffer, result.ptr);
-		}
-
-		void AppendString(std::string& a_line, std::string_view a_value)
-		{
-			const bool quote = a_value.find_first_of(" =\"\t\r\n") != std::string_view::npos;
-			if (!quote) {
-				a_line.append(a_value);
-				return;
-			}
-
-			a_line.push_back('"');
-			for (const char c : a_value) {
-				switch (c) {
-				case '\\':
-					a_line.append("\\\\");
-					break;
-				case '"':
-					a_line.append("\\\"");
-					break;
-				case '\t':
-					a_line.append("\\t");
-					break;
-				case '\r':
-					a_line.append("\\r");
-					break;
-				case '\n':
-					a_line.append("\\n");
-					break;
-				default:
-					a_line.push_back(c);
-					break;
-				}
-			}
-			a_line.push_back('"');
-		}
-
-		std::int64_t TomlInteger(std::uint64_t a_value) noexcept
-		{
-			constexpr auto max = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-			return static_cast<std::int64_t>(a_value > max ? max : a_value);
-		}
-
 		void CollectShaderInjection(Sink& a_sink)
 		{
 			cs::render::profiling::CollectPassTimings(a_sink);
@@ -111,48 +43,43 @@ namespace cs::telemetry
 					"published",
 					static_cast<std::int64_t>(
 						summary.published))
-				.Field("stock_matches", TomlInteger(summary.matches))
+				.Field("stock_matches", summary.matches)
 				.Field(
 					"replacements",
-					TomlInteger(summary.substitutions))
+					summary.substitutions)
 				.Field(
 					"passthrough_compile_failed",
-					TomlInteger(summary.passthroughCompileFail))
+					summary.passthroughCompileFail)
 				.Field(
 					"passthrough_not_ready",
-					TomlInteger(summary.passthroughNotReady))
-				.Field("dispatches", TomlInteger(summary.dispatches))
+					summary.passthroughNotReady)
+				.Field("dispatches", summary.dispatches)
 				.Field("draw_frame", static_cast<std::int64_t>(summary.draw.frame))
-				.Field("draw_scopes", TomlInteger(summary.draw.scopes))
-				.Field("draw_captures", TomlInteger(summary.draw.captures))
-				.Field("draw_restores", TomlInteger(summary.draw.restores))
-				.Field("draw_d3d_binds", TomlInteger(summary.draw.d3dBinds))
-				.Field("draw_bind_resolves", TomlInteger(summary.draw.bindResolves))
-				.Field("draw_bind_resolve_misses", TomlInteger(summary.draw.bindResolveMisses))
-				.Field("frame_binding_skipped", TomlInteger(summary.draw.frameBindings.skipped))
+				.Field("draw_scopes", summary.draw.scopes)
+				.Field("draw_captures", summary.draw.captures)
+				.Field("draw_restores", summary.draw.restores)
+				.Field("draw_d3d_binds", summary.draw.d3dBinds)
+				.Field("draw_bind_resolves", summary.draw.bindResolves)
+				.Field("draw_bind_resolve_misses", summary.draw.bindResolveMisses)
+				.Field("frame_binding_skipped", summary.draw.frameBindings.skipped)
 				.Field(
 					"compute_bridge_installed",
 					summary.computeBridge.installed)
 				.Field(
 					"compute_bridge_calls",
-					TomlInteger(
-						summary.computeBridge.bridgeCalls))
+					summary.computeBridge.bridgeCalls)
 				.Field(
 					"compute_bridge_matches",
-					TomlInteger(
-						summary.computeBridge.matchingDispatches))
+					summary.computeBridge.matchingDispatches)
 				.Field(
 					"compute_bridge_context_mismatch",
-					TomlInteger(
-						summary.computeBridge.contextRejections))
+					summary.computeBridge.contextRejections)
 				.Field(
 					"compute_bridge_phase_rejected",
-					TomlInteger(
-						summary.computeBridge.phaseRejections))
+					summary.computeBridge.phaseRejections)
 				.Field(
 					"compute_bridge_shader_rejected",
-					TomlInteger(
-						summary.computeBridge.shaderRejections));
+					summary.computeBridge.shaderRejections);
 
 			for (std::uint8_t index = 0;
 				index <
@@ -169,33 +96,22 @@ namespace cs::telemetry
 				a_sink
 					.Field(
 						target.name + "_stock_matches",
-						TomlInteger(target.matches))
+						target.matches)
 					.Field(
 						target.name + "_replacements",
-						TomlInteger(target.substitutions))
+						target.substitutions)
 					.Field(
 						target.name + "_dispatches",
-						TomlInteger(target.dispatches))
-					.Field(target.name + "_draws", TomlInteger(target.draws));
+						target.dispatches)
+					.Field(target.name + "_draws", target.draws);
 				if ((cs::engine::ShaderInjectionTargetStages(target.id) &
 						cs::engine::ShaderStageBit(cs::engine::ShaderStage::kCompute)) != 0) {
 					a_sink
 						.Field(target.name + "_enabled", target.enabled)
-						.Field(target.name + "_observed_compute_shaders", TomlInteger(target.observedComputeShaders))
-						.Field(target.name + "_compute_bind_calls", TomlInteger(target.computeBindCalls));
+						.Field(target.name + "_observed_compute_shaders", target.observedComputeShaders)
+						.Field(target.name + "_compute_bind_calls", target.computeBindCalls);
 				}
 			}
-		}
-
-		[[nodiscard]] std::string FormatVector3(float a_x, float a_y, float a_z)
-		{
-			std::string result;
-			AppendDouble(result, a_x);
-			result.push_back(' ');
-			AppendDouble(result, a_y);
-			result.push_back(' ');
-			AppendDouble(result, a_z);
-			return result;
 		}
 
 		[[nodiscard]] toml::array TomlVector3(
@@ -267,13 +183,13 @@ namespace cs::telemetry
 			a_sink
 				.Field(
 					"record_pos_adjust",
-					FormatVector3(
+					TomlVector3(
 						camera->PosAdjust.x,
 						camera->PosAdjust.y,
 						camera->PosAdjust.z))
 				.Field(
 					"record_prev_pos_adjust",
-					FormatVector3(
+					TomlVector3(
 						camera->PreviousPosAdjust.x,
 						camera->PreviousPosAdjust.y,
 						camera->PreviousPosAdjust.z));
@@ -288,76 +204,18 @@ namespace cs::telemetry
 				.Field("valid", status.valid)
 				.Field("face_mask", static_cast<std::int64_t>(status.faceMask))
 				.Field("consumers", static_cast<std::int64_t>(status.consumers))
-				.Field("renders", TomlInteger(status.renders))
-				.Field("faces", TomlInteger(status.faces))
-				.Field("lod_faces", TomlInteger(status.lodFaces))
-				.Field("invalidations", TomlInteger(status.invalidations))
-				.Field("unbound_targets", TomlInteger(status.unboundTargets))
-				.Field("skipped_no_demand", TomlInteger(status.skippedNoDemand))
-				.Field("skipped_interior", TomlInteger(status.skippedInterior))
-				.Field("skipped_sky_hidden", TomlInteger(status.skippedSkyHidden))
-				.Field("skipped_no_camera", TomlInteger(status.skippedNoCamera))
-				.Field("skipped_no_targets", TomlInteger(status.skippedNoTargets))
-				.Field("skipped_no_world", TomlInteger(status.skippedNoWorld));
+				.Field("renders", status.renders)
+				.Field("faces", status.faces)
+				.Field("lod_faces", status.lodFaces)
+				.Field("invalidations", status.invalidations)
+				.Field("unbound_targets", status.unboundTargets)
+				.Field("skipped_no_demand", status.skippedNoDemand)
+				.Field("skipped_interior", status.skippedInterior)
+				.Field("skipped_sky_hidden", status.skippedSkyHidden)
+				.Field("skipped_no_camera", status.skippedNoCamera)
+				.Field("skipped_no_targets", status.skippedNoTargets)
+				.Field("skipped_no_world", status.skippedNoWorld);
 		}
-	}
-
-	Sink& Sink::Field(std::string_view a_key, std::string_view a_value)
-	{
-		AppendSeparatorAndKey(_line, a_key);
-		AppendString(_line, a_value);
-		_table.insert_or_assign(a_key, std::string(a_value));
-		return *this;
-	}
-
-	Sink& Sink::Field(std::string_view a_key, std::int64_t a_value)
-	{
-		AppendSeparatorAndKey(_line, a_key);
-		AppendInteger(_line, a_value);
-		_table.insert_or_assign(a_key, a_value);
-		return *this;
-	}
-
-	Sink& Sink::Field(std::string_view a_key, double a_value)
-	{
-		AppendSeparatorAndKey(_line, a_key);
-		AppendDouble(_line, a_value);
-		_table.insert_or_assign(a_key, a_value);
-		return *this;
-	}
-
-	Sink& Sink::Field(std::string_view a_key, bool a_value)
-	{
-		AppendSeparatorAndKey(_line, a_key);
-		_line.push_back(a_value ? '1' : '0');
-		_table.insert_or_assign(a_key, a_value);
-		return *this;
-	}
-
-	Sink& Sink::Dimensions(
-		std::string_view a_key,
-		std::uint32_t a_width,
-		std::uint32_t a_height)
-	{
-		char buffer[32]{};
-		auto widthResult = std::to_chars(std::begin(buffer), std::end(buffer), a_width);
-		if (widthResult.ec != std::errc{})
-			return Field(a_key, std::string_view{});
-		*widthResult.ptr++ = 'x';
-		const auto heightResult = std::to_chars(widthResult.ptr, std::end(buffer), a_height);
-		if (heightResult.ec != std::errc{})
-			return Field(a_key, std::string_view{});
-		return Field(a_key, std::string_view(buffer, heightResult.ptr));
-	}
-
-	std::string Sink::ToLine() const
-	{
-		return _line;
-	}
-
-	const toml::table& Sink::AsTable() const noexcept
-	{
-		return _table;
 	}
 
 	std::uint64_t CurrentFrame() noexcept
@@ -394,21 +252,14 @@ namespace cs::telemetry
 				Sink sink;
 				a_collect(sink);
 				a_logger->info("frame={} component={} {}", a_frame, a_component, sink.ToLine());
-			} catch (const std::exception& e) {
+			} catch (...) {
 				CS_LOG_ONCE_BY_KEY(
 					a_logger,
 					spdlog::level::warn,
 					a_component,
 					"Telemetry collection failed for {}: {}",
 					a_component,
-					e.what());
-			} catch (...) {
-				CS_LOG_ONCE_BY_KEY(
-					a_logger,
-					spdlog::level::warn,
-					a_component,
-					"Telemetry collection failed for {}: non-standard exception",
-					a_component);
+					cs::util::CurrentExceptionMessage());
 			}
 		}
 
@@ -456,21 +307,14 @@ namespace cs::telemetry
 						logger->info("frame={} feature={}", frame, feature->GetName());
 					else
 						logger->info("frame={} feature={} {}", frame, feature->GetName(), fields);
-				} catch (const std::exception& e) {
+				} catch (...) {
 					CS_LOG_ONCE_BY_KEY(
 						logger,
 						spdlog::level::warn,
 						feature,
 						"Telemetry collection failed for {}: {}",
 						feature->GetName(),
-						e.what());
-				} catch (...) {
-					CS_LOG_ONCE_BY_KEY(
-						logger,
-						spdlog::level::warn,
-						feature,
-						"Telemetry collection failed for {}: non-standard exception",
-						feature->GetName());
+						cs::util::CurrentExceptionMessage());
 				}
 			}
 		}
@@ -482,7 +326,7 @@ namespace cs::telemetry
 				toml::table root;
 				root.insert_or_assign("build", CS_BUILD_DESCRIBE);
 				CollectDumpContext(root);
-				root.insert_or_assign("frame", TomlInteger(CurrentFrame()));
+				root.insert_or_assign("frame", SaturateToInt64(CurrentFrame()));
 				root.insert_or_assign("logging", cs::log::ConfigAsToml());
 
 				Sink shaderInjection;
@@ -516,10 +360,8 @@ namespace cs::telemetry
 						Sink sink;
 						CollectFeature(*feature, sink);
 						featureTable.insert_or_assign("telemetry", sink.AsTable());
-					} catch (const std::exception& e) {
-						featureTable.insert_or_assign("telemetry_error", e.what());
 					} catch (...) {
-						featureTable.insert_or_assign("telemetry_error", "non-standard exception");
+						featureTable.insert_or_assign("telemetry_error", cs::util::CurrentExceptionMessage());
 					}
 					features.insert_or_assign(feature->GetName(), std::move(featureTable));
 				}
@@ -528,10 +370,8 @@ namespace cs::telemetry
 				std::ostringstream out;
 				out << toml::json_formatter{ root };
 				logger->info("telemetry-dump {}", out.str());
-			} catch (const std::exception& e) {
-				logger->warn("Telemetry dump failed: {}", e.what());
 			} catch (...) {
-				logger->warn("Telemetry dump failed: non-standard exception");
+				logger->warn("Telemetry dump failed: {}", cs::util::CurrentExceptionMessage());
 			}
 		}
 

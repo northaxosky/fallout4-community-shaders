@@ -42,7 +42,7 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
+		void OnDebugViewSelected(std::uint32_t) noexcept override;
 
 	private:
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
@@ -101,7 +101,7 @@ namespace cs::features
 		cs::engine::SunCascadeStatus _sunStatus = cs::engine::SunCascadeStatus::kOk;
 		std::string_view _loggedSkip = "none";
 
-		std::atomic<DebugCascade> _debugCascade{ DebugCascade::kNone };
+		DebugCascade SelectedCascade() const noexcept { return static_cast<DebugCascade>(GetDebugView()); }
 
 		struct Counters
 		{

@@ -13,6 +13,11 @@ namespace FO4SharedData
 		return pow(max(0.0, ambient), 2.2);
 	}
 }
+// FO4: pow(0, 0) is NaN; a zero data-driven exponent reads as 1.
+float GuardedPow(float x, float power)
+{
+	return power > 0.0 ? pow(x, power) : 1.0;
+}
 #endif
 // FO4: material samples carry the upscaler mip bias; no substrate stays stock.
 #ifdef FO4CS_SUBSTRATE

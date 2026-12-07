@@ -5,7 +5,6 @@
 #include "ENB/ENBSeriesAPI.h"
 #include "Feature.h"
 #include "Log.h"
-#include "Utils/CSUtil.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -34,7 +33,7 @@ namespace cs::compat
 				case Source::kF4SEPlugin:
 					{
 						const auto found = std::ranges::find_if(plugins, [&](const ScannedPlugin& a_plugin) {
-							return cs::util::EqualsIgnoreCase(a_plugin.name, a_rule.identity.id);
+							return REX::STR::IEQUALS(a_plugin.name, a_rule.identity.id);
 						});
 						if (found == plugins.end())
 							return std::nullopt;

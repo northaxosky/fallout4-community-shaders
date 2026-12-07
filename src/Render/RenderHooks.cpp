@@ -7,6 +7,7 @@
 #include "Render/HookRegistry.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
+#include "Utils/CSUtil.h"
 
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSShadowFrustumLight.h"
@@ -79,6 +80,7 @@ namespace cs::engine
 		HookPoint g_postForwardSky{ "PostForwardSky", {}, EnsureForwardSkyInstalled };
 		HookPoint g_preImagespace{ "PreImagespace", {}, EnsureImagespaceInstalled };
 		HookPoint g_preInterface{ "PreInterface", {}, EnsurePreInterfaceInstalled };
+		HookPoint g_sceneFinal{ "SceneFinal", {}, [] { return EnsureImagespaceInstalled() && EnsurePreInterfaceInstalled(); } };
 		HookPoint g_postImagespace{ "PostImagespace", {}, EnsureImagespaceInstalled };
 		HookPoint g_prePrecipitationOcclusion{ "PrePrecipitationOcclusion", {}, EnsurePrecipitationOcclusionInstalled };
 		HookPoint g_postPrecipitationOcclusion{ "PostPrecipitationOcclusion", {}, EnsurePrecipitationOcclusionInstalled };
@@ -146,6 +148,7 @@ namespace cs::engine
 		bool g_waterUpdateInstalled = false;
 		bool g_resetStateInstalled = false;
 		bool g_insideDeferredLightsImpl = false;
+		bool g_sceneFinalPending = false;
 
 		// Registration closes when the first render hook runs.
 		const DWORD g_registrationThreadId = ::GetCurrentThreadId();
@@ -195,27 +198,6 @@ namespace cs::engine
 
 		private:
 			bool _active;
-		};
-
-		class ScopedRenderPhase
-		{
-		public:
-			explicit ScopedRenderPhase(bool& a_phase) noexcept :
-				_phase(a_phase),
-				_previous(std::exchange(a_phase, true))
-			{}
-
-			~ScopedRenderPhase()
-			{
-				_phase = _previous;
-			}
-
-			ScopedRenderPhase(const ScopedRenderPhase&) = delete;
-			ScopedRenderPhase& operator=(const ScopedRenderPhase&) = delete;
-
-		private:
-			bool& _phase;
-			bool _previous;
 		};
 
 		// Callbacks run inside engine frames, so failures are logged, not unwound.
@@ -268,7 +250,7 @@ namespace cs::engine
 				const PostDispatchScope post(g_postDeferredLightsImpl, "Deferred-lights post");
 				Dispatch(g_preDeferredLightsImpl, "Deferred-lights pre");
 				{
-					ScopedRenderPhase phase(g_insideDeferredLightsImpl);
+					const util::ScopedValue phase{ g_insideDeferredLightsImpl, true };
 					func();
 				}
 			}
@@ -308,7 +290,7 @@ namespace cs::engine
 
 		private:
 			DrawRoute _previous;
-			ScopedPixelShaderInjectionBindings _bindings;
+			ScopedShaderInjectionBindings _bindings;
 		};
 
 		template <DrawRoute Route, auto Draw, class = decltype(Draw)>
@@ -401,13 +383,22 @@ namespace cs::engine
 				func;
 		};
 
+		void DispatchSceneFinal() noexcept
+		{
+			if (std::exchange(g_sceneFinalPending, false))
+				Dispatch(g_sceneFinal, "Scene final");
+		}
+
 		struct Imagespace_Hook
 		{
 			static void thunk()
 			{
 				MarkRegistrationClosed();
 				Dispatch(g_preImagespace, "Imagespace pre");
+				g_sceneFinalPending = true;
 				func();
+				// Pause frames skip the pre-interface point.
+				DispatchSceneFinal();
 				Dispatch(g_postImagespace, "Imagespace post");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -420,6 +411,7 @@ namespace cs::engine
 			{
 				func(a_this, a_enabled);
 				Dispatch(g_preInterface, "Pre interface");
+				DispatchSceneFinal();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -517,7 +509,7 @@ namespace cs::engine
 			{
 				for (auto& hold : g_prepassHolds)
 					hold.held.clear();
-				ScopedRenderPhase phase(g_insideWorldPrepassBatch);
+				const util::ScopedValue phase{ g_insideWorldPrepassBatch, true };
 				func(a_accumulator, a_shaderType, a_alpha, a_group);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -612,89 +604,40 @@ namespace cs::engine
 
 		bool EnsureForwardSkyInstalled()
 		{
-			if (g_forwardSkyInstalled) {
-				return true;
-			}
-			const CallSiteAnchor anchor{
-				"DrawWorld::Forward cloud group",
-				RE::ID::DrawWorld::Forward,
-				{ 0x2C9, 0x2D5, 0x2D5 },
-				RE::ID::BSShaderAccumulator::RenderGeometryGroup
-			};
-			const auto site = ResolveCallSite(anchor);
-			if (!site) {
-				L->error("Forward sky hook unavailable: {}", site.error());
-				return false;
-			}
-			stl::write_thunk_call<ForwardSkyGroup_Hook>(*site);
-			g_forwardSkyInstalled = true;
-			L->info("Hook installed on DrawWorld::Forward cloud group call (post-sky boundary)");
-			return true;
+			return EnsureCallSitesInstalled<ForwardSkyGroup_Hook>(g_forwardSkyInstalled,
+				std::array{ CallSiteAnchor{ "DrawWorld::Forward cloud group", RE::ID::DrawWorld::Forward,
+					{ 0x2C9, 0x2D5, 0x2D5 }, RE::ID::BSShaderAccumulator::RenderGeometryGroup } },
+				"DrawWorld::Forward cloud group call (post-sky boundary)");
 		}
 
 		bool EnsureSecondCompositeInstalled()
 		{
-			if (g_secondCompositeInstalled) {
-				return true;
-			}
-			const CallSiteAnchor anchor{
-				"DrawWorld::DeferredComposite t15 bind before second composite",
-				RE::ID::DrawWorld::DeferredComposite,
-				{ 0x7E4, 0x812, 0x812 },
-				RE::ID::BSGraphics::RenderTargetManager::SetTextureRenderTarget
-			};
-			const auto site = ResolveCallSite(anchor);
-			if (!site) {
-				L->error("Second deferred composite hook unavailable: {}", site.error());
-				return false;
-			}
-			stl::write_thunk_call<SecondCompositeBind_Hook>(*site);
-			g_secondCompositeInstalled = true;
-			L->info("Hook installed on DrawWorld::DeferredComposite t15 bind (pre-second-composite boundary)");
-			return true;
+			return EnsureCallSitesInstalled<SecondCompositeBind_Hook>(g_secondCompositeInstalled,
+				std::array{ CallSiteAnchor{ "DrawWorld::DeferredComposite t15 bind before second composite",
+					RE::ID::DrawWorld::DeferredComposite, { 0x7E4, 0x812, 0x812 },
+					RE::ID::BSGraphics::RenderTargetManager::SetTextureRenderTarget } },
+				"DrawWorld::DeferredComposite t15 bind (pre-second-composite boundary)");
 		}
 
 		// Call-site wraps keep Render_UI's entry free for other mods' detours.
 		bool EnsureImagespaceInstalled()
 		{
-			if (g_imagespaceInstalled) {
-				return true;
-			}
 			constexpr auto kCallee = RE::ID::DrawWorld::Render_UICallee;
-			const std::array anchors{
-				CallSiteAnchor{ "Main::DrawWorld_And_UI -> Render_UI", RE::ID::Main::DrawWorld_And_UI, { 0x163, 0x182, 0x182 }, kCallee },
-				CallSiteAnchor{ "Main::DrawGamePause -> Render_UI", RE::ID::Main::DrawGamePause, { 0x103, 0xEA, 0xEA }, kCallee },
-				CallSiteAnchor{ "Main::DrawGamePause -> Render_UI (second)", RE::ID::Main::DrawGamePause, { 0x1A7, 0x18E, 0x18E }, kCallee }
-			};
-			if (const auto installed = InstallCallSites<Imagespace_Hook>(anchors); !installed) {
-				L->error("Imagespace hook unavailable: {}", installed.error());
-				return false;
-			}
-			g_imagespaceInstalled = true;
-			L->info("Hook installed on {} Render_UI call sites (imagespace boundary)", anchors.size());
-			return true;
+			return EnsureCallSitesInstalled<Imagespace_Hook>(g_imagespaceInstalled,
+				std::array{
+					CallSiteAnchor{ "Main::DrawWorld_And_UI -> Render_UI", RE::ID::Main::DrawWorld_And_UI, { 0x163, 0x182, 0x182 }, kCallee },
+					CallSiteAnchor{ "Main::DrawGamePause -> Render_UI", RE::ID::Main::DrawGamePause, { 0x103, 0xEA, 0xEA }, kCallee },
+					CallSiteAnchor{ "Main::DrawGamePause -> Render_UI (second)", RE::ID::Main::DrawGamePause, { 0x1A7, 0x18E, 0x18E }, kCallee } },
+				"Render_UI call sites (imagespace boundary)");
 		}
 
 		bool EnsurePreInterfaceInstalled()
 		{
-			if (g_preInterfaceInstalled) {
-				return true;
-			}
-			const CallSiteAnchor anchor{
-				"DrawWorld::Render_UI -> SetUseDynamicResolutionViewportAsDefaultViewport",
-				RE::ID::DrawWorld::Render_UI,
-				{ 0xE1, 0xC5, 0xC5 },
-				RE::ID::BSGraphics::RenderTargetManager::SetUseDynamicResolutionViewportAsDefaultViewport
-			};
-			const auto site = ResolveCallSite(anchor);
-			if (!site) {
-				L->error("Pre-interface hook unavailable: {}", site.error());
-				return false;
-			}
-			stl::write_thunk_call<PreInterface_Hook>(*site);
-			g_preInterfaceInstalled = true;
-			L->info("Hook installed on DrawWorld::Render_UI resolve call (pre-interface boundary)");
-			return true;
+			return EnsureCallSitesInstalled<PreInterface_Hook>(g_preInterfaceInstalled,
+				std::array{ CallSiteAnchor{ "DrawWorld::Render_UI -> SetUseDynamicResolutionViewportAsDefaultViewport",
+					RE::ID::DrawWorld::Render_UI, { 0xE1, 0xC5, 0xC5 },
+					RE::ID::BSGraphics::RenderTargetManager::SetUseDynamicResolutionViewportAsDefaultViewport } },
+				"DrawWorld::Render_UI resolve call (pre-interface boundary)");
 		}
 
 		bool EnsurePrecipitationOcclusionInstalled()
@@ -741,19 +684,12 @@ namespace cs::engine
 
 		bool EnsureSunShadowRenderInstalled()
 		{
-			if (!EnsureDeferredLightsImplInstalled())
-				return false;
-			if (g_sunShadowRenderInstalled) {
-				return true;
-			}
-			if (!EnsureShadowRenderInstalled<SunShadowRender_Hook>(
-					g_sunShadowRenderInstalled,
-					RE::VTABLE::BSShadowDirectionalLight,
-					RE::ID::BSShadowDirectionalLight::Render,
-					"BSShadowDirectionalLight")) {
-				return false;
-			}
-			return true;
+			return EnsureDeferredLightsImplInstalled() &&
+			       EnsureShadowRenderInstalled<SunShadowRender_Hook>(
+					   g_sunShadowRenderInstalled,
+					   RE::VTABLE::BSShadowDirectionalLight,
+					   RE::ID::BSShadowDirectionalLight::Render,
+					   "BSShadowDirectionalLight");
 		}
 
 		bool EnsureShadowLightRenderInstalled(ShadowLightKind a_kind)
@@ -791,43 +727,27 @@ namespace cs::engine
 
 		bool EnsurePrepassHoldInstalled()
 		{
-			if (g_prepassHoldInstalled)
-				return true;
-			constexpr CallSiteAnchor kWorldBatches{
-				.name = "DeferredPrePass -> world BSShaderAccumulator::RenderBatches",
-				.function = RE::ID::DrawWorld::DeferredPrePass,
-				.offset = { 0x36A, 0x371, 0x371 },
-				.target = RE::ID::BSShaderAccumulator::RenderBatches
+			constexpr std::array kAnchors{
+				CallSiteAnchor{
+					.name = "DeferredPrePass -> world BSShaderAccumulator::RenderBatches",
+					.function = RE::ID::DrawWorld::DeferredPrePass,
+					.offset = { 0x36A, 0x371, 0x371 },
+					.target = RE::ID::BSShaderAccumulator::RenderBatches },
+				CallSiteAnchor{
+					.name = "DeferredPrePass -> world BSShaderAccumulator::RenderOpaqueDecals",
+					.function = RE::ID::DrawWorld::DeferredPrePass,
+					.offset = { 0x384, 0x38B, 0x38B },
+					.target = RE::ID::BSShaderAccumulator::RenderOpaqueDecals },
+				CallSiteAnchor{
+					.name = "BSBatchRenderer::RenderBatches -> RenderPassImpl",
+					.function = RE::ID::BSBatchRenderer::RenderBatches,
+					.offset = { 0xD0, 0x257, 0x257 },
+					.target = RE::ID::BSBatchRenderer::RenderPassImpl }
 			};
-			constexpr CallSiteAnchor kWorldOpaqueDecals{
-				.name = "DeferredPrePass -> world BSShaderAccumulator::RenderOpaqueDecals",
-				.function = RE::ID::DrawWorld::DeferredPrePass,
-				.offset = { 0x384, 0x38B, 0x38B },
-				.target = RE::ID::BSShaderAccumulator::RenderOpaqueDecals
-			};
-			constexpr CallSiteAnchor kBucket{
-				.name = "BSBatchRenderer::RenderBatches -> RenderPassImpl",
-				.function = RE::ID::BSBatchRenderer::RenderBatches,
-				.offset = { 0xD0, 0x257, 0x257 },
-				.target = RE::ID::BSBatchRenderer::RenderPassImpl
-			};
-			const auto batches = ResolveCallSite(kWorldBatches);
-			const auto decals = ResolveCallSite(kWorldOpaqueDecals);
-			const auto bucket = ResolveCallSite(kBucket);
-			for (const auto* site : { &batches, &decals, &bucket }) {
-				if (!*site) {
-					L->error("Prepass hold unavailable: {}", site->error());
-					return false;
-				}
-			}
-			if (!EnsureDeferredPrePassInstalled())
-				return false;
-			stl::write_thunk_call<WorldPrepassBatches_Hook>(*batches);
-			stl::write_thunk_call<WorldOpaqueDecals_Hook>(*decals);
-			stl::write_thunk_call<PrepassBucket_Hook>(*bucket);
-			g_prepassHoldInstalled = true;
-			L->info("Hooks installed on world batch-4 render, bucket render and opaque decals (prepass hold)");
-			return true;
+			return EnsureDeferredPrePassInstalled() &&
+			       EnsureInstalled(g_prepassHoldInstalled, "world batch-4 render, bucket render and opaque decals (prepass hold)", [&] {
+					   return InstallCallSiteHooks<WorldPrepassBatches_Hook, WorldOpaqueDecals_Hook, PrepassBucket_Hook>(kAnchors);
+				   });
 		}
 
 		// Binds the selected alpha-test PS for one draw and restores the engine's.
@@ -931,23 +851,13 @@ namespace cs::engine
 
 		bool EnsureWorldZPrepassDrawInstalled()
 		{
-			if (g_zPrepassDrawInstalled)
-				return true;
-			constexpr CallSiteAnchor kWorldDraw{
-				.name = "DoZPrePass -> world BSGraphics::RenderZPrePass",
-				.function = RE::ID::BSGraphics::Renderer::DoZPrePass,
-				.offset = { 0x429, 0x42A, 0x42A },
-				.target = RE::ID::BSGraphics::RenderZPrePass
-			};
-			const auto site = ResolveCallSite(kWorldDraw);
-			if (!site) {
-				L->error("World Z-prepass draw hook unavailable: {}", site.error());
-				return false;
-			}
-			stl::write_thunk_call<WorldZPrepassDraw_Hook>(*site);
-			g_zPrepassDrawInstalled = true;
-			L->info("Hook installed on {}", kWorldDraw.name);
-			return true;
+			return EnsureCallSitesInstalled<WorldZPrepassDraw_Hook>(g_zPrepassDrawInstalled,
+				std::array{ CallSiteAnchor{
+					.name = "DoZPrePass -> world BSGraphics::RenderZPrePass",
+					.function = RE::ID::BSGraphics::Renderer::DoZPrePass,
+					.offset = { 0x429, 0x42A, 0x42A },
+					.target = RE::ID::BSGraphics::RenderZPrePass } },
+				"DoZPrePass world Z-prepass draw");
 		}
 
 		// FO4: SetDirtyStates is the native draw submission boundary on OG/NG/AE.
@@ -960,39 +870,22 @@ namespace cs::engine
 		bool InstallCommandBufferRecordDraws()
 		{
 			static bool installed = false;
-			if (installed)
-				return true;
-			constexpr ContextCallSiteAnchor kDrawIndexed{
-				.name = "ProcessCommandBuffer -> ID3D11DeviceContext::DrawIndexed",
-				.function = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer,
-				.offset = { 0x919, 0x8F3, 0x8F3 },
-				.target = { 0x60 }
-			};
-			constexpr ContextCallSiteAnchor kDraw{
-				.name = "ProcessCommandBuffer -> ID3D11DeviceContext::Draw",
-				.function = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer,
-				.offset = { 0x96F, 0x943, 0x943 },
-				.target = { 0x68 }
-			};
-			// Prove both sites before patching either.
-			const auto drawIndexed = ResolveCallSite(kDrawIndexed);
-			const auto draw = ResolveCallSite(kDraw);
-			for (const auto* site : { &drawIndexed, &draw }) {
-				if (!*site) {
-					L->error("Command-buffer record draws unavailable: {}", site->error());
-					return false;
-				}
-			}
 			using Context = ID3D11DeviceContext;
-			for (const auto& [site, thunk] : { std::pair{ *drawIndexed, reinterpret_cast<std::uintptr_t>(&CommandBufferRecordDraw<&Context::DrawIndexed, UINT, UINT, INT>) },
-					 std::pair{ *draw, reinterpret_cast<std::uintptr_t>(&CommandBufferRecordDraw<&Context::Draw, UINT, UINT>) } }) {
-				if (const auto redirected = RedirectContextCall(site, thunk); !redirected) {
-					L->error("Command-buffer record draws unavailable: {}", redirected.error());
-					return false;
-				}
-			}
-			installed = true;
-			return true;
+			const std::array redirects{
+				ContextCallRedirect{
+					.anchor = { .name = "ProcessCommandBuffer -> ID3D11DeviceContext::DrawIndexed",
+						.function = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer,
+						.offset = { 0x919, 0x8F3, 0x8F3 },
+						.target = { 0x60 } },
+					.thunk = reinterpret_cast<std::uintptr_t>(&CommandBufferRecordDraw<&Context::DrawIndexed, UINT, UINT, INT>) },
+				ContextCallRedirect{
+					.anchor = { .name = "ProcessCommandBuffer -> ID3D11DeviceContext::Draw",
+						.function = RE::ID::BSGraphics::Renderer::ProcessCommandBuffer,
+						.offset = { 0x96F, 0x943, 0x943 },
+						.target = { 0x68 } },
+					.thunk = reinterpret_cast<std::uintptr_t>(&CommandBufferRecordDraw<&Context::Draw, UINT, UINT>) }
+			};
+			return EnsureInstalled(installed, "command-buffer record draws", [&] { return RedirectContextCalls(redirects); });
 		}
 
 		template <DrawRoute Route, auto Draw>
@@ -1093,6 +986,7 @@ namespace cs::engine
 	CS_DEFINE_RENDER_HOOK(RegisterPostForwardSky, g_postForwardSky)
 	CS_DEFINE_RENDER_HOOK(RegisterPreImagespace, g_preImagespace)
 	CS_DEFINE_RENDER_HOOK(RegisterPreInterface, g_preInterface)
+	CS_DEFINE_RENDER_HOOK(RegisterSceneFinal, g_sceneFinal)
 	CS_DEFINE_RENDER_HOOK(RegisterPostImagespace, g_postImagespace)
 	CS_DEFINE_RENDER_HOOK(RegisterPostSunShadowRender, g_postSunShadowRender)
 	CS_DEFINE_RENDER_HOOK(RegisterPrePrecipitationOcclusion, g_prePrecipitationOcclusion)

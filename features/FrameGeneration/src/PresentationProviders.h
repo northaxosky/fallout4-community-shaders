@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Render/TemporalProvider.h"
+#include "Render/TemporalRenderSettings.h"
 
 namespace cs::features
 {
@@ -9,15 +10,8 @@ namespace cs::features
 	class StreamlinePresentation final : public render::temporal::IFrameGenerationProvider
 	{
 	public:
-		enum class Method
-		{
-			kDLSSG,
-			kFSRG,
-			kFSR4
-		};
-
 		StreamlinePresentation(
-			Streamline& a_runtime, Method a_method) noexcept;
+			Streamline& a_runtime, render::temporal::FrameGenerationMethod a_method) noexcept;
 
 		[[nodiscard]] const char* Name() const noexcept override;
 		[[nodiscard]] render::temporal::ProviderResult CreatePresentation(
@@ -41,7 +35,6 @@ namespace cs::features
 		ValidateConfiguration(
 			const render::temporal::FrameGenerationConfiguration&
 				a_configuration) const override;
-		[[nodiscard]] bool PresentsSceneOnlyBackBuffer() const noexcept override;
 		[[nodiscard]] bool IsAvailable() const noexcept override;
 		[[nodiscard]] bool IsReady() const noexcept override;
 
@@ -49,7 +42,7 @@ namespace cs::features
 		[[nodiscard]] render::temporal::ProviderResult SetPresentationActive(bool a_active);
 
 		Streamline& _runtime;
-		Method _method;
+		render::temporal::FrameGenerationMethod _method;
 		winrt::com_ptr<ID3D12CommandQueue> _presentQueue;
 		std::uint32_t _width = 0;
 		std::uint32_t _height = 0;

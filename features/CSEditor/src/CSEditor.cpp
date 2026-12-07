@@ -68,10 +68,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(CSEditor::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<CSEditor> _autoRegister;
 	}
 }

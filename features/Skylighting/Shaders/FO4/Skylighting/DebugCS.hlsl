@@ -1,4 +1,5 @@
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/ForwardPosition.hlsli"
 #include "FO4/GBuffer.hlsli"
 
 #define SKYLIGHTING_PROBE_REGISTER t1
@@ -16,12 +17,11 @@ RWTexture2D<float4> Debug : register(u0);
 		return;
 
 	// FO4: pixels are DR texels; shared depth takes unadjusted UVs.
-	float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition((pixel + 0.5) * SharedData::BufferDim.zw);
+	float2 uv = FO4Forward::ScreenUV(float3(pixel + 0.5, 0.0));
 	float depth = SharedData::GetDepth(uv);
 	float visibility = 0.0;
 	if (depth < 1.0) {
-		float4 view = mul(FrameBuffer::CameraProjInverse, float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), depth, 1.0));
-		float3 positionMS = FrameBuffer::ViewToWorld(view.xyz / view.w);
+		float3 positionMS = FrameBuffer::ViewToWorld(FO4Forward::Unproject(uv, depth));
 #ifdef SKYLIGHTING_UP_VISIBILITY
 		visibility = saturate(SphericalHarmonics::Unproject(Skylighting::SampleNoBias(positionMS), float3(0, 0, 1)));
 #else

@@ -30,7 +30,6 @@ namespace cs::features
 		std::string_view GetDisplayName() const override { return "Subsurface Scattering"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override { return "Screen-space subsurface scattering for skin."; }
-		bool Configure(const toml::table&, std::string&) override;
 		void Load() override;
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
@@ -39,7 +38,6 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view) noexcept override;
 		using Settings = subsurface_scattering::Settings;
 
 	private:
@@ -47,8 +45,10 @@ namespace cs::features
 
 		struct alignas(16) ConsumerCB
 		{
-			std::uint32_t Produced{}, pad[3]{};
+			std::uint32_t Produced{}, NativeDisabled{}, pad[2]{};
+			bool operator==(const ConsumerCB&) const = default;
 		};
+		static_assert(sizeof(ConsumerCB) == 16);
 
 		// Upstream-shaped mask, normal and albedo inputs plus blur intermediates.
 		struct Resources
@@ -78,7 +78,7 @@ namespace cs::features
 		void UpdateKernels();
 		void UpdateConstants(const cs::engine::WorldCameraRecord&, const cs::render::PixelRect& a_rect);
 		cs::render::PixelRect ResolveSkinRect();
-		bool CanRun() const noexcept { return _registrationsReady && IsEnabled() && !_unsupported && !_failed; }
+		bool CanRun() const noexcept { return IsEnabled() && !_unsupported && !_failed; }
 		bool SkinDrawnThisFrame() const noexcept { return _skinFrame.load(std::memory_order_relaxed) == cs::engine::GetFrameCount(); }
 		void ApplyNativeControls();
 		void RestoreNativeControls() noexcept;
@@ -101,6 +101,7 @@ namespace cs::features
 		static constexpr std::uint32_t kMaxSkinBounds = 512;
 		std::array<SkinBound, kMaxSkinBounds> _skinBounds{};
 		std::atomic_uint32_t _skinBoundCount{ 0 };
+		std::atomic_bool _skinFullScreen{ false };
 		cs::render::PixelRect _skinRect;
 		std::array<float, 12> _kernelKey{};
 		bool _kernelsBuilt = false;
@@ -111,7 +112,7 @@ namespace cs::features
 		std::optional<NativeSnapshot> _native;
 		std::atomic_bool _resourcesReady{ false }, _failed{ false };
 		std::atomic_bool _unsupported{ false }, _produced{ false };
-		std::atomic<Preview> _preview{ Preview::kNone };
+		Preview SelectedPreview() const noexcept { return static_cast<Preview>(GetDebugView()); }
 		std::atomic_bool _nativeApplied{ false };
 		std::atomic_uint32_t _dispatches{ 0 }, _skippedFrames{ 0 };
 		std::atomic_uint32_t _skinFrame{ UINT32_MAX }, _skinRectPixels{ 0 };

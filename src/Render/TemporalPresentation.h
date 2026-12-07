@@ -3,6 +3,7 @@
 #include "Render/TemporalPipeline.h"
 
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -83,6 +84,25 @@ namespace cs::render::temporal::presentation
 		}
 	}
 
+	// Device creation admits the session, so it is final once D3D11 is ready.
+	[[nodiscard]] inline std::optional<Availability> DescribeSession(
+		const TemporalPipelineStatus& a_status)
+	{
+		if (!a_status.requestFrozen || !a_status.d3d11Ready) {
+			return Availability{
+				.kind = AvailabilityKind::kChecking,
+				.reason = "Checking availability."
+			};
+		}
+		if (!a_status.session.valid) {
+			return Availability{
+				.kind = AvailabilityKind::kUnavailable,
+				.reason = "Startup failed; see the log."
+			};
+		}
+		return std::nullopt;
+	}
+
 	[[nodiscard]] inline Availability Describe(
 		SuperResolutionMethod a_method,
 		const TemporalPipelineStatus& a_status,
@@ -92,12 +112,8 @@ namespace cs::render::temporal::presentation
 			a_method == SuperResolutionMethod::kTAA) {
 			return {};
 		}
-		if (!a_status.requestFrozen || !a_status.d3d11Ready ||
-			!a_status.session.valid) {
-			return {
-				.kind = AvailabilityKind::kChecking,
-				.reason = "Checking availability"
-			};
+		if (auto session = DescribeSession(a_status)) {
+			return *session;
 		}
 		const auto index = static_cast<std::size_t>(a_method);
 		if (index < a_status.session.admittedSr.size() &&
@@ -136,12 +152,8 @@ namespace cs::render::temporal::presentation
 		if (a_method == FrameGenerationMethod::kOff) {
 			return {};
 		}
-		if (!a_status.requestFrozen || !a_status.d3d11Ready ||
-			!a_status.session.valid) {
-			return {
-				.kind = AvailabilityKind::kChecking,
-				.reason = "Checking availability"
-			};
+		if (auto session = DescribeSession(a_status)) {
+			return *session;
 		}
 		const auto index = static_cast<std::size_t>(a_method);
 		// The method applies at the next launch, so only a known negative disables it.

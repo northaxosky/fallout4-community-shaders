@@ -45,14 +45,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool ScreenSpaceGI::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		if (!_live.Configure(a_config, a_error))
-			return false;
-		_recompile = true;
-		return true;
-	}
-
 	void ScreenSpaceGI::OnSettingsChanged(const Settings& a_previous)
 	{
 		// Only these fields change the shaders or history.
@@ -72,7 +64,6 @@ namespace cs::features
 		cs::engine::RegisterPostDeferredLightsImpl(*this, [] { GetSingleton()->OnPostDeferredLights(); GetSingleton()->Prepass(); });
 		if (!cs::engine::RegisterPostDeferredPrePass(*this, [] { GetSingleton()->ApplyVanillaSSAO(); }))
 			L->warn("Vanilla SSAO control could not register; the engine's AO stays as configured.");
-		_registrationsReady = true;
 	}
 
 	void ScreenSpaceGI::ApplyVanillaSSAO()
@@ -131,7 +122,7 @@ namespace cs::features
 
 	void ScreenSpaceGI::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		if (!_registrationsReady || !a_device)
+		if (!a_device)
 			return;
 		try {
 			_constants = std::make_unique<cs::buffer::ConstantBuffer>(cs::buffer::ConstantBufferDesc<SSGICB>());
@@ -196,7 +187,8 @@ namespace cs::features
 			auto* device = cs::engine::GetDevice();
 			const auto mip = [&](MipTexture& a_texture, DXGI_FORMAT a_format, const char* a_name) {
 				a_texture.texture = CreateComputeTexture(width, height, a_format, a_name, 5);
-				for (UINT i = 0; i < 5; ++i) {
+				// Mips the target cannot hold keep null UAVs, which the passes bind as no-ops.
+				for (UINT i = 0; i < a_texture.texture->desc.MipLevels; ++i) {
 					D3D11_UNORDERED_ACCESS_VIEW_DESC desc{};
 					desc.Format = a_format;
 					desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
@@ -282,7 +274,7 @@ namespace cs::features
 	{
 		auto* state = cs::engine::GetGraphicsState();
 		auto* context = cs::engine::GetImmediateContext();
-		if (!_registrationsReady || !state || !context)
+		if (!state || !context)
 			return;
 		if (_hasFrame && _lastFrame == state->frameCount) {
 			++_repeats;
@@ -433,8 +425,8 @@ namespace cs::features
 
 	void ScreenSpaceGI::UpdateConsumer(bool a_enabled, bool a_tiled)
 	{
-		const ConsumerCB data{ a_enabled, a_tiled, {} };
-		if (_consumerData && _consumerData->Enabled == data.Enabled && _consumerData->Tiled == data.Tiled)
+		const ConsumerCB data{ a_enabled, a_tiled, _settings.enableExperimentalSpecularGI, {} };
+		if (_consumerData == data)
 			return;
 		_consumer->Update(data);
 		_consumerData = data;
@@ -457,11 +449,9 @@ namespace cs::features
 		ID3D11ShaderResourceView* views[cs::render::kSsgiCompositionSlot.count]{};
 		if (ready) {
 			auto& t = _textures;
-			const bool hq = _settings.enableExperimentalSpecularGI;
 			views[0] = t.aoOutput->srv.get();
-			// Upstream Deferred.cpp:362-364 binds null diffuse GI in HQ mode.
-			views[1] = hq ? nullptr : t.luma[_outputGI]->srv.get();
-			views[2] = hq ? nullptr : t.chroma[_outputGI]->srv.get();
+			views[1] = t.luma[_outputGI]->srv.get();
+			views[2] = t.chroma[_outputGI]->srv.get();
 			views[3] = t.normalGloss->srv.get();
 		}
 		cs::engine::BindFrameShaderResources(a_context, cs::engine::ShaderStage::kPixel, cs::render::kSsgiCompositionSlot.first, cs::render::kSsgiCompositionSlot.count, views);
@@ -477,11 +467,10 @@ namespace cs::features
 															} } };
 		return views;
 	}
-	void ScreenSpaceGI::SetDebugView(std::string_view a_view) noexcept { _preview = a_view == "occlusion"; }
 	FeatureDebugTexture ScreenSpaceGI::GetOcclusionDebugTexture() const
 	{
 		FeatureDebugTexture result{ .unavailableText = "Buffer not allocated." };
-		if (_preview && _resourcesReady) {
+		if (GetDebugView() && _resourcesReady) {
 			result.texture = _textures.aoOutput->srv.get();
 			result.width = _width;
 			result.height = _height;
@@ -491,7 +480,7 @@ namespace cs::features
 
 	void ScreenSpaceGI::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
-		a_sink.Field("injection_registered", _registrationsReady.load()).Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("ao_produced", _produced.load()).Field("ao_denoised", _produced && _settings.enableTemporalDenoiser).Field("vanilla_ssao_applied", _vanillaSSAOApplied.load()).Field("radiance_available", _produced.load()).Field("bounce_produced", _produced && _settings.enableGI).Field("bounce_denoised", _produced && _settings.enableGI && _settings.enableBlur).Field("normal_bound", _binds > 0 && _produced).Field("history_valid", _produced && _historyUsed).Field("motion_available", _motionAvailable.load()).Field("temporal_dispatches", static_cast<std::int64_t>(_produced && _settings.enableTemporalDenoiser ? 2 + _settings.enableBlur : 0)).Field("reset_count", static_cast<std::int64_t>(_resetCount.load())).Field("last_reset_reason", std::string_view(_resetReason.load())).Field("tiled_b_available", _tiledAvailable.load()).Field("tiled_lighting_active", _tiled.load()).Field("camera_ready", _cameraReady.load()).Field("camera_origin", std::format("{} {} {}", _origin[0].load(), _origin[1].load(), _origin[2].load())).Field("camera_previous_origin", std::format("{} {} {}", _previousOrigin[0].load(), _previousOrigin[1].load(), _previousOrigin[2].load())).Field("radiance_source_count", static_cast<std::int64_t>(_produced && _settings.enableGI ? (_tiled ? 2 : 1) : 0)).Field("composition_binds", static_cast<std::int64_t>(_binds.load())).Field("repeat_callbacks", static_cast<std::int64_t>(_repeats.load())).Field("contaminated_light_classes", std::int64_t{ 16 }).Field("contaminated_routes", std::int64_t{ 24 }).Field("resolution_mode", static_cast<std::int64_t>(_settings.resolutionMode)).Field("generation", static_cast<std::int64_t>(_generation)).Dimensions("working", _width, _height);
+		a_sink.Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("ao_produced", _produced.load()).Field("ao_denoised", _produced && _settings.enableTemporalDenoiser).Field("vanilla_ssao_applied", _vanillaSSAOApplied.load()).Field("bounce_produced", _produced && _settings.enableGI).Field("bounce_denoised", _produced && _settings.enableGI && _settings.enableBlur).Field("normal_bound", _binds > 0 && _produced).Field("history_valid", _produced && _historyUsed).Field("motion_available", _motionAvailable.load()).Field("temporal_dispatches", static_cast<std::int64_t>(_produced && _settings.enableTemporalDenoiser ? 2 + _settings.enableBlur : 0)).Field("reset_count", static_cast<std::int64_t>(_resetCount.load())).Field("last_reset_reason", std::string_view(_resetReason.load())).Field("tiled_b_available", _tiledAvailable.load()).Field("tiled_lighting_active", _tiled.load()).Field("camera_ready", _cameraReady.load()).Field("camera_origin", std::format("{} {} {}", _origin[0].load(), _origin[1].load(), _origin[2].load())).Field("camera_previous_origin", std::format("{} {} {}", _previousOrigin[0].load(), _previousOrigin[1].load(), _previousOrigin[2].load())).Field("radiance_source_count", static_cast<std::int64_t>(_produced && _settings.enableGI ? (_tiled ? 2 : 1) : 0)).Field("composition_binds", static_cast<std::int64_t>(_binds.load())).Field("repeat_callbacks", static_cast<std::int64_t>(_repeats.load())).Field("resolution_mode", static_cast<std::int64_t>(_settings.resolutionMode)).Field("generation", static_cast<std::int64_t>(_generation)).Dimensions("working", _width, _height);
 	}
 
 	void ScreenSpaceGI::DrawSettings()
@@ -618,10 +607,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { cs::FeatureManager::Get().Register(ScreenSpaceGI::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<ScreenSpaceGI> _autoRegister;
 	}
 }

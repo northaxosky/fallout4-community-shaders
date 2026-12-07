@@ -18,6 +18,7 @@
 #include "Render/TemporalPresentation.h"
 #include "Render/TemporalRenderer.h"
 #include "Telemetry/Telemetry.h"
+#include "Upscaling.h"
 
 namespace cs::features
 {
@@ -53,7 +54,7 @@ namespace cs::features
 		struct RetirementCounterField
 		{
 			std::string_view name;
-			std::uint64_t render::temporal::PresentInputRetirementDiagnostics::* value;
+			std::atomic_uint64_t render::temporal::PresentInputRetirementDiagnostics::* value;
 		};
 
 		constexpr std::array kRetirementCounterFields{
@@ -151,24 +152,15 @@ namespace cs::features
 			render::temporal::FrameGenerationMethod a_method)
 		{
 			using render::temporal::FrameGenerationMethod;
-			const std::string_view mode = a_method == FrameGenerationMethod::kDLSSG ? "presenting_queue_order" : a_method == FrameGenerationMethod::kFSR3 || a_method == FrameGenerationMethod::kFSR4 ? "vendor_completion_fence" :
-			                                                                                                                                                                                            "none";
-			a_sink
-				.Field("input_retirement_mode", mode)
-				.Field("input_retirement_source_queue",
-					std::string_view{ "dedicated_retirement_queue" })
-				.Field("input_retirement_signal_point",
-					std::string_view{
-						"post_vendor_dependency_or_presenting_queue_bridge" });
+			const std::string_view mode = a_method == FrameGenerationMethod::kDLSSG ? "presenting_queue_order" : render::temporal::IsFsrFamily(a_method) ? "vendor_completion_fence" :
+			                                                                                                                                               "none";
+			a_sink.Field("input_retirement_mode", mode);
 			for (const auto& field : kRetirementCounterFields) {
-				a_sink.Field(field.name, a_diagnostics.*field.value);
+				a_sink.Field(field.name, (a_diagnostics.*field.value).load(std::memory_order_relaxed));
 			}
-			a_sink.Field("input_retirement_last_slot", a_diagnostics.lastSlot)
+			a_sink.Field("input_retirement_last_slot", a_diagnostics.lastSlot.load(std::memory_order_relaxed))
 				.Field("input_retirement_last_acquire_queued_gpu_wait",
-					a_diagnostics.lastAcquireQueuedGpuWait)
-				.Field("input_retirement_cpu_waits", a_diagnostics.globalDrainAttempts)
-				.Field("input_retirement_no_reuse_before_complete",
-					a_diagnostics.violations == 0);
+					a_diagnostics.lastAcquireQueuedGpuWait.load(std::memory_order_relaxed));
 		}
 	}  // namespace
 
@@ -176,12 +168,6 @@ namespace cs::features
 	{
 		static FrameGeneration instance;
 		return &instance;
-	}
-
-	bool FrameGeneration::Configure(const toml::table& a_config,
-		std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
 	}
 
 	void FrameGeneration::Load()
@@ -235,8 +221,6 @@ namespace cs::features
 			.Field("effective_dlssg_dynamic_target_fps",
 				status.effective.frameGenerationConfiguration
 					.dynamicTargetFrameRate)
-			.Field("provider_transport",
-				std::string_view{ "streamline_d3d12" })
 			.Field("proxy_installed", status.session.proxyInstalled)
 			.Field("ready", diagnostics.ready)
 			.Field("active", diagnostics.active)
@@ -245,8 +229,6 @@ namespace cs::features
 			.Field("input_color_format",
 				static_cast<std::int64_t>(diagnostics.inputColor.resourceFormat))
 			.Field("input_transfer", TransferName(diagnostics.inputColor.transfer))
-			.Field("input_color_stage", std::string_view{ "post_tonemap_lut" })
-			.Field("input_lut_baked", true)
 			.Field("last_alpha_conditioned", diagnostics.alphaConditioned)
 			.Field("alpha_conditioned_captures", diagnostics.conditionedCaptures)
 			.Field("raw_captures", diagnostics.rawCaptures)
@@ -295,58 +277,6 @@ namespace cs::features
 					status.effective.frameGenerationConfiguration
 							.dynamicTargetFrameRate > 0.0f &&
 					diagnostics.capabilities.vsyncEnabled)
-			.Field("fsr4_mlfg_capability",
-				static_cast<std::uint8_t>(
-					fidelityFxCapabilities.fsr4FrameGeneration
-						.availability))
-			.Field("fsr4_mlfg_unavailable_reason",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.unavailableReason)
-			.Field("fsr4_mlfg_provider_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionMajor)
-			.Field("fsr4_mlfg_provider_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionMinor)
-			.Field("fsr4_mlfg_provider_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.versionPatch)
-			.Field("fsr4_mlfg_swapchain_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionMajor)
-			.Field("fsr4_mlfg_swapchain_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionMinor)
-			.Field("fsr4_mlfg_swapchain_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.transportVersionPatch)
-			.Field("fsr4_mlfg_windows_11_or_greater",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.windows11OrGreater)
-			.Field("fsr4_mlfg_shader_model_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.shaderModelMajor)
-			.Field("fsr4_mlfg_shader_model_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.shaderModelMinor)
-			.Field("fsr4_mlfg_d3d12_runtime_source",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12RuntimeSource)
-			.Field("fsr4_mlfg_d3d12_core_version_major",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionMajor)
-			.Field("fsr4_mlfg_d3d12_core_version_minor",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionMinor)
-			.Field("fsr4_mlfg_d3d12_core_version_patch",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionPatch)
-			.Field("fsr4_mlfg_d3d12_core_version_revision",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.d3d12CoreVersionRevision)
-			.Field("fsr4_mlfg_requested_d3d12_sdk_version",
-				fidelityFxCapabilities.fsr4FrameGeneration
-					.requestedD3D12SDKVersion)
 			.Field("dlssg_provider_status",
 				diagnostics.capabilities.providerStatus)
 			.Field("dlssg_device_generation",
@@ -383,20 +313,14 @@ namespace cs::features
 			.Field("trace_entries", status.traceEntryCount)
 			.Field("pending_restart", status.pending.required)
 			.Field("failure", status.failure);
+		fidelityFxCapabilities.fsr4FrameGeneration.CollectTelemetry(a_sink, "fsr4_mlfg_", true);
 		a_sink.Field("cpu_phase_timings_available", diagnostics.cpuTiming.available)
-			.Field("cpu_phase_timing_units", std::string_view{ "milliseconds" })
-			.Field("cpu_phase_timing_window_capacity",
-				render::FrameGenerationCpuTimingCollector<>::kCapacity)
-			.Field("cpu_phase_timings_are_gpu_execution", false)
-			.Field("copy_record_cpu_is_gpu_copy_cost", false)
 			.Field("last_fg_frame_time_input_available",
 				diagnostics.cpuTiming.frameTimeInputAvailable)
 			.Field("last_fg_frame_time_input_ms",
-				diagnostics.cpuTiming.lastFrameTimeInputMilliseconds)
-			.Field("sdk_present_cpu_excludes_test", true)
-			.Field("sdk_present_cpu_includes_retries", true);
+				diagnostics.cpuTiming.lastFrameTimeInputMilliseconds);
 		PublishRetirementDiagnostics(
-			a_sink, diagnostics.inputRetirement, status.effective.frameGeneration);
+			a_sink, pipeline.GetInputRetirementDiagnostics(), status.effective.frameGeneration);
 		PublishCpuTimings(a_sink, diagnostics.cpuTiming);
 	}
 
@@ -442,10 +366,9 @@ namespace cs::features
 		return views;
 	}
 
-	void FrameGeneration::SetDebugView(std::string_view a_view) noexcept
+	void FrameGeneration::OnDebugViewSelected(std::uint32_t) noexcept
 	{
-		render::TemporalPipeline::Get().Renderer().SetFrameGenerationDebugView(
-			a_view);
+		render::TemporalPipeline::Get().Renderer().FrameGenerationSnapshot().Select(GetDebugView());
 	}
 
 	FeatureDebugTexture FrameGeneration::GetDebugTexture(render::FrameGenerationDebugResource a_view) const
@@ -491,7 +414,7 @@ namespace cs::features
 			methodOption(3, "fsr-4")
 		};
 		if (const ui::Section section{ "frame-generation-method", "Frame Generation" }; section) {
-			dmui::ui::TextDisabled("Requires borderless windowed mode.");
+			dmui::ui::TextDisabled("Requires windowed or borderless mode; exclusive fullscreen turns it off.");
 			field.Choice(&Settings::frameGenerationMethod, methods, { .label = "Method" });
 
 			if (_live.Draft().frameGenerationMethod ==
@@ -505,7 +428,7 @@ namespace cs::features
 					dlssCapabilities.availability ==
 						render::temporal::CapabilityAvailability::kSupported &&
 					dlssCapabilities.IsCurrent();
-				// Outside a frame-generation session nothing is probed; the launch validates.
+				// Outside a DLSS-G session nothing is probed; the launch validates.
 				constexpr std::uint32_t kUnprobedMaxGenerated = 3;
 				const bool capabilitiesUnprobed =
 					status.session.activeFg != render::temporal::FrameGenerationMethod::kDLSSG &&
@@ -641,6 +564,7 @@ namespace cs::features
 			}
 
 			field(&Settings::frameGenerationAllowInMenus, { .label = "Allow in menus" });
+			field(&Settings::frameGenerationInterpolateUi, { .label = "Interpolate UI" });
 
 			if (status.pending.required) {
 				dmui::ui::TextWrapped("%s", status.pending.reason.c_str());
@@ -687,25 +611,11 @@ namespace cs::features
 				"%s",
 				currentStatus.failure.c_str());
 		}
-		auto& renderer = pipeline.Renderer();
-		if (renderer.HasFrameGenerationDebugSnapshotSelection()) {
-			if (dmui::ui::Button("Refresh snapshot"))
-				renderer.RefreshFrameGenerationDebugSnapshot();
-			if (renderer.FrameGenerationDebugSnapshotPending())
-				dmui::ui::TextDisabled(
-					"Refresh pending; the previous snapshot remains visible.");
-		}
+		Upscaling::DrawDebugSnapshotRefresh(pipeline.Renderer().FrameGenerationSnapshot());
 	}
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				FeatureManager::Get().Register(FrameGeneration::GetSingleton());
-			}
-		};
-		static AutoRegister autoRegister;
+		cs::AutoRegister<FrameGeneration> _autoRegister;
 	}  // namespace
 }  // namespace cs::features

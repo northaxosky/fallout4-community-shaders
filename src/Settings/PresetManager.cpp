@@ -11,8 +11,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
-#include <cstdio>
-#include <ctime>
+#include <format>
 #include <fstream>
 #include <ranges>
 #include <sstream>
@@ -50,13 +49,10 @@ namespace
 			std::string key;
 			try {
 				key = feature->GetConfigKey();
-			} catch (const std::exception& e) {
-				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", e.what());
-				a_err = "preset participant metadata threw: " + std::string(e.what());
-				return false;
 			} catch (...) {
-				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", "non-standard exception");
-				a_err = "preset participant metadata threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				a_manager.QuarantineRuntimeCallback(*feature, "PresetManager::Collect", reason);
+				a_err = "preset participant metadata threw: " + reason;
 				return false;
 			}
 			a_out.push_back({ feature, std::move(key) });
@@ -66,18 +62,7 @@ namespace
 
 	std::string Iso8601UtcNow()
 	{
-		const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-		std::tm tm{};
-#ifdef _WIN32
-		gmtime_s(&tm, &now);
-#else
-		gmtime_r(&now, &tm);
-#endif
-		char buf[32];
-		std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02dZ",
-			tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-			tm.tm_hour, tm.tm_min, tm.tm_sec);
-		return std::string(buf);
+		return std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
 	}
 
 	bool IsWindowsReservedName(std::string_view a_name)
@@ -108,7 +93,7 @@ namespace
 			"LPT9",
 		} };
 		for (const auto& r : kReserved) {
-			if (cs::util::EqualsIgnoreCase(a_name, r))
+			if (REX::STR::IEQUALS(a_name, r))
 				return true;
 		}
 		return false;
@@ -150,7 +135,7 @@ namespace cs
 		id.reserve(2 + a_name.size());
 		id.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(a_scope))));
 		id.push_back(':');
-		id.append(cs::util::ToLowerAscii(a_name));
+		id.append(REX::STR::TO_LOWER(a_name));
 		return id;
 	}
 
@@ -171,26 +156,11 @@ namespace cs
 		ScanDir(std::filesystem::path(kPresetsBuiltin), true, _entries);
 		ScanDir(std::filesystem::path(kPresetsRoot), false, _entries);
 
-		// Deduplicate file-shadowing edge cases.
-		std::vector<PresetMeta> deduped;
-		deduped.reserve(_entries.size());
-		for (auto& e : _entries) {
-			auto it = std::find_if(deduped.begin(), deduped.end(),
-				[&](const PresetMeta& x) { return x.identity == e.identity; });
-			if (it == deduped.end()) {
-				deduped.push_back(std::move(e));
-			} else {
-				L->warn("preset name collision on '{}'; keeping {} copy",
-					e.name, it->builtin ? "builtin" : "user");
-			}
-		}
-		_entries = std::move(deduped);
-
 		// Bare names prefer user presets.
 		for (std::size_t i = 0; i < _entries.size(); ++i) {
 			for (std::size_t j = i + 1; j < _entries.size(); ++j) {
 				if (_entries[i].builtin != _entries[j].builtin &&
-					cs::util::EqualsIgnoreCase(_entries[i].name, _entries[j].name)) {
+					REX::STR::IEQUALS(_entries[i].name, _entries[j].name)) {
 					L->warn("preset name '{}' exists as both builtin and user; bare-name lookups prefer the user copy",
 						_entries[i].name);
 				}
@@ -200,13 +170,13 @@ namespace cs
 		std::sort(_entries.begin(), _entries.end(), [](const PresetMeta& a, const PresetMeta& b) {
 			if (a.builtin != b.builtin)
 				return a.builtin;
-			return cs::util::ToLowerAscii(a.name) < cs::util::ToLowerAscii(b.name);
+			return REX::STR::TO_LOWER(a.name) < REX::STR::TO_LOWER(b.name);
 		});
 	}
 
 	const PresetMeta* PresetManager::FindByIdentity(std::string_view a_identity) const
 	{
-		const std::string needle = cs::util::ToLowerAscii(a_identity);
+		const std::string needle = REX::STR::TO_LOWER(a_identity);
 		for (const auto& e : _entries) {
 			if (e.identity == needle)
 				return &e;
@@ -219,7 +189,7 @@ namespace cs
 		const PresetMeta* builtinHit = nullptr;
 		const PresetMeta* userHit = nullptr;
 		for (const auto& e : _entries) {
-			if (cs::util::EqualsIgnoreCase(e.name, a_name)) {
+			if (REX::STR::IEQUALS(e.name, a_name)) {
 				if (e.builtin)
 					builtinHit = &e;
 				else
@@ -265,11 +235,12 @@ namespace cs
 		struct StageEntry
 		{
 			Feature* feature;
-			const toml::table* subtable;
+			toml::table subtable;
 			std::string key;
 		};
 		std::vector<StageEntry> staged;
 		staged.reserve(participants.size());
+		std::vector<std::string> skipped;
 
 		for (const auto& [key, node] : *featuresTbl) {
 			const auto* sub = node.as_table();
@@ -285,9 +256,14 @@ namespace cs
 					a_meta.name, key.str());
 				continue;
 			}
-			if (std::ranges::find(staged, match->feature, &StageEntry::feature) == staged.end())
-				staged.push_back({ match->feature, sub, match->key });
+			if (std::ranges::find(staged, match->feature, &StageEntry::feature) == staged.end()) {
+				auto subtable = *sub;
+				FeatureManager::SanitizeOverrides(*match->feature, subtable, skipped);
+				staged.push_back({ match->feature, std::move(subtable), match->key });
+			}
 		}
+		for (const auto& warning : skipped)
+			L->warn("preset '{}': {}", a_meta.name, warning);
 		if (staged.empty()) {
 			a_err = "preset has no matching healthy active participants";
 			return false;
@@ -297,25 +273,16 @@ namespace cs
 		for (const auto& entry : staged) {
 			try {
 				auto value = featureManager.PrepareLiveSettingsFromOverrides(
-					*entry.feature, entry.subtable, nullptr, settings::Persist::kNow, "PresetManager::Finalize", a_err);
+					*entry.feature, &entry.subtable, nullptr, settings::Persist::kNow, "PresetManager::Finalize", a_err);
 				if (!value) {
 					a_err = "feature '" + entry.key + "' failed to stage: " + a_err;
 					return false;
 				}
 				prepared.push_back(std::move(*value));
-			} catch (const std::exception& e) {
-				featureManager.QuarantineRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Prepare",
-					e.what());
-				a_err = "feature '" + entry.key + "' staging threw: " + e.what();
-				return false;
 			} catch (...) {
-				featureManager.QuarantineRuntimeCallback(
-					*entry.feature,
-					"PresetManager::Prepare",
-					"non-standard exception");
-				a_err = "feature '" + entry.key + "' staging threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				featureManager.QuarantineRuntimeCallback(*entry.feature, "PresetManager::Prepare", reason);
+				a_err = "feature '" + entry.key + "' staging threw: " + reason;
 				return false;
 			}
 		}
@@ -326,17 +293,12 @@ namespace cs
 					5.0, DMUI_STATUS_SEVERITY_ERROR, a_meta.name);
 				return false;
 			}
-		} catch (const std::exception& e) {
-			a_err = std::string("preset finalization failed: ") + e.what();
-			return false;
 		} catch (...) {
-			a_err = "preset finalization failed: non-standard exception";
+			a_err = "preset finalization failed: " + cs::util::CurrentExceptionMessage();
 			return false;
 		}
 
-		activeIdentity = a_meta.identity;
-		activeName = a_meta.name;
-		pendingComboIdentity = a_meta.identity;
+		Select(a_meta);
 		if (!SaveCoreConfig()) {
 			a_err = "live preset state was swapped, but active preset identity could not be saved";
 			L->error("{}", a_err);
@@ -347,7 +309,10 @@ namespace cs
 
 		L->info("Applied preset: {} ({}, {} feature(s))", a_meta.name,
 			a_meta.builtin ? "builtin" : "user", staged.size());
-		Menu::ShowToast("Applied preset '" + a_meta.name + "'", 2.5, DMUI_STATUS_SEVERITY_INFO, a_meta.name);
+		auto toast = "Applied preset '" + a_meta.name + "'";
+		if (!skipped.empty())
+			toast += std::format("; {} value{} skipped", skipped.size(), skipped.size() == 1 ? "" : "s");
+		Menu::ShowToast(std::move(toast), 2.5, skipped.empty() ? DMUI_STATUS_SEVERITY_INFO : DMUI_STATUS_SEVERITY_WARNING, a_meta.name);
 		return true;
 	}
 
@@ -392,19 +357,10 @@ namespace cs
 			toml::table sub;
 			try {
 				sub = featureManager.SnapshotLiveSettings(*participant.feature).value_or(toml::table{});
-			} catch (const std::exception& e) {
-				featureManager.QuarantineRuntimeCallback(
-					*participant.feature,
-					"PresetManager::Snapshot",
-					e.what());
-				a_err = "feature '" + participant.key + "' preset export threw: " + e.what();
-				return false;
 			} catch (...) {
-				featureManager.QuarantineRuntimeCallback(
-					*participant.feature,
-					"PresetManager::Snapshot",
-					"non-standard exception");
-				a_err = "feature '" + participant.key + "' preset export threw a non-standard exception";
+				const auto reason = cs::util::CurrentExceptionMessage();
+				featureManager.QuarantineRuntimeCallback(*participant.feature, "PresetManager::Snapshot", reason);
+				a_err = "feature '" + participant.key + "' preset export threw: " + reason;
 				return false;
 			}
 			if (sub.empty()) {
@@ -452,6 +408,52 @@ namespace cs
 		return true;
 	}
 
+	bool PresetManager::SaveAs(std::string_view a_name, std::string& a_err)
+	{
+		if (!ValidatePresetName(a_name, _entries, a_err)) {
+			a_err = "Invalid name: " + a_err;
+			return false;
+		}
+		const std::string name(a_name);
+		if (!Save(std::filesystem::path(kPresetsRoot) / (name + ".toml"), name, a_err))
+			return false;
+		Refresh();
+		if (const auto* saved = FindByName(name))
+			Select(*saved);
+		if (!SaveCoreConfig()) {
+			a_err = "Preset was saved, but active preset configuration could not be persisted.";
+			return false;
+		}
+		lastError.clear();
+		return true;
+	}
+
+	bool PresetManager::Overwrite(const PresetMeta& a_meta, std::string& a_err)
+	{
+		// Refresh invalidates a_meta when it points into the list.
+		const auto target = a_meta;
+		if (!Save(target.path, target.name, a_err, true))
+			return false;
+		Refresh();
+		Select(target);
+		return true;
+	}
+
+	void PresetManager::Select(const PresetMeta& a_meta)
+	{
+		activeIdentity = a_meta.identity;
+		activeName = a_meta.name;
+		pendingComboIdentity = a_meta.identity;
+	}
+
+	void PresetManager::ClearActive()
+	{
+		activeIdentity.clear();
+		activeName.clear();
+		pendingComboIdentity.clear();
+		autoLoadOnBoot = false;
+	}
+
 	bool PresetManager::Delete(const PresetMeta& a_meta, std::string& a_err) const
 	{
 		if (a_meta.builtin) {
@@ -477,17 +479,8 @@ namespace cs
 		activeName.clear();
 		autoLoadOnBoot = defaults.autoLoadOnBoot;
 
-		const auto table = cs::feature_config::GetRoot();
-		const auto* presetTbl = table["preset"].as_table();
-		if (!presetTbl)
-			return;
-
-		settings::core::Preset preset;
-		if (std::string error; !settings::ParseTable(settings::core::kPreset, *presetTbl, preset, error)) {
-			L->warn("preset.{}; using preset defaults", error);
-			return;
-		}
-		activeIdentity = cs::util::ToLowerAscii(preset.active);
+		const auto preset = settings::ParseCoreSection(settings::core::kPreset, cs::feature_config::GetRoot(), "preset");
+		activeIdentity = REX::STR::TO_LOWER(preset.active);
 		autoLoadOnBoot = preset.autoLoadOnBoot;
 	}
 
@@ -552,7 +545,7 @@ namespace cs
 				return false;
 			}
 		}
-		if (cs::util::EqualsIgnoreCase(a_name, "Builtin")) {
+		if (REX::STR::IEQUALS(a_name, "Builtin")) {
 			a_err = "'Builtin' is reserved";
 			return false;
 		}
@@ -561,7 +554,7 @@ namespace cs
 			return false;
 		}
 		for (const auto& e : a_existing) {
-			if (cs::util::EqualsIgnoreCase(e.name, a_name)) {
+			if (REX::STR::IEQUALS(e.name, a_name)) {
 				a_err = "a preset named '" + std::string(a_name) + "' already exists";
 				return false;
 			}

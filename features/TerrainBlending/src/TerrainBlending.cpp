@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -29,8 +28,6 @@ namespace cs::features
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.terrainblending");
-
 		using ShaderFlag = RE::BSShaderProperty::EShaderPropertyFlag;
 
 		using namespace cs::engine::prepass_technique;
@@ -169,7 +166,6 @@ namespace cs::features
 			FailLoad("Terrain Blending needs the world Z-prepass draw hook to offset terrain depth.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void TerrainBlending::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
@@ -183,11 +179,6 @@ namespace cs::features
 			return;
 		}
 		_resourcesReady.store(true, std::memory_order_release);
-	}
-
-	std::string_view TerrainBlending::GetRegistrationFailureMessage() const
-	{
-		return "hooks or shader contributions did not all register";
 	}
 
 	bool TerrainBlending::ValidateInjectionPrerequisites(std::string& a_error)
@@ -223,7 +214,8 @@ namespace cs::features
 		const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
 		if (!camera)
 			return nullptr;
-		const RE::NiPoint3 eye{ camera->PosAdjust.x, camera->PosAdjust.y, camera->PosAdjust.z };
+		const auto origin = cs::engine::CameraWorldOrigin(*camera);
+		const RE::NiPoint3 eye{ origin.x, origin.y, origin.z };
 		const auto& bound = a_geometry.worldBound;
 		if (bound.center.GetDistance(eye) - bound.fRadius > kOffsetRange)
 			return nullptr;
@@ -338,7 +330,6 @@ namespace cs::features
 	{
 		a_sink
 			.Field("operational", IsOperational())
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed))
 			.Field("frame_buckets_held", _frameBuckets.load(std::memory_order_relaxed))
 			.Field("frame_passes_held", _framePasses.load(std::memory_order_relaxed))
 			.Field("buckets_held", _bucketsHeld.load(std::memory_order_relaxed))
@@ -355,10 +346,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(TerrainBlending::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<TerrainBlending> _autoRegister;
 	}
 }

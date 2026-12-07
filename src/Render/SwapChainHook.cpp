@@ -6,8 +6,6 @@
 #include <intrin.h>
 #include <mutex>
 #include <span>
-#include <utility>
-#include <vector>
 
 #include "Log.h"
 #include "LogThrottle.h"
@@ -28,11 +26,16 @@ namespace cs::render
 			D3D_FEATURE_LEVEL_11_0,
 		};
 		constexpr D3D_FEATURE_LEVEL kProxyFeatureLevel = D3D_FEATURE_LEVEL_11_1;
+		enum class SwapChainHookState : std::uint8_t
+		{
+			kUnattempted,
+			kInstalling,
+			kInstalled,
+			kFailed
+		};
 		std::atomic<SwapChainHookState> installState{ SwapChainHookState::kUnattempted };
 		std::mutex installMutex;
-		std::vector<PreCreateDeviceCallback> preCreateCallbacks;
-		std::vector<PostCreateDeviceCallback> postCreateCallbacks;
-		ReplacementCreateDeviceCallback replacementCreateCallback;
+		ISwapChainCreateHandler* createHandler = nullptr;
 		// Exactly one trigger bootstraps D3D11; decided once at install time.
 		std::atomic<bool> bootstrapFromEngineSite{ false };
 		std::atomic<bool> createdThroughThunk{ false };
@@ -55,15 +58,17 @@ namespace cs::render
 
 		// A throwing callback must never cross the game's import boundary.
 		template <class Fn>
-		void RunGuarded(const char* a_phase, Fn&& a_fn) noexcept
+		bool RunGuarded(const char* a_phase, Fn&& a_fn) noexcept
 		{
 			try {
 				a_fn();
+				return true;
 			} catch (const std::exception& e) {
 				L->error("SwapChainHook {} callback threw: {}", a_phase, e.what());
 			} catch (...) {
 				L->error("SwapChainHook {} callback threw", a_phase);
 			}
+			return false;
 		}
 
 		HRESULT WINAPI CreateDeviceAndSwapChainThunk(
@@ -91,9 +96,8 @@ namespace cs::render
 			const bool hasDesc = a_swapChainDesc != nullptr;
 			if (hasDesc) {
 				swapChainDesc = *a_swapChainDesc;
-				for (auto& callback : preCreateCallbacks) {
-					RunGuarded("pre-create", [&] { callback(&swapChainDesc); });
-				}
+				if (createHandler)
+					RunGuarded("pre-create", [&] { createHandler->OnPreCreateDeviceAndSwapChain(&swapChainDesc); });
 			}
 
 			CreateDeviceAndSwapChainContext context{
@@ -113,17 +117,8 @@ namespace cs::render
 			};
 
 			std::optional<HRESULT> replacementResult;
-			if (replacementCreateCallback) {
-				try {
-					replacementResult = replacementCreateCallback(context);
-				} catch (const std::exception& e) {
-					L->error("SwapChainHook replacement-create callback threw: {}", e.what());
-					replacementResult = E_FAIL;
-				} catch (...) {
-					L->error("SwapChainHook replacement-create callback threw");
-					replacementResult = E_FAIL;
-				}
-			}
+			if (createHandler && !RunGuarded("replacement-create", [&] { replacementResult = createHandler->OnReplacementCreateDeviceAndSwapChain(context); }))
+				replacementResult = E_FAIL;
 
 			const HRESULT result = replacementResult ? *replacementResult : next(a_adapter, a_driverType, a_software, a_flags, kNativeFeatureLevels, static_cast<UINT>(std::size(kNativeFeatureLevels)), a_sdkVersion, hasDesc ? &swapChainDesc : nullptr, a_swapChain, a_device, a_featureLevel, a_immediateContext);
 
@@ -133,9 +128,8 @@ namespace cs::render
 					L->warn("D3D11 device created again through the import hook{}", caller ? " by " + *caller : std::string{});
 				}
 				// Callbacks run before the bootstrap so an interface upgrade is visible to it.
-				for (auto& callback : postCreateCallbacks) {
-					RunGuarded("post-create", [&] { callback(a_adapter, a_device, a_swapChain); });
-				}
+				if (createHandler)
+					RunGuarded("post-create", [&] { createHandler->OnPostCreateDeviceAndSwapChain(a_adapter, a_device, a_swapChain); });
 			}
 
 			if (!bootstrapFromEngineSite.load(std::memory_order_acquire)) {
@@ -192,39 +186,15 @@ namespace cs::render
 		}
 	}
 
-	bool RegisterPreCreateDeviceAndSwapChain(PreCreateDeviceCallback a_callback)
+	bool SetSwapChainCreateHandler(ISwapChainCreateHandler& a_handler)
 	{
 		std::scoped_lock lock(installMutex);
-		if (!a_callback ||
+		if (createHandler ||
 			installState.load(std::memory_order_acquire) !=
 				SwapChainHookState::kUnattempted) {
 			return false;
 		}
-		preCreateCallbacks.push_back(std::move(a_callback));
-		return true;
-	}
-
-	bool RegisterPostCreateDeviceAndSwapChain(PostCreateDeviceCallback a_callback)
-	{
-		std::scoped_lock lock(installMutex);
-		if (!a_callback ||
-			installState.load(std::memory_order_acquire) !=
-				SwapChainHookState::kUnattempted) {
-			return false;
-		}
-		postCreateCallbacks.push_back(std::move(a_callback));
-		return true;
-	}
-
-	bool RegisterReplacementCreateDeviceAndSwapChain(ReplacementCreateDeviceCallback a_callback)
-	{
-		std::scoped_lock lock(installMutex);
-		if (!a_callback || replacementCreateCallback ||
-			installState.load(std::memory_order_acquire) !=
-				SwapChainHookState::kUnattempted) {
-			return false;
-		}
-		replacementCreateCallback = std::move(a_callback);
+		createHandler = &a_handler;
 		return true;
 	}
 
@@ -272,10 +242,5 @@ namespace cs::render
 		InstallEngineBootstrapSite();
 		L->info("SwapChainHook IAT hook installed (next={:#x})", previous);
 		return true;
-	}
-
-	SwapChainHookState GetSwapChainHookState() noexcept
-	{
-		return installState.load(std::memory_order_acquire);
 	}
 }

@@ -65,9 +65,7 @@ namespace cs
 			return dmui::ui::GetStyleColor(dmui::ui::Color::kText);
 		}
 
-		// Comparators for a timing table's columns: Pass by name (case-insensitive), then
-		// Avg / P95 / P99 by value, and % by the average's share, which orders like the
-		// average itself. Rows are pointers into the cached entries.
+		// % is the average's share, so it sorts like Avg.
 		template <class Row, class NameOf, class MetricsOf>
 		std::vector<Util::TableRowSortFunc<const Row*>> TimingRowSorts(NameOf a_nameOf, MetricsOf a_metricsOf)
 		{

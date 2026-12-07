@@ -9,10 +9,12 @@ namespace SubsurfaceScattering
 	cbuffer Consumer : register(b9)
 	{
 		bool Produced;
-		uint3 pad;
+		// FO4: the INI turned native SSS off; SSS forces its passes on for the hook.
+		bool NativeDisabled;
+		uint2 pad;
 	};
 }
 
-// FO4: skip the stock blur once SSS ran; first-person pixels keep it.
-#define FO4_SSS_IF_SCATTERED(rawDepth, statement) [branch] if (SubsurfaceScattering::Produced && !FO4Depth::IsFirstPerson(rawDepth)) statement
+// FO4: skip stock blur where SSS ran (not first person) or the INI is off.
+#define FO4_SSS_IF_SCATTERED(rawDepth, statement) [branch] if (SubsurfaceScattering::NativeDisabled || (SubsurfaceScattering::Produced && !FO4Depth::IsFirstPerson(rawDepth))) statement
 #endif

@@ -18,6 +18,7 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
+#include "World/WeatherProfiles.h"
 
 namespace
 {
@@ -77,28 +78,20 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 
 	cs::log::AttachToDefaultLogger();
 	auto registry = cs::settings::BuildCoreRegistry();
-	for (auto* feature : cs::FeatureManager::Get().GetRegisteredFeatures())
+	for (auto* feature : cs::FeatureManager::Get().GetRegisteredFeatures()) {
+		const auto* weather = feature->GetWeatherProfiles();
 		cs::settings::AddFeatureSections(
-			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->GetWeatherProfiles() != nullptr,
+			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->DefaultLoaded(),
+			weather ? weather->Entry() : cs::settings::SchemaView{},
 			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
+	}
 	const auto config = cs::feature_config::Initialize(std::move(registry));
 	if (!config.error.empty())
 		L->error("Settings initialization: {}", config.error);
 	for (const auto& warning : config.warnings)
 		L->warn("{}", warning);
-	toml::table loggingConfig;
-	if (const auto* logging = config.root["logging"].as_table()) {
-		loggingConfig = *logging;
-	}
-	cs::log::ApplyConfigFromToml(loggingConfig);
-	const auto shaderOwnership =
-		cs::feature_config::ParseShaderOwnership(config.root);
-	if (!shaderOwnership.valid) {
-		L->error(
-			"Invalid [shader_ownership] configuration; shader replacements disabled: {}",
-			shaderOwnership.error);
-	}
-	cs::FeatureManager::Get().ApplyShaderOwnership(shaderOwnership.config);
+	cs::log::ApplyConfigFromToml(config.root);
+	cs::FeatureManager::Get().ApplyShaderOwnership(cs::feature_config::ParseShaderOwnership(config.root).config);
 	cs::engine::SetShaderInjectionRuntime(
 		REX::FModule::IsRuntimeOG() ? cs::engine::GameRuntime::kOG :
 		REX::FModule::IsRuntimeNG() ? cs::engine::GameRuntime::kNG :

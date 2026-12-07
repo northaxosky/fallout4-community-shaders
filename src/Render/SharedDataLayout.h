@@ -105,7 +105,8 @@ namespace cs::render
 		// Engine DALC rows, so vanilla ambient replays exactly beside the linear SH.
 		DirectX::XMFLOAT4 DirectionalAmbient[3]{};
 		std::uint32_t EnabledLODBlending = 0, EnabledLightLimitFix = 0;
-		std::uint32_t EnabledMotionVectorFixes = 0, pad1 = 0;
+		std::uint32_t EnabledMotionVectorFixes = 0;
+		float WaterNormalMipBias = 0.0f;
 		// Unit direction to the drawn sun disc; the light's if unavailable.
 		DirectX::XMFLOAT4 SunDiscDirection{};
 		// BSDFComposite's fog sun glare color; w is its weight, zero when off.
@@ -117,7 +118,7 @@ namespace cs::render
 		float VanillaPBRSplitPosition = 0.5f;
 		std::uint32_t VanillaPBREnableEyeSpecialHandling = 0;
 		std::uint32_t VanillaPBRSplitMode = 0, VanillaPBRLiveEnvironment = 0;
-		std::uint32_t pad2 = 0;
+		std::uint32_t ShaderFixesFlags = 0;
 	};
 	static_assert(sizeof(FO4SharedDataCB) == 208);
 	static_assert(offsetof(FO4SharedDataCB, DebugOwner) == 0);
@@ -137,7 +138,7 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, EnabledLODBlending) == 112);
 	static_assert(offsetof(FO4SharedDataCB, EnabledLightLimitFix) == 116);
 	static_assert(offsetof(FO4SharedDataCB, EnabledMotionVectorFixes) == 120);
-	static_assert(offsetof(FO4SharedDataCB, pad1) == 124);
+	static_assert(offsetof(FO4SharedDataCB, WaterNormalMipBias) == 124);
 	static_assert(offsetof(FO4SharedDataCB, SunDiscDirection) == 128);
 	static_assert(offsetof(FO4SharedDataCB, SunGlareColor) == 144);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBREnable) == 160);
@@ -151,7 +152,7 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBREnableEyeSpecialHandling) == 192);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRSplitMode) == 196);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRLiveEnvironment) == 200);
-	static_assert(offsetof(FO4SharedDataCB, pad2) == 204);
+	static_assert(offsetof(FO4SharedDataCB, ShaderFixesFlags) == 204);
 
 	[[nodiscard]] inline FrameDataCB PackFrameData(
 		const engine::WorldCameraRecord& a_camera, DirectX::XMFLOAT2 a_ratio,

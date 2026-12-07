@@ -312,7 +312,8 @@ namespace cs::settings
 					return true;
 				}
 			}
-			return AcceptSetting(feature_config::ScalarReadStatus::kInvalidValue, key, "string", a_error);
+			a_error = std::string(key) + ": not a valid choice";
+			return false;
 		}
 
 		void Write(toml::table& a_table, const Settings& a_value) const
@@ -413,13 +414,13 @@ namespace cs::settings
 					.help = std::string(field.help),
 					.defaultValue = FieldValue(field, typename F::SettingsType{}),
 					.timing = field.timing,
-					.read = [field](const toml::node& node) -> std::optional<Value> {
+					.read = [field](const toml::node& node) -> std::expected<Value, std::string> {
 						toml::table table;
 						table.insert(field.key, node);
 						typename F::SettingsType value{};
 						std::string error;
 						if (!field.Read(table, value, error))
-							return std::nullopt;
+							return std::unexpected(std::move(error));
 						return FieldValue(field, value);
 					}
 				};

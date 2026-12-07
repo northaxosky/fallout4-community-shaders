@@ -1,6 +1,7 @@
 #ifndef FO4_LIGHT_LIMIT_FIX_FORWARD_HLSLI
 #define FO4_LIGHT_LIMIT_FIX_FORWARD_HLSLI
 
+#include "FO4/FO4ShaderData.hlsli"
 #include "FO4/LightLimitFixConsumer.hlsli"
 #include "FO4/LinearSampler.hlsli"
 #include "FO4/Permutation.hlsli"
@@ -42,15 +43,23 @@ namespace FO4LightLimitFix
 		return (light.lightFlags & LightLimitFix::LightFlags::LocalShadow) != 0;
 	}
 
-	// FO4: DFLight fades its shadow term to zero toward the local shadow distance.
+	// FO4: match DFLight's distance fade and dark HALFOMNI back half.
 	float GetLocalShadow(LightLimitFix::Light light, float3 viewPosition, float3 worldPosition, float3 towardLight, float noise)
 	{
-		float shadow = LightLimitFix::GetLocalShadowWithLightFade(LinearSampler, light.localShadowIndex, worldPosition, FrameBuffer::CameraPosAdjust.xyz, towardLight, false, noise);
+		float shadow = LightLimitFix::GetLocalShadowWithLightFade(LinearSampler, light.localShadowIndex, worldPosition, FrameBuffer::CameraPosAdjust.xyz, towardLight, false, noise, 0.0);
 		float distanceFade = saturate(dot(viewPosition, viewPosition) / LightLimitFix::LocalShadows[light.localShadowIndex].Params2.z);
 		distanceFade *= distanceFade;
 		distanceFade *= distanceFade;
 		distanceFade *= distanceFade;
 		return shadow * (1.0 - distanceFade);
+	}
+
+	// Reads the filtered cube lookup only where the light adds something.
+	float3 ApplyLocalShadow(LightLimitFix::Light light, float3 color, float3 viewPosition, float3 worldPosition, float3 towardLight, float2 screenPosition)
+	{
+		[branch] if (max(color.x, max(color.y, color.z)) > 1e-4)
+			color *= GetLocalShadow(light, viewPosition, worldPosition, towardLight, Random::InterleavedGradientNoise(screenPosition, SharedData::FrameCount));
+		return color;
 	}
 
 	// FO4: native effect point-light lane, without upstream's pi and 0.5.
@@ -63,7 +72,7 @@ namespace FO4LightLimitFix
 		float attenuation = GetAttenuation(light, distance, pow(1.0 - x * x, 2.2));
 		float3 color = GetLinearColor(light.color, light.lightFlags) * light.fade * attenuation;
 		// FO4: the local shadow carries the spot falloff; skip the cone.
-		[branch] if (HasLocalShadow(light)) return color * GetLocalShadow(light, viewPosition, worldPosition, lightDirection / max(distance, 1e-5), Random::InterleavedGradientNoise(screenPosition, SharedData::FrameCount));
+		[branch] if (HasLocalShadow(light)) return ApplyLocalShadow(light, color, viewPosition, worldPosition, lightDirection / max(distance, 1e-5), screenPosition);
 		return color * GetConeAttenuation(lightIndex, lightPosition, worldPosition);
 	}
 
@@ -119,11 +128,8 @@ namespace FO4LightLimitFix
 			float attenuation = GetAttenuation(light, distance, 1.0 - x * x);
 			float3 towardLight = normalize(lightDirection);
 			float3 H = normalize(towardLight - viewDirection);
-			float3 lightColor = GetLinearColor(light.color, light.lightFlags) * pow(saturate(dot(H, normal)), specularPower) * light.fade * attenuation;
-			// Water lights only with its narrow specular lobe, which a lamp's reflection fills on a few pixels: the local
-			// shadow (a filtered cube map lookup) is only read where the lobe adds something.
-			[branch] if (HasLocalShadow(light) && max(lightColor.x, max(lightColor.y, lightColor.z)) > 1e-4)
-				lightColor *= GetLocalShadow(light, viewPosition, worldPosition, towardLight, Random::InterleavedGradientNoise(screenPosition, SharedData::FrameCount));
+			float3 lightColor = GetLinearColor(light.color, light.lightFlags) * GuardedPow(saturate(dot(H, normal)), specularPower) * light.fade * attenuation;
+			[branch] if (HasLocalShadow(light)) lightColor = ApplyLocalShadow(light, lightColor, viewPosition, worldPosition, towardLight, screenPosition);
 			result += lightColor;
 		}
 		return result * 3;

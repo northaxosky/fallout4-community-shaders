@@ -20,28 +20,6 @@
 
 namespace Skylighting
 {
-#ifdef IBL
-	// FO4: both scalars of one probe sample for a composite reflection.
-	struct SpecularVisibility
-	{
-		float specular;
-		float visibility;
-	};
-
-	SpecularVisibility Unoccluded()
-	{
-		SpecularVisibility result;
-		result.specular = 1.0;
-		result.visibility = 1.0;
-		return result;
-	}
-#	define FO4_SPECULAR_UNOCCLUDED Skylighting::Unoccluded()
-#else
-	// FO4: only IBL reads the cosine visibility, so other builds keep the scalar.
-	typedef float SpecularVisibility;
-#	define FO4_SPECULAR_UNOCCLUDED 1.0
-#endif
-
 #ifdef SKYLIGHTING
 	Texture2D<float4> AlbedoTexture : register(t51);
 	// FO4: MRT4 alpha stores 1 - vertexAO, upstream's Masks2.x.
@@ -50,15 +28,24 @@ namespace Skylighting
 	// FO4: shadow visibility of the last SampleShadowVisibility; lobes share it.
 	static float ShadowVisibility = 1.0;
 
+	// FO4: one receiver per invocation; later calls reuse its sample.
+	static bool ProbesSampled = false;
+	static sh2 ProbesSH = 0;
+
 	sh2 SampleProbes(float3 positionMS, float3 normalWS)
 	{
+		[branch] if (!ProbesSampled)
+		{
 #	ifdef SKYLIGHTING_SHADOW_VIS
-		// Upstream samples shadow visibility separately, height clamped.
-		float unusedVisibility;
-		return Sample(positionMS, normalWS, unusedVisibility, false);
+			// FO4: SampleShadowVisibility runs first and fills this cache when unclamped.
+			float unusedVisibility;
+			ProbesSH = Sample(positionMS, normalWS, unusedVisibility, false);
 #	else
-		return Sample(positionMS, normalWS);
+			ProbesSH = Sample(positionMS, normalWS);
 #	endif
+			ProbesSampled = true;
+		}
+		return ProbesSH;
 	}
 
 	// Upstream's composite takes the faded cosine lobe, without vertex AO.
@@ -88,35 +75,6 @@ namespace Skylighting
 		return GetAmbientScale(viewPosition, normalView, AlbedoTexture.Load(texel).xyz, 1.0 - VertexAOTexture.Load(texel).w);
 	}
 
-	float3 GetViewPosition(float2 pixelPosition)
-	{
-		float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(pixelPosition * SharedData::BufferDim.zw);
-		float4 view = mul(FrameBuffer::CameraProjInverse,
-			float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), SharedData::GetDepth(uv), 1.0));
-		return view.xyz / view.w;
-	}
-
-	// FO4: composite reflections share upstream's lobe; positions are view space.
-	SpecularVisibility GetSpecularVisibilityRoughness(float3 viewPosition, float3 normalView, float roughness)
-	{
-		// FO4: the interior branch samples EnvTexture and never reads visibility.
-		[branch] if (SharedData::InInterior || FO4SharedData::EnabledSkylighting == 0) return FO4_SPECULAR_UNOCCLUDED;
-		float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
-		float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
-		float3 V = normalize(FrameBuffer::ViewToWorld(-viewPosition, false));
-		// Normal-biased: a reflection-vector bias shows the probe grid.
-		sh2 skylightingSH = SampleSpecular(SampleProbes(positionMS, normalWS), positionMS);
-		float fadeOut = GetHorizontalFadeOutFactor(positionMS);
-#	ifdef IBL
-		SpecularVisibility result;
-		result.specular = EvaluateSpecular(skylightingSH, SphericalHarmonics::FauxSpecularLobe(normalWS, V, roughness), fadeOut);
-		result.visibility = EvaluateVisibility(skylightingSH, fadeOut);
-		return result;
-#	else
-		return EvaluateSpecular(skylightingSH, SphericalHarmonics::FauxSpecularLobe(normalWS, V, roughness), fadeOut);
-#	endif
-	}
-
 	// FO4: lighting evaluates the ambient gradient at several directions per pixel.
 	static float3 AmbientScale = 1.0;
 
@@ -140,7 +98,14 @@ namespace Skylighting
 		float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
 		float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
 		// Height clamped so visibility stays valid above the volume, unlike the diffuse fade.
-		Sample(ClampToArrayHeight(positionMS), normalWS, ShadowVisibility);
+		const float3 positionVisibility = ClampToArrayHeight(positionMS);
+		const sh2 sh = Sample(positionVisibility, normalWS, ShadowVisibility);
+		// One probe pass serves both lookups when the height clamp leaves the position unchanged.
+		[branch] if (positionVisibility.z == positionMS.z)
+		{
+			ProbesSH = sh;
+			ProbesSampled = true;
+		}
 	}
 
 #	endif
@@ -168,11 +133,9 @@ namespace Skylighting
 #	define FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView) \
 		Skylighting::AmbientScale = Skylighting::GetAmbientScale(pixelPosition, viewPosition, normalView)
 #	define FO4_AMBIENT_SKYLIGHTING(ambient) ((ambient) * Skylighting::AmbientScale)
-#	define FO4_SKYLIGHTING_SPECULAR_ROUGHNESS(viewPosition, normalView, roughness) Skylighting::GetSpecularVisibilityRoughness(viewPosition, normalView, roughness)
 #else
 #	define FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView)
 #	define FO4_AMBIENT_SKYLIGHTING(ambient) (ambient)
-#	define FO4_SKYLIGHTING_SPECULAR_ROUGHNESS(viewPosition, normalView, roughness) FO4_SPECULAR_UNOCCLUDED
 #endif
 
 // Sun lobes use probe visibility where upstream's SHADOW_VIS does.

@@ -7,32 +7,18 @@
 #include <type_traits>
 #include <utility>
 
-#include <toml++/toml.hpp>
-
-#include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
-#include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ObjectLOD.h"
-#include "Render/RenderHooks.h"
-#include "Render/ShaderInjection.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
-
-#include "RE/B/BSGeometry.h"
-#include "RE/B/BSRenderPass.h"
-#include "RE/B/BSShaderProperty.h"
-#include "RE/M/Main.h"
-#include "RE/N/NiNode.h"
 
 namespace cs::features
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.lodblending");
-
 		bool ClassifyObjectLOD(cs::engine::PrepassDrawContext& a_draw) noexcept
 		{
 			return a_draw.InObjectLOD();
@@ -45,11 +31,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool LODBlending::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
-	}
-
 	void LODBlending::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
@@ -60,20 +41,13 @@ namespace cs::features
 			FailLoad("LOD Blending prepass draw classifier installation failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 
 	void LODBlending::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink
-			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
-			.Field("registrations_ready", _registrationsReady.load(std::memory_order_relaxed));
+			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassLaneComponent::kX, "lod");
-	}
-
-	std::string_view LODBlending::GetRegistrationFailureMessage() const
-	{
-		return "shader contributions did not all register";
 	}
 
 	bool LODBlending::ValidateInjectionPrerequisites(std::string& a_error)
@@ -113,10 +87,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(LODBlending::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<LODBlending> _autoRegister;
 	}
 }

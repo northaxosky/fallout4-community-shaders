@@ -30,7 +30,6 @@ namespace cs::engine
 	using PostLightingRenderPassesCallback = void (*)(const LightingRenderPassesCall&, const RE::BSShaderProperty::RenderPassArray* a_passes);
 
 	// Register in Load/OnPostPostLoad; callbacks run on accumulation threads.
-	bool RegisterPreLightingRenderPasses(PreLightingRenderPassesCallback a_callback, HookPriority a_priority = HookPriority::Default);
 	bool RegisterPreLightingRenderPasses(Feature& a_owner, PreLightingRenderPassesCallback a_callback, HookPriority a_priority = HookPriority::Default);
 	bool RegisterPostLightingRenderPasses(Feature& a_owner, PostLightingRenderPassesCallback a_callback, HookPriority a_priority = HookPriority::Default);
 }

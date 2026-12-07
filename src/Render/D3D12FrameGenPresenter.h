@@ -20,8 +20,8 @@ namespace cs::render
 		// The provider's presentation hooks stay armed only while this lives.
 		[[nodiscard]] static temporal::ProviderResult Create(InteropBridge& a_bridge,
 			temporal::IFrameGenerationProvider& a_provider,
-			const TemporalPresentationCallbacks& a_callbacks, const ChainRequest& a_request,
-			bool a_hdrContainer, std::unique_ptr<D3D12FrameGenPresenter>& a_presenter) noexcept;
+			const TemporalPresentationCallbacks& a_callbacks, temporal::PresentInputRetirementDiagnostics& a_retirement,
+			const ChainRequest& a_request, bool a_hdrContainer, std::unique_ptr<D3D12FrameGenPresenter>& a_presenter) noexcept;
 
 		[[nodiscard]] IDXGISwapChain4* Chain() const noexcept override { return _chain.chain.get(); }
 		[[nodiscard]] const DXGI_SWAP_CHAIN_DESC1& Desc() const noexcept override { return _chain.desc; }
@@ -40,8 +40,6 @@ namespace cs::render
 		[[nodiscard]] SharedD3D11D3D12Texture* GetHudlessTexture() const noexcept { return Slot(_buffers.hudless); }
 		[[nodiscard]] SharedD3D11D3D12Texture* GetDepthTexture() const noexcept { return Slot(_buffers.depth); }
 		[[nodiscard]] SharedD3D11D3D12Texture* GetMotionTexture() const noexcept { return Slot(_buffers.motion); }
-		[[nodiscard]] temporal::PresentInputRetirementDiagnostics
-		GetInputRetirementDiagnostics() const noexcept { return _retirementDiagnostics.Snapshot(); }
 		// A DXGI_PRESENT_TEST attempt belongs to the frame the transaction prepared.
 		void RecordTestPresent(UINT a_flags, HRESULT a_result) noexcept;
 		[[nodiscard]] bool AcquireFrameGenerationInputWrite() noexcept;
@@ -56,14 +54,13 @@ namespace cs::render
 		struct FrameGenerationBuffers
 		{
 			SlotTextures hudless;
-			// HDR container only: the encoded interface layer frame generation recomposes.
-			SlotTextures ui;
 			SlotTextures depth;
 			SlotTextures motion;
 		};
 
 		D3D12FrameGenPresenter(InteropBridge& a_bridge, temporal::IFrameGenerationProvider& a_provider,
-			const TemporalPresentationCallbacks& a_callbacks, bool a_hdrContainer) noexcept;
+			const TemporalPresentationCallbacks& a_callbacks, temporal::PresentInputRetirementDiagnostics& a_retirement,
+			bool a_hdrContainer) noexcept;
 
 		[[nodiscard]] SharedD3D11D3D12Texture* Slot(const SlotTextures& a_textures) const noexcept
 		{
@@ -85,8 +82,6 @@ namespace cs::render
 		// The only release path: pause, drain, then free the provider's resources.
 		[[nodiscard]] temporal::ProviderResult DrainAndDestroy(std::atomic_uint64_t& a_drains) noexcept;
 		[[nodiscard]] HRESULT PresentImpl(const PresentFrame& a_frame, const PresentArgs& a_args);
-		// Writes this slot's inputs, returns the encoded back buffer; null skips.
-		[[nodiscard]] const SharedD3D11D3D12Texture* ComposeHdrFrameGenerationInputs(const PresentFrame& a_frame) noexcept;
 		// False when the drain failed and the list is closed.
 		[[nodiscard]] bool ProveIdle(ID3D12GraphicsCommandList* a_list) noexcept;
 
@@ -98,7 +93,7 @@ namespace cs::render
 		SubmissionRing _presentSubmissions;
 		FrameGenerationBuffers _buffers;
 		temporal::PresentInputReuseGate _inputReuseGate;
-		temporal::AtomicPresentInputRetirementDiagnostics _retirementDiagnostics;
+		temporal::PresentInputRetirementDiagnostics& _retirementDiagnostics;
 		std::uint64_t _preparedRealFrame = 0;
 		std::uint64_t _inputResourceGeneration = 0;
 		UINT _frameIndex = 0;

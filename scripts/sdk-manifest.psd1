@@ -1,11 +1,12 @@
 @{
 	# Pinned third-party runtime binaries that are not vendored in this repository.
-	# SHA-256 pins bind the exact vendor archives; Repository packages follow their latest release.
+	# SHA-256 pins bind archives; Repository packages follow their Submodule.
 	Packages = @(
 		@{
 			Name        = 'Streamline'
-			# The fork publishes every main push; SHA256SUMS.txt from the same release binds the archive.
-			Repository  = 'northaxosky/Streamline'
+			# Every main push releases; its SHA256SUMS.txt binds the archive.
+			Repository  = 'Gistix/Streamline'
+			Submodule   = 'extern/Streamline'
 			Asset       = 'streamline-sdk.zip'
 			Destination = 'features/Upscaling/Shaders/Upscaling/Streamline'
 			Files       = @(

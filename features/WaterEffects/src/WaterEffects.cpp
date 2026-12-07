@@ -17,6 +17,7 @@
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Menu/Section.h"
+#include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/Engine.h"
@@ -83,14 +84,11 @@ namespace cs::features
 		return kDebugViews;
 	}
 
-	void WaterEffects::SetDebugView(std::string_view a_view) noexcept
+	void WaterEffects::DrawSettings()
 	{
-		auto visualization = DebugVisualization::kOff;
-		if (a_view == "water_caustics")
-			visualization = DebugVisualization::kCaustics;
-		else if (a_view == "water_submersion")
-			visualization = DebugVisualization::kSubmersion;
-		_debugVisualization.store(visualization, std::memory_order_release);
+		settings::SettingsEdit edit{ *this };
+		const auto field = edit.Bind(_live);
+		field(&Settings::normalMipBias, { .format = "%.1f" });
 	}
 
 	void WaterEffects::Load()
@@ -104,7 +102,6 @@ namespace cs::features
 			FailLoad("Water caustics shader contribution registration failed.");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 
 		if (!cs::engine::RegisterPreDeferredComposite(
 				*this,
@@ -117,7 +114,6 @@ namespace cs::features
 				"Water caustics debug views need a deferred-composite producer");
 			return;
 		}
-		_renderCallbacksReady.store(true, std::memory_order_release);
 
 		L->info(
 			"Water caustics installed: hooks=deferred_lights+deferred_composite, "
@@ -245,7 +241,7 @@ namespace cs::features
 	{
 		_debugFrameReady = false;
 		cs::render::InvalidateFullscreenDebugData();
-		const auto mode = _debugVisualization.load(std::memory_order_acquire);
+		const auto mode = Visualization();
 		if (!CanBind() || mode == DebugVisualization::kOff ||
 			!_debugResourcesReady.load(std::memory_order_acquire))
 			return;
@@ -291,10 +287,6 @@ namespace cs::features
 
 	bool WaterEffects::ValidateInjectionPrerequisites(std::string& a_error)
 	{
-		if (!_renderCallbacksReady.load(std::memory_order_acquire)) {
-			a_error = "the deferred binding scopes did not install";
-			return false;
-		}
 		if (!_resourcesReady.load(std::memory_order_acquire)) {
 			const auto detail = GetValidationDetail();
 			a_error = detail.empty() ?
@@ -330,6 +322,7 @@ namespace cs::features
 	void WaterEffects::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
 	{
 		a_fo4.EnabledWaterEffects = _injectionsOperational.load(std::memory_order_acquire) ? 1u : 0u;
+		a_fo4.WaterNormalMipBias = a_fo4.EnabledWaterEffects ? _settings.normalMipBias : 0.0f;
 	}
 
 	FullscreenDebugData WaterEffects::GetFullscreenDebugData() const noexcept
@@ -338,7 +331,7 @@ namespace cs::features
 		if (!CanBind() || !_debugFrameReady || !texture)
 			return {};
 		return { .owner = FullscreenDebugOwner::WaterEffects,
-			.mode = static_cast<std::uint32_t>(_debugVisualization.load(std::memory_order_acquire)),
+			.mode = static_cast<std::uint32_t>(Visualization()),
 			.texture = texture };
 	}
 
@@ -359,13 +352,7 @@ namespace cs::features
 			.Field(
 				"debug_mode",
 				DebugVisualizationName(
-					_debugVisualization.load(std::memory_order_relaxed)))
-			.Field(
-				"registrations_ready",
-				_registrationsReady.load(std::memory_order_relaxed))
-			.Field(
-				"render_callbacks_ready",
-				_renderCallbacksReady.load(std::memory_order_relaxed))
+					Visualization()))
 			.Field("resources_ready", _resourcesReady.load(std::memory_order_relaxed))
 			.Field("debug_resources_ready", _debugResourcesReady.load(std::memory_order_relaxed))
 			.Field("shared_data_ready", cs::render::IsSharedDataReady())
@@ -393,13 +380,6 @@ namespace cs::features
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister()
-			{
-				cs::FeatureManager::Get().Register(WaterEffects::GetSingleton());
-			}
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<WaterEffects> _autoRegister;
 	}
 }

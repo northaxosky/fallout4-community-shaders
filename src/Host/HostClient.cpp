@@ -12,15 +12,14 @@
 #include "Render/FrameDispatcher.h"
 #include "Settings/FeatureConfig.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/CSUtil.h"
 
 #include "PerformanceOverlay.h"
 #include "RenderDoc.h"
 
 #include <algorithm>
 #include <array>
-#include <exception>
 #include <format>
-#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -50,14 +49,6 @@ namespace cs::host
 				.active = a_feature.IsActive(),
 				.inFeatureList = a_feature.IsInFeatureList()
 			};
-		}
-
-		bool LoadAtBoot(const Feature& a_feature)
-		{
-			const auto feature = feature_config::GetFeature(a_feature.GetConfigKey());
-			return feature &&
-			       feature->get("load") &&
-			       feature->get("load")->value_or(false);
 		}
 
 		// Widgets edit the draft; a stale one would post old values back.
@@ -169,7 +160,7 @@ namespace cs::host
 					"registered callbacks remain disabled");
 				return;
 			}
-			if (!RegisterActionsAndObservers() || !RegisterHotkeys()) {
+			if (!RegisterActionsAndObservers()) {
 				(void)_client.SetStatus(
 					DMUI_STATUS_SEVERITY_ERROR,
 					"Community Shaders menu unavailable. Restart and check FO4CommunityShaders.log.");
@@ -178,19 +169,16 @@ namespace cs::host
 					"Community Shaders callbacks remain disabled");
 				return;
 			}
+			RegisterHotkeys();
 			_registrationComplete.store(true, std::memory_order_release);
 			PublishInitialStatus();
 			L->info(
 				"Registered {} forwarding-only pages with DearModdingUI",
 				_pages.size());
-		} catch (const std::exception& error) {
-			L->error(
-				"DearModdingUI registration failed: {}; registered callbacks remain disabled",
-				error.what());
 		} catch (...) {
 			L->error(
-				"DearModdingUI registration failed with a non-standard exception; "
-				"registered callbacks remain disabled");
+				"DearModdingUI registration failed: {}; registered callbacks remain disabled",
+				util::CurrentExceptionMessage());
 		}
 	}
 
@@ -232,7 +220,8 @@ namespace cs::host
 				.summary = page->descriptor.summary.c_str(),
 				.sortKey = page->descriptor.sortKey,
 				.kind = page->descriptor.kind == HostPageKind::kOverlay ||
-				                page->descriptor.kind == HostPageKind::kShaderCompileOverlay ?
+				                page->descriptor.kind == HostPageKind::kShaderCompileOverlay ||
+				                page->descriptor.kind == HostPageKind::kFeatureStatusOverlay ?
 				            DMUI_PAGE_KIND_OVERLAY :
 				            DMUI_PAGE_KIND_SETTINGS
 			};
@@ -253,6 +242,8 @@ namespace cs::host
 				_performanceOverlay.page = stored;
 			else if (stored->descriptor.kind == HostPageKind::kShaderCompileOverlay)
 				_shaderCompileOverlay.page = stored;
+			else if (stored->descriptor.kind == HostPageKind::kFeatureStatusOverlay)
+				_featureStatusOverlay.page = stored;
 		}
 		return true;
 	}
@@ -291,7 +282,7 @@ namespace cs::host
 		return succeeded;
 	}
 
-	bool HostClient::RegisterHotkey(
+	void HostClient::RegisterHotkey(
 		HotkeyChannel& a_channel,
 		const char* a_id,
 		const char* a_displayName,
@@ -302,20 +293,24 @@ namespace cs::host
 	{
 		a_channel.enabled = std::move(a_enabled);
 		a_channel.handle = _client.AddHotkeyAction(
-			a_id, a_displayName, a_suggestedChord, std::move(a_callback), a_contextPolicy);
+			a_id, a_displayName, a_suggestedChord, a_callback, a_contextPolicy);
+		// The host owns the chord grammar; keep the action listed for user binding.
+		if (!a_channel.handle && _client.LastResult() == DMUI_RESULT_UNKNOWN_CHORD) {
+			L->warn("DearModdingUI rejected {} hotkey '{}'; registering it unbound", a_channel.name, a_suggestedChord);
+			a_channel.handle = _client.AddHotkeyAction(
+				a_id, a_displayName, "none", std::move(a_callback), a_contextPolicy);
+		}
 		if (!a_channel.handle) {
 			LogFailure(std::format("register {} hotkey", a_channel.name));
-			return false;
+			return;
 		}
 		SetHotkeyEnabled(a_channel);
-		return !a_channel.enableFailure;
 	}
 
-	bool HostClient::RegisterHotkeys()
+	void HostClient::RegisterHotkeys()
 	{
-		bool succeeded = true;
 		auto* performance = features::PerformanceOverlay::GetSingleton();
-		succeeded &= RegisterHotkey(_hotkeys[kOverlay], "dearmodding.cs.performance-overlay.toggle", "Toggle Performance Overlay", performance->SuggestedToggleHotkey().c_str(), [this](bool pressed) {
+		RegisterHotkey(_hotkeys[kOverlay], "dearmodding.cs.performance-overlay.toggle", "Toggle Performance Overlay", performance->SuggestedToggleHotkey().c_str(), [this](bool pressed) {
 				auto* feature = features::PerformanceOverlay::GetSingleton();
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire) &&
@@ -328,14 +323,14 @@ namespace cs::host
 
 		auto* renderDoc = features::RenderDoc::GetSingleton();
 		// Multi-frame capture wins conflicting defaults by registering first.
-		succeeded &= RegisterHotkey(_hotkeys[kMultiCapture], "dearmodding.cs.renderdoc.multi-capture", "Capture Configured Frames (alternate)", renderDoc->SuggestedMultiCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {
+		RegisterHotkey(_hotkeys[kMultiCapture], "dearmodding.cs.renderdoc.multi-capture", "Capture Configured Frames (alternate)", renderDoc->SuggestedMultiCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire) &&
 					renderDoc->IsHealthy() &&
 					renderDoc->CaptureHotkeysEnabled())
 					renderDoc->TriggerMultiFrameCapture(); }, [renderDoc] { return renderDoc->IsHealthy() && renderDoc->CaptureHotkeysEnabled(); });
 
-		succeeded &= RegisterHotkey(_hotkeys[kCapture], "dearmodding.cs.renderdoc.capture", "Capture Configured Frames", renderDoc->SuggestedCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {
+		RegisterHotkey(_hotkeys[kCapture], "dearmodding.cs.renderdoc.capture", "Capture Configured Frames", renderDoc->SuggestedCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire) &&
 					renderDoc->IsHealthy() &&
@@ -350,11 +345,10 @@ namespace cs::host
 				renderDoc->SuggestedMultiCaptureHotkey());
 		}
 
-		succeeded &= RegisterHotkey(_hotkeys[kDump], "dearmodding.cs.logging.dump", "Dump Community Shaders Log", log::GetDumpHotkey().c_str(), [this](bool pressed) {
+		RegisterHotkey(_hotkeys[kDump], "dearmodding.cs.logging.dump", "Dump Community Shaders Log", log::GetDumpHotkey().c_str(), [this](bool pressed) {
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire))
 					telemetry::pump::RequestDump(); }, [] { return true; }, DMUI_HOTKEY_CONTEXT_ALWAYS);
-		return succeeded;
 	}
 
 	void HostClient::PublishInitialStatus() noexcept
@@ -425,6 +419,9 @@ namespace cs::host
 		case HostPageKind::kShaderCompileOverlay:
 			DrawShaderCompileOverlayPage();
 			break;
+		case HostPageKind::kFeatureStatusOverlay:
+			DrawFeatureStatusOverlayPage();
+			break;
 		}
 	}
 
@@ -442,19 +439,15 @@ namespace cs::host
 
 	void HostClient::DrawFeaturePage(Feature& a_feature)
 	{
-		const auto reportCallbackFailure = [&](const char* a_phase,
-											   const char* a_summary,
-											   const char* a_detail) {
-			FeatureManager::Get().QuarantineRuntimeCallback(
-				a_feature,
-				a_phase,
-				a_detail);
-			if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
-					a_feature.GetName().data(),
-					a_summary,
-					a_detail })) {
-				LogFailure("report feature callback diagnostic");
-			}
+		// A failure quarantines the feature and posts a diagnostic first.
+		const auto guard = [this, &a_feature](std::string_view a_phase, const char* a_summary, auto&& a_fn) -> decltype(auto) {
+			return FeatureManager::Get().QuarantineOnThrow(a_feature, a_phase, a_fn, [&](const std::string& a_reason) {
+				if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
+						a_feature.GetName().data(),
+						a_summary,
+						a_reason.c_str() }))
+					LogFailure("report feature callback diagnostic");
+			});
 		};
 
 		const auto isComparing = [&] {
@@ -468,90 +461,19 @@ namespace cs::host
 				return false;
 			CS_FEATURE_ZONE(&a_feature, "DrawSettings");
 			const bool comparing = isComparing();
-			const char* callback = "DearModdingUI::DrawSettings";
-			try {
-				DrawEditing(a_feature, [&] {
-					const dmui::DisabledScope disabled{ comparing };
+			static constexpr auto failed = "Feature settings callback failed";
+			DrawEditing(a_feature, [&] {
+				const dmui::DisabledScope disabled{ comparing };
+				guard("DearModdingUI::DrawSettings", failed, [&] {
 					DrawEnabledToggle(a_feature);
 					a_feature.DrawSettings();
-					callback = "DearModdingUI::DrawDebug";
-					DrawFeatureDebugSection(a_feature);
 				});
-			} catch (const std::exception& error) {
-				FeatureManager::Get().QuarantineRuntimeCallback(
-					a_feature,
-					callback,
-					error.what());
-				if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
-						a_feature.GetName().data(),
-						"Feature settings callback failed",
-						error.what() })) {
-					LogFailure("report feature settings callback diagnostic");
-				}
-				throw;
-			} catch (...) {
-				FeatureManager::Get().QuarantineRuntimeCallback(
-					a_feature,
-					callback,
-					"non-standard exception");
-				if (!_client.ReportDiagnostic({ DMUI_STATUS_SEVERITY_ERROR,
-						a_feature.GetName().data(),
-						"Feature settings callback failed",
-						"non-standard exception" })) {
-					LogFailure("report feature settings callback diagnostic");
-				}
-				throw;
-			}
+				guard("DearModdingUI::DrawDebug", failed, [&] { DrawFeatureDebugSection(a_feature); });
+			});
 			return true;
 		};
 
-		struct ResetState
-		{
-			bool resettable{};
-			bool modified{};
-		};
-		const auto queryResetState = [&]() -> ResetState {
-			try {
-				const bool resettable = a_feature.HasResettableSettings();
-				return { resettable, resettable && a_feature.HasModifiedSettings() };
-			} catch (const std::exception& error) {
-				reportCallbackFailure(
-					"DearModdingUI::SettingsRowMetadata",
-					"Feature reset metadata callback failed",
-					error.what());
-				throw;
-			} catch (...) {
-				reportCallbackFailure(
-					"DearModdingUI::SettingsRowMetadata",
-					"Feature reset metadata callback failed",
-					"non-standard exception");
-				throw;
-			}
-		};
-
-		const auto restoreFeatureDefaults = [&] {
-			render::PostToFrame([&a_feature, report = reportCallbackFailure] {
-				try {
-					std::string error;
-					if (!FeatureManager::Get().RestoreDefaults(a_feature, error))
-						L->warn("{} restore defaults failed: {}", a_feature.GetName(), error);
-				} catch (const std::exception& error) {
-					report(
-						"DearModdingUI::RestoreDefaultSettings",
-						"Feature reset callback failed",
-						error.what());
-					throw;
-				} catch (...) {
-					report(
-						"DearModdingUI::RestoreDefaultSettings",
-						"Feature reset callback failed",
-						"non-standard exception");
-					throw;
-				}
-			});
-		};
-
-		const bool loadAtBoot = LoadAtBoot(a_feature);
+		const bool loadAtBoot = feature_config::LoadsAtStartup(a_feature.GetConfigKey());
 		const auto& state = a_feature.GetState();
 		if (!ui::DrawTable(_client, std::format("feature-settings-{}", a_feature.GetName()).c_str(), [&] {
 				if (state.runtimeState == FeatureRuntimeState::kFailed ||
@@ -624,27 +546,23 @@ namespace cs::host
 		const ui::FieldPage page{ restartSettings };
 		if (state.runtimeState == FeatureRuntimeState::kFailed ||
 			state.runtimeState == FeatureRuntimeState::kDegraded) {
-			try {
+			guard("DearModdingUI::DrawFailLoadMessage", "Feature failure UI callback failed", [&] {
 				DrawEditing(a_feature, [&] { a_feature.DrawFailLoadMessage(); });
-			} catch (const std::exception& error) {
-				reportCallbackFailure(
-					"DearModdingUI::DrawFailLoadMessage",
-					"Feature failure UI callback failed",
-					error.what());
-				throw;
-			} catch (...) {
-				reportCallbackFailure(
-					"DearModdingUI::DrawFailLoadMessage",
-					"Feature failure UI callback failed",
-					"non-standard exception");
-				throw;
-			}
+			});
 		}
 		if (!a_feature.IsActive())
 			return;
 		if (!drawControls())
 			return;
-		const auto resetState = queryResetState();
+		struct ResetState
+		{
+			bool resettable{};
+			bool modified{};
+		};
+		const auto resetState = guard("DearModdingUI::SettingsRowMetadata", "Feature reset metadata callback failed", [&] {
+			const bool resettable = a_feature.HasResettableSettings();
+			return ResetState{ resettable, resettable && a_feature.HasModifiedSettings() };
+		});
 		if (!resetState.resettable)
 			return;
 		const auto comparing = isComparing();
@@ -655,38 +573,48 @@ namespace cs::host
 				const bool pressed = dmui::ui::Button(std::format("Restore{}", a_label).c_str());
 				return ui::EditResult{ pressed, pressed };
 			});
-		if (restore.changed)
-			restoreFeatureDefaults();
+		if (restore.changed) {
+			render::PostToFrame([&a_feature, guard] {
+				guard("DearModdingUI::RestoreDefaultSettings", "Feature reset callback failed", [&] {
+					std::string error;
+					if (!FeatureManager::Get().RestoreDefaults(a_feature, error))
+						L->warn("{} restore defaults failed: {}", a_feature.GetName(), error);
+				});
+			});
+		}
 	}
 
 	void HostClient::DrawOverlayPage()
 	{
 		if (!_overlayVisible.load(std::memory_order_relaxed))
 			return;
-		auto* performance = features::PerformanceOverlay::GetSingleton();
-		if (!FeatureManager::Get().PrepareRuntimeCallback(
-				*performance, "DearModdingUI::DrawOverlay"))
-			return;
-		try {
-			performance->DrawOverlay();
-		} catch (const std::exception& error) {
-			FeatureManager::Get().QuarantineRuntimeCallback(
-				*performance,
-				"DearModdingUI::DrawOverlay",
-				error.what());
-			throw;
-		} catch (...) {
-			FeatureManager::Get().QuarantineRuntimeCallback(
-				*performance,
-				"DearModdingUI::DrawOverlay",
-				"non-standard exception");
-			throw;
-		}
+		DrawFeatureOverlay(*features::PerformanceOverlay::GetSingleton());
 	}
 
 	void HostClient::DrawShaderCompileOverlayPage()
 	{
 		_shaderCompile.Draw();
+	}
+
+	void HostClient::DrawFeatureStatusOverlayPage()
+	{
+		for (auto* feature : FeatureManager::Get().GetAll()) {
+			if (ShowsStatusOverlay(*feature))
+				DrawFeatureOverlay(*feature);
+		}
+	}
+
+	void HostClient::DrawFeatureOverlay(Feature& a_feature)
+	{
+		auto& manager = FeatureManager::Get();
+		if (manager.PrepareRuntimeCallback(a_feature, "DearModdingUI::DrawOverlay"))
+			manager.QuarantineOnThrow(a_feature, "DearModdingUI::DrawOverlay", [&] { a_feature.DrawOverlay(); });
+	}
+
+	bool HostClient::ShowsStatusOverlay(const Feature& a_feature) noexcept
+	{
+		// Performance Overlay's flag means "has content"; it owns its own window.
+		return &a_feature != features::PerformanceOverlay::GetSingleton() && a_feature.IsHealthy() && a_feature.IsOverlayActive();
 	}
 
 	void HostClient::ObserveFrame() noexcept
@@ -719,9 +647,9 @@ namespace cs::host
 				if (wantsMemory)
 					videoMemory = _client.QueryVideoMemory();
 				if (!wantsMemory) {
-					_videoMemoryFailure.reset();
+					_videoMemoryFailure.Reset();
 				} else if (videoMemory) {
-					_videoMemoryFailure.reset();
+					_videoMemoryFailure.Reset();
 				} else {
 					LogFailureOnce("video-memory query", _videoMemoryFailure);
 				}
@@ -740,6 +668,7 @@ namespace cs::host
 			}
 			SyncPerformanceOverlay();
 			SyncShaderCompileOverlay();
+			SyncFeatureStatusOverlay();
 		} catch (...) {
 			L->error("DearModdingUI frame observer failed");
 		}
@@ -747,6 +676,10 @@ namespace cs::host
 
 	void HostClient::PostStartupNotices() noexcept
 	{
+		if (const auto reset = feature_config::ResetValueCount())
+			PostNotification(DMUI_STATUS_SEVERITY_WARNING,
+				std::format("{} setting{} reset to defaults; see the log.", reset, reset == 1 ? " was" : "s were"),
+				kStartupNoticeMilliseconds);
 		auto& features = FeatureManager::Get();
 		for (auto* feature : features.GetAll()) {
 			features.RunRuntimeCallback(*feature, "DearModdingUI::StartupNotice", [&] {
@@ -776,10 +709,8 @@ namespace cs::host
 				return;
 			try {
 				manager.CommitEdits(feature, true);
-			} catch (const std::exception& error) {
-				manager.QuarantineRuntimeCallback(feature, phase, error.what());
 			} catch (...) {
-				manager.QuarantineRuntimeCallback(feature, phase, "non-standard exception");
+				manager.QuarantineRuntimeCallback(feature, phase, util::CurrentExceptionMessage());
 			}
 			return;
 		}
@@ -808,6 +739,25 @@ namespace cs::host
 			ShaderCompileOverlay::ManagedOverlayOptions());
 	}
 
+	void HostClient::SyncFeatureStatusOverlay() noexcept
+	{
+		const bool wanted = std::ranges::any_of(FeatureManager::Get().GetAll(), [](const Feature* a_feature) { return ShowsStatusOverlay(*a_feature); });
+		// Bottom-right, clear of the top-centered shader compile window.
+		constexpr DMUI_ManagedOverlayOptions kOptions{
+			.anchor = DMUI_OVERLAY_ANCHOR_BOTTOM_RIGHT,
+			.offset = { 20.0f, 20.0f },
+			.size = { 520.0f, 0.0f },
+			.minimumSize = { 0.0f, 0.0f },
+			.maximumSize = { 0.0f, 0.0f },
+			.opacity = 0.85f,
+			.contentScale = 1.0f,
+			.backgroundVisible = 1u,
+			.borderVisible = 1u,
+			.allowArrangement = 0u
+		};
+		SyncOverlay(_featureStatusOverlay, "feature status overlay", wanted, kOptions);
+	}
+
 	void HostClient::SyncOverlay(
 		OverlayChannel& a_overlay,
 		std::string_view a_name,
@@ -821,7 +771,7 @@ namespace cs::host
 			const bool released = _client.ReleaseFrame(a_overlay.page->handle);
 			a_overlay.demand.Complete(demandAction, released);
 			if (released)
-				a_overlay.demandFailure.reset();
+				a_overlay.demandFailure.Reset();
 			else
 				LogFailureOnce(
 					std::format("{} frame release", a_name),
@@ -838,12 +788,12 @@ namespace cs::host
 				a_overlay.configurationFailure);
 			return;
 		}
-		a_overlay.configurationFailure.reset();
+		a_overlay.configurationFailure.Reset();
 		if (demandAction == FrameDemandAction::kRequest) {
 			const bool requested = _client.RequestFrame(a_overlay.page->handle);
 			a_overlay.demand.Complete(demandAction, requested);
 			if (requested)
-				a_overlay.demandFailure.reset();
+				a_overlay.demandFailure.Reset();
 			else
 				LogFailureOnce(
 					std::format("{} frame request", a_name),
@@ -867,10 +817,8 @@ namespace cs::host
 			const auto snapshot = std::format(
 				"query-error:{}",
 				_client.LastResult());
-			if (snapshot != a_channel.bindingSnapshot) {
-				a_channel.bindingSnapshot = snapshot;
+			if (a_channel.binding.Update(snapshot))
 				LogFailure(std::format("query {} hotkey", a_channel.name));
-			}
 			return;
 		}
 
@@ -878,9 +826,8 @@ namespace cs::host
 			"{}:{}",
 			binding->state,
 			binding->chord);
-		if (snapshot == a_channel.bindingSnapshot)
+		if (!a_channel.binding.Update(snapshot))
 			return;
-		a_channel.bindingSnapshot = snapshot;
 		switch (binding->state) {
 		case DMUI_HOTKEY_BINDING_BOUND:
 			L->info("{} hotkey bound to {}", a_channel.name, binding->chord);
@@ -914,18 +861,17 @@ namespace cs::host
 		if (a_channel.appliedEnabled == wanted)
 			return;
 		if (_client.SetHotkeyActionEnabled(*a_channel.handle, wanted)) {
-			a_channel.enableFailure.reset();
+			a_channel.enableFailure.Reset();
 			a_channel.appliedEnabled = wanted;
 			return;
 		}
 
 		const auto result = _client.LastResult();
-		if (!a_channel.enableFailure || *a_channel.enableFailure != result) {
+		if (a_channel.enableFailure.Update(result)) {
 			L->warn(
 				"DearModdingUI failed to update {} hotkey enablement: {}",
 				a_channel.name,
 				DMUI_ResultToString(result));
-			a_channel.enableFailure = result;
 		}
 	}
 
@@ -1036,12 +982,6 @@ namespace cs::host
 		L->warn("DearModdingUI select page failed: no matching page");
 	}
 
-	bool HostClient::IsShellOpen() noexcept
-	{
-		// The host's own shell state; its game menu can disagree.
-		return Get()._client.IsMenuVisible().value_or(false);
-	}
-
 	void HostClient::LogFailure(std::string_view a_operation) const noexcept
 	{
 		L->warn(
@@ -1052,15 +992,10 @@ namespace cs::host
 
 	void HostClient::LogFailureOnce(
 		std::string_view a_operation,
-		std::optional<DMUI_Result>& a_lastResult) const noexcept
+		log::ChangeLatch<DMUI_Result>& a_failure) const noexcept
 	{
 		const auto result = _client.LastResult();
-		if (a_lastResult && *a_lastResult == result)
-			return;
-		L->warn(
-			"DearModdingUI {} failed: {}",
-			a_operation,
-			DMUI_ResultToString(result));
-		a_lastResult = result;
+		if (a_failure.Update(result))
+			L->warn("DearModdingUI {} failed: {}", a_operation, DMUI_ResultToString(result));
 	}
 }

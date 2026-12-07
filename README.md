@@ -34,7 +34,7 @@ Based on [Skyrim Community Shaders](https://github.com/community-shaders/skyrim-
 | **[Fallout 4 Script Extender (F4SE)](https://f4se.silverlock.org/)** | Required. |
 | **[Address Library for F4SE](https://www.nexusmods.com/fallout4/mods/47327)** | Required. |
 | **[Addictol](https://www.nexusmods.com/fallout4/mods/84214)** | Recommended. All-in-one engine patch (stability, performance, bug fixes) by Dear-Modding-FO4 (includes me), the maintainers of the CommonLibF4 fork this plugin builds on. |
-| **[DearModdingUI](https://github.com/Dear-Modding-FO4/DearModdingUI)** | Recommended. Provides the in-game menu, performance overlay, and shader compilation window. Use DearModdingUI plugin 0.2.2 (host ABI 2.2) or a later 2.x release; hosts that lack a feature do not show it, and other ABI majors are logged and ignored, leaving Community Shaders headless. |
+| **[DearModdingUI](https://github.com/Dear-Modding-FO4/DearModdingUI)** | Recommended. Provides the in-game menu, performance overlay, and shader compilation window. Use DearModdingUI 0.2.2 (host ABI 2.2) or a later 0.2.x release; older ABI 2.x hosts connect but do not show what they lack, and hosts of another ABI major are logged and ignored, leaving Community Shaders headless. |
 
 ---
 
@@ -50,7 +50,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Features
 
-> Features ship **inactive** and are not all fully validated. See
+> Features except Shader Fixes ship **inactive** and are not all fully validated. See
 > [activation](#feature-activation).
 
 | Feature | Purpose |
@@ -68,14 +68,17 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Subsurface Scattering** | Separable or Burley scattering for skin, replacing the vanilla skin blur. |
 | **Skylighting** | Scales ambient light and reflections by how much sky a surface can see. |
 | **Light Limit Fix** | Smoke, fire, glow, rain and water receive every nearby light, with portal-strict lights bound to rooms and a clustered light count debug view; physically based inverse-square falloff for lights authored in [light TOML files](features/LightLimitFix/README.md), with converting unauthored lights opt-in. |
-| **Dynamic Cubemaps** | Reflections that respond to the surrounding scene. |
+| **Vanilla PBR** | GGX highlights for vanilla materials; with Dynamic Cubemaps, reflective surfaces reflect the live world. |
+| **Dynamic Cubemaps** | Water reflections that respond to the surrounding scene, and the live environment for Vanilla PBR and Image Based Lighting. |
 | **Image Based Lighting** | Ambient light and fog tint from environment and sky cubemaps; requires Dynamic Cubemaps. |
 | **Water Effects** | Water parallax and sunlight caustics on submerged surfaces. |
 | **Unified Water** | Distant water matches near water; placed water keeps vanilla distance rendering. |
+| **Shader Fixes** | Fixes for bugs in vanilla shaders, such as black pixels in ambient lighting. |
 | **Motion Vector Fixes** | Motion-data corrections for temporal rendering. |
 | **Upscaling** | TAA, FSR 3/4, and DLSS. |
 | **Frame Generation** | FSR 3/4, DLSS, and supported Multi Frame Generation modes. |
 | **HDR Display** | HDR10 output with configurable paper white and peak brightness; needs borderless windowed mode and Windows HDR on at launch. |
+| **Screenshot** | PNG and HDR PNG captures with optional aspect-ratio crops, interface-free capture and copy to clipboard. |
 | **Performance Overlay** | FPS, frame-time, and latency graphs, plus per-feature GPU timings. |
 | **CS Editor** | Weather picker, weather lock, time controls, and per-weather feature overrides. |
 | **RenderDoc** | In-game frame capture for debugging. |
@@ -85,7 +88,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Feature activation
 
-Every feature starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
+Every feature except Shader Fixes starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
 
 ```toml
 [features.ScreenSpaceShadows]
@@ -126,7 +129,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, building, testing, and deploym
 - Linux/Proton needs a Windows 10 `d3dcompiler_47.dll` in the prefix's `system32` or next to `Fallout4.exe`; Proton's built-in compiler cannot build the shaders.
 - Upscaling requires a DX12-capable GPU. DLSS requires compatible NVIDIA RTX hardware.
 - FSR 4 requires compatible AMD Radeon hardware.
-- Upscaling (except TAA) and frame generation require borderless windowed mode.
+- Upscaling (except TAA), frame generation and HDR output require windowed or borderless mode, not exclusive fullscreen (`bFull Screen=1`).
 - ReShade (standard `dxgi.dll` install) works with Upscaling and Frame Generation: effects apply before the UI, appear in generated frames, and get non-reversed depth (`RESHADE_DEPTH_INPUT_IS_REVERSED=0`).
 - Upscaling methods can change while playing, and switching may briefly pause rendering; frame generation on/off and its method need a restart.
 - Terrain Shadows ships heightmaps for the base-game and DLC worldspaces; other worldspaces need an xLODGen height map export.

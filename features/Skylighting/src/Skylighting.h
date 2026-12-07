@@ -2,7 +2,8 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
-#include "Render/PrecipitationOcclusion.h"
+#include "Render/FrameState.h"
+#include "Render/Occlusion/PrecipitationOcclusion.h"
 #include "Render/ShadowCascades.h"
 #include "Render/SharedFeatureData.h"
 #include "Render/SunShadowLights.h"
@@ -42,10 +43,17 @@ namespace cs::features
 			return "Simulates realistic ambient lighting by calculating sky occlusion and directional lighting, providing more accurate and natural illumination in outdoor environments.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
+		void OnDataLoaded() override;
+		void OnRuntimeQuarantined(std::string_view a_phase, std::string_view a_reason) noexcept override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void Prepass() override;
+		// A disabled stretch leaves stale history to reset.
+		void OnEnabledChanged(bool a_enabled) noexcept override
+		{
+			if (a_enabled)
+				QueueReset(kResetEnable);
+		}
 		void DrawSettings() override;
 		bool HasDebugUI() const override { return true; }
 		void DrawDebug() override;
@@ -53,7 +61,6 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
 		// Packs b6; repeated packs within a frame must not advance the grid again.
@@ -83,15 +90,10 @@ namespace cs::features
 		FeatureDebugTexture GetOcclusionDebugTexture() const;
 		void LogCaptureSummary(CaptureState a_state, spdlog::level::level_enum a_level = spdlog::level::info);
 
-		// Reasons accumulate until render-thread reset handling consumes them.
-		enum ResetReason : std::uint8_t
-		{
-			kResetLoad = 1,
-			kResetRebuild = 2,
-			kResetEnable = 4,
-			kResetTeleport = 8
-		};
-		void QueueReset(ResetReason a_reason) noexcept { _queuedReset.fetch_or(a_reason, std::memory_order_acq_rel); }
+		// Host reset bits accumulate with feature-local reasons above them.
+		static constexpr cs::render::ResetMask kResetRebuild = 1 << 6;
+		static constexpr cs::render::ResetMask kResetEnable = 1 << 7;
+		void QueueReset(cs::render::ResetMask a_reasons) noexcept { _queuedReset.fetch_or(a_reasons, std::memory_order_acq_rel); }
 
 		// Full rate until each quadrant settles, then every Nth frame in one cell.
 		class CaptureCadence
@@ -177,10 +179,8 @@ namespace cs::features
 		cs::engine::OcclusionDepthMap _occlusionMap;
 		// Top-down depth: which probes share a receiver's side of a roof.
 		cs::engine::OcclusionDepthMap _zenithMap;
-		std::atomic_bool _debugPreviewEnabled{ false };
-		// Debug only: every Nth capture diffs the batch against the engine; 0 is off.
-		std::atomic<std::uint32_t> _batchValidationInterval{ 0 };
-		std::atomic<DebugVisualization> _debugVisualization{ DebugVisualization::kOff };
+		// View 1 is the occlusion depth preview; the probe views follow it.
+		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView() > 1 ? GetDebugView() - 1 : 0); }
 
 		static constexpr std::array<std::uint32_t, 3> kProbeArrayDims{ 256, 256, 128 };
 		std::unique_ptr<cs::buffer::Texture3D> _texProbeArray;
@@ -195,10 +195,8 @@ namespace cs::features
 		std::array<winrt::com_ptr<ID3D11ComputeShader>, 2> _debugCompute;
 		bool _debugFrameReady = false;
 
-		std::atomic<std::uint8_t> _queuedReset{ 0 };
+		std::atomic<cs::render::ResetMask> _queuedReset{ 0 };
 		bool _summaryPending = false;
-		// Render thread only; a disabled stretch leaves stale history to reset.
-		bool _wasEnabled = true;
 
 		// misc parameters
 		float occlusionDistance = 10000.f;
@@ -238,6 +236,26 @@ namespace cs::features
 			render::SkylightingSettings block{};
 		} _grid;
 
+		// A CaptureTimings slot, reported as ms per capture over a summary window.
+		struct CaptureTimer
+		{
+			std::string_view key;
+			std::atomic<cs::engine::CaptureClock::rep> cs::engine::CaptureTimings::* slot;
+		};
+		using Timings = cs::engine::CaptureTimings;
+		static constexpr std::array kCaptureTimers{
+			CaptureTimer{ "ms_capture", &Timings::capture },
+			CaptureTimer{ "ms_gather", &Timings::gather },
+			CaptureTimer{ "ms_accumulate", &Timings::accumulate },
+			CaptureTimer{ "ms_render", &Timings::render },
+			CaptureTimer{ "ms_passes", &Timings::passes },
+			CaptureTimer{ "ms_batch", &Timings::batch },
+			CaptureTimer{ "ms_cull", &Timings::cull },
+			CaptureTimer{ "ms_feed", &Timings::feed },
+			// Syncs run every frame; the window divides their total by its captures.
+			CaptureTimer{ "ms_sync", &Timings::sync }
+		};
+
 		// Counters are atomic for telemetry; the window state is render-thread only.
 		struct CaptureCounters
 		{
@@ -254,13 +272,8 @@ namespace cs::features
 			std::atomic<std::uint64_t> failed{ 0 };
 			std::atomic<float> cpuMsAverage{ 0.0f };
 			std::atomic<float> cpuMsMax{ 0.0f };
-			std::atomic<float> captureMs{ 0 };
-			std::atomic<float> gatherMs{ 0 };
-			std::atomic<float> accumulateMs{ 0 };
-			std::atomic<float> renderMs{ 0 };
+			std::array<std::atomic<float>, kCaptureTimers.size()> timerMs{};
 			std::atomic<float> setupTeardownMs{ 0 };
-			std::atomic<float> passesMs{ 0 };
-			std::atomic<float> batchMs{ 0 };
 			std::atomic_bool stockTargetRestored{ true };
 		} _counters;
 		struct ProbeCounters
@@ -303,12 +316,7 @@ namespace cs::features
 		double _windowCpuMsSum = 0.0;
 		float _windowCpuMsMax = 0.0f;
 		std::uint32_t _windowCaptures = 0;
-		cs::engine::CaptureClock::rep _timingSnapshot = 0;
-		cs::engine::CaptureClock::rep _gatherSnapshot = 0;
-		cs::engine::CaptureClock::rep _accumulateSnapshot = 0;
-		cs::engine::CaptureClock::rep _renderSnapshot = 0;
-		cs::engine::CaptureClock::rep _passesSnapshot = 0;
-		cs::engine::CaptureClock::rep _batchSnapshot = 0;
+		std::array<cs::engine::CaptureClock::rep, kCaptureTimers.size()> _timerSnapshots{};
 		std::uint64_t _anchorFrames = 0;
 		CaptureState _loggedState = CaptureState::kDisabled;
 		ProbeState _probeState = ProbeState::kPending;

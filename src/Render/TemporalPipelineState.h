@@ -29,21 +29,21 @@ namespace cs::render::temporal
 				a_domain == FailureDomain::kSuperResolution ||
 				a_domain == FailureDomain::kEngine ||
 				a_domain == FailureDomain::kTransport ||
-				(a_domain == FailureDomain::kStreamline &&
-					(a_sr == SuperResolutionMethod::kFSR3 ||
-						a_sr == SuperResolutionMethod::kFSR4 ||
-						a_sr == SuperResolutionMethod::kDLSS)),
+				(a_domain == FailureDomain::kStreamline && IsExternalUpscaler(a_sr)),
 			.frameGeneration =
 				a_domain == FailureDomain::kFrameGeneration ||
 				a_domain == FailureDomain::kEngine ||
 				a_domain == FailureDomain::kTransport ||
 				a_domain == FailureDomain::kPresentation ||
-				(a_domain == FailureDomain::kStreamline &&
-					(a_fg == FrameGenerationMethod::kFSR3 ||
-						a_fg == FrameGenerationMethod::kFSR4 ||
-						a_fg == FrameGenerationMethod::kDLSSG))
+				(a_domain == FailureDomain::kStreamline && a_fg != FrameGenerationMethod::kOff)
 		};
 	}
+
+	struct Failure
+	{
+		FailureDomain domain = FailureDomain::kNone;
+		std::string message;
+	};
 
 	struct RequestedTopology
 	{
@@ -63,6 +63,8 @@ namespace cs::render::temporal
 
 		// True when a frame-generation chain presents; otherwise D3D11 does.
 		[[nodiscard]] bool StartsFrameGeneration() const noexcept { return frameGenerationEligible && frameGenerationEnabled; }
+		// Streamline and the bridge serve only SR and a presenting FG chain.
+		[[nodiscard]] bool NeedsBridge() const noexcept { return upscalingEligible || StartsFrameGeneration(); }
 
 		auto operator<=>(const RequestedTopology&) const = default;
 	};
@@ -146,11 +148,7 @@ namespace cs::render::temporal
 			if (srIndex >= _session->admittedSr.size() || !_session->admittedSr[srIndex]) {
 				const auto nativeTaaIndex =
 					static_cast<std::size_t>(SuperResolutionMethod::kTAA);
-				const bool externalRequested =
-					_effective.superResolution == SuperResolutionMethod::kFSR3 ||
-					_effective.superResolution == SuperResolutionMethod::kDLSS ||
-					_effective.superResolution == SuperResolutionMethod::kFSR4;
-				if (externalRequested &&
+				if (IsExternalUpscaler(_effective.superResolution) &&
 					nativeTaaIndex < _session->admittedSr.size() &&
 					_session->admittedSr[nativeTaaIndex]) {
 					_effective.superResolution = SuperResolutionMethod::kTAA;
@@ -187,6 +185,7 @@ namespace cs::render::temporal
 			}
 
 			_superResolutionFailed = false;
+			_rejection = {};
 			_request->superResolutionEnabled = a_srEnabled;
 			_request->superResolution = a_sr;
 			_request->qualityMode = a_qualityMode;
@@ -206,12 +205,8 @@ namespace cs::render::temporal
 			const bool srAdmitted =
 				srIndex < _session->admittedSr.size() &&
 				_session->admittedSr[srIndex];
-			const bool externalSrRequested =
-				a_sr == SuperResolutionMethod::kFSR3 ||
-				a_sr == SuperResolutionMethod::kFSR4 ||
-				a_sr == SuperResolutionMethod::kDLSS;
 			_restartForSuperResolutionMethod =
-				a_srEnabled && externalSrRequested &&
+				a_srEnabled && IsExternalUpscaler(a_sr) &&
 				a_sr != _startupRequest->superResolution && !srAdmitted;
 			if (!_quarantined.superResolution) {
 				if (!a_srEnabled) {
@@ -305,7 +300,7 @@ namespace cs::render::temporal
 			return true;
 		}
 
-		void RejectPendingTransition(std::uint64_t a_revision) noexcept
+		void RejectPendingTransition(std::uint64_t a_revision, Failure a_reason) noexcept
 		{
 			if (_transitionInFlight &&
 				_transitionInFlight->revision == a_revision) {
@@ -313,6 +308,10 @@ namespace cs::render::temporal
 			} else if (_pendingTransition &&
 					   _pendingTransition->revision == a_revision) {
 				_pendingTransition.reset();
+			}
+			// A superseded request's rejection says nothing about its successor.
+			if (_request && _request->revision == a_revision) {
+				_rejection = std::move(a_reason);
 			}
 		}
 
@@ -361,8 +360,14 @@ namespace cs::render::temporal
 		[[nodiscard]] const std::optional<RequestedTopology>& Request() const noexcept { return _request; }
 		[[nodiscard]] const std::optional<RequestedTopology>& StartupRequest() const noexcept { return _startupRequest; }
 		[[nodiscard]] const std::optional<SessionTopology>& Session() const noexcept { return _session; }
+		[[nodiscard]] bool IsAdmitted(SuperResolutionMethod a_method) const noexcept
+		{
+			const auto index = static_cast<std::size_t>(a_method);
+			return _session && _session->valid && index < _session->admittedSr.size() && _session->admittedSr[index];
+		}
 		[[nodiscard]] const EffectiveConfiguration& Effective() const noexcept { return _effective; }
 		[[nodiscard]] const PendingRestart& Pending() const noexcept { return _pending; }
+		[[nodiscard]] const Failure& Rejection() const noexcept { return _rejection; }
 		[[nodiscard]] bool TransitionInFlight() const noexcept
 		{
 			return _transitionInFlight.has_value();
@@ -426,6 +431,7 @@ namespace cs::render::temporal
 		std::optional<EffectiveConfiguration> _transitionInFlight;
 		EffectiveConfiguration _effective;
 		PendingRestart _pending;
+		Failure _rejection;
 		bool _superResolutionFailed = false;
 		bool _frameGenerationFailed = false;
 		std::string _frameGenerationFailureReason;
@@ -657,24 +663,6 @@ namespace cs::render::temporal
 		[[nodiscard]] FramePhase Phase() const noexcept { return _phase; }
 		[[nodiscard]] const FrameIdentity& Identity() const noexcept { return _identity; }
 		[[nodiscard]] bool FrameGenerationPrepared() const noexcept { return _frameGenerationPrepared; }
-		[[nodiscard]] bool HasRecentFrameGenerationWork(
-			std::uint64_t a_currentRealFrame,
-			std::optional<std::uint64_t> a_currentEngineFrame) const noexcept
-		{
-			if (!_frameGenerationPrepared ||
-				_identity.realFrame > a_currentRealFrame ||
-				!a_currentEngineFrame ||
-				_identity.engineFrame > *a_currentEngineFrame) {
-				return false;
-			}
-			// Composite telemetry runs before this frame's pre-UI capture and Present.
-			if (*a_currentEngineFrame - _identity.engineFrame > 1) {
-				return false;
-			}
-			return _phase == FramePhase::kPresentPrepared ||
-			       _phase == FramePhase::kPresentAccepted ||
-			       _phase == FramePhase::kRetired;
-		}
 		[[nodiscard]] std::uint32_t PresentAttempts() const noexcept { return _presentAttempts; }
 		[[nodiscard]] std::string_view Failure() const noexcept { return _failure; }
 
@@ -692,19 +680,6 @@ namespace cs::render::temporal
 		std::uint32_t _presentAttempts = 0;
 		std::string_view _failure;
 	};
-
-	[[nodiscard]] inline bool IsFrameGenerationActive(
-		bool a_configured,
-		bool a_effective,
-		bool a_ready,
-		std::uint64_t a_currentRealFrame,
-		std::optional<std::uint64_t> a_currentEngineFrame,
-		const FrameTransaction& a_frame) noexcept
-	{
-		return a_configured && a_effective && a_ready &&
-		       a_frame.HasRecentFrameGenerationWork(
-				   a_currentRealFrame, a_currentEngineFrame);
-	}
 
 	class ResetEpochs
 	{
@@ -725,6 +700,7 @@ namespace cs::render::temporal
 			}
 			_fgInterrupted = a_interrupted;
 		}
+		[[nodiscard]] bool FrameGenerationInterrupted() const noexcept { return _fgInterrupted; }
 		[[nodiscard]] bool ArmFrameGeneration() noexcept
 		{
 			if (_fgIssued == _fgRequested) {

@@ -1,6 +1,7 @@
 #include "Upscaling.h"
 #include "Render/RayReconstruction.h"
 
+#include <algorithm>
 #include <array>
 #include <format>
 #include <string>
@@ -29,7 +30,7 @@ namespace cs::features
 		std::string_view MethodName(std::uint32_t a_method) noexcept
 		{
 			return render::temporal::presentation::Name(
-				static_cast<Upscaling::UpscaleMethod>(a_method));
+				static_cast<render::temporal::SuperResolutionMethod>(a_method));
 		}
 
 	}
@@ -38,11 +39,6 @@ namespace cs::features
 	{
 		static Upscaling instance;
 		return &instance;
-	}
-
-	bool Upscaling::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error);
 	}
 
 	void Upscaling::SubmitConfiguration()
@@ -77,19 +73,18 @@ namespace cs::features
 		if (!cs::engine::RegisterAlphaTestZPrepassPixelShader(&SelectZPrepassAlphaPS)) {
 			FailLoad("Upscaling needs the alpha-test Z-prepass draw hook to bias its alpha test");
 		}
-		// Own contributor, so stock targets cannot fail Upscaling.
-		if (!cs::engine::RegisterFeatureShaderBindings("UpscalingMipBias", _mipBiasDefines)) {
-			FailLoad("Upscaling could not register its mip bias shader define");
-		}
-		if (!cs::engine::RegisterFeatureShaderBindings("UpscalingImageSpaceUv", _imageSpaceUvDefines)) {
-			FailLoad("Upscaling could not register its imagespace UV shader define");
+		for (const auto& [name, provider] : _shaderContributions) {
+			if (!cs::engine::RegisterFeatureShaderBindings(name, *provider)) {
+				FailLoad(std::format("Upscaling could not register its {} shader define", name));
+			}
 		}
 	}
 
 	bool Upscaling::ValidateShaderInjections(std::string& a_error)
 	{
-		return cs::engine::ValidateShaderInjectionRoutes("UpscalingMipBias", a_error) &&
-		       cs::engine::ValidateShaderInjectionRoutes("UpscalingImageSpaceUv", a_error);
+		return std::ranges::all_of(_shaderContributions, [&](const auto& a_contribution) {
+			return cs::engine::ValidateShaderInjectionRoutes(a_contribution.name, a_error);
+		});
 	}
 
 	void Upscaling::OnRuntimeQuarantined(std::string_view a_phase, std::string_view a_reason) noexcept
@@ -131,18 +126,18 @@ namespace cs::features
 			methodOption(4, "fsr-4")
 		};
 		if (const ui::Section section{ "upscaling-super-resolution", "Super Resolution" }; section) {
-			dmui::ui::TextDisabled("DLSS and FSR require borderless windowed mode.");
+			dmui::ui::TextDisabled("DLSS and FSR require windowed or borderless mode; exclusive fullscreen uses TAA.");
 			field.Choice(&Settings::upscaleMethod, methods, { .label = "Method" });
 
 			const bool externalMethod =
-				render::temporal::IsExternalUpscaler(static_cast<UpscaleMethod>(_live.Draft().upscaleMethod));
+				render::temporal::IsExternalUpscaler(static_cast<render::temporal::SuperResolutionMethod>(_live.Draft().upscaleMethod));
 			if (externalMethod) {
 				const std::array qualityModes{
 					dmui::ChoiceOption<std::uint32_t>{
 						0,
 						_live.Draft().upscaleMethod ==
 								static_cast<std::uint32_t>(
-									UpscaleMethod::kDLSS) ?
+									render::temporal::SuperResolutionMethod::kDLSS) ?
 							"DLAA" :
 							"Native AA",
 						"native-aa" },
@@ -156,7 +151,7 @@ namespace cs::features
 				field.Choice(&Settings::qualityMode, qualityModes, { .label = "Quality" });
 
 				if (_live.Draft().upscaleMethod ==
-					static_cast<std::uint32_t>(UpscaleMethod::kDLSS)) {
+					static_cast<std::uint32_t>(render::temporal::SuperResolutionMethod::kDLSS)) {
 					// One slider over the enable flag and strength; zero turns it off.
 					const Settings defaults = _live.DefaultSettings();
 					float sharpness = _live.Draft().sharpnessEnabledDLSS ? _live.Draft().sharpnessDLSS : 0.0f;
@@ -175,7 +170,7 @@ namespace cs::features
 					field(&Settings::sharpnessFSR, { .label = "Sharpening" });
 				}
 				if (_live.Draft().upscaleMethod ==
-					static_cast<std::uint32_t>(UpscaleMethod::kDLSS)) {
+					static_cast<std::uint32_t>(render::temporal::SuperResolutionMethod::kDLSS)) {
 					static const std::array presets{
 						dmui::ChoiceOption<std::uint32_t>{
 							0, "NVIDIA default", "default" },
@@ -210,7 +205,7 @@ namespace cs::features
 			} else if (selectedAvailability.kind !=
 					   render::temporal::presentation::AvailabilityKind::kAvailable) {
 				dmui::ui::TextWrapped(
-					"%s. %.*s remains active.",
+					"%s %.*s remains active.",
 					selectedAvailability.reason.c_str(),
 					static_cast<int>(effectiveName.size()),
 					effectiveName.data());
@@ -325,13 +320,17 @@ namespace cs::features
 			dmui::ui::TextDisabled(
 				"%s",
 				currentStatus.failure.c_str());
-		if (pipeline.Renderer().HasDebugSnapshotSelection()) {
-			if (dmui::ui::Button("Refresh snapshot"))
-				pipeline.Renderer().RefreshDebugSnapshot();
-			if (pipeline.Renderer().DebugSnapshotPending())
-				dmui::ui::TextDisabled(
-					"Refresh pending; the previous snapshot remains visible.");
-		}
+		DrawDebugSnapshotRefresh(pipeline.Renderer().SuperResolutionSnapshot());
+	}
+
+	void Upscaling::DrawDebugSnapshotRefresh(render::DebugSnapshotChannel& a_snapshot)
+	{
+		if (!a_snapshot.HasSelection())
+			return;
+		if (dmui::ui::Button("Refresh snapshot"))
+			a_snapshot.Refresh();
+		if (a_snapshot.Pending())
+			dmui::ui::TextDisabled("Refresh pending; the previous snapshot remains visible.");
 	}
 
 	void Upscaling::CollectTelemetry(cs::telemetry::Sink& a_sink) const
@@ -357,61 +356,19 @@ namespace cs::features
 			.Field("reflex_simulation_to_present_us", latency.simulationToPresentUs)
 			.Field("reflex_gpu_frame_time_us", latency.gpuFrameTimeUs)
 			.Field("latency_pauses", status.latency.pauses);
-		a_sink
-			.Field("fsr4_capability",
-				static_cast<std::uint8_t>(
-					capabilities.fsr4SuperResolution
-						.availability))
-			.Field("fsr4_unavailable_reason",
-				capabilities.fsr4SuperResolution
-					.unavailableReason)
-			.Field("fsr4_provider_version_major",
-				capabilities.fsr4SuperResolution.versionMajor)
-			.Field("fsr4_provider_version_minor",
-				capabilities.fsr4SuperResolution.versionMinor)
-			.Field("fsr4_provider_version_patch",
-				capabilities.fsr4SuperResolution.versionPatch)
-			.Field("fsr4_windows_11_or_greater",
-				capabilities.fsr4SuperResolution
-					.windows11OrGreater)
-			.Field("fsr4_shader_model_major",
-				capabilities.fsr4SuperResolution.shaderModelMajor)
-			.Field("fsr4_shader_model_minor",
-				capabilities.fsr4SuperResolution.shaderModelMinor)
-			.Field("fsr4_d3d12_runtime_source",
-				capabilities.fsr4SuperResolution
-					.d3d12RuntimeSource)
-			.Field("fsr4_d3d12_core_version_major",
-				capabilities.fsr4SuperResolution
-					.d3d12CoreVersionMajor)
-			.Field("fsr4_d3d12_core_version_minor",
-				capabilities.fsr4SuperResolution
-					.d3d12CoreVersionMinor)
-			.Field("fsr4_d3d12_core_version_patch",
-				capabilities.fsr4SuperResolution
-					.d3d12CoreVersionPatch)
-			.Field("fsr4_d3d12_core_version_revision",
-				capabilities.fsr4SuperResolution
-					.d3d12CoreVersionRevision)
-			.Field("fsr4_requested_d3d12_sdk_version",
-				capabilities.fsr4SuperResolution
-					.requestedD3D12SDKVersion);
+		capabilities.fsr4SuperResolution.CollectTelemetry(a_sink, "fsr4_", false);
 	}
 	std::span<const FeatureDebugView> Upscaling::GetDebugViews() const noexcept
 	{
 		return render::TemporalPipeline::Get().Renderer().GetDebugViews();
 	}
-	void Upscaling::SetDebugView(std::string_view a_view) noexcept
+	void Upscaling::OnDebugViewSelected(std::uint32_t) noexcept
 	{
-		render::TemporalPipeline::Get().Renderer().SetDebugView(a_view);
+		render::TemporalPipeline::Get().Renderer().SuperResolutionSnapshot().Select(GetDebugView());
 	}
 
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { cs::FeatureManager::Get().Register(Upscaling::GetSingleton()); }
-		};
-		static AutoRegister autoRegister;
+		cs::AutoRegister<Upscaling> _autoRegister;
 	}
 }

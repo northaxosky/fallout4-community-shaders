@@ -3,7 +3,6 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
-#include "Utils/CSUtil.h"
 
 #include <algorithm>
 #include <array>
@@ -132,44 +131,21 @@ namespace cs::log
 
 	std::optional<spdlog::level::level_enum> LevelFromString(std::string_view a_level)
 	{
-		const auto lowered = util::ToLowerAscii(a_level);
-		if (lowered == "trace")
-			return spdlog::level::trace;
-		if (lowered == "debug")
-			return spdlog::level::debug;
-		if (lowered == "info")
-			return spdlog::level::info;
-		if (lowered == "warn" || lowered == "warning")
-			return spdlog::level::warn;
-		if (lowered == "error" || lowered == "err")
-			return spdlog::level::err;
-		if (lowered == "critical")
-			return spdlog::level::critical;
-		if (lowered == "off")
-			return spdlog::level::off;
-		return std::nullopt;
+		const auto lowered = REX::STR::TO_LOWER(a_level);
+		// from_str maps unknown names to off.
+		const auto level = spdlog::level::from_str(lowered);
+		if (level == spdlog::level::off && lowered != "off")
+			return std::nullopt;
+		return level;
 	}
 
 	std::string_view LevelToString(spdlog::level::level_enum a_level) noexcept
 	{
-		switch (a_level) {
-		case spdlog::level::trace:
-			return "trace";
-		case spdlog::level::debug:
-			return "debug";
-		case spdlog::level::info:
-			return "info";
-		case spdlog::level::warn:
+		// The TOML keeps "warn"; spdlog spells it "warning".
+		if (a_level == spdlog::level::warn)
 			return "warn";
-		case spdlog::level::err:
-			return "error";
-		case spdlog::level::critical:
-			return "critical";
-		case spdlog::level::off:
-			return "off";
-		default:
-			return "info";
-		}
+		const auto name = spdlog::level::to_string_view(a_level);
+		return { name.data(), name.size() };
 	}
 
 	std::vector<std::string> ListLoggers()
@@ -184,7 +160,7 @@ namespace cs::log
 		return names;
 	}
 
-	void ApplyConfigFromToml(const toml::table& a_logging)
+	void ApplyConfigFromToml(const toml::table& a_root)
 	{
 		auto* logger = Get("cs.log");
 		const settings::core::Logging defaults;
@@ -194,11 +170,7 @@ namespace cs::log
 			config.channelLevels.clear();
 		}
 
-		settings::core::Logging logging;
-		if (std::string error; !settings::ParseTable(settings::core::kLogging, a_logging, logging, error)) {
-			logger->warn("logging.{}; using logging defaults", error);
-			logging = defaults;
-		}
+		const auto logging = settings::ParseCoreSection(settings::core::kLogging, a_root, "logging");
 
 		if (const auto level = LevelFromString(logging.level)) {
 			SetGlobalLevel(*level);
@@ -207,7 +179,7 @@ namespace cs::log
 			SetGlobalLevel(*LevelFromString(defaults.level));
 		}
 
-		if (const auto* channels = a_logging["channels"].as_table()) {
+		if (const auto* channels = a_root["logging"]["channels"].as_table()) {
 			for (const auto& [key, value] : *channels) {
 				const auto levelText = value.value<std::string>();
 				if (!levelText) {

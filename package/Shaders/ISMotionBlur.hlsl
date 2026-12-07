@@ -40,8 +40,8 @@ float4 main(PS_INPUT input) : SV_Target0
 	float weightSum = 0;
 	[unroll] for (int tap = 0; tap < TapCount; ++tap)
 	{
-#	ifdef OG
-		// OG: integer division makes every tap sample the same UV.
+#	if defined(OG) && !defined(SHADER_FIXES)
+		// OG: integer division puts every tap on one UV; the fix uses NG/AE's.
 		float2 tapUV = min(uv + blurStep * (tap / TapCount), g_DynamicResolutionParam.xy);
 #	else
 		float2 tapUV = min(uv + blurStep * (tap / (float)TapCount), g_DynamicResolutionParam.xy);

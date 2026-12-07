@@ -28,24 +28,6 @@
 		}                                                                  \
 	} while (0)
 
-// CS_LOG_EVERY_N logs on first hit and every N hits after; suppress 4127 because constant n makes the guard constant.
-#define CS_LOG_EVERY_N(logger, n, level, ...)                                                      \
-	do {                                                                                           \
-		static thread_local std::uint64_t csLogEveryNCounter = 0;                                  \
-		const auto csLogEveryNIntervalValue = (n);                                                 \
-		__pragma(warning(suppress: 4127)) if (csLogEveryNIntervalValue >= 1)                       \
-		{                                                                                          \
-			const auto csLogEveryNInterval = static_cast<std::uint64_t>(csLogEveryNIntervalValue); \
-			if (csLogEveryNCounter == 0) {                                                         \
-				(logger)->log((level), __VA_ARGS__);                                               \
-			}                                                                                      \
-			++csLogEveryNCounter;                                                                  \
-			if (csLogEveryNCounter >= csLogEveryNInterval) {                                       \
-				csLogEveryNCounter = 0;                                                            \
-			}                                                                                      \
-		}                                                                                          \
-	} while (0)
-
 // CS_LOG_EVERY_MS logs on the first hit and at most once per interval.
 #define CS_LOG_EVERY_MS(logger, ms, level, ...)                                                  \
 	do {                                                                                         \
@@ -62,14 +44,25 @@
 		}                                                                                        \
 	} while (0)
 
-// CS_LOG_ON_CHANGE logs on the first hit and whenever the observed value changes.
-#define CS_LOG_ON_CHANGE(logger, level, value, ...)                              \
-	do {                                                                         \
-		const auto csLogOnChangeValue = (value);                                 \
-		using CsLogOnChangeValue = std::decay_t<decltype(csLogOnChangeValue)>;   \
-		static thread_local std::optional<CsLogOnChangeValue> csLogOnChangeLast; \
-		if (!csLogOnChangeLast || *csLogOnChangeLast != csLogOnChangeValue) {    \
-			csLogOnChangeLast = csLogOnChangeValue;                              \
-			(logger)->log((level), __VA_ARGS__);                                 \
-		}                                                                        \
-	} while (0)
+namespace cs::log
+{
+	// Reports a value once until it changes, e.g. a repeating host failure.
+	template <class T>
+	class ChangeLatch
+	{
+	public:
+		// True on the first value and whenever it differs from the last one.
+		[[nodiscard]] bool Update(const T& a_value)
+		{
+			if (_last == a_value)
+				return false;
+			_last = a_value;
+			return true;
+		}
+
+		void Reset() noexcept { _last.reset(); }
+
+	private:
+		std::optional<T> _last;
+	};
+}

@@ -221,7 +221,7 @@ namespace cs::render
 		_rcas.ResetD3D12();
 		_retirementQueue = nullptr;
 		_queue = nullptr;
-		_captureDevice12 = nullptr;
+		_nativeDevice12 = nullptr;
 		_device12 = nullptr;
 		_deviceFactory = nullptr;
 		_context11 = nullptr;
@@ -271,20 +271,12 @@ namespace cs::render
 		if (!_queue || !_fence12) {
 			return S_OK;
 		}
-		if (_context11 && _fence11 && _fence12) {
-			const UINT64 d3d11Idle = _nextFenceValue++;
-			const HRESULT signal =
-				_context11->Signal(_fence11.get(), d3d11Idle);
-			if (FAILED(signal)) {
-				Quarantine(
-					"The D3D11 producer fence could not be signaled.");
-				return signal;
-			}
-			const HRESULT wait = _queue->Wait(_fence12.get(), d3d11Idle);
-			if (FAILED(wait)) {
+		if (_context11 && _fence11) {
+			const HRESULT join = JoinD3D11();
+			if (FAILED(join)) {
 				Quarantine(
 					"The D3D12 queue could not join the producer fence.");
-				return wait;
+				return join;
 			}
 		}
 		const HRESULT result = WaitForGpu();
@@ -352,11 +344,11 @@ namespace cs::render
 					agilityDiagnostics.activationResult));
 		}
 		_runtime->UpgradeDevice(_device12, *actualAdapter);
-		(void)_runtime->NativeDevice(_device12.get(), _captureDevice12.put());
-		if (!_captureDevice12) {
+		(void)_runtime->NativeDevice(_device12.get(), _nativeDevice12.put());
+		if (!_nativeDevice12) {
 			L->warn(
-				"Native D3D12 capture target is unavailable; RenderDoc temporal "
-				"captures will remain disabled");
+				"Native D3D12 device is unavailable; RenderDoc temporal "
+				"captures and Anti-Lag 2 will remain disabled");
 		}
 		cs::render::annotation::SetName(_device12.get(),
 			"Upscaling/FrameGeneration.Device");
@@ -501,13 +493,15 @@ namespace cs::render
 		return nullptr;
 	}
 
-	void InteropBridge::QueueWaitsForD3D11()
+	HRESULT InteropBridge::JoinD3D11() noexcept
 	{
 		const UINT64 d3d11Ready = _nextFenceValue++;
-		DX::ThrowIfFailed(_context11->Signal(_fence11.get(), d3d11Ready));
+		if (const HRESULT signal = _context11->Signal(_fence11.get(), d3d11Ready); FAILED(signal)) {
+			return signal;
+		}
 		// An unflushed Signal leaves the queue waiting on commands not yet submitted.
 		_context11->Flush();
-		DX::ThrowIfFailed(_queue->Wait(_fence12.get(), d3d11Ready));
+		return _queue->Wait(_fence12.get(), d3d11Ready);
 	}
 
 	std::uint64_t InteropBridge::SignalQueue()
@@ -566,7 +560,7 @@ namespace cs::render
 			SubmissionRecord* submission = nullptr;
 			DX::ThrowIfFailed(AcquireSubmission(
 				_srSubmissions, _nextSrSubmission, submission));
-			QueueWaitsForD3D11();
+			DX::ThrowIfFailed(JoinD3D11());
 			DX::ThrowIfFailed(submission->allocator->Reset());
 			DX::ThrowIfFailed(submission->commandList->Reset(
 				submission->allocator.get(), nullptr));
@@ -719,16 +713,7 @@ namespace cs::render
 	HRESULT InteropBridge::WaitForSubmission(
 		const SubmissionRecord& a_record) noexcept
 	{
-		if (!a_record.completionValue ||
-			_fence12->GetCompletedValue() >= a_record.completionValue) {
-			return S_OK;
-		}
-		const HRESULT result = _fence12->SetEventOnCompletion(
-			a_record.completionValue, _fenceEvent);
-		if (FAILED(result)) {
-			return result;
-		}
-		return WaitForSingleObject(_fenceEvent, INFINITE) == WAIT_OBJECT_0 ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+		return a_record.completionValue ? WaitForFence(_fence12.get(), a_record.completionValue) : S_OK;
 	}
 
 	HRESULT InteropBridge::WaitForGpu() noexcept
@@ -736,16 +721,7 @@ namespace cs::render
 		if (!_queue || !_fence12 || !_fenceEvent) {
 			return E_FAIL;
 		}
-		const UINT64 value = _nextFenceValue++;
-		HRESULT result = _queue->Signal(_fence12.get(), value);
-		if (FAILED(result)) {
-			return result;
-		}
-		result = _fence12->SetEventOnCompletion(value, _fenceEvent);
-		if (FAILED(result)) {
-			return result;
-		}
-		return WaitForSingleObject(_fenceEvent, INFINITE) == WAIT_OBJECT_0 ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+		return SignalAndWait(_queue.get(), _fence12.get(), _nextFenceValue++);
 	}
 
 	HRESULT InteropBridge::WaitForInputRetirementGpu() noexcept
@@ -753,17 +729,25 @@ namespace cs::render
 		if (!_retirementQueue || !_inputRetirementFence12 || !_fenceEvent) {
 			return E_FAIL;
 		}
-		const UINT64 value = _nextInputRetirementValue++;
-		HRESULT result =
-			_retirementQueue->Signal(_inputRetirementFence12.get(), value);
-		if (FAILED(result)) {
-			return result;
+		return SignalAndWait(_retirementQueue.get(), _inputRetirementFence12.get(), _nextInputRetirementValue++);
+	}
+
+	HRESULT InteropBridge::WaitForFence(ID3D12Fence* a_fence, UINT64 a_value) noexcept
+	{
+		if (a_fence->GetCompletedValue() >= a_value) {
+			return S_OK;
 		}
-		result =
-			_inputRetirementFence12->SetEventOnCompletion(value, _fenceEvent);
+		const HRESULT result = a_fence->SetEventOnCompletion(a_value, _fenceEvent);
 		if (FAILED(result)) {
 			return result;
 		}
 		return WaitForSingleObject(_fenceEvent, INFINITE) == WAIT_OBJECT_0 ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+	}
+
+	HRESULT InteropBridge::SignalAndWait(
+		ID3D12CommandQueue* a_queue, ID3D12Fence* a_fence, UINT64 a_value) noexcept
+	{
+		const HRESULT result = a_queue->Signal(a_fence, a_value);
+		return FAILED(result) ? result : WaitForFence(a_fence, a_value);
 	}
 }  // namespace cs::render

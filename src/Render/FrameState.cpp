@@ -1,6 +1,5 @@
 #include "Render/FrameState.h"
 
-#include "Host/HostClient.h"
 #include "Render/Engine.h"
 
 #include "RE/L/LoadingMenu.h"
@@ -17,10 +16,9 @@ namespace cs::render
 	namespace
 	{
 		// Frame in the high word, flags in the low byte.
-		constexpr std::uint8_t kShellOpen = 1 << 0;
-		constexpr std::uint8_t kPaused = 1 << 1;
-		constexpr std::uint8_t kMainOrLoading = 1 << 2;
-		constexpr std::uint8_t kWorldFrozen = 1 << 3;
+		constexpr std::uint8_t kPaused = 1 << 0;
+		constexpr std::uint8_t kMainOrLoading = 1 << 1;
+		constexpr std::uint8_t kWorldFrozen = 1 << 2;
 		constexpr std::uint8_t kLatched = 1 << 7;
 
 		constexpr std::uint64_t Pack(std::uint32_t a_frame, std::uint8_t a_bits) noexcept
@@ -111,8 +109,6 @@ namespace cs::render
 				bits |= kMainOrLoading;
 			if (!ui || ui->GameIsPaused())
 				bits |= kPaused;
-			if (host::HostClient::IsShellOpen())
-				bits |= kShellOpen;
 			if (main && main->gameActive && (main->inMenuMode || main->freezeTime))
 				bits |= kWorldFrozen;
 			return bits;
@@ -123,7 +119,6 @@ namespace cs::render
 			const auto bits = BitsOf(a_menu);
 			FrameState state;
 			state.engineFrame = a_frame;
-			state.shellOpen = (bits & kShellOpen) != 0;
 			state.paused = (bits & kPaused) != 0;
 			state.mainOrLoading = (bits & kMainOrLoading) != 0;
 			state.worldFrozen = (bits & kWorldFrozen) != 0;

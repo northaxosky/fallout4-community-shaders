@@ -1,11 +1,14 @@
 #pragma once
 
+#include "LogThrottle.h"
 #include "Menu/DebugViewSelection.h"
+#include "Menu/SettingsLayout.h"
 
 #include <DearModdingUI/Client.h>
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <toml++/toml.hpp>
@@ -89,7 +92,7 @@ namespace cs
 			ImageImportFailure importFailure{
 				ImageImportFailure::kNone
 			};
-			std::optional<DMUI_Result> loggedFailure;
+			log::ChangeLatch<DMUI_Result> loggedFailure;
 			dmui::ImageResource image;
 		};
 
@@ -106,8 +109,14 @@ namespace cs
 			dmui::Client& a_client,
 			const DMUI_DialogDescriptor& a_descriptor,
 			dmui::DialogSession::Submit a_submit);
-		bool ClearShaderCache(std::string& a_error);
+		// Posted to the frame boundary; failures surface as a toast.
+		static void ClearShaderCache();
 		bool DrawRestartRequired(dmui::Client& a_client, std::string_view a_operation);
+		// False only when the host failed the table; a closed section is true.
+		bool DrawSectionTable(
+			dmui::Client& a_client,
+			const ui::SectionTable& a_table,
+			const std::function<bool()>& a_draw);
 		bool CheckHostResult(
 			dmui::Client& a_client,
 			bool a_succeeded,
@@ -116,7 +125,7 @@ namespace cs
 		debug_view::SelectionState _debugViews;
 		StartupLoadSnapshot _startupLoads;
 		std::unordered_map<std::string, DebugImage> _debugImages;
-		std::unordered_map<std::string, DMUI_Result> _hostCallFailures;
+		std::unordered_map<std::string, log::ChangeLatch<DMUI_Result>> _hostCallFailures;
 		dmui::DialogSession _dialog;
 		std::atomic<ClearRequest> _clearRequested{ ClearRequest::kNone };
 		std::uint64_t _hostFrameSerial{};

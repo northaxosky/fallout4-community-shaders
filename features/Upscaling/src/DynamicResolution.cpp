@@ -240,17 +240,8 @@ namespace cs::features
 
 		_depthOverrideTexture = nullptr;
 
-		auto* frameBufferSRV = cs::engine::GetRenderTargetSRV(RenderTargetID::kFrameBuffer);
-		if (!frameBufferSRV) {
-			_hasProxies = false;
-			return;
-		}
-
-		winrt::com_ptr<ID3D11Resource> frameBufferResource;
-		frameBufferSRV->GetResource(frameBufferResource.put());
-		winrt::com_ptr<ID3D11Texture2D> frameBufferTexture;
-		if (!frameBufferResource ||
-			FAILED(frameBufferResource->QueryInterface(IID_PPV_ARGS(frameBufferTexture.put())))) {
+		auto* frameBufferTexture = cs::engine::GetRenderTargetTexture(RenderTargetID::kFrameBuffer);
+		if (!frameBufferTexture) {
 			_hasProxies = false;
 			return;
 		}

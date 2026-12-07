@@ -4,12 +4,7 @@
 
 #include "FO4/FO4ShaderData.hlsli"
 #include "FO4/Upscaling/MaterialClass.hlsli"
-
-cbuffer UpscalingData : register(b0)
-{
-	float2 TrueSamplingDim;
-	float2 pad0;
-};
+#include "FO4/Upscaling/UpscalingData.hlsli"
 
 Texture2D<float4> MaterialClassMask : register(t0);
 Texture2D<float2> MotionVectorMask : register(t1);

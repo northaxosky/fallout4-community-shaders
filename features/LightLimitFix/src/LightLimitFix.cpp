@@ -56,12 +56,11 @@ namespace cs::features
 			LocalShadows localShadows;
 			buffer::CachedConstantBuffer<StrictLightDataCB> strict;
 			std::atomic<bool> gridBuilt{ false };
-			std::atomic<std::uint32_t> debugView{ 0 };
 			std::atomic<std::uint64_t> clusterDispatches{ 0 }, clusterSkips{ 0 };
 			std::atomic<std::uint32_t> clusterLights{ 0 }, clusterShadowLights{ 0 }, clusterConeLights{ 0 }, clusterStrictLights{ 0 };
 			std::atomic<std::uint32_t> clusterDropped{ 0 }, clusterX{ 0 }, clusterY{ 0 }, clusterZ{ 0 };
 			std::atomic<bool> resources{ false }, hooks{ false }, dataLoaded{ false };
-			std::atomic<std::uint64_t> authored{ 0 }, created{ 0 }, removed{ 0 };
+			std::atomic<std::uint64_t> rejectedDocuments{ 0 }, authored{ 0 }, created{ 0 }, removed{ 0 };
 			std::atomic<std::uint64_t> removedLights{ 0 }, orphaned{ 0 };
 			std::atomic<std::uint64_t> derived{ 0 }, keptNative{ 0 };
 			std::atomic<std::uint64_t> appended{ 0 }, uploads{ 0 }, rasterDraws{ 0 }, luminance{ 0 }, uploadFailures{ 0 };
@@ -73,10 +72,14 @@ namespace cs::features
 		thread_local RE::BSLight* g_createdLight = nullptr;
 		thread_local LightData g_rasterData{};
 
+		// Capture outlives shader-ownership suspension so resume needs no scene walk.
+		bool Capturing()
+		{
+			return g_state.dataLoaded.load() && LightLimitFix::GetSingleton()->IsActive();
+		}
 		bool Enabled()
 		{
-			return LightLimitFix::GetSingleton()->IsInjectionOperational() && g_state.dataLoaded.load() &&
-			       LightLimitFix::GetSingleton()->IsActive();
+			return LightLimitFix::GetSingleton()->IsInjectionOperational() && Capturing();
 		}
 		void ResolveLocalShadow(RE::BSShadowLight& a_light, LightData& a_data)
 		{
@@ -114,7 +117,7 @@ namespace cs::features
 				auto* light = func(a_form, a_reference, a_root, a_dynamic, a_radius,
 					a_requester, a_outLight, a_scale, a_unknown);
 				auto* wrapper = std::exchange(g_createdLight, previous);
-				if (!light || !a_form || !a_root || !Enabled())
+				if (!light || !a_form || !a_root || !Capturing())
 					return light;
 				const bool derive = LightLimitFix::GetSingleton()->DeriveUnauthoredLights();
 				// GetFade locks the reference's ExtraDataList; keep it outside our mutex.
@@ -168,7 +171,10 @@ namespace cs::features
 				}
 				const auto& data = g_state.sidecar.CaptureAuthoredLight(*light, *a_form,
 					referenceID, authored, radius, shadow, intensityScale, fromDerivation);
-				if (IsInverseSquare(data.shaderData))
+				// While suspended, keep the native radius; CullLight applies ours on resume.
+				if (!Enabled())
+					g_state.sidecar.RestoreNativeRadius(*light);
+				else if (IsInverseSquare(data.shaderData))
 					light->SetRadius(data.shaderData.radius);
 				++g_state.created;
 				return light;
@@ -424,10 +430,15 @@ namespace cs::features
 	void LightLimitFix::Load()
 	{
 		std::string error;
-		if (!LoadLightDefinitions(kDirectory, g_state.definitions, error)) {
+		LightDocuments documents;
+		if (!LoadLightDefinitions(kDirectory, documents, error)) {
 			FailLoad(error);
 			return;
 		}
+		for (const auto& rejection : documents.rejected)
+			Log()->warn("Rejected LLF light document {}", rejection);
+		g_state.rejectedDocuments = documents.rejected.size();
+		g_state.definitions = std::move(documents.definitions);
 		render::forward_draw::Subscribe(this, "LLF strict lights", &OnForwardDraw);
 		if (!engine::RegisterFeatureShaderBindings(*this, [](engine::ShaderReplacementRegistration& registration) {
 				switch (registration.targetId) {
@@ -487,7 +498,6 @@ namespace cs::features
 			FailLoad("Unable to register the LLF local shadow copy");
 			return;
 		}
-		_registrationsReady.store(true, std::memory_order_release);
 	}
 	void LightLimitFix::OnDataLoaded()
 	{
@@ -546,18 +556,9 @@ namespace cs::features
 	{
 		return kDebugViews;
 	}
-	void LightLimitFix::SetDebugView(std::string_view a_view) noexcept
-	{
-		const auto it = std::ranges::find(kDebugViews, a_view, &FeatureDebugView::id);
-		g_state.debugView.store(it == kDebugViews.end() ? 0u : static_cast<std::uint32_t>(it - kDebugViews.begin()) + 1, std::memory_order_release);
-	}
-	FullscreenDebugData LightLimitFix::GetFullscreenDebugData() const noexcept
-	{
-		return { .owner = FullscreenDebugOwner::LightLimitFix, .mode = g_state.debugView.load(std::memory_order_acquire) };
-	}
 	void LightLimitFix::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4)
 	{
-		const auto view = g_state.debugView.load(std::memory_order_acquire);
+		const auto view = GetDebugView();
 		a_feature.lightLimitFixSettings.EnableLightsVisualisation = view != 0 ? 1u : 0u;
 		a_feature.lightLimitFixSettings.LightsVisualisationMode = view != 0 ? kClusteredLightsMode : 0u;
 		a_fo4.EnabledLightLimitFix = Enabled() && g_state.gridBuilt.load() ? 1u : 0u;
@@ -641,11 +642,20 @@ namespace cs::features
 			field(&Settings::localShadowFilterScale, { .label = "Shadow Filter Scale" });
 		}
 	}
+	std::string LightLimitFix::GetStartupNotice() const
+	{
+		const auto rejected = g_state.rejectedDocuments.load();
+		if (!rejected)
+			return {};
+		return std::format("{} Lights\\*.toml file{} rejected; see FO4CommunityShaders.log.",
+			rejected, rejected == 1 ? "" : "s");
+	}
 	void LightLimitFix::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink.Field("injection_operational", IsInjectionOperational() && g_state.resources.load() &&
 												  g_state.hooks.load() && g_state.dataLoaded.load())
 			.Field("hooks_installed", g_state.hooks.load())
+			.Field("rejected_documents", g_state.rejectedDocuments.load())
 			.Field("authored_definitions", g_state.authored.load())
 			.Field("created_lights", g_state.created.load())
 			.Field("derived_lights", g_state.derived.load())
@@ -683,10 +693,6 @@ namespace cs::features
 	}
 	namespace
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(LightLimitFix::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		cs::AutoRegister<LightLimitFix> _autoRegister;
 	}
 }

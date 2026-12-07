@@ -2,7 +2,8 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
-#include "ScreenSpaceShadowsResources.h"
+#include "Render/Extent.h"
+#include "Render/ShaderVariantCompilation.h"
 #include "ScreenSpaceShadowsSettings.h"
 #include "ShaderDefines.h"
 #include "Utils/CSBuffer.h"
@@ -10,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include <winrt/base.h>
 
@@ -25,7 +27,6 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override { return "Detailed screen-space contact shadows."; }
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void Prepass() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
@@ -35,7 +36,6 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
 
 		using Settings = sss_settings::Settings;
 
@@ -81,7 +81,6 @@ namespace cs::features
 		std::atomic_bool _whiteFallbackReady{ false };
 		std::atomic_uint32_t _dispatchedLastFrame{ 0 };
 		std::atomic_bool _maskBound{ false };
-		std::atomic_bool _debugPreviewEnabled{ false };
 		std::atomic<float> _sunX{ 0.0f };
 		std::atomic<float> _sunY{ 0.0f };
 		std::atomic<float> _sunZ{ 0.0f };
@@ -98,19 +97,20 @@ namespace cs::features
 		bool _resourceInitFailed = false;
 		bool _realMaskReadyForDraw = false;
 		ID3D11Device* _deviceIdentity = nullptr;
-		std::uint64_t _deviceGeneration = 0;
 		render::Extent _requiredMaskExtent;
-		sss_resources::ExtentState _whiteFallbackExtent;
-		sss_resources::FallbackAllocationBackoff
-			_whiteFallbackBackoff;
+		render::Extent _whiteFallbackExtent;
+		// Latched until the allocation extent or the device changes.
+		std::optional<render::Extent> _whiteFallbackFailedExtent;
 
 		std::unique_ptr<cs::buffer::ConstantBuffer> _raymarchCB;
 		std::unique_ptr<cs::buffer::Texture2D> _maskTexture;
 		winrt::com_ptr<ID3D11SamplerState> _pointBorderSampler;
+		std::shared_ptr<engine::ShaderVariantCompilationCache> _raymarchCompiler;
+		std::shared_ptr<engine::ShaderVariantCompilationHandle> _raymarchPending;
 		winrt::com_ptr<ID3D11ComputeShader> _raymarchCS;
 		winrt::com_ptr<ID3D11ShaderResourceView> _whiteFallbackSRV;
 		std::uint32_t _allocWidth = 0;
 		std::uint32_t _allocHeight = 0;
-		std::uint32_t _lastCompiledSampleCount = 0;
+		std::uint32_t _requestedSampleCount = 0;
 	};
 }

@@ -16,3 +16,4 @@
 | N/A | World flowmap generation and flowmap normals | | FO4 has no flowmap path |
 | Forced | LLF lights in the water surface pass | Tiles share the replaced BSWater PS; see [Water Effects](WaterEffects.md) and [Light Limit Fix](LightLimitFix.md) | FO4 water draws local lights in a separate specular technique |
 | N/A | Tamriel precache | | Skyrim-only data |
+| N/A | Reflection and normals entries repaired before each `AddWater` | | FO4 entries hold a reference to their water material, so it cannot dangle |

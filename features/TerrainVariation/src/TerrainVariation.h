@@ -24,8 +24,8 @@ namespace cs::features
 			return "Stochastic texture sampling that breaks up terrain tiling.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
+		void OnDataLoaded() override;
 		void DrawSettings() override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
@@ -35,7 +35,6 @@ namespace cs::features
 		using Settings = terrain_variation::Settings;
 
 	private:
-		std::string_view GetRegistrationFailureMessage() const override;
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		TerrainVariation() = default;
 

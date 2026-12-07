@@ -2,8 +2,8 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "Render/SharedFeatureData.h"
 #include "ShaderDefines.h"
-#include "TerrainShadowsMath.h"
 #include "Utils/CSBuffer.h"
 
 #include <array>
@@ -18,6 +18,43 @@
 
 #include <d3d11.h>
 #include <winrt/base.h>
+
+namespace cs::features::terrain_shadows
+{
+	enum class HeightMapSource : std::uint8_t
+	{
+		kXLodGen,
+		kCustom
+	};
+
+	struct HeightMapMetadata
+	{
+		std::string worldspace;
+		HeightMapSource source = HeightMapSource::kXLodGen;
+		std::array<float, 3> pos0{};
+		std::array<float, 3> pos1{};
+		std::array<float, 2> zRange{};
+	};
+
+	struct DdaPlan
+	{
+		bool valid = false;
+		bool vertical = false;
+		std::array<float, 2> lightPxDir{};
+		std::array<float, 2> lightDeltaZ{};
+		std::uint32_t edgePxCoord = 0;
+		std::int32_t signDir = 1;
+		std::uint32_t maxUpdates = 1;
+		std::uint32_t dispatchCount = 0;
+		std::uint32_t majorDimension = 0;
+	};
+
+	struct BootstrapReadiness
+	{
+		bool computeShaderReady = false;
+		bool constantBufferReady = false;
+	};
+}
 
 namespace cs::features
 {
@@ -35,7 +72,6 @@ namespace cs::features
 
 		std::string_view GetName() const override { return "TerrainShadows"; }
 		std::string_view GetDisplayName() const override { return "Terrain Shadows"; }
-		std::string GetConfigKey() const override { return "TerrainShadows"; }
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
@@ -52,11 +88,9 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		void SetDebugView(std::string_view a_view) noexcept override;
 		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&) override;
-		ID3D11ShaderResourceView* GetShadowHeightSRV() const;
 
 	private:
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
@@ -128,12 +162,9 @@ namespace cs::features
 
 		static std::string ResolveWorldspaceEditorId();
 
-		std::atomic<DebugVisualization> _debugVisualization{
-			DebugVisualization::kOff
-		};
+		DebugVisualization Visualization() const noexcept { return static_cast<DebugVisualization>(GetDebugView()); }
 
 		std::atomic_bool _started{ false };
-		std::atomic_bool _renderCallbacksReady{ false };
 		std::atomic_bool _computeShaderReady{ false };
 		std::atomic_bool _constantBufferReady{ false };
 		std::atomic_bool _shadowResourcesReady{ false };
@@ -142,16 +173,12 @@ namespace cs::features
 
 		std::atomic_uint32_t _sourceWidth{ 0 };
 		std::atomic_uint32_t _sourceHeight{ 0 };
-		std::atomic_uint32_t _effectiveWidth{ 0 };
-		std::atomic_uint32_t _effectiveHeight{ 0 };
 		std::atomic_uint64_t _allocatedBytes{ 0 };
 		std::atomic_uint64_t _dispatches{ 0 };
 		std::atomic_uint64_t _updates{ 0 };
 		std::atomic_uint64_t _fullRefreshes{ 0 };
 		std::atomic_uint64_t _prepassRuns{ 0 };
 		std::atomic_size_t _discoveredMaps{ 0 };
-
-		std::atomic_uint64_t _debugDepthMissing{ 0 };
 
 		std::atomic_uint64_t _shadowStatSamples{ 0 };
 		std::atomic<double> _shadowStatBelow99Pct{ 0.0 };
