@@ -19,17 +19,17 @@
 	Base preset from scripts/dev-presets (taa-all, dlss-all) used when -Toml is not given.
 
 .PARAMETER ModsRoot
-	Folder holding named mods.
+	Folder holding named mods. Defaults to XSE_FO4_MODS_PATH.
 
 .PARAMETER NoRenderDoc
 	Turn RenderDoc off for performance measurements; its API hooks skew timings.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-	[string]$Mod = 'Community Shaders - Dev',
+	[Parameter(Mandatory)][string]$Mod,
 	[string]$Toml,
 	[string]$Preset = 'taa-all',
-	[string]$ModsRoot = 'C:\Games\Modding\Nucleus\mods',
+	[string]$ModsRoot = $env:XSE_FO4_MODS_PATH,
 	[switch]$NoRenderDoc
 )
 
@@ -40,17 +40,25 @@ $install = Join-Path $root 'build\isolated-install'
 
 if (-not $Toml) { $Toml = Join-Path $PSScriptRoot "dev-presets\$Preset.toml" }
 if (-not (Test-Path -LiteralPath $Toml -PathType Leaf)) { throw "Settings TOML not found: $Toml" }
-$modPath = (Test-Path -LiteralPath $Mod -PathType Container) ? (Resolve-Path -LiteralPath $Mod).Path : (Join-Path $ModsRoot $Mod)
+$modPath = (Test-Path -LiteralPath $Mod -PathType Container) ? (Resolve-Path -LiteralPath $Mod).Path : ($ModsRoot ? (Join-Path $ModsRoot $Mod) : $Mod)
 if (-not (Test-Path -LiteralPath $modPath -PathType Container)) { throw "Mod folder not found: $modPath" }
 
-Remove-Item Env:\XSE_FO4_MODS_PATH, Env:\XSE_FO4_GAME_PATH -ErrorAction SilentlyContinue -WhatIf:$false
 if (Get-Process Fallout4, f4se_loader -ErrorAction SilentlyContinue) { throw 'Close Fallout 4 before deploying.' }
 
 if ($PSCmdlet.ShouldProcess($modPath, "build, install and deploy with $Toml")) {
 	if (Test-Path -LiteralPath $install) { Remove-Item -LiteralPath $install -Recurse -Force }
-	foreach ($step in @(@('f', '-P', $root, '-m', 'releasedbg', '-y'), @('build', '-P', $root, '-y', 'FO4CommunityShaders'), @('install', '-P', $root, '-o', $install, 'FO4CommunityShaders'))) {
-		& xmake @step
-		if ($LASTEXITCODE -ne 0) { throw "xmake $($step -join ' ') failed (exit $LASTEXITCODE)." }
+	# xmake auto-installs when these are set; the caller's session keeps its values.
+	$deployVars = 'XSE_FO4_MODS_PATH', 'XSE_FO4_GAME_PATH'
+	$saved = @{}
+	foreach ($name in $deployVars) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
+	try {
+		foreach ($name in $deployVars) { [Environment]::SetEnvironmentVariable($name, $null) }
+		foreach ($step in @(@('f', '-P', $root, '-m', 'releasedbg', '-y'), @('build', '-P', $root, '-y', 'FO4CommunityShaders'), @('install', '-P', $root, '-o', $install, 'FO4CommunityShaders'))) {
+			& xmake @step
+			if ($LASTEXITCODE -ne 0) { throw "xmake $($step -join ' ') failed (exit $LASTEXITCODE)." }
+		}
+	} finally {
+		foreach ($name in $deployVars) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
 	}
 	robocopy $install $modPath /MIR /NJH /NJS /NP /NDL /XF FO4CommunityShaders.toml meta.ini /XD ShaderCache Presets | Out-Null
 	if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit $LASTEXITCODE)." }
