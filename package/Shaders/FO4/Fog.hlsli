@@ -3,11 +3,11 @@
 
 #include "FO4/FogConsumer.hlsli"
 
-// FO4: the deferred composite's height/distance fog (BSDFComposite fog variants).
+// FO4: height/distance fog shared by the BSDFComposite fog variants.
 
 namespace FO4Fog
 {
-	// The cb12 fog block the engine builds from BSGraphics::State::fogState, plus the composite's cb2 sun glare.
+	// cb12 fog block (BSGraphics::State::fogState) plus cb2 sun glare.
 	struct Params
 	{
 		float4 distanceAndLowHeightRamps;
@@ -41,7 +41,7 @@ namespace FO4Fog
 		return fog;
 	}
 
-	// a_toPoint runs from the camera to the shaded point in any space; a_height is world Z.
+	// a_toPoint: camera to shaded point, any space. a_height: world Z.
 	Result Evaluate(Params a_fog, float3 a_toPoint, float a_height)
 	{
 		float distanceSquared = dot(a_toPoint, a_toPoint);
@@ -86,4 +86,9 @@ namespace FO4Fog
 		return lerp(a_color, Desaturate(a_fog, fog, a_color), fog.amount);
 	}
 }
+
+// The composite's cb12 fog block with a per-variant sun glare source.
+#define FO4_FOG_PARAMS(sunDirection, sunColor)                                                                   \
+	FO4Fog::MakeParams(FogDistanceAndLowHeightRamps, FogColor0, FogColor1, FogColor2, FogColor3, FogHeightRamps, \
+		sunDirection, sunColor)
 #endif

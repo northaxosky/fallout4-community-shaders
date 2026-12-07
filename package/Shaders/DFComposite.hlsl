@@ -12,7 +12,6 @@
 #if defined(VANILLA_PBR) || defined(VANILLA_PBR_FULLSCREEN_DEBUG)
 #	include "FO4/VanillaPBR.hlsli"
 #endif
-// FO4: IBL tints native fog colors before the final blend.
 #include "FO4/Fog.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 #ifdef SUBSURFACE_SCATTERING
@@ -889,8 +888,7 @@ PS_OUTPUT main(PS_INPUT input)
 		}
 #	endif
 
-		const FO4Fog::Params fog = FO4Fog::MakeParams(FogDistanceAndLowHeightRamps, FogColor0, FogColor1, FogColor2,
-			FogColor3, FogHeightRamps, SunDirection, SunColor_row0);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
 		output.color.xyz = FO4Fog::Apply(fog, aoColor, positionView,
 			dot(ViewToWorld_row2, float4(positionView, 1.0)) + PosAdjust.z);
 		output.color.w = 1.0;
@@ -1258,8 +1256,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #		endif
 		);
 
-		const FO4Fog::Params fog = FO4Fog::MakeParams(FogDistanceAndLowHeightRamps, FogColor0, FogColor1, FogColor2,
-			FogColor3, FogHeightRamps, screenSetup[1], screenSetup[2]);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenSetup[1], screenSetup[2]);
 		output = float4(FO4Fog::Apply(fog, color, viewPosition,
 							dot(ViewToWorld[2], float4(viewPosition, 1.0)) + PosAdjust.z),
 			1.0);
@@ -1468,8 +1465,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 #	endif
 
 		pos.w = 1.0;
-		const FO4Fog::Params fog = FO4Fog::MakeParams(FogDistanceAndLowHeightRamps, FogColor0, FogColor1, FogColor2,
-			FogColor3, FogHeightRamps, SunDirection, SunColor_row0);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
 		result = float4(FO4Fog::Apply(fog, col, pos.xyz, dot(ViewToWorld[2], pos) + PosAdjust.z), 0.5);
 	} else {
 		result = float4(0.0, 0.0, 0.0, 0.0);
@@ -2014,8 +2010,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		endif
 #	endif
 
-		const FO4Fog::Params fog = FO4Fog::MakeParams(FogDistanceAndLowHeightRamps, FogColor0, FogColor1, FogColor2,
-			FogColor3, FogHeightRamps, SunDirection, SunColor_row0);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
 		const FO4Fog::Result fogged = FO4Fog::Evaluate(fog, posView,
 			dot(ViewToWorld_row2, float4(posView, 1.0)) + PosAdjust.z);
 
@@ -2569,8 +2564,7 @@ float4 main(PSInput input) : SV_Target0
 #	endif
 
 #	if COMPOSITE_FOG_STACK
-		const FO4Fog::Params fog = FO4Fog::MakeParams(FogDistanceAndLowHeightRamps, FogColor0, FogColor1, FogColor2,
-			FogColor3, FogHeightRamps, screenData[1], screenData[2]);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenData[1], screenData[2]);
 		color = FO4Fog::Apply(fog, color, worldPosition,
 			dot(ViewToWorld[2], float4(worldPosition, 1.0)) + PosAdjust.z);
 #	endif
@@ -3103,8 +3097,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #		endif
 #	endif
 
-		const FO4Fog::Params fog = FO4Fog::MakeParams(FogDistanceAndLowHeightRamps, FogColor0, FogColor1, FogColor2,
-			FogColor3, FogHeightRamps, screenData[1], screenData[2]);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenData[1], screenData[2]);
 		result = float4(FO4Fog::Apply(fog, composite, reconstructed.xyz,
 							dot(ViewToWorld[2], float4(reconstructed.xyz, 1.0)) + PosAdjust.z),
 			0.5);
