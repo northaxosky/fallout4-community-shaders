@@ -12,6 +12,7 @@ function main(target)
             "package/Shaders/Common/ColorSpaces.hlsli",
             "package/Shaders/Common/TransferFunctions.hlsli",
             "package/Shaders/Common/FastMath.hlsli",
+            "package/Shaders/Common/FlareOcclusion.hlsli",
             "package/Shaders/Common/SharedData.hlsli",
             "package/Shaders/Common/BRDF.hlsli",
             "package/Shaders/Common/GBuffer.hlsli",

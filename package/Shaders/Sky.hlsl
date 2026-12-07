@@ -61,6 +61,33 @@ cbuffer PerGeometry : register(b2)
 #	endif
 };
 
+#	if defined(SHADER_FIXES) && defined(DITHER) && defined(TEX)
+#		include "Common/FlareOcclusion.hlsli"
+#		include "FO4/FO4ShaderData.hlsli"
+#		include "FO4/Permutation.hlsli"
+
+// Sky fraction near the sun; the vanilla query sees gaps between ridges.
+float GetSunGlareVisibility()
+{
+	// FO4: depth is the world view's; InWorld stands in for !InReflection.
+	if (!(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld))
+		return 1.0;
+
+	float4 sunPositionCS = mul(FrameBuffer::CameraViewProj, float4(SharedData::SunDirection.xyz, 0.0));
+	if (sunPositionCS.w <= 0.0)
+		return 1.0;
+
+	float2 sunUV = sunPositionCS.xy / sunPositionCS.w * float2(0.5, -0.5) + 0.5;
+	uint visibleSamples = 0;
+	[unroll] for (uint i = 0; i < FlareOcclusion::SampleCount; i++)
+	{
+		float2 sampleUV = sunUV + FlareOcclusion::GetSampleOffset(i);
+		visibleSamples += FrameBuffer::IsOutsideFrame(sampleUV) || SharedData::GetDepth(sampleUV) >= 1.0;
+	}
+	return FlareOcclusion::GetVisibility(visibleSamples);
+}
+#	endif
+
 VS_OUTPUT main(VS_INPUT input)
 {
 	VS_OUTPUT vsout;
@@ -99,6 +126,10 @@ VS_OUTPUT main(VS_INPUT input)
 	skyColor.xyz += BlendColor[1].xyz * input.Color.y;
 	skyColor.xyz += BlendColor[2].xyz * input.Color.z;
 	vsout.Color = BlendColor[0] * 0.000001 + skyColor;
+#				if defined(SHADER_FIXES) && defined(DITHER) && defined(TEX)
+	// FO4: the glare PS writes alpha 1, so the visibility scales the color.
+	vsout.Color.xyz *= GetSunGlareVisibility();
+#				endif
 #			endif
 #		endif
 

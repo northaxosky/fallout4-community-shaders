@@ -61,6 +61,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Sky Sync](SkySync.md)
 - [Volumetric Shadows](VolumetricShadows.md)
 - [Cloud Shadows](CloudShadows.md)
+- [Shader Fixes](ShaderFixes.md)
 - [CS Editor](CSEditor.md)
 
 [upstream]: https://github.com/community-shaders/skyrim-community-shaders
