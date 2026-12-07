@@ -12,8 +12,7 @@
 #if defined(VANILLA_PBR) || defined(VANILLA_PBR_FULLSCREEN_DEBUG)
 #	include "FO4/VanillaPBR.hlsli"
 #endif
-// FO4: IBL tints native fog colors before the final blend.
-#include "FO4/FogConsumer.hlsli"
+#include "FO4/Fog.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 #ifdef SUBSURFACE_SCATTERING
 #	include "FO4/SubsurfaceScattering/Consumer.hlsli"
@@ -889,65 +888,9 @@ PS_OUTPUT main(PS_INPUT input)
 		}
 #	endif
 
-		float fogPlaneDistance =
-			dot(ViewToWorld_row2, float4(positionView, 1.0)) + PosAdjust.z;
-		float positionLengthSquared = dot(positionView, positionView);
-		float distanceRamp =
-			sqrt(positionLengthSquared) * FogDistanceAndLowHeightRamps.x - FogDistanceAndLowHeightRamps.z;
-		float distanceFactor = saturate(distanceRamp);
-		float2 fogRemapPair =
-			saturate(fogPlaneDistance.xx * FogHeightRamps.xy - FogHeightRamps.zw);
-		float fogBlend = lerp(
-			fogRemapPair.x, fogRemapPair.y, distanceFactor);
-
-		float fogIntensityClamp;
-		if (distanceRamp > 0.75) {
-			float distanceTail = (distanceFactor - 0.75) * 4.0;
-			fogIntensityClamp = min(
-				distanceTail * (1.0 - FogColor1.w) +
-					FogColor1.w,
-				1.0);
-		} else {
-			fogIntensityClamp = FogColor1.w;
-		}
-
-		float nearEscape =
-			distanceRamp < 0.015 ? distanceFactor * 66.666672 : 1.0;
-		float distancePow = pow(distanceFactor, FogColor0.w);
-		float fogIntensity = min(distancePow, fogIntensityClamp);
-		float unfoggedWeight = 1.0 - fogBlend;
-		float fogBlendWeight = mad(
-			fogBlend,
-			FogColor2.w,
-			unfoggedWeight);
-		float3 fogColorLow = lerp(
-			FogColor0.xyz,
-			FogColor2.xyz,
-			fogIntensity);
-		float3 fogColorHigh = lerp(
-			FogColor1.xyz,
-			FogColor3.xyz,
-			fogIntensity);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(fogColorLow, fogColorHigh, fogBlend), positionView);
-		float combinedFog = fogIntensity * fogBlendWeight;
-		float fogMixFactor = combinedFog * nearEscape;
-
-		float3 viewDirection =
-			positionView * rsqrt(positionLengthSquared);
-		float sunFactor = pow(
-							  max(dot(viewDirection, SunDirection.xyz), 0.0),
-							  SunColor_row0.w) *
-		                  SunDirection.w;
-		float3 sunlitFog =
-			lerp(fogColor, SunColor_row0.xyz, sunFactor);
-		bool useGrayscale =
-			fogMixFactor < FogColor1.w;
-		float grayscale = dot(aoColor, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
-		float3 grayscaleStack =
-			sunlitFog + grayscale * (grayscale.xxx - sunlitFog);
-		float3 colorStack = useGrayscale ? grayscaleStack : sunlitFog;
-
-		output.color.xyz = lerp(aoColor, colorStack, fogMixFactor);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
+		output.color.xyz = FO4Fog::Apply(fog, aoColor, positionView,
+			dot(ViewToWorld_row2, float4(positionView, 1.0)) + PosAdjust.z);
 		output.color.w = 1.0;
 	} else {
 		output.color = float4(0.0, 0.0, 0.0, 0.0);
@@ -1313,38 +1256,10 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #		endif
 		);
 
-		float height = dot(ViewToWorld[2], float4(viewPosition, 1.0)) + PosAdjust.z;
-		float distanceSquared = dot(viewPosition, viewPosition);
-		float distance = sqrt(distanceSquared);
-		float distanceCoordinate = distance * FogDistanceAndLowHeightRamps.x - FogDistanceAndLowHeightRamps.z;
-		float distanceSaturated = saturate(distanceCoordinate);
-		float2 heightWeights = saturate(height * FogHeightRamps.xy - FogHeightRamps.zw);
-		float heightWeight = lerp(heightWeights.x, heightWeights.y, distanceSaturated);
-
-		float fogLimit = FogColor1.w;
-		if (distanceCoordinate > 0.75) {
-			fogLimit = min(
-				FogColor1.w + (distanceSaturated - 0.75) * 4.0 * (1.0 - FogColor1.w),
-				1.0);
-		}
-		float nearDistanceScale = distanceCoordinate < 0.015 ? distanceSaturated * 66.666672 : 1.0;
-		float fogCurve = min(pow(distanceSaturated, FogColor0.w), fogLimit);
-		float heightAlpha = 1.0 - heightWeight + heightWeight * FogColor2.w;
-		float3 lowFog = lerp(FogColor0.xyz, FogColor2.xyz, fogCurve);
-		float3 highFog = lerp(FogColor1.xyz, FogColor3.xyz, fogCurve);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightWeight), viewPosition);
-		float fogAmount = fogCurve * heightAlpha;
-		fogAmount *= nearDistanceScale;
-
-		float3 worldDirection = normalize(viewPosition);
-		float sunAmount = pow(max(dot(worldDirection, screenSetup[1].xyz), 0.0), screenSetup[2].w) * screenSetup[1].w;
-		fogColor = lerp(fogColor, screenSetup[2].xyz, sunAmount);
-		if (fogAmount < FogColor1.w) {
-			float gray = dot(color, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
-			fogColor = lerp(fogColor, gray.xxx, gray);
-		}
-
-		output = float4(lerp(color, fogColor, fogAmount), 1.0);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenSetup[1], screenSetup[2]);
+		output = float4(FO4Fog::Apply(fog, color, viewPosition,
+							dot(ViewToWorld[2], float4(viewPosition, 1.0)) + PosAdjust.z),
+			1.0);
 	} else {
 		output = 0.0;
 	}
@@ -1550,36 +1465,8 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 #	endif
 
 		pos.w = 1.0;
-		float h = dot(ViewToWorld[2], pos) + PosAdjust.z;
-		float dd = dot(pos.xyz, pos.xyz);
-		float dist = sqrt(dd) * FogDistanceAndLowHeightRamps.x - FogDistanceAndLowHeightRamps.z;
-		float ds = saturate(dist);
-		float2 hh = saturate(h * FogHeightRamps.xy - FogHeightRamps.zw);
-		float fogH = ds * (hh.y - hh.x) + hh.x;
-
-		float w43 = FogColor1.w;
-		float t1v = (0.75 < dist) ? min(((ds - 0.75) * 4.0) * (1.0 - w43) + w43, 1.0) : w43;
-		float t2v = (dist < 0.015) ? (ds * 66.666672) : 1.0;
-		float fk = min(pow(ds, FogColor0.w), t1v);
-
-		float alpha = 1.0 - fogH;
-		alpha = fogH * FogColor2.w + alpha;
-
-		float3 cA = lerp(FogColor0.xyz, FogColor2.xyz, fk);
-		float3 cB = lerp(FogColor1.xyz, FogColor3.xyz, fk);
-		float3 fogC = FO4_FOG_VANILLA_COLOR(lerp(cA, cB, fogH), pos.xyz);
-		float amt = (fk * alpha) * t2v;
-
-		float3 dir = pos.xyz * rsqrt(dd);
-		float sun = pow(max(dot(dir, SunDirection.xyz), 0.0), SunColor_row0.w) * SunDirection.w;
-		fogC = lerp(fogC, SunColor_row0.xyz, sun);
-
-		if (amt < FogColor1.w) {
-			float lum2 = dot(col, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
-			fogC = lerp(fogC, lum2.xxx, lum2);
-		}
-
-		result = float4(lerp(col, fogC, amt), 0.5);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
+		result = float4(FO4Fog::Apply(fog, col, pos.xyz, dot(ViewToWorld[2], pos) + PosAdjust.z), 0.5);
 	} else {
 		result = float4(0.0, 0.0, 0.0, 0.0);
 	}
@@ -2123,55 +2010,9 @@ PS_OUTPUT main(PS_INPUT input)
 #		endif
 #	endif
 
-		float fogPlaneDistance = dot(ViewToWorld_row2, float4(posView, 1.0));
-		fogPlaneDistance += PosAdjust.z;
-
-		float posViewLenSq = dot(posView, posView);
-		float posViewLen = sqrt(posViewLenSq);
-		float distanceRamp = posViewLen * FogDistanceAndLowHeightRamps.x - FogDistanceAndLowHeightRamps.z;
-		float distanceFactor = saturate(distanceRamp);
-
-		float2 fogRemapPair = saturate(fogPlaneDistance.xx * FogHeightRamps.xy - FogHeightRamps.zw);
-		float fogBlend = lerp(fogRemapPair.x, fogRemapPair.y, distanceFactor);
-
-		float fogIntensityClamp;
-		if (distanceRamp > 0.75) {
-			float t = (distanceFactor - 0.75) * 4.0;
-			float scaled = t * (1.0 - FogColor1.w) + FogColor1.w;
-			fogIntensityClamp = min(scaled, 1.0);
-		} else {
-			fogIntensityClamp = FogColor1.w;
-		}
-
-		float nearEscape = (distanceRamp < 0.015) ? (distanceFactor * 66.666672) : 1.0;
-
-		float distancePow = pow(distanceFactor, FogColor0.w);
-		float fogIntensity = min(distancePow, fogIntensityClamp);
-
-		float unfoggedWeight = 1.0 - fogBlend;
-		float fogBlendWeight = mad(
-			fogBlend,
-			FogColor2.w,
-			unfoggedWeight);
-
-		float3 fogColorAC = lerp(FogColor0.xyz,
-			FogColor2.xyz,
-			fogIntensity);
-		float3 fogColorBD = lerp(FogColor1.xyz,
-			FogColor3.xyz,
-			fogIntensity);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(fogColorAC, fogColorBD, fogBlend), posView);
-
-		float combinedFog = fogIntensity * fogBlendWeight;
-
-		float fogMixFactor = combinedFog * nearEscape;
-		float3 viewDirUnit = posView * rsqrt(posViewLenSq);
-
-		float NdotL = max(dot(viewDirUnit, SunDirection.xyz), 0.0);
-		float specular = pow(NdotL, SunColor_row0.w) * SunDirection.w;
-
-		float3 sunlitFogColor = lerp(fogColor, SunColor_row0.xyz,
-			specular);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
+		const FO4Fog::Result fogged = FO4Fog::Evaluate(fog, posView,
+			dot(ViewToWorld_row2, float4(posView, 1.0)) + PosAdjust.z);
 
 #	if !COMPOSITE_HAS_LIGHT && !COMPOSITE_MATERIAL_5
 		float3 ambientWeighted = litColor * 3.0;
@@ -2187,12 +2028,8 @@ PS_OUTPUT main(PS_INPUT input)
 			g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
-		bool useGraySaturated = (fogMixFactor < FogColor1.w);
-		float gray = dot(ambientWeighted, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
-		float3 graySaturated = sunlitFogColor + gray * (gray.xxx - sunlitFogColor);
-
-		float3 selectedFog =
-			useGraySaturated ? graySaturated : sunlitFogColor;
+		float3 selectedFog = FO4Fog::Desaturate(fog, fogged, ambientWeighted);
+		float fogMixFactor = fogged.amount;
 
 #	if COMPOSITE_SCENE_BLEND
 		output.color.xyz = lerp(ambientWeighted, selectedFog, fogMixFactor);
@@ -2727,49 +2564,9 @@ float4 main(PSInput input) : SV_Target0
 #	endif
 
 #	if COMPOSITE_FOG_STACK
-		float height =
-			dot(ViewToWorld[2], float4(worldPosition, 1.0)) + PosAdjust.z;
-		float distanceSquared = dot(worldPosition, worldPosition);
-		float distance = sqrt(distanceSquared);
-		float distanceCoordinate = distance * FogDistanceAndLowHeightRamps.x - FogDistanceAndLowHeightRamps.z;
-		float distanceSaturated = saturate(distanceCoordinate);
-		float2 heightWeights =
-			saturate(height * FogHeightRamps.xy - FogHeightRamps.zw);
-		float heightWeight =
-			lerp(heightWeights.x, heightWeights.y, distanceSaturated);
-
-		float fogLimit = FogColor1.w;
-		if (distanceCoordinate > 0.75) {
-			fogLimit = min(
-				FogColor1.w +
-					(distanceSaturated - 0.75) * 4.0 * (1.0 - FogColor1.w),
-				1.0);
-		}
-		float nearDistanceScale = distanceCoordinate < 0.015 ? distanceSaturated * 66.666672 : 1.0;
-		float fogCurve =
-			min(pow(distanceSaturated, FogColor0.w), fogLimit);
-		float heightAlpha =
-			1.0 - heightWeight + heightWeight * FogColor2.w;
-		float3 lowFog =
-			lerp(FogColor0.xyz, FogColor2.xyz, fogCurve);
-		float3 highFog =
-			lerp(FogColor1.xyz, FogColor3.xyz, fogCurve);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightWeight), worldPosition);
-		float fogAmount = fogCurve * heightAlpha * nearDistanceScale;
-
-		float3 worldDirection = normalize(worldPosition);
-		float sunAmount = pow(
-							  max(dot(worldDirection, screenData[1].xyz), 0.0),
-							  screenData[2].w) *
-		                  screenData[1].w;
-		fogColor = lerp(fogColor, screenData[2].xyz, sunAmount);
-		if (fogAmount < FogColor1.w) {
-			float gray =
-				dot(color, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
-			fogColor = lerp(fogColor, gray.xxx, gray);
-		}
-
-		color = lerp(color, fogColor, fogAmount);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenData[1], screenData[2]);
+		color = FO4Fog::Apply(fog, color, worldPosition,
+			dot(ViewToWorld[2], float4(worldPosition, 1.0)) + PosAdjust.z);
 #	endif
 
 #	ifdef COMPOSITE_ALPHA_ONE
@@ -3300,37 +3097,10 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #		endif
 #	endif
 
-		float fogPlane = dot(ViewToWorld[2], float4(reconstructed.xyz, 1.0)) + PosAdjust.z;
-		float distanceSquared = dot(reconstructed.xyz, reconstructed.xyz);
-		float distanceRampRaw = sqrt(distanceSquared) * FogDistanceAndLowHeightRamps.x - FogDistanceAndLowHeightRamps.z;
-		float distanceRamp = saturate(distanceRampRaw);
-		float2 heightRemaps = saturate(fogPlane * FogHeightRamps.xy - FogHeightRamps.zw);
-		float heightFactor = lerp(heightRemaps.x, heightRemaps.y, distanceRamp);
-
-		float fogLimit = FogColor1.w;
-		if (distanceRampRaw > 0.75) {
-			fogLimit = min(
-				FogColor1.w + (distanceRamp - 0.75) * 4.0 * (1.0 - FogColor1.w),
-				1.0);
-		}
-
-		float nearEscape = distanceRampRaw < 0.015 ? distanceRamp * 66.666672 : 1.0;
-		float fogCurve = min(pow(distanceRamp, FogColor0.w), fogLimit);
-		float heightScale = 1.0 - heightFactor + heightFactor * FogColor2.w;
-		float3 lowFog = lerp(FogColor0.xyz, FogColor2.xyz, fogCurve);
-		float3 highFog = lerp(FogColor1.xyz, FogColor3.xyz, fogCurve);
-		float3 fogColor = FO4_FOG_VANILLA_COLOR(lerp(lowFog, highFog, heightFactor), reconstructed.xyz);
-		float fogMix = fogCurve * heightScale * nearEscape;
-
-		float3 viewDirection = normalize(reconstructed.xyz);
-		float sun = pow(max(dot(viewDirection, screenData[1].xyz), 0.0), screenData[2].w) * screenData[1].w;
-		float3 sunlitFog = lerp(fogColor, screenData[2].xyz, sun);
-		bool useGrayFog = fogMix < FogColor1.w;
-		float gray = dot(composite, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
-		float3 graySaturated = sunlitFog + gray * (gray - sunlitFog);
-		float3 selectedFog = useGrayFog ? graySaturated : sunlitFog;
-		float3 outputColor = lerp(composite, selectedFog, fogMix);
-		result = float4(outputColor, 0.5);
+		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenData[1], screenData[2]);
+		result = float4(FO4Fog::Apply(fog, composite, reconstructed.xyz,
+							dot(ViewToWorld[2], float4(reconstructed.xyz, 1.0)) + PosAdjust.z),
+			0.5);
 	} else {
 		result = float4(0.0, 0.0, 0.0, 0.0);
 	}
