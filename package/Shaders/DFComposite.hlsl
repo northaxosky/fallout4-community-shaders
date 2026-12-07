@@ -13,7 +13,6 @@
 #	include "FO4/VanillaPBR.hlsli"
 #endif
 // FO4: IBL tints native fog colors before the final blend.
-#include "FO4/FogConsumer.hlsli"
 #include "FO4/Fog.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 #ifdef SUBSURFACE_SCATTERING

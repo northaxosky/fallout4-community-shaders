@@ -1,11 +1,9 @@
 #ifndef FO4_FOG
 #define FO4_FOG
 
+#include "FO4/FogConsumer.hlsli"
+
 // FO4: the deferred composite's height/distance fog (BSDFComposite fog variants).
-// Callers that tint fog (IBL) define FO4_FOG_VANILLA_COLOR first, via FO4/FogConsumer.hlsli.
-#ifndef FO4_FOG_VANILLA_COLOR
-#	define FO4_FOG_VANILLA_COLOR(color, viewPosition) (color)
-#endif
 
 namespace FO4Fog
 {
