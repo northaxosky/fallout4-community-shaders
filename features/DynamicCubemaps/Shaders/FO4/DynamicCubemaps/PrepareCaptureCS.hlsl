@@ -33,7 +33,8 @@ cbuffer PrepareData : register(b0)
 	uint depthWidth, depthHeight;
 	DepthTexture.GetDimensions(depthWidth, depthHeight);
 	// FO4: point-sampled; filtered depth across an edge is on neither surface.
-	int3 sampleTexel = int3(FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv) * float2(depthWidth, depthHeight), 0);
+	float2 renderSize = FrameBuffer::DynamicResolutionParams1.xy * float2(depthWidth, depthHeight);
+	int3 sampleTexel = int3(min(uv * renderSize, renderSize - 1.0), 0);
 #if defined(REFLECTIONS)
 	bool excludeSky = false;
 #else
