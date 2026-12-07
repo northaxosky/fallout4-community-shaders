@@ -52,7 +52,7 @@ namespace cs::features
 
 		// Render-thread phases.
 		void OnPreDeferredPrePass();
-		void OnPreImagespace();
+		void OnPostForwardSky();
 
 		bool CreateD3D12Device(IDXGIAdapter* a_adapter, ID3D11Device* a_device);
 		bool SetupResources();

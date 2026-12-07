@@ -101,10 +101,11 @@ namespace cs::features
 			// CERT's texture and buffer hooks need Initialize before the first menu frame frees anything.
 			cs::engine::RegisterPostResetState(*this, [this] { EnsureResources(); }) &&
 			cs::engine::RegisterPreDeferredPrePass(*this, [this] { OnPreDeferredPrePass(); }) &&
-			// Before the temporal chain reads depth, motion vectors and scene color.
-			cs::engine::RegisterPreImagespace(*this, [this] { OnPreImagespace(); }, cs::engine::HookPriority::OutermostPre);
+			// After the sky, before water, alpha and effects draw over the path traced scene and test against its
+			// depth. Ahead of the other post-sky callbacks (Upscaling's pre-alpha capture).
+			cs::engine::RegisterPostForwardSky(*this, [this] { OnPostForwardSky(); }, cs::engine::HookPriority::InnermostPost);
 		if (!hooked) {
-			FailLoad("Path Tracing needs the deferred prepass and imagespace render hooks.");
+			FailLoad("Path Tracing needs the deferred prepass and forward sky render hooks.");
 			return;
 		}
 
@@ -556,7 +557,7 @@ namespace cs::features
 		}
 	}
 
-	void PathTracing::OnPreImagespace()
+	void PathTracing::OnPostForwardSky()
 	{
 		if (!_worldFrame || !_resourcesReady || !IsEnabled())
 			return;
