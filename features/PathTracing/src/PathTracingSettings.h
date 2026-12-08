@@ -98,7 +98,6 @@ namespace cs::features::path_tracing
 		float HairSmoothness = 0.8f;
 		float HairAlbedoMult = 1.0f;
 		bool SHaRC = false;
-		bool ReSTIRGI = false;
 		float TexLODBias = -1.0f;
 		float WaterAbsorptionScale = 1.0f;
 
@@ -140,7 +139,6 @@ namespace cs::features::path_tracing
 			settings::Field{ "HairSmoothness", "Smoothness", &Settings::HairSmoothness, settings::Range{ 0.0f, 1.0f } }.Help("Hair surface smoothness; roughness is 1 - smoothness."),
 			settings::Field{ "HairAlbedoMult", "Albedo Multiplier", &Settings::HairAlbedoMult, settings::Range{ 0.0f, 10.0f } }.Help("Scales hair albedo, clamped to 1."),
 			settings::Field{ "SHaRC", "SHaRC", &Settings::SHaRC }.Help("Spatially hashed radiance cache for the later bounces."),
-			settings::Field{ "ReSTIRGI", "ReSTIR GI", &Settings::ReSTIRGI }.Help("Spatiotemporal resampling of indirect lighting."),
 			settings::Field{ "TexLODBias", "Texture LOD Bias", &Settings::TexLODBias, settings::Range{ -4.0f, 4.0f } },
 			settings::Field{ "WaterAbsorptionScale", "Water Absorption Scale", &Settings::WaterAbsorptionScale, settings::Range{ 0.01f, 10.0f } },
 			settings::ChoiceField{ "PathTracingCull", "Raster Cull", &Settings::PathTracingCull, kCullModes }.Help("Skips raster draws the path tracer replaces."),

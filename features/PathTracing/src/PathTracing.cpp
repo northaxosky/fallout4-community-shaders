@@ -413,7 +413,6 @@ namespace cs::features
 		sss.overrideAnisotropy = s.SSSAnisotropy;
 		settings.advanced.texLODBias = s.TexLODBias;
 		settings.sharc.enabled = s.SHaRC;
-		settings.restirGI.enabled = s.ReSTIRGI;
 		settings.water.absorptionScale = s.WaterAbsorptionScale;
 
 		// Disabled, nothing may be culled from the raster scene.
@@ -812,7 +811,6 @@ namespace cs::features
 		if (const ui::Section section{ "path-tracing-advanced", "Advanced" }; section) {
 			field(&Settings::StablePlanes);
 			field(&Settings::SHaRC);
-			field(&Settings::ReSTIRGI);
 			field(&Settings::TexLODBias, { .format = "%.2f" });
 			field(&Settings::WaterAbsorptionScale, { .format = "%.2f" });
 			field.Choice(&Settings::PathTracingCull);
