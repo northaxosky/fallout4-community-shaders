@@ -190,6 +190,8 @@ namespace cs::engine
 					error);
 				return candidate;
 			}
+			if (a_key.scoped)
+				effective->defines.insert_or_assign(std::string(a_key.scoped->name), "1");
 
 			ShaderVariantCompilationRequest request;
 			request.device = a_plan.device;
@@ -249,7 +251,7 @@ namespace cs::engine
 				return false;
 			const auto* target =
 				FindPublishedTarget(*plan, a_key.family.target);
-			if (!target)
+			if (!target || !ScopedDefinePublished(*target, a_key))
 				return false;
 			return static_cast<bool>(
 				FindOrPrepareNativeVariant(*plan, *target, a_key));
@@ -462,6 +464,19 @@ namespace cs::engine
 
 	namespace
 	{
+		// a_key, then each scoped define that reaches it.
+		template <class TVisit>
+		void VisitGraphicsVariants(NativeVariantKey a_key, TVisit& a_visit)
+		{
+			a_visit(a_key, nullptr);
+			for (const auto* scoped : GetScopedShaderDefineRegistry()) {
+				if (!ScopedDefineReaches(*scoped, a_key))
+					continue;
+				a_key.scoped = scoped;
+				a_visit(a_key, nullptr);
+			}
+		}
+
 		// Each loaded technique of a shader; compute entries carry their object.
 		template <class TVisit>
 		void ForEachNativeTechnique(
@@ -473,15 +488,15 @@ namespace cs::engine
 			if ((supportedStages & ShaderStageBit(ShaderStage::kVertex)) != 0) {
 				for (auto* entry : a_shader.GetVertexShaders()) {
 					if (entry && entry->shader)
-						a_visit(NativeVariantKey{ a_family, ShaderStage::kVertex, entry->id }, nullptr);
+						VisitGraphicsVariants(NativeVariantKey{ a_family, ShaderStage::kVertex, entry->id }, a_visit);
 				}
 			}
 			if ((supportedStages & ShaderStageBit(ShaderStage::kPixel)) != 0) {
 				for (auto* entry : a_shader.GetPixelShaders()) {
 					if (entry && entry->shader) {
-						a_visit(
+						VisitGraphicsVariants(
 							NativeVariantKey{ a_family, ShaderStage::kPixel, entry->id, NativePixelForcesEarlyDepthStencil(entry) },
-							nullptr);
+							a_visit);
 					}
 				}
 			}
@@ -510,7 +525,7 @@ namespace cs::engine
 					(SupportedStages(targetId) & ShaderStageBit(a_key.stage)) == 0)
 					return;
 				const auto* target = FindPublishedTarget(*plan, targetId);
-				if (!target || target->contributions.empty())
+				if (!target || target->contributions.empty() || !ScopedDefinePublished(*target, a_key))
 					return;
 				const auto variant = FindOrPrepareNativeVariant(*plan, *target, a_key);
 				if (!variant)

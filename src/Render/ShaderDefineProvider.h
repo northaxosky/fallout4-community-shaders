@@ -81,6 +81,32 @@ namespace cs::engine
 		}
 	};
 
+	// A define a draw scope adds to one source's replacements on one stage.
+	struct ScopedShaderDefine
+	{
+		std::string_view name;
+		ShaderInjectionTarget target = ShaderInjectionTarget::kCount;
+		ShaderStage stage = ShaderStage::kPixel;
+		std::string_view source;
+		// The contribution these replacements need; tests compile them together.
+		const ShaderDefineProvider* owner = nullptr;
+	};
+
+	// Prewarm and the shader tests compile each entry beside its owner.
+	inline std::vector<const ScopedShaderDefine*>& GetScopedShaderDefineRegistry()
+	{
+		static std::vector<const ScopedShaderDefine*> registry;
+		return registry;
+	}
+
+	struct RegisterScopedShaderDefine
+	{
+		explicit RegisterScopedShaderDefine(const ScopedShaderDefine& a_define)
+		{
+			GetScopedShaderDefineRegistry().push_back(&a_define);
+		}
+	};
+
 	// A second contributor that follows its feature's load state.
 	class OwnedShaderDefineProvider final : public ShaderDefineProvider
 	{

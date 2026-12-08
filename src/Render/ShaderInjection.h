@@ -5,6 +5,7 @@
 #include "Render/ShaderDefineProvider.h"
 #include "Render/ShaderInjectionTargets.h"
 #include "Render/SharedData.h"
+#include "Utils/CSUtil.h"
 #include "Utils/ShaderSamplerBindings.h"
 
 #include <chrono>
@@ -111,6 +112,9 @@ namespace cs::engine
 		std::uint16_t _released = 0;
 		bool _active = false;
 	};
+
+	// Render thread: replacements bound meanwhile compile with a_define too.
+	[[nodiscard]] util::ScopedValue<const ScopedShaderDefine*> ScopeShaderVariantDefine(const ScopedShaderDefine& a_define) noexcept;
 
 	class ScopedShaderInjectionBindings
 	{

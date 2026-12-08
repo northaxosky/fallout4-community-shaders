@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- HDR Display: bright sight dots no longer spread a square glow over the weapon when aiming.
 - Shader Fixes: the sun glare and lens flares fade behind terrain and buildings instead of showing through gaps between distant ridges.
 - HDR Display: the sun and its glare brighten toward the display's peak brightness.
 - Unified Water: the settings note no longer says shader ownership changes need a restart; they apply live.

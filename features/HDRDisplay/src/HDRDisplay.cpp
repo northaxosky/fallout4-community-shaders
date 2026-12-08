@@ -21,6 +21,7 @@
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
 #include "Render/ScreenshotSites.h"
+#include "Render/ShaderInjection.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/TemporalPipeline.h"
 #include "Utils/CSUtil.h"
@@ -28,6 +29,7 @@
 
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace cs::features
 {
@@ -84,6 +86,21 @@ namespace cs::features
 				}
 				func(a_source, a_destination);
 				unseeded.Restore();
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// Only the depth-of-field blur source caps; bloom and exposure keep HDR.
+		struct DepthOfField_Render
+		{
+			static void thunk(RE::ImageSpaceEffect* a_this, RE::BSTriShape* a_geometry, RE::ImageSpaceEffectParam* a_param)
+			{
+				if (!HDRDisplay::GetSingleton()->IsHdrActive()) {
+					func(a_this, a_geometry, a_param);
+					return;
+				}
+				const auto clamp = engine::ScopeShaderVariantDefine(hdr_display_shader::kDepthOfFieldSource);
+				func(a_this, a_geometry, a_param);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -194,6 +211,9 @@ namespace cs::features
 			return;
 		}
 		InstallScreenshotCopy();
+		static bool depthOfFieldInstalled = false;
+		if (!std::exchange(depthOfFieldInstalled, true))
+			stl::write_vfunc<0x1, DepthOfField_Render>(RE::VTABLE::ImageSpaceEffectDepthOfField[0]);
 		if (!engine::RegisterFeatureShaderBindings(*this)) {
 			FailLoad("HDR Display could not register its imagespace shader define.");
 			return;

@@ -13,3 +13,4 @@
 | Divergence | HDR is detected on the swap chain's containing output | Detected on the monitor of the game window | The proxy chain exposes no containing output |
 | Divergence | HDR TAA replaces the speed-change history decay with a PQ luma change | TAA keeps the speed-change decay in HDR | The term is on-screen speed, not luma; without it history survives camera moves and trails dark edges |
 | Divergence | Exclusive fullscreen only warns | With `bFull Screen=1` presentation stays native and HDR is inactive | The facade does not support exclusive fullscreen |
+| Divergence | Depth of field blurs the uncapped HDR tonemap output | With HDR on, the depth-of-field downsample caps each color at 1.0 (paper white) | FO4's aim-down-sights blur spreads HDR highlights, and the gun's depth outline cuts them into squares |

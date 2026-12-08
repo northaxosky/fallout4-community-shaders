@@ -262,6 +262,10 @@ float4 main(PS_INPUT input) : SV_Target0
 		sum = sum.x + value;
 #		else
 		float3 color = ZeroNonFinite(Image.Sample(ImageSampler, uv).xyz);
+#			ifdef CLAMP_PAPER_WHITE
+		// FO4: the DoF blur takes HDR highlights at SDR strength, as vanilla.
+		color = min(color, 1.0);
+#			endif
 		sum += color * weight;
 #		endif
 	}
