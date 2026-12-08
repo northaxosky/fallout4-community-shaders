@@ -204,6 +204,7 @@ namespace cs::render
 		destroy(sharpenerTexture);
 		destroy(publicationTexture);
 		refractionNormalsCopy.reset();
+		sceneStencilSRV = nullptr;
 		sceneDepthCopy.reset();
 		pipboyMaskCopy.reset();
 		vatsMaskFull.reset();
@@ -390,6 +391,42 @@ namespace cs::render
 		return chainInputsUpscalePS.get();
 	}
 
+	ID3D11PixelShader* TemporalRenderer::GetAboveWaterStencilUpscalePS()
+	{
+		if (!aboveWaterStencilUpscalePS) {
+			L->debug("Compiling AboveWaterStencilUpscalePS.hlsl");
+			aboveWaterStencilUpscalePS = cs::util::CompilePixelShader("Upscaling/AboveWaterStencilUpscale.PS", kAboveWaterStencilUpscalePath);
+		}
+		return aboveWaterStencilUpscalePS.get();
+	}
+
+	ID3D11ShaderResourceView* TemporalRenderer::GetSceneStencilSRV()
+	{
+		if (!sceneDepthCopy || sceneDepthCopy->desc.Format != DXGI_FORMAT_R24G8_TYPELESS) {
+			return nullptr;
+		}
+		if (sceneStencilSRV) {
+			// The view follows sceneDepthCopy when EnsureShaderReadableCopy recreates it.
+			winrt::com_ptr<ID3D11Resource> viewed;
+			sceneStencilSRV->GetResource(viewed.put());
+			if (viewed.get() == sceneDepthCopy->resource.get()) {
+				return sceneStencilSRV.get();
+			}
+			sceneStencilSRV = nullptr;
+		}
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MipLevels = 1;
+		if (FAILED(cs::engine::GetDevice()->CreateShaderResourceView(
+				sceneDepthCopy->resource.get(), &srvDesc, sceneStencilSRV.put()))) {
+			return nullptr;
+		}
+		cs::render::annotation::SetName(sceneStencilSRV.get(), "Upscaling/SceneDepthCopy.StencilSRV");
+		return sceneStencilSRV.get();
+	}
+
 	ID3D11VertexShader* TemporalRenderer::GetUpscaleVS()
 	{
 		if (!upscaleVS) {
@@ -426,6 +463,18 @@ namespace cs::render
 		DX::ThrowIfFailed(device->CreateDepthStencilState(&depthStencilDesc, upscaleDepthStencilState.put()));
 		cs::render::annotation::SetName(
 			upscaleDepthStencilState.get(), "Upscaling/DepthUpscale.DepthStencilState");
+
+		D3D11_DEPTH_STENCIL_DESC aboveWaterDesc = {};
+		aboveWaterDesc.DepthEnable = false;
+		aboveWaterDesc.StencilEnable = true;
+		aboveWaterDesc.StencilReadMask = 0xFF;
+		aboveWaterDesc.StencilWriteMask = 0xFF;
+		aboveWaterDesc.FrontFace = { D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP,
+			D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS };
+		aboveWaterDesc.BackFace = aboveWaterDesc.FrontFace;
+		DX::ThrowIfFailed(device->CreateDepthStencilState(&aboveWaterDesc, aboveWaterStencilState.put()));
+		cs::render::annotation::SetName(
+			aboveWaterStencilState.get(), "Upscaling/AboveWaterStencil.DepthStencilState");
 
 		if (!upscalingDataCB) {
 			upscalingDataCB =

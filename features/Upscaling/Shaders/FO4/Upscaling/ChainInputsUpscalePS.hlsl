@@ -25,9 +25,7 @@ PS_OUTPUT main(PS_INPUT input)
 	uint height;
 	MotionVectors.GetDimensions(width, height);
 	// Nearest keeps the Pip-Boy class ids, VATS coverage and velocities unblended.
-	const uint2 source = min(
-		uint2(input.Position.xy * (TrueSamplingDim / float2(width, height))),
-		uint2(TrueSamplingDim) - 1);
+	const uint2 source = NearestSourceTexel(input.Position.xy, float2(width, height));
 
 	PS_OUTPUT psout;
 	psout.MotionVectors = MotionVectors[source];

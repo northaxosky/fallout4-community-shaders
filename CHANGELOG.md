@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Upscaling: with DLSS or FSR at the waterline, the view above the water now fills the screen instead of a top-left rectangle.
 - HDR Display: bright sight dots no longer spread a square glow over the weapon when aiming.
 - Shader Fixes: the sun glare and lens flares fade behind terrain and buildings instead of showing through gaps between distant ridges.
 - HDR Display: the sun and its glare brighten toward the display's peak brightness.
