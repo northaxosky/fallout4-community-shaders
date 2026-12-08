@@ -36,9 +36,9 @@ namespace cs::features::path_tracing
 	};
 
 	inline constexpr std::array kCullModes{
+		settings::Choice{ "Disabled", cert::PTCullMode::kDisabled },
 		settings::Choice{ "Enabled", cert::PTCullMode::kEnabled },
-		settings::Choice{ "Full", cert::PTCullMode::kFull },
-		settings::Choice{ "Disabled", cert::PTCullMode::kDisabled }
+		settings::Choice{ "Full", cert::PTCullMode::kFull }
 	};
 
 	// Volumetric lighting while the raster cull is on; the cull would otherwise empty its shadow cascades.
