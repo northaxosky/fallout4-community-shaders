@@ -32,16 +32,14 @@ float3 ApplyFog(float3 a_color, uint2 a_pixel)
 	return FO4Fog::Apply(Fog, a_color, position - CameraRelative.xyz, position.z + CameraRelative.w);
 }
 
-[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID)
-{
+[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
 	uint width, height;
 	Output.GetDimensions(width, height);
 	if (id.x >= width || id.y >= height)
 		return;
 
 	const float4 scene = Scene.Load(int3(id, 0));
-	if (id.x >= TraceExtent.x || id.y >= TraceExtent.y)
-	{
+	if (id.x >= TraceExtent.x || id.y >= TraceExtent.y) {
 		Output[id.xy] = scene;
 		return;
 	}

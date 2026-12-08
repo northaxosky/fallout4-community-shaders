@@ -132,9 +132,9 @@ namespace cs::features::cert
 	// Colour of the night directional lights (moons)
 	enum class CelestialColorMode : std::int32_t
 	{
-		kDefault,   // Native directional light colour
-		kHue,       // Moon base colours, brightness from the native directional light
-		kAbsolute   // Moon base colours and intensities
+		kDefault,  // Native directional light colour
+		kHue,      // Moon base colours, brightness from the native directional light
+		kAbsolute  // Moon base colours and intensities
 	};
 
 	struct LightingSettings
@@ -451,10 +451,10 @@ namespace cs::features::cert
 					reinterpret_cast<void*>(GetProcAddress(module, a_name)));
 				return a_fn != nullptr;
 			};
-#define CS_CERT_REQUIRE(name)          \
-	if (!load(name, #name)) {          \
-		a_missing = #name;             \
-		return false;                  \
+#define CS_CERT_REQUIRE(name) \
+	if (!load(name, #name)) { \
+		a_missing = #name;    \
+		return false;         \
 	}
 			CS_CERT_REQUIRE(InitializeRenderer)
 			CS_CERT_REQUIRE(Initialize)

@@ -8,8 +8,7 @@ RWTexture2D<float4> HemisphereOut : register(u0);
 #	define RESOLUTION 512
 #endif
 
-[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID)
-{
+[numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {
 	if (id.x >= RESOLUTION || id.y >= RESOLUTION)
 		return;
 

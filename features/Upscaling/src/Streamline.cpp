@@ -1338,7 +1338,7 @@ namespace cs::features
 			};
 		}
 		if (constants != render::temporal::ProviderResultCode::kSuccess ||
-			!(fsr                ? SetFSROptions(viewport, a_request, *a_fsrAlgorithm) :
+			!(fsr                 ? SetFSROptions(viewport, a_request, *a_fsrAlgorithm) :
 				rayReconstruction ? SetDLSSDOptions(viewport, a_request) :
 									SetDLSSOptions(viewport, a_request))) {
 			return {

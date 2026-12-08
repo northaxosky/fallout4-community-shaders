@@ -14,8 +14,8 @@ cbuffer CopyCB : register(b0)
 
 struct PSOut
 {
-	float4 motionVectors : SV_Target0;  // rg: motion, a: blend against the game's
-	float depth : SV_Depth;
+	float4 motionVectors: SV_Target0;  // rg: motion, a: blend against the game's
+	float depth: SV_Depth;
 };
 
 PSOut main(float4 position : SV_Position)
