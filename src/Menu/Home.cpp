@@ -43,14 +43,14 @@ namespace cs
 			"Features ship disabled; "
 			"choose which features to load in Advanced, then restart. "
 			"Use Enabled on each loaded feature's page to toggle its effect live.");
+		if (dmui::ui::Checkbox("Wumbo", &_wumbo))
+			(void)Save();
 
 		DrawWhatsNew(a_client);
 		DrawCompatibility(a_client);
 		DrawFeatureOverview(a_client);
 		DrawLinks(a_client);
 		DrawFaq(a_client);
-		if (dmui::ui::Checkbox("Wumbo", &_wumbo))
-			(void)Save();
 	}
 
 	void Menu::DrawLinks(dmui::Client& a_client)
