@@ -49,6 +49,8 @@ namespace cs
 		DrawFeatureOverview(a_client);
 		DrawLinks(a_client);
 		DrawFaq(a_client);
+		if (dmui::ui::Checkbox("Wumbo", &_wumbo))
+			(void)Save();
 	}
 
 	void Menu::DrawLinks(dmui::Client& a_client)

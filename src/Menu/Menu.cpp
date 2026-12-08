@@ -60,6 +60,7 @@ namespace cs
 			return;
 
 		const auto selection = settings::ParseCoreSection(settings::core::kMenu, root, "menu");
+		_wumbo = selection.wumbo;
 		if (const auto* previews = (*menu)["debug_view_previews"].as_table()) {
 			for (const auto& [feature, node] : *previews) {
 				if (const auto view = node.value<std::string>()) {
@@ -85,7 +86,8 @@ namespace cs
 		const auto& fullscreen = _debugViews.Fullscreen();
 		auto menu = settings::SerializeFull(settings::core::kMenu, settings::core::Menu{
 																	   .debugViewFeature = fullscreen.feature,
-																	   .debugView = fullscreen.view });
+																	   .debugView = fullscreen.view,
+																	   .wumbo = _wumbo });
 		toml::table previews;
 		for (const auto& [feature, view] : _debugViews.Previews())
 			previews.insert_or_assign(feature, view);
@@ -93,7 +95,7 @@ namespace cs
 
 		const auto result = feature_config::UpdateTopLevelSection("menu", menu);
 		if (!result) {
-			L->warn("Failed to save debug-view configuration: {}", result.error);
+			L->warn("Failed to save menu configuration: {}", result.error);
 			return false;
 		}
 		return true;

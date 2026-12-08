@@ -124,6 +124,7 @@ namespace cs
 
 		debug_view::SelectionState _debugViews;
 		StartupLoadSnapshot _startupLoads;
+		bool _wumbo{};
 		std::unordered_map<std::string, DebugImage> _debugImages;
 		std::unordered_map<std::string, log::ChangeLatch<DMUI_Result>> _hostCallFailures;
 		dmui::DialogSession _dialog;
