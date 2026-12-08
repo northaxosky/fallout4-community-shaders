@@ -7,7 +7,7 @@ for Fallout 4, with port order. Per-feature deviation records live in [deviation
 
 A feature is split into **slices**: separable passes, effects or shader paths with a named upstream boundary.
 Each slice is classified; a feature is **port**, **extension**, **mixed** (port slices plus an extension
-remainder) or **N/A**.
+remainder), **N/A** or **superseded**.
 
 1. Non-visual tooling and diagnostics are always ports.
 2. A visual slice is a port when it keeps upstream's algorithm and design. Translation never makes it an
@@ -21,7 +21,8 @@ remainder) or **N/A**.
 
 Stock-shader reconstruction and missing reverse engineering are port work, not extension reasons.
 `*` marks a port slice that is conditional on a named RE question. N/A means the problem is absent or FO4
-already does it natively.
+already does it natively. Superseded means a newer upstream feature replaces it and upstream switches it
+off while that feature runs; FO4 ports only the newer one.
 
 Calibration: upstream's 1×1 sentinel cubes cannot register in FO4 (t8 rejects cubes under 128 px), so
 authored reflectance selection is an extension.
@@ -53,10 +54,10 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Linear Lighting | N/A | — | N/A: linearization (FO4 is linear), ENB; shared-color compatibility lives in the substrate | Substrate | L | — | High |
 | [LOD Blending](deviations/LODBlending.md) | Port | Terrain/object LOD brightness-gamma, terrain/grass vertex-color removal | N/A: snow-LOD | Pt | H | S | High |
 | [Performance Overlay](deviations/PerformanceOverlay.md) | Port | FPS/VRAM/frame/draw diagnostics, A/B comparison, family/total toggles, history plots, FG timing labels | — | Pt | H | M | High |
-| Physical Sky | Port | Atmosphere LUTs, aerial perspective, sky dome, vanilla cloud relighting, volumetric clouds and storms, moon disc; needs Sky Sync and Atmosphere and Fog; upstream's Post Processing-mode gate is a translation point (FO4 is always linear) | N/A: Secunda (FO4 has one moon) | NS | H | L | Low |
+| Physical Sky | Port | Atmosphere LUTs, aerial perspective, sky dome, vanilla cloud relighting, volumetric clouds and storms, procedural sun disc, moon disc; needs Sky Sync and Atmosphere and Fog; upstream's Post Processing-mode gate is a translation point (FO4 is always linear) | N/A: Secunda (FO4 has one moon) | NS | H | L | Low |
 | Post Processing | Port | Camera effects, color grading/LUT, vignette, bloom, glare/flare, physical lens, exposure, DoF, motion blur at the HDR-to-LDR tonemap attachment | N/A: imagespace debug view and mode switch | NS | M | L | Low |
 | Procedural Aurora | N/A | — | N/A: FO4 has no vanilla aurora; its aurora slot hosts only radstorm and MQ203 sky effects, so upstream's `Aurora*` ribbon test never matches | — | L | — | High |
-| Procedural Sun | Port | Analytic sun disc and halo in the Sky shader's sun pass, cloud occlusion from the Cloud Shadows cube, resized occlusion billboard*; yields to Physical Sky and to an Effects11 preset's own procedural sun | — | NS | M | S/M | Med |
+| Procedural Sun | Superseded | — | Superseded: Physical Sky's procedural sun disc | — | L | — | High |
 | Rain Refraction | Port | Rain-drop refraction texture and Effect `ENVCUBE_RAIN` consumer; needs Dynamic Cubemaps and Light Limit Fix's clustered lights | — | NS | M | M | Med |
 | [Remote Control](deviations/RemoteControl.md) | Port | DevBench C-ABI bridge; feature, settings, inspection, shader-cache and RenderDoc and screenshot capture and NvPerf and dev-flag tools and events | — | Pt | H | M | High |
 | Scene Manager | Port | Folded into CS Editor: location, time-of-day and interior scopes, preset export | — | NS | M | M/L | Med |
@@ -108,19 +109,18 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
 
 ## Port order
 
-Port a Release upstream feature, core or optional, when FO4 has its engine path and neither vanilla nor CS-FO4
-covers it; for an upgrade of a vanilla effect, port only the delta. Partial features' pending slices are in rows
-and deviation records.
+Port a Release upstream feature, core or optional, when FO4 has its engine path, neither vanilla nor CS-FO4
+covers it and no upstream feature supersedes it; for an upgrade of a vanilla effect, port only the delta. Partial
+features' pending slices are in rows and deviation records.
 
 **Do**
 1. TruePBR (M): `feat/true-pbr`.
-2. Procedural Sun (S/M): fixes the clipped HDR sun.
-3. Interior Sun (S/M): in-game look first.
-4. Wetness Effects delta (M): rain and radstorm payoff.
-5. Rain Refraction (M).
-6. Grass Collision (M): persistent trample field.
-7. Hair Specular (M): standalone.
-8. Exponential Height Fog with its Atmosphere and Fog slices (L).
+2. Interior Sun (S/M): in-game look first.
+3. Wetness Effects delta (M): rain and radstorm payoff.
+4. Rain Refraction (M).
+5. Grass Collision (M): persistent trample field.
+6. Hair Specular (M): standalone.
+7. Exponential Height Fog with its Atmosphere and Fog slices (L).
 
 **Conditional**
 - Grass Optimizations (L): only if a capture shows grass cost.

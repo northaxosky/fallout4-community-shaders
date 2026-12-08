@@ -9,8 +9,8 @@ format, deploy and pull requests.
 
 - [Skyrim Community Shaders][upstream] is the specification for every upstream-backed feature. The
   `extern\community-shaders-shared` submodule commit pins the upstream revision.
-- `docs\FEATURES.md` classifies features as port, extension, mixed or N/A and maps the unfinished
-  ones. `docs\deviations\` records each FO4 difference in output, behavior or coverage.
+- `docs\FEATURES.md` classifies features as port, extension, mixed, N/A or superseded and maps the
+  unfinished ones. `docs\deviations\` records each FO4 difference in output, behavior or coverage.
 - `src\` owns lifecycle, render hooks, settings and host UI. `features\<Name>\` attaches its sources
   to the single DLL.
 - `package\` mirrors `Data\`. Reconstructed engine HLSL lives in `package\Shaders\`. Feature HLSL
