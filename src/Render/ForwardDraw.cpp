@@ -8,12 +8,16 @@
 #include "Render/ShaderObservers.h"
 #include "Render/SubstrateSlots.h"
 #include "Utils/CSBuffer.h"
+#include "World/Sky.h"
 
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSRenderPass.h"
 #include "RE/B/BSShaderAccumulator.h"
 #include "RE/B/BSShaderManager.h"
+#include "RE/B/BSSkyShaderProperty.h"
 
+#include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace cs::render::forward_draw
@@ -24,6 +28,7 @@ namespace cs::render::forward_draw
 		{
 			Feature* owner;
 			std::string_view label;
+			std::vector<engine::ShaderInjectionTarget> targets;
 			Observer observer;
 		};
 
@@ -33,14 +38,31 @@ namespace cs::render::forward_draw
 
 		buffer::CachedConstantBuffer<ForwardDrawCB> g_buffer;
 
+		bool IsSunDraw(const RE::BSGeometry* a_geometry) noexcept
+		{
+			using enum RE::BSSkyShaderProperty::SkyObject;
+			const auto* property = engine::GetSkyShaderProperty(a_geometry);
+			return property && (property->skyObjectType == kSun || property->skyObjectType == kSunGlare);
+		}
+
+		template <engine::ShaderInjectionTarget Target>
 		void SetupGeometry(RE::BSShader*, RE::BSRenderPass* a_pass) noexcept
 		{
 			auto* accumulator = RE::BSShaderManager::GetCurrentAccumulator();
 			const auto* geometry = a_pass ? a_pass->geometry : nullptr;
-			t_draw = { a_pass, engine::IsWorldAccumulator(accumulator), geometry ? geometry->worldBound.fRadius : 0.0f };
+			t_draw = {
+				.pass = a_pass,
+				.target = Target,
+				.inWorld = engine::IsWorldAccumulator(accumulator),
+				.sun = Target == engine::ShaderInjectionTarget::kBsSky && IsSunDraw(geometry),
+				.effectRadius = geometry ? geometry->worldBound.fRadius : 0.0f
+			};
 			t_active = true;
-			for (const auto& subscription : g_subscriptions)
+			for (const auto& subscription : g_subscriptions) {
+				if (!std::ranges::contains(subscription.targets, Target))
+					continue;
 				RunRenderCallback(subscription.owner, subscription.label, [&] { subscription.observer(t_draw); });
+			}
 		}
 
 		void RestoreGeometry(RE::BSShader*, RE::BSRenderPass*) noexcept
@@ -50,15 +72,17 @@ namespace cs::render::forward_draw
 		}
 	}
 
-	void Subscribe(Feature* a_owner, std::string_view a_label, Observer a_observer)
+	void Subscribe(Feature* a_owner, std::string_view a_label,
+		std::initializer_list<engine::ShaderInjectionTarget> a_targets, Observer a_observer)
 	{
-		g_subscriptions.push_back({ a_owner, a_label, a_observer });
+		g_subscriptions.push_back({ a_owner, a_label, a_targets, a_observer });
 	}
 
 	void Install()
 	{
-		for (const auto target : kTargets)
-			engine::ObserveShaderGeometry(target, { &SetupGeometry, &RestoreGeometry });
+		[]<std::size_t... I>(std::index_sequence<I...>) {
+			(engine::ObserveShaderGeometry(kTargets[I], { &SetupGeometry<kTargets[I]>, &RestoreGeometry }), ...);
+		}(std::make_index_sequence<kTargets.size()>{});
 	}
 
 	void Initialize(ID3D11Device* a_device)
@@ -76,10 +100,13 @@ namespace cs::render::forward_draw
 			if (t_active) {
 				if (t_draw.inWorld)
 					next.ExtraShaderDescriptor |= kInWorld;
+				if (t_draw.sun)
+					next.ExtraShaderDescriptor |= kIsSun;
 				next.EffectRadius = t_draw.effectRadius;
 			}
 			bound = g_buffer.Update(next);
 		});
-		engine::BindInjectionConstantBuffers(a_context, kForwardDrawSlot, 1, &bound);
+		for (const auto stage : { engine::ShaderStage::kVertex, engine::ShaderStage::kPixel })
+			engine::BindHostConstantBuffers(a_context, stage, kForwardDrawSlot, 1, &bound);
 	}
 }

@@ -61,6 +61,33 @@ cbuffer PerGeometry : register(b2)
 #	endif
 };
 
+#	if defined(SHADER_FIXES) && defined(DITHER) && defined(TEX)
+#		include "Common/FlareOcclusion.hlsli"
+#		include "FO4/FO4ShaderData.hlsli"
+#		include "FO4/Permutation.hlsli"
+
+// Sky fraction near the sun; the vanilla query sees gaps between ridges.
+float GetSunGlareVisibility()
+{
+	// FO4: depth is the world view's; InWorld stands in for !InReflection.
+	if (!(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld))
+		return 1.0;
+
+	float4 sunPositionCS = mul(FrameBuffer::CameraViewProj, float4(SharedData::SunDirection.xyz, 0.0));
+	if (sunPositionCS.w <= 0.0)
+		return 1.0;
+
+	float2 sunUV = sunPositionCS.xy / sunPositionCS.w * float2(0.5, -0.5) + 0.5;
+	uint visibleSamples = 0;
+	[unroll] for (uint i = 0; i < FlareOcclusion::SampleCount; i++)
+	{
+		float2 sampleUV = sunUV + FlareOcclusion::GetSampleOffset(i);
+		visibleSamples += FrameBuffer::IsOutsideFrame(sampleUV) || SharedData::GetDepth(sampleUV) >= 1.0;
+	}
+	return FlareOcclusion::GetVisibility(visibleSamples);
+}
+#	endif
+
 VS_OUTPUT main(VS_INPUT input)
 {
 	VS_OUTPUT vsout;
@@ -99,6 +126,10 @@ VS_OUTPUT main(VS_INPUT input)
 	skyColor.xyz += BlendColor[1].xyz * input.Color.y;
 	skyColor.xyz += BlendColor[2].xyz * input.Color.z;
 	vsout.Color = BlendColor[0] * 0.000001 + skyColor;
+#				if defined(SHADER_FIXES) && defined(DITHER) && defined(TEX)
+	// FO4: the glare PS writes alpha 1, so the visibility scales the color.
+	vsout.Color.xyz *= GetSunGlareVisibility();
+#				endif
 #			endif
 #		endif
 
@@ -114,6 +145,11 @@ VS_OUTPUT main(VS_INPUT input)
 #	include "FO4/FO4ShaderData.hlsli"
 #	ifdef FO4CS_SUBSTRATE
 #		include "Common/Random.hlsli"
+#	endif
+#	ifdef HDR_OUTPUT
+#		include "Common/Color.hlsli"
+#		include "FO4/Permutation.hlsli"
+#		include "HDRDisplay/HDRSun.hlsli"
 #	endif
 
 float2 DitherTexel(float2 position)
@@ -307,6 +343,9 @@ PS_OUTPUT main(PS_INPUT_TEXTURE input)
 {
 	PS_OUTPUT output;
 	float4 texel = texture0.Sample(sampler0, input.texcoord);
+#					ifdef HDR_OUTPUT
+	texel.xyz *= HDRSun::GetHdrSunGain(input.texcoord, texel);
+#					endif
 	float3 color = texel.xyz * input.color.xyz;
 	output.color.w = pow(texel.w, 2.2) * input.color.w;
 	if (PParams[0].y > 0.0) {
@@ -439,7 +478,11 @@ struct PS_INPUT_SUN_GLARE
 PS_OUTPUT main(PS_INPUT_SUN_GLARE input)
 {
 	PS_OUTPUT output;
-	float3 color = texture0.Sample(sampler0, input.texcoord).xyz * input.color.xyz;
+	float4 texel = texture0.Sample(sampler0, input.texcoord);
+#			ifdef HDR_OUTPUT
+	texel.xyz *= HDRSun::GetHdrSunGain(input.texcoord, texel);
+#			endif
+	float3 color = texel.xyz * input.color.xyz;
 	if (PParams[0].y > 0.0) {
 		color *= PParams[0].y;
 	}

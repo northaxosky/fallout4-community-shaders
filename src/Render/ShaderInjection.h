@@ -5,6 +5,7 @@
 #include "Render/ShaderDefineProvider.h"
 #include "Render/ShaderInjectionTargets.h"
 #include "Render/SharedData.h"
+#include "Utils/CSUtil.h"
 #include "Utils/ShaderSamplerBindings.h"
 
 #include <chrono>
@@ -83,6 +84,8 @@ namespace cs::engine
 	void BindInjectionShaderResources(ID3D11DeviceContext*, UINT, UINT, ID3D11ShaderResourceView* const*) noexcept;
 	void BindInjectionSamplers(ID3D11DeviceContext*, UINT, UINT, ID3D11SamplerState* const*) noexcept;
 	void BindInjectionConstantBuffers(ID3D11DeviceContext*, UINT, UINT, ID3D11Buffer* const*) noexcept;
+	// Engine-unbound slots persist; any stage binds them via the change cache.
+	void BindHostConstantBuffers(ID3D11DeviceContext*, ShaderStage, UINT, UINT, ID3D11Buffer* const*) noexcept;
 	// The active draw scope restores the blend state when its draw returns.
 	void CaptureShaderInjectionBlendState(ID3D11DeviceContext*) noexcept;
 	// The active draw scope restores the render targets and depth view.
@@ -109,6 +112,9 @@ namespace cs::engine
 		std::uint16_t _released = 0;
 		bool _active = false;
 	};
+
+	// Render thread: replacements bound meanwhile compile with a_define too.
+	[[nodiscard]] util::ScopedValue<const ScopedShaderDefine*> ScopeShaderVariantDefine(const ScopedShaderDefine& a_define) noexcept;
 
 	class ScopedShaderInjectionBindings
 	{

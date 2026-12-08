@@ -48,6 +48,8 @@ pwsh scripts\rdoc-analyze.ps1 <capture> state <event-id>
 pwsh scripts\rdoc-analyze.ps1 <capture> cbuffer <event-id> <stage> [--slot N] [--space N]
 pwsh scripts\rdoc-analyze.ps1 <capture> disasm <event-id> <stage>
 pwsh scripts\rdoc-analyze.ps1 <capture> dump <event-id-or-marker> [--outdir PATH]
+pwsh scripts\rdoc-analyze.ps1 <capture> shaders [--table PATH] [--repeat N]
+pwsh scripts\rdoc-analyze.ps1 <capture> swap <event-id> [capture|<shader-root>|<file.dxbc>] [--repeat N]
 ```
 
 - `resource` gives a resource's description and its usage history.
@@ -56,6 +58,8 @@ pwsh scripts\rdoc-analyze.ps1 <capture> dump <event-id-or-marker> [--outdir PATH
 - `cbuffer` decodes the constant buffer bound to a stage.
 - `disasm` writes the disassembly of the shader bound to a stage.
 - `dump` writes every texture bound at an event as an image, with a `manifest.json`.
+- `shaders` ranks shaders by GPU time, with stock-table keys and source, in `shader-costs.tsv`.
+- `swap` replaces an event's shader, compares output targets and times both variants.
 - Use the names the application assigned to resources. Numeric IDs change between captures.
 - Walk in presentation order. Stop at the first event where correct data becomes wrong.
 - Read texture statistics and usage history. A successful API call and the shader source do not

@@ -7,7 +7,7 @@ for Fallout 4, with port order. Per-feature deviation records live in [deviation
 
 A feature is split into **slices**: separable passes, effects or shader paths with a named upstream boundary.
 Each slice is classified; a feature is **port**, **extension**, **mixed** (port slices plus an extension
-remainder) or **N/A**.
+remainder), **N/A** or **superseded**.
 
 1. Non-visual tooling and diagnostics are always ports.
 2. A visual slice is a port when it keeps upstream's algorithm and design. Translation never makes it an
@@ -21,7 +21,8 @@ remainder) or **N/A**.
 
 Stock-shader reconstruction and missing reverse engineering are port work, not extension reasons.
 `*` marks a port slice that is conditional on a named RE question. N/A means the problem is absent or FO4
-already does it natively.
+already does it natively. Superseded means a newer upstream feature replaces it and upstream switches it
+off while that feature runs; FO4 ports only the newer one.
 
 Calibration: upstream's 1×1 sentinel cubes cannot register in FO4 (t8 rejects cubes under 128 px), so
 authored reflectance selection is an extension.
@@ -45,7 +46,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Grass Lighting | N/A | — | N/A: FO4 grass is a deferred prepass material relit by DFLight | — | L | — | High |
 | Grass Optimizations | Mixed | Culling policy, HiZ, complex detection (no standalone payoff) | Ext: instance/bucket renderer + indirect submission, mesh LOD | NS | H | L | Med |
 | Hair Specular | Mixed | Marschner R/TT/TRT replacing the class-1 lobes in `DFLight` and the tiled CS, color controls, depth self-shadow | Ext: blended hair. N/A: Kajiya-Kay mode (FO4's native dual-shift lobes) | NS | M | M | High |
-| [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, DLSS-G and FSR-G transport | AutoHDR requires Effects11 | Pt | H | L | Med |
+| [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, sun gain, DLSS-G and FSR-G transport | AutoHDR requires Effects11 | Pt | H | L | Med |
 | HorizonFix | N/A | — | Integration with a Skyrim-only companion DLL | — | L | — | High |
 | [IBL](deviations/IBL.md) | Port | Environment SH, sky SH*, ambient/fog/effect consumers, occlusion integration, specular IBL | N/A: static IBL, world-map toggle, ENB | Pt | H | L | Med |
 | Interior Sun | Port | Force sun shadows in sky-lit interiors (vanilla enables none), two-sided shadow casters, interior shadow distance, AI light raycasts* | N/A: cell flag gate (native `0x900`), portal caster culling (previs covers it) | NS | M | S/M | Med |
@@ -54,17 +55,17 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [LOD Blending](deviations/LODBlending.md) | Port | Terrain/object LOD brightness-gamma, terrain/grass vertex-color removal | N/A: snow-LOD | Pt | H | S | High |
 | Path Tracing | Port | CERT runtime bridge (private D3D12 device, shared fence), camera/jitter, G-buffer handoff, sky hemisphere from the host reflection cube, hit-masked composite, depth/motion-vector handoff, settings; DLSS Ray Reconstruction pending | N/A: Skyrim GI mode (separate upstream feature) | Pt | H | L | Med |
 | [Performance Overlay](deviations/PerformanceOverlay.md) | Port | FPS/VRAM/frame/draw diagnostics, A/B comparison, family/total toggles, history plots, FG timing labels | — | Pt | H | M | High |
-| Physical Sky | Port | Atmosphere LUTs, aerial perspective, sky dome, vanilla cloud relighting, volumetric clouds and storms, moon disc; needs Sky Sync and Atmosphere and Fog; upstream's Post Processing-mode gate is a translation point (FO4 is always linear) | N/A: Secunda (FO4 has one moon) | NS | H | L | Low |
+| Physical Sky | Port | Atmosphere LUTs, aerial perspective, sky dome, vanilla cloud relighting, volumetric clouds and storms, procedural sun disc, moon disc; needs Sky Sync and Atmosphere and Fog; upstream's Post Processing-mode gate is a translation point (FO4 is always linear) | N/A: Secunda (FO4 has one moon) | NS | H | L | Low |
 | Post Processing | Port | Camera effects, color grading/LUT, vignette, bloom, glare/flare, physical lens, exposure, DoF, motion blur at the HDR-to-LDR tonemap attachment | N/A: imagespace debug view and mode switch | NS | M | L | Low |
 | Procedural Aurora | N/A | — | N/A: FO4 has no vanilla aurora; its aurora slot hosts only radstorm and MQ203 sky effects, so upstream's `Aurora*` ribbon test never matches | — | L | — | High |
-| Procedural Sun | Port | Analytic sun disc and halo in the Sky shader's sun pass, cloud occlusion from the Cloud Shadows cube, resized occlusion billboard*; yields to Physical Sky and to an Effects11 preset's own procedural sun | — | NS | M | S/M | Med |
+| Procedural Sun | Superseded | — | Superseded: Physical Sky's procedural sun disc | — | L | — | High |
 | Rain Refraction | Port | Rain-drop refraction texture and Effect `ENVCUBE_RAIN` consumer; needs Dynamic Cubemaps and Light Limit Fix's clustered lights | — | NS | M | M | Med |
 | [Remote Control](deviations/RemoteControl.md) | Port | DevBench C-ABI bridge; feature, settings, inspection, shader-cache and RenderDoc and screenshot capture and NvPerf and dev-flag tools and events | — | Pt | H | M | High |
 | Scene Manager | Port | Folded into CS Editor: location, time-of-day and interior scopes, preset export | — | NS | M | M/L | Med |
 | [Screen Space GI](deviations/ScreenSpaceGI.md) | Port | AO, GI, temporal, specular GI, vertex AO (relocated), provider wiring; non-cube specular adapters pending | — | Pt | H | M | High |
 | [Screen-Space Shadows](deviations/ScreenSpaceShadows.md) | Port | Bend raymarch, direct/back visibility, tree/alpha/secondary receivers, preview/telemetry | — | Pt | H | M | High |
 | [Screenshot](deviations/Screenshot.md) | Port | SDR PNG, aspect crops, async save, clipboard, scene-only capture, HDR PNG through HDR Display; HDR AVIF pending | N/A: crop editor and preview, SDR BMP | Pt | M | S | High |
-| Shader Fixes | Extension | — | FO4-original fixes for vanilla shader bugs: ambient-gradient NaN in DFLight (ambient and character-light paths) and DFTiledLighting; rough-diffuse divide-by-zero NaN in DFLight and DFTiledLighting; zero-exponent `pow` NaN and first-person shore fringing in Water; OG motion-blur taps collapsed by integer division in ISMotionBlur; invalid sphere-map normals decoded as NaN in the image-space readers (ISSAORawAO, ISSSLRPrepass) and DFComposite; opaque-hair strand direction clamped to positive components by the UNORM MRT3 (biased in DFPrepass, decoded in DFLight and DFTiledLighting; DFComposite and SSGI keep the vanilla value). Owns DFPrepass and DFComposite, so both compile with the substrate by default | Pt | M | S | High |
+| [Shader Fixes](deviations/ShaderFixes.md) | Mixed | Upstream sky fix: depth-tap occlusion of the sun glare (Sky VS) and the lens flare visibility pass (LensFlare) | Ext: FO4-original fixes for vanilla shader bugs: ambient-gradient NaN in DFLight (ambient and character-light paths) and DFTiledLighting; rough-diffuse divide-by-zero NaN in DFLight and DFTiledLighting; zero-exponent `pow` NaN and first-person shore fringing in Water; OG motion-blur taps collapsed by integer division in ISMotionBlur; invalid sphere-map normals decoded as NaN in the image-space readers (ISSAORawAO, ISSSLRPrepass) and DFComposite; opaque-hair strand direction clamped to positive components by the UNORM MRT3 (biased in DFPrepass, decoded in DFLight and DFTiledLighting; DFComposite and SSGI keep the vanilla value). Owns DFPrepass and DFComposite, so both compile with the substrate by default | Pt | M | S | High |
 | Skin | Mixed | Detail normal/color, default dual-lobe*, transmittance*, sweat inputs* | Ext: RFAOS/wet textures, wet-skin film. N/A: skin editor and per-character material layers (Skyrim FaceGen/race identity) | NS | H | M | Med |
 | [Skylighting](deviations/Skylighting.md) | Port | Probe capture/update, visibility consumers, shadow-visibility lobes; map-menu b6 zeroing pending | — | Pt | H | S | High |
 | [Sky Sync](deviations/SkySync.md) | Port | Alternate sun path, moon casting*, dawn/dusk + godray dimming, celestial transitions | N/A: Skyrim compat checks | Pt | M | M | Med |
@@ -109,19 +110,18 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
 
 ## Port order
 
-Port a Release upstream feature, core or optional, when FO4 has its engine path and neither vanilla nor CS-FO4
-covers it; for an upgrade of a vanilla effect, port only the delta. Partial features' pending slices are in rows
-and deviation records.
+Port a Release upstream feature, core or optional, when FO4 has its engine path, neither vanilla nor CS-FO4
+covers it and no upstream feature supersedes it; for an upgrade of a vanilla effect, port only the delta. Partial
+features' pending slices are in rows and deviation records.
 
 **Do**
 1. TruePBR (M): `feat/true-pbr`.
-2. Procedural Sun (S/M): fixes the clipped HDR sun.
-3. Interior Sun (S/M): in-game look first.
-4. Wetness Effects delta (M): rain and radstorm payoff.
-5. Rain Refraction (M).
-6. Grass Collision (M): persistent trample field.
-7. Hair Specular (M): standalone.
-8. Exponential Height Fog with its Atmosphere and Fog slices (L).
+2. Interior Sun (S/M): in-game look first.
+3. Wetness Effects delta (M): rain and radstorm payoff.
+4. Rain Refraction (M).
+5. Grass Collision (M): persistent trample field.
+6. Hair Specular (M): standalone.
+7. Exponential Height Fog with its Atmosphere and Fog slices (L).
 
 **Conditional**
 - Grass Optimizations (L): only if a capture shows grass cost.

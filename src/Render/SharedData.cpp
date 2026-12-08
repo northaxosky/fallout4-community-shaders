@@ -134,14 +134,11 @@ namespace cs::render
 			float sunX = 0.0f;
 			float sunY = 0.0f;
 			float sunZ = 0.0f;
-			if (engine::TryGetSunDirectionWS(sunX, sunY, sunZ)) {
+			if (engine::TryGetSunDirectionWS(sunX, sunY, sunZ))
 				data.DirLightDirection = { -sunX, -sunY, -sunZ, 0.0f };
-				data.SunDirection = data.DirLightDirection;
-			}
-			// FO4: clouds follow the drawn disc, not the clamped light.
-			a_fo4.SunDiscDirection = data.DirLightDirection;
+			data.SunDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
 			if (float discX, discY, discZ; engine::TryGetSunDiscDirectionWS(discX, discY, discZ))
-				a_fo4.SunDiscDirection = { discX, discY, discZ, 0.0f };
+				data.SunDirection = { discX, discY, discZ, 0.0f };
 
 			DirectX::XMFLOAT3 sunColor{};
 			if (engine::TryGetSunLightColor(sunColor))
@@ -189,7 +186,6 @@ namespace cs::render
 				.DebugMode = state.fo4.DebugMode,
 				.DeltaTime = state.fo4.DeltaTime,
 				.DebugParams = state.fo4.DebugParams,
-				.SunDiscDirection = state.fo4.SunDiscDirection,
 				.SunGlareColor = state.fo4.SunGlareColor
 			};
 			std::ranges::copy(state.fo4.DirectionalAmbient, a_data.fo4.DirectionalAmbient);

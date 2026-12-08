@@ -5,6 +5,6 @@
 #include "FO4/LinearSampler.hlsli"
 
 // FO4: clouds follow the drawn sun disc, not the clamped light.
-#define CLOUD_SHADOWS_SUN_DIRECTION FO4SharedData::SunDiscDirection.xyz
+#define CLOUD_SHADOWS_SUN_DIRECTION SharedData::SunDirection.xyz
 #include "Common/ShadowSampling.hlsli"
 #endif

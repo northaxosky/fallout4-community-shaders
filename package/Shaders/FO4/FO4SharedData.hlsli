@@ -26,7 +26,6 @@ namespace FO4SharedData
 		uint EnabledLightLimitFix;
 		uint EnabledMotionVectorFixes;
 		float WaterNormalMipBias;
-		float4 SunDiscDirection;
 		float4 SunGlareColor;
 		uint VanillaPBREnable;
 		uint VanillaPBREnableGGX;

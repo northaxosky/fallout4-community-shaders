@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- HDR Display: bright sight dots no longer spread a square glow over the weapon when aiming.
+- Shader Fixes: the sun glare and lens flares fade behind terrain and buildings instead of showing through gaps between distant ridges.
+- HDR Display: the sun and its glare brighten toward the display's peak brightness.
 - Unified Water: the settings note no longer says shader ownership changes need a restart; they apply live.
 - Settings: an unreadable value in FO4CommunityShaders.toml now resets to its default with a warning instead of turning off the feature; an unreadable Image Based Lighting weather override is dropped instead; presets skip such values instead of failing to apply.
 - Menu: an empty or unrecognized hotkey setting no longer disables the whole menu; that hotkey starts unbound instead.
