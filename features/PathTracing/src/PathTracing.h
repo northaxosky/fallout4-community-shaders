@@ -75,7 +75,8 @@ namespace cs::features
 		void Composite(ID3D11DeviceContext* a_context);
 		// Trace extent and the deferred composite's fog; fog stays off without this frame's camera.
 		void UpdatePassConstants(ID3D11DeviceContext* a_context);
-		void CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context);
+		// Without motion vectors only the main depth is written (before the deferred prepass, for NVGodrays).
+		void CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context, bool a_motionVectors = true);
 		void Disable(std::string a_reason) noexcept;
 
 		settings::LiveSettings<path_tracing::kSchema> _live{ { .finalize = [this](const Settings&) { _settingsDirty.store(true, std::memory_order_release); } } };

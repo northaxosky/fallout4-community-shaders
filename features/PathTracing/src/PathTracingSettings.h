@@ -41,6 +41,20 @@ namespace cs::features::path_tracing
 		settings::Choice{ "Disabled", cert::PTCullMode::kDisabled }
 	};
 
+	// Volumetric lighting while the raster cull is on; the cull would otherwise empty its shadow cascades.
+	enum class GodrayMode : std::uint32_t
+	{
+		kDisabled = 0,
+		kUnshadowed = 1,  // Shadow cascades stay culled, shafts are not occluded by the sun shadows
+		kShadowed = 2     // CERT keeps drawing the cascades volumetric lighting samples
+	};
+
+	inline constexpr std::array kGodrayModes{
+		settings::Choice{ "Disabled", GodrayMode::kDisabled },
+		settings::Choice{ "Unshadowed", GodrayMode::kUnshadowed },
+		settings::Choice{ "Shadowed", GodrayMode::kShadowed }
+	};
+
 	inline constexpr std::array kTimingModes{
 		settings::Choice{ "Disabled", cert::TimingMode::kDisabled },
 		settings::Choice{ "Standard", cert::TimingMode::kStandard },
@@ -89,6 +103,7 @@ namespace cs::features::path_tracing
 		float WaterAbsorptionScale = 1.0f;
 
 		cert::PTCullMode PathTracingCull = cert::PTCullMode::kEnabled;
+		GodrayMode Godrays = GodrayMode::kShadowed;
 		bool DebugMarkers = true;
 		cert::TimingMode Timings = cert::TimingMode::kDisabled;
 	};
@@ -129,6 +144,7 @@ namespace cs::features::path_tracing
 			settings::Field{ "TexLODBias", "Texture LOD Bias", &Settings::TexLODBias, settings::Range{ -4.0f, 4.0f } },
 			settings::Field{ "WaterAbsorptionScale", "Water Absorption Scale", &Settings::WaterAbsorptionScale, settings::Range{ 0.01f, 10.0f } },
 			settings::ChoiceField{ "PathTracingCull", "Raster Cull", &Settings::PathTracingCull, kCullModes }.Help("Skips raster draws the path tracer replaces."),
+			settings::ChoiceField{ "Godrays", "Volumetric Lighting", &Settings::Godrays, kGodrayModes }.Help("Godrays under Raster Cull. Shadowed draws their sun shadows."),
 			settings::Field{ "DebugMarkers", "Debug Markers", &Settings::DebugMarkers }.Help("GPU markers for captures."),
 			settings::ChoiceField{ "Timings", "Timings", &Settings::Timings, kTimingModes }.Help("CERT pass timings in its log.") }
 	};

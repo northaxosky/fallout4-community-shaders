@@ -418,6 +418,7 @@ namespace cs::features
 
 		// Disabled, nothing may be culled from the raster scene.
 		settings.experimental.pathTracingCull = enabled ? s.PathTracingCull : cert::PTCullMode::kDisabled;
+		settings.experimental.godrayShadows = s.Godrays == path_tracing::GodrayMode::kShadowed;
 		settings.debug.markers = s.DebugMarkers;
 		settings.debug.timings = s.Timings;
 		return settings;
@@ -548,10 +549,17 @@ namespace cs::features
 		try {
 			if (!EnsureResources())
 				return;
+
 			UpdateTraceExtent();
 			ApplySettings();
+
 			if (!IsEnabled())
 				return;
+
+			// Shadow passes are culled too, so godrays have no sun occlusion unless CERT keeps their cascades
+			const bool rasterCulled = _settings.PathTracingCull != cert::PTCullMode::kDisabled;
+			if (rasterCulled && _settings.Godrays == path_tracing::GodrayMode::kDisabled)
+				cs::engine::DisableGodraysThisFrame();
 
 			// Engine jitter offsets to pixels. The upscaler writes offset = -2 * jitter * ratio / renderWidth
 			// and renderWidth = screenWidth * ratio, so the ratio cancels out.
@@ -586,6 +594,13 @@ namespace cs::features
 				DX::ThrowIfFailed(_directQueue->Signal(_fence12.get(), ++_fenceValue));
 				// Raster is culled, so D3D11 has nothing to overlap with the trace.
 				DX::ThrowIfFailed(_context11->Wait(_fence11.get(), _fenceValue));
+			}
+
+			// NVGodrays downsamples the main depth right after the deferred prepass and stops its rays there.
+			// Culled raster leaves it empty, so the traced depth goes in now; the full copy after the sky repeats it.
+			if (rasterCulled && _settings.Godrays != path_tracing::GodrayMode::kDisabled) {
+				UpdatePassConstants(_context11.get());
+				CopyDepthAndMotionVectors(_context11.get(), false);
 			}
 			_worldFrame = true;
 		} catch (const std::exception& error) {
@@ -703,15 +718,18 @@ namespace cs::features
 		a_context->CopyResource(sceneTexture, _compositeTexture.get());
 	}
 
-	void PathTracing::CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context)
+	void PathTracing::CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context, bool a_motionVectors)
 	{
 		auto* motion = ResolveTarget(kMotionVectors);
 		auto* motionRTV = motion ? reinterpret_cast<ID3D11RenderTargetView*>(motion->rtView) : nullptr;
 		auto* motionTexture = motion ? reinterpret_cast<ID3D11Texture2D*>(motion->texture) : nullptr;
 		auto* depthDSV = cs::engine::GetDepthStencilDSV(RE::BSGraphics::DepthStencilTargetID::kMain);
-		if (!motionRTV || !motionTexture || !depthDSV)
+		if (!depthDSV || (a_motionVectors && (!motionRTV || !motionTexture)))
 			return;
-		cs::render::annotation::ScopedEvent event("PathTracing::CopyDepthMotionVectors");
+		// Depth only: no target bound, the shader's motion vector output is dropped.
+		if (!a_motionVectors)
+			motionRTV = nullptr;
+		cs::render::annotation::ScopedEvent event(a_motionVectors ? "PathTracing::CopyDepthMotionVectors" : "PathTracing::CopyDepth");
 		cs::render::ScopedContextState scope(a_context, _passState.get());
 		D3D11_VIEWPORT viewport{};
 		viewport.Width = static_cast<float>(_width);
@@ -720,7 +738,7 @@ namespace cs::features
 		a_context->RSSetViewports(1, &viewport);
 		a_context->RSSetState(_rasterizerState.get());
 		a_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		a_context->OMSetRenderTargets(1, &motionRTV, depthDSV);
+		a_context->OMSetRenderTargets(motionRTV ? 1 : 0, motionRTV ? &motionRTV : nullptr, depthDSV);
 		a_context->OMSetDepthStencilState(_depthWriteState.get(), 0);
 		a_context->OMSetBlendState(_motionBlendState.get(), nullptr, 0xFFFFFFFF);
 		a_context->VSSetShader(_fullscreenVS.get(), nullptr, 0);
@@ -745,10 +763,10 @@ namespace cs::features
 			field.Choice(&Settings::RussianRoulette);
 			field.Choice(&Settings::Denoiser);
 			if (_live.Draft().Denoiser == cert::Denoiser::kDLSSRR && _resourcesReady) {
-				const char* reason = !_sharedDevice ? "Ray Reconstruction needs Upscaling's D3D12 device; NRD Reblur is used instead." :
+				const char* reason = !_sharedDevice                                       ? "Ray Reconstruction needs Upscaling's D3D12 device; NRD Reblur is used instead." :
 				                     !render::temporal::ray_reconstruction::IsSupported() ? "DLSS Ray Reconstruction is not available on this GPU or driver; NRD Reblur is used instead." :
-				                     !_appliedRayReconstruction ? "Set the Upscaling method to DLSS to use Ray Reconstruction; NRD Reblur is used until then." :
-				                                                  nullptr;
+				                     !_appliedRayReconstruction                           ? "Set the Upscaling method to DLSS to use Ray Reconstruction; NRD Reblur is used until then." :
+				                                                                            nullptr;
 				if (reason)
 					dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusWarning), "%s", reason);
 			}
@@ -798,6 +816,8 @@ namespace cs::features
 			field(&Settings::TexLODBias, { .format = "%.2f" });
 			field(&Settings::WaterAbsorptionScale, { .format = "%.2f" });
 			field.Choice(&Settings::PathTracingCull);
+			if (_live.Draft().PathTracingCull != cert::PTCullMode::kDisabled)
+				field.Choice(&Settings::Godrays);
 		}
 		if (const ui::Section section{ "path-tracing-debug", "Debug" }; section) {
 			field(&Settings::DebugMarkers);

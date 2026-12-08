@@ -271,6 +271,7 @@ namespace cs::features::cert
 		bool globalLights = false;
 		bool renderTreeLOD = false;
 		bool renderGrass = false;
+		bool godrayShadows = true;
 	};
 
 	enum class TimingMode : std::int32_t
