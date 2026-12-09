@@ -12,7 +12,6 @@ namespace cs::features
 	{
 		using render::temporal::FrameGenerationMethod;
 		using render::temporal::ProviderResult;
-		using render::temporal::ProviderResultCode;
 
 		sl::FSRGAlgorithm FsrgAlgorithm(FrameGenerationMethod a_method) noexcept
 		{
@@ -28,11 +27,8 @@ namespace cs::features
 
 		ProviderResult FailureHresult(std::string a_message, HRESULT a_result)
 		{
-			return { .code = ProviderResultCode::kFailure,
-				.hresult = a_result,
-				.message = std::move(a_message),
-				.failureDomain =
-					render::temporal::FailureDomain::kPresentation };
+			return ProviderResult::FailHresult(std::move(a_message),
+				render::temporal::FailureDomain::kPresentation, a_result);
 		}
 	}  // namespace
 

@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,10 +27,8 @@ namespace cs::render::temporal
 			message += ")";
 		}
 		if (FAILED(a_result.hresult)) {
-			message += " (HRESULT ";
-			message += std::to_string(
+			message += std::format(" (HRESULT {:#010x})",
 				static_cast<std::uint32_t>(a_result.hresult));
-			message += ")";
 		}
 		return message;
 	}

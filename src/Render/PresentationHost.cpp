@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <exception>
+#include <format>
+#include <string>
 #include <utility>
 
 #include <REX/TScopeExit.h>
@@ -29,6 +31,12 @@ namespace cs::render
 			       SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))) &&
 			       tearing;
 		}
+
+		[[nodiscard]] temporal::ProviderResult HostFailure(std::string a_message, HRESULT a_result)
+		{
+			return temporal::ProviderResult::FailHresult(
+				std::move(a_message), temporal::FailureDomain::kTransport, a_result);
+		}
 	}  // namespace
 
 	PresentationHost::~PresentationHost()
@@ -36,7 +44,7 @@ namespace cs::render
 		(void)Rollback();
 	}
 
-	HRESULT PresentationHost::Initialize(InteropBridge& a_bridge,
+	temporal::ProviderResult PresentationHost::Initialize(InteropBridge& a_bridge,
 		ID3D11Device* a_device, ID3D11DeviceContext* a_context,
 		const DXGI_SWAP_CHAIN_DESC& a_desc, temporal::IFrameGenerationProvider* a_provider,
 		TemporalPresentationCallbacks a_callbacks)
@@ -44,11 +52,11 @@ namespace cs::render
 		if (_published || !a_device || !a_context || !a_desc.OutputWindow ||
 			(a_desc.BufferDesc.Format != DXGI_FORMAT_UNKNOWN &&
 				a_desc.BufferDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM)) {
-			return E_INVALIDARG;
+			return HostFailure("The game's swap chain description is unsupported.", E_INVALIDARG);
 		}
 		const HRESULT rollbackResult = Rollback();
 		if (FAILED(rollbackResult)) {
-			return rollbackResult;
+			return HostFailure("The previous presenter could not be released.", rollbackResult);
 		}
 		_bridge = &a_bridge;
 		features::ReShadeRuntime::Arm();
@@ -58,6 +66,8 @@ namespace cs::render
 		_presenterFallback.reset();
 		_proxyDesc = a_desc;
 
+		std::string_view step = "The game device could not be queried";
+		std::string exception;
 		HRESULT result = S_OK;
 		try {
 			DX::ThrowIfFailed(a_device->QueryInterface(IID_PPV_ARGS(_device11.put())));
@@ -70,6 +80,7 @@ namespace cs::render
 			DXGI_ADAPTER_DESC adapterDesc{};
 			_adapterVendorId = SUCCEEDED(adapter->GetDesc(&adapterDesc)) ? adapterDesc.VendorId : 0;
 
+			step = "The swap chain request could not be prepared";
 			// Chosen before the format: an R10 chain nothing fills presents nothing.
 			if (_hdrContainer && !_hdrCompose.Initialize(*_device11)) {
 				L->error("HDR compose is unavailable; presenting SDR");
@@ -106,6 +117,7 @@ namespace cs::render
 				}
 			}
 			if (!_presenter) {
+				step = "The D3D11 flip presenter could not be created";
 				// Beneath ReShade's proxy: the adopt path alone attaches its runtime.
 				const auto chainDevice = features::ReShadeRuntime::NativeDevice(*a_device);
 				// ReShade's copy follows the chain format: fp16 scRGB for HDR.
@@ -119,6 +131,7 @@ namespace cs::render
 				}
 			}
 			if (SUCCEEDED(result)) {
+				step = "The proxy surfaces could not be created";
 				_proxyDesc = swap_chain_facade::BuildDescription(a_desc, _presenter->Desc());
 				Surfaces surfaces;
 				result = CreateSurfaces(_presenter->Desc().Width, _presenter->Desc().Height, surfaces);
@@ -129,15 +142,14 @@ namespace cs::render
 				}
 			}
 		} catch (const std::exception& e) {
-			L->error("Presentation host creation failed: {}", e.what());
-			result = E_FAIL;
+			exception = e.what();
 		} catch (...) {
-			L->error("Presentation host creation raised a non-standard exception");
-			result = E_FAIL;
+			exception = "non-standard exception";
 		}
-		if (FAILED(result)) {
+		if (FAILED(result) || !exception.empty()) {
 			const HRESULT cleanupResult = Rollback();
-			return FAILED(cleanupResult) ? cleanupResult : result;
+			return HostFailure(exception.empty() ? std::format("{}.", step) : std::format("{}: {}.", step, exception),
+				FAILED(cleanupResult) ? cleanupResult : result);
 		}
 		if (_hdrContainer && _callbacks.queryHdrOutput) {
 			_presenter->ApplyHdrColorSpace(_callbacks.queryHdrOutput());
@@ -159,7 +171,7 @@ namespace cs::render
 			chain.Width, chain.Height, static_cast<unsigned>(chain.Format), _hdrContainer,
 			(chain.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0,
 			_frameGeneration ? "D3D12 frame-generation" : "D3D11 flip");
-		return S_OK;
+		return temporal::ProviderResult::Ok();
 	}
 
 	HRESULT PresentationHost::Rollback() noexcept
