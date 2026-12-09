@@ -7,10 +7,13 @@
 #include <string_view>
 
 // Mirrors TruePbrSchema.cs of the Material Editor reference writer.
+// Key names are upstream PBRTextureSetData leaves; PbrJson.cpp reads them.
 namespace cs::features::true_pbr
 {
 	inline constexpr std::uint32_t kCspbLayout = 1;
-	inline constexpr std::uint32_t kPayloadVersion = 2;
+	inline constexpr std::uint32_t kVersion = 2;
+	inline constexpr std::string_view kGlintGroup = "glintParameters";
+	inline constexpr std::string_view kFuzzRoughnessTextureKey = "fuzzRoughnessTexture";
 	inline constexpr float kUnbounded = std::numeric_limits<float>::infinity();
 
 	struct PbrParameter
@@ -21,6 +24,7 @@ namespace cs::features::true_pbr
 		float defaultValue;
 		float min;
 		float max;
+		std::string_view group = {};  // object under "parameters" holding the key
 	};
 
 	// TruePBR 2.0 order, defaults and ranges.
@@ -37,12 +41,12 @@ namespace cs::features::true_pbr
 		PbrParameter{ "fuzzColor", "Fuzz Color", 3, 1.0f, 0.0f, kUnbounded },
 		PbrParameter{ "fuzzWeight", "Fuzz Weight", 1, 0.0f, 0.0f, 1.0f },
 		PbrParameter{ "fuzzRoughness", "Fuzz Roughness", 1, -1.0f, -kUnbounded, kUnbounded },  // negative keeps the base roughness
-		PbrParameter{ "glintScreenSpaceScale", "Glint Screen Space Scale", 1, 1.5f, 1.0f, kUnbounded },
-		PbrParameter{ "glintLogMicrofacetDensity", "Glint Log Microfacet Density", 1, 40.0f, 1.0f, 40.0f },
-		PbrParameter{ "glintMicrofacetRoughness", "Glint Microfacet Roughness", 1, 0.015f, 0.005f, 0.3f },
-		PbrParameter{ "glintDensityRandomization", "Glint Density Randomization", 1, 2.0f, 0.0f, 5.0f },
+		PbrParameter{ "screenSpaceScale", "Glint Screen Space Scale", 1, 1.5f, 1.0f, kUnbounded, kGlintGroup },
+		PbrParameter{ "logMicrofacetDensity", "Glint Log Microfacet Density", 1, 40.0f, 1.0f, 40.0f, kGlintGroup },
+		PbrParameter{ "microfacetRoughness", "Glint Microfacet Roughness", 1, 0.015f, 0.005f, 0.3f, kGlintGroup },
+		PbrParameter{ "densityRandomization", "Glint Density Randomization", 1, 2.0f, 0.0f, 5.0f, kGlintGroup },
 		PbrParameter{ "subsurfaceBalance", "Subsurface Balance", 1, 0.75f, 0.0f, 1.0f },
-		PbrParameter{ "thinSurfaceFrontSpecularWeight", "Thin Surface Front Specular Weight", 1, 0.5f, 0.0f, 1.0f },
+		PbrParameter{ "thinSurfaceSpecularWeight", "Thin Surface Specular Weight", 1, 0.5f, 0.0f, 1.0f },
 		PbrParameter{ "thinSurfaceBackSpecularWeight", "Thin Surface Back Specular Weight", 1, 0.5f, 0.0f, 1.0f },
 		PbrParameter{ "thinSurfaceBackRoughnessScale", "Thin Surface Back Roughness Scale", 1, 1.0f, 0.0f, 3.0f }
 	};
@@ -101,6 +105,7 @@ namespace cs::features::true_pbr
 
 	struct PbrFeature
 	{
+		std::string_view name;
 		std::string_view label;
 		std::uint32_t mask;
 		std::uint32_t needs;
@@ -108,22 +113,20 @@ namespace cs::features::true_pbr
 	};
 
 	inline constexpr std::array kFeatures{
-		PbrFeature{ "Subsurface", feature::kSubsurface, 0, 0 },
-		PbrFeature{ "Two Layer", feature::kTwoLayer, 0,
+		PbrFeature{ "subsurface", "Subsurface", feature::kSubsurface, 0, 0 },
+		PbrFeature{ "twoLayer", "Two Layer", feature::kTwoLayer, 0,
 			feature::kSubsurface | feature::kFuzz | feature::kGlint | feature::kFoliage | feature::kThinSurface },
-		PbrFeature{ "Colored Coat", feature::kColoredCoat, feature::kTwoLayer, 0 },
-		PbrFeature{ "Interlayer Parallax", feature::kInterlayerParallax, feature::kTwoLayer, 0 },
-		PbrFeature{ "Coat Normal", feature::kCoatNormal, feature::kTwoLayer, 0 },
-		PbrFeature{ "Fuzz", feature::kFuzz, 0, feature::kGlint },
-		PbrFeature{ "Hair Marschner", feature::kHairMarschner, 0,
+		PbrFeature{ "coloredCoat", "Colored Coat", feature::kColoredCoat, feature::kTwoLayer, 0 },
+		PbrFeature{ "interlayerParallax", "Interlayer Parallax", feature::kInterlayerParallax, feature::kTwoLayer, 0 },
+		PbrFeature{ "coatNormal", "Coat Normal", feature::kCoatNormal, feature::kTwoLayer, 0 },
+		PbrFeature{ "fuzz", "Fuzz", feature::kFuzz, 0, feature::kGlint },
+		PbrFeature{ "hairMarschner", "Hair Marschner", feature::kHairMarschner, 0,
 			feature::kSubsurface | feature::kTwoLayer | feature::kColoredCoat | feature::kInterlayerParallax |
 				feature::kCoatNormal | feature::kFuzz | feature::kGlint | feature::kFoliage | feature::kThinSurface },
-		PbrFeature{ "Glint", feature::kGlint, 0, 0 },
-		PbrFeature{ "Foliage", feature::kFoliage, feature::kThinSurface, 0 },
-		PbrFeature{ "Thin Surface", feature::kThinSurface, 0, 0 }
+		PbrFeature{ "glint", "Glint", feature::kGlint, 0, 0 },
+		PbrFeature{ "foliage", "Foliage", feature::kFoliage, feature::kThinSurface, 0 },
+		PbrFeature{ "thinSurface", "Thin Surface", feature::kThinSurface, 0, 0 }
 	};
-
-	inline constexpr std::uint32_t kKnownFeatureMask = (1u << kFeatures.size()) - 1;
 
 	enum class PbrTexture : std::uint8_t
 	{

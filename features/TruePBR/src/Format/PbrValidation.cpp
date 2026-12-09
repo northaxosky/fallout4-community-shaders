@@ -46,12 +46,10 @@ namespace cs::features::true_pbr
 		Validation result;
 		auto& errors = result.errors;
 
-		if (a_material.payloadVersion != kPayloadVersion)
-			errors.push_back(std::format("Payload version must be {} (is {}).", kPayloadVersion, a_material.payloadVersion));
+		if (a_material.version != kVersion)
+			errors.push_back(std::format("Version must be {} (is {}).", kVersion, a_material.version));
 
 		const auto flags = a_material.featureFlags;
-		if ((flags & ~kKnownFeatureMask) != 0)
-			errors.emplace_back("Feature flags use bits above 9.");
 		for (const auto& feature : kFeatures) {
 			if ((flags & feature.mask) == 0)
 				continue;

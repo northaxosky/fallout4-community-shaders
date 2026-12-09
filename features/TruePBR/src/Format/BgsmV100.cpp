@@ -96,7 +96,7 @@ namespace cs::features::true_pbr
 			a_material.externalEmittance = in.Bool();
 			for (auto& path : a_material.textures)
 				path = in.Text();
-			a_material.payloadVersion = in.U32();
+			a_material.version = in.U32();
 			a_material.featureFlags = in.U32();
 			// CSPB layout 1 predates fuzzRoughness, which only CSFZ sets.
 			constexpr auto fuzzRoughness = ParameterIndex("fuzzRoughness");

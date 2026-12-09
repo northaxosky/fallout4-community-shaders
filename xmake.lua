@@ -363,6 +363,7 @@ target("FeatureConfigTests", function()
         "tests/TruePbrTests.cpp",
         "features/LightLimitFix/src/Authoring/LightAuthoring.cpp",
         "features/TruePBR/src/Format/BgsmV100.cpp",
+        "features/TruePBR/src/Format/PbrJson.cpp",
         "features/TruePBR/src/Format/PbrValidation.cpp",
         "features/TruePBR/src/MaterialRegistry.cpp",
         "src/Settings/FeatureConfig.cpp"
@@ -373,6 +374,7 @@ target("FeatureConfigTests", function()
         "src/Utils/ByteCodec.h",
         "features/TruePBR/src/Format/BgsmV100.h",
         "features/TruePBR/src/Format/PbrDecoded.h",
+        "features/TruePBR/src/Format/PbrJson.h",
         "features/TruePBR/src/Format/PbrMaterial.h",
         "features/TruePBR/src/Format/PbrSchema.h",
         "features/TruePBR/src/Format/PbrValidation.h",

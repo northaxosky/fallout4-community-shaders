@@ -40,7 +40,7 @@ namespace cs::features::true_pbr
 		float emittanceMult = 1.0f;
 		bool externalEmittance = false;
 		std::array<std::string, kTextureSlots.size()> textures;
-		std::uint32_t payloadVersion = kPayloadVersion;
+		std::uint32_t version = kVersion;
 		std::uint32_t featureFlags = 0;
 		PbrParameters parameters = DefaultParameters();
 		bool fuzzRoughnessTexture = false;  // fuzz roughness from the displacement green channel
