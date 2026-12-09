@@ -10,7 +10,6 @@
 // Key names are upstream PBRTextureSetData leaves; PbrJson.cpp reads them.
 namespace cs::features::true_pbr
 {
-	inline constexpr std::uint32_t kCspbLayout = 1;
 	inline constexpr std::uint32_t kVersion = 2;
 	inline constexpr std::string_view kGlintGroup = "glintParameters";
 	inline constexpr std::string_view kFuzzRoughnessTextureKey = "fuzzRoughnessTexture";

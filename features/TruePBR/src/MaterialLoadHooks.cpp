@@ -1,20 +1,21 @@
 #include "MaterialLoadHooks.h"
 
-#include "Format/BgsmV100.h"
+#include "Format/PbrJson.h"
 #include "LoadNotices.h"
 #include "Log.h"
 #include "LogThrottle.h"
 #include "MaterialRegistry.h"
 #include "Render/HookRegistry.h"
 #include "ShaderDataSwap.h"
+#include "Utils/StringCompare.h"
 
 #include "RE/B/BSMaterialDB.h"
 #include "RE/B/BSShaderData.h"
 
-#include <algorithm>
-#include <array>
-#include <span>
+#include <format>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace cs::features::true_pbr
@@ -23,31 +24,14 @@ namespace cs::features::true_pbr
 	{
 		auto* L = cs::log::Get("cs.feature.truepbr");
 
-		// LoadBinary has no name of its own; Create is its only caller.
+		// LoadFromJSONStream has no name of its own; Create is its only caller.
 		thread_local const char* t_resourceName = nullptr;
-
-		struct LoadContext
-		{
-			RE::BSShaderData& data;
-			RE::BSStreamer::ScrapStreamer& stream;
-			RE::BSShaderManager::ShaderEnum family;
-			const char* resourceName;
-			void (*runOriginal)(LoadContext&);
-
-			void RunOriginal() { runOriginal(*this); }
-		};
-
-		struct VersionHandler
-		{
-			std::uint32_t version;
-			void (*handle)(LoadContext&);
-		};
 
 		void Reject(const std::string& a_name, const std::string& a_reason)
 		{
 			Notices().Reject(a_name, a_reason);
 			CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, a_name,
-				"TruePBR material '{}' rendered as its vanilla part: {}", a_name, a_reason);
+				"TruePBR material '{}' is not applied: {}", a_name, a_reason);
 		}
 
 		// Shared tail of every carrier: ingest the decoded material, then swap it in.
@@ -61,11 +45,11 @@ namespace cs::features::true_pbr
 				L->warn("TruePBR material '{}' ignores unknown '{}'.", a_name, unknown);
 
 			if (!a_data.textureSet) {
-				Reject(a_name, "the vanilla part has no texture set");
+				Reject(a_name, "the vanilla keys give no texture set");
 				return;
 			}
 			if (a_data.skinTint || a_data.facegen || a_data.hair) {
-				Reject(a_name, "the vanilla part is skin tint, facegen or hair, which this version does not swap");
+				Reject(a_name, "the vanilla keys make it skin tint, facegen or hair, which this version does not swap");
 				return;
 			}
 
@@ -86,43 +70,32 @@ namespace cs::features::true_pbr
 			ShaderDataSwap(a_data, record);
 		}
 
-		// Part 2 follows Part 1 in the same stream, at the cursor.
-		void HandleVersion100(LoadContext& a_context)
+		bool NamesTruePbr(std::string_view a_text)
 		{
-			a_context.RunOriginal();
-
-			const std::string rawName = a_context.resourceName;
-			if (a_context.family != RE::BSShaderManager::ShaderEnum::kLighting) {
-				CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, rawName,
-					"TruePBR material '{}' is not a lighting material and is left as its vanilla part.", rawName);
-				return;
-			}
-
-			const auto name = CanonicalName(rawName);
-			if (!name) {
-				Reject(rawName, "the path has no materials\\ component");
-				return;
-			}
-
-			const auto& stream = a_context.stream;
-			const auto* begin = reinterpret_cast<const std::uint8_t*>(stream.buffer);
-			const auto* cursor = reinterpret_cast<const std::uint8_t*>(stream.cursor);
-			if (!begin || cursor < begin || cursor > begin + stream.length) {
-				Reject(*name, "the stream cursor is outside the file");
-				return;
-			}
-
-			ApplyDecoded(a_context.data, *name, DecodePart2({ cursor, static_cast<std::size_t>(begin + stream.length - cursor) }));
+			constexpr std::string_view key = "TruePBR";
+			for (std::size_t at = 0; at + key.size() <= a_text.size(); ++at)
+				if (util::EqualsIgnoreCase(a_text.substr(at, key.size()), key))
+					return true;
+			return false;
 		}
 
-		constexpr std::array kHandlers{
-			VersionHandler{ kBgsmVersion, &HandleVersion100 }
-		};
-
-		const VersionHandler* FindHandler(std::uint32_t a_version)
+		// a_loaded: the engine parsed the vanilla keys of the same text.
+		void ApplyJson(RE::BSShaderData& a_data, const std::string& a_rawName, std::string_view a_text, bool a_loaded)
 		{
-			const auto found = std::ranges::find(kHandlers, a_version, &VersionHandler::version);
-			return found == kHandlers.end() ? nullptr : &*found;
+			const auto name = CanonicalName(a_rawName);
+			if (!name) {
+				Reject(a_rawName, "the path has no materials\\ component");
+				return;
+			}
+			if (!a_loaded) {
+				const auto decoded = DecodeJsonMaterial(a_text, {});
+				const auto why = decoded && !*decoded ? decoded->error() : std::string("the game cannot read the vanilla keys");
+				Reject(*name, std::format("{} The game loaded default values.", why));
+				return;
+			}
+			// Text that names TruePBR only inside a value carries no PBR material.
+			if (auto decoded = DecodeJsonMaterial(a_text, VanillaValues(a_data)))
+				ApplyDecoded(a_data, *name, std::move(*decoded));
 		}
 
 		struct DBTraits_Create
@@ -137,22 +110,27 @@ namespace cs::features::true_pbr
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		struct BSShaderData_LoadBinary
+		struct BSShaderData_LoadFromJSONStream
 		{
-			static void thunk(RE::BSShaderData* a_data, RE::BSStreamer::ScrapStreamer& a_stream, RE::BSShaderManager::ShaderEnum a_family)
+			static bool thunk(RE::BSShaderData* a_data, const char* a_text, RE::BSShaderManager::ShaderEnum a_family)
 			{
-				// Read before the original, which advances the cursor.
-				const auto version = a_stream.buffer && t_resourceName ?
-				                         ReadBgsmVersion({ reinterpret_cast<const std::uint8_t*>(a_stream.buffer), a_stream.length }) :
-				                         std::nullopt;
-				const auto* handler = version ? FindHandler(*version) : nullptr;
-				if (!handler) {
-					func(a_data, a_stream, a_family);
-					return;
+				// Mods ship plain JSON BGSMs; only text naming TruePBR is kept for the decoder.
+				std::optional<std::string> text;
+				if (a_data && a_text && t_resourceName && NamesTruePbr(a_text))
+					text.emplace(a_text);
+
+				const bool loaded = func(a_data, a_text, a_family);
+				if (!text)
+					return loaded;
+
+				const std::string rawName = t_resourceName;
+				if (a_family != RE::BSShaderManager::ShaderEnum::kLighting) {
+					CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, rawName,
+						"TruePBR material '{}' is not a lighting material and is left as its vanilla keys.", rawName);
+					return loaded;
 				}
-				LoadContext context{ *a_data, a_stream, a_family, t_resourceName,
-					[](LoadContext& a_self) { func(&a_self.data, a_self.stream, a_self.family); } };
-				handler->handle(context);
+				ApplyJson(*a_data, rawName, *text, loaded);
+				return loaded;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -163,6 +141,6 @@ namespace cs::features::true_pbr
 		static bool create = false;
 		static bool load = false;
 		return engine::EnsureDetourInstalled<DBTraits_Create>(create, RE::ID::BSMaterialDB::DBTraits::Create, "BSMaterialDB::DBTraits::Create") &&
-		       engine::EnsureDetourInstalled<BSShaderData_LoadBinary>(load, RE::ID::BSShaderData::LoadBinary, "BSShaderData::LoadBinary");
+		       engine::EnsureDetourInstalled<BSShaderData_LoadFromJSONStream>(load, RE::ID::BSShaderData::LoadFromJSONStream, "BSShaderData::LoadFromJSONStream");
 	}
 }

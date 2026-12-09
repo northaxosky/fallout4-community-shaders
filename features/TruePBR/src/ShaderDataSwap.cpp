@@ -42,7 +42,7 @@ namespace cs::features::true_pbr
 
 		a_data.emitEnabled = m.emitEnabled;
 		a_data.emittanceMult = m.emittanceMult;
-		// The engine never tests emitEnabled; Part 1 encodes off as a black color.
+		// The engine never tests emitEnabled; vanilla files encode off as black.
 		a_data.emittanceColor = m.emitEnabled ? RE::NiColor{ m.emittanceColor[0], m.emittanceColor[1], m.emittanceColor[2] } : RE::NiColor{ 0.0f, 0.0f, 0.0f };
 
 		// Clearing every slot first empties greyscale (3), envmap (4) and the unused 9.
@@ -63,5 +63,41 @@ namespace cs::features::true_pbr
 		a_data.grayscaleToPaletteColor = false;
 
 		a_data.materialPath = a_record.name.c_str();
+	}
+
+	PbrMaterial VanillaValues(const RE::BSShaderData& a_data)
+	{
+		PbrMaterial m;
+		m.tileFlags = static_cast<std::uint32_t>(a_data.clampMode.get());
+		m.uvOffset = { a_data.uvOffset.x, a_data.uvOffset.y };
+		m.uvScale = { a_data.uvScale.x, a_data.uvScale.y };
+
+		m.alpha = a_data.alpha;
+		m.alphaBlend = a_data.alphaBlend ? 1 : 0;
+		m.blendSource = static_cast<std::uint32_t>(a_data.alphaSrcBlendMode.get());
+		m.blendDestination = static_cast<std::uint32_t>(a_data.alphaDestBlendMode.get());
+		m.alphaTestRef = static_cast<std::uint8_t>(a_data.alphaTestRef);
+		m.alphaTest = a_data.alphaTest;
+
+		m.refraction = a_data.refraction;
+		m.refractionFalloff = a_data.refractionFalloff;
+		m.refractionPower = a_data.refractionPower;
+		m.modelSpaceNormals = a_data.modelSpaceNormals;
+		m.externalEmittance = a_data.externalEmittance;
+
+		m.emitEnabled = a_data.emitEnabled;
+		m.emittanceMult = a_data.emittanceMult;
+		m.emittanceColor = { a_data.emittanceColor.r, a_data.emittanceColor.g, a_data.emittanceColor.b };
+
+		if (a_data.textureSet) {
+			const auto& names = a_data.textureSet->textureNames;
+			const auto name = [&](Slot a_slot) { return std::string(names[static_cast<std::size_t>(a_slot)].c_str()); };
+			m.textures[static_cast<std::size_t>(PbrTexture::kBaseColor)] = name(Slot::kBase);
+			m.textures[static_cast<std::size_t>(PbrTexture::kNormal)] = name(Slot::kNormal);
+			// The glow texture is bound only for the glowmap class.
+			if (a_data.glowmap)
+				m.textures[static_cast<std::size_t>(PbrTexture::kEmissive)] = name(Slot::kGlow);
+		}
+		return m;
 	}
 }
