@@ -145,9 +145,12 @@
 #	if defined(FO4_TRUE_PBR)
 #		include "FO4/TruePBR/Debug.hlsli"
 // FO4: variants that can shade a record; the rest keep the vanilla path.
-#		if TEXTURE && !BLEND && !LANDSCAPE && !INSTANCED && !TESSELLATE_DISP_HEIGHT && !(HAIR || EYE || FACE || SKIN_TINT || GRADIENT_REMAP || LOD_LANDSCAPE || TREE_ANIM || GRASS || PIPBOY_SCREEN || MENU_SCREEN || DISMEMBERMENT_MEATCUFF || BONE_TINTING)
+#		if TEXTURE && !LANDSCAPE && !INSTANCED && !TESSELLATE_DISP_HEIGHT && !(HAIR || EYE || FACE || SKIN_TINT || GRADIENT_REMAP || LOD_LANDSCAPE || TREE_ANIM || GRASS || PIPBOY_SCREEN || MENU_SCREEN || DISMEMBERMENT_MEATCUFF || BONE_TINTING)
 #			define FO4_TRUE_PBR_BRANCH
 #			include "FO4/TruePBR/Prepass.hlsli"
+#			if BLEND
+#				include "Common/Random.hlsli"
+#			endif
 #		endif
 #	endif
 #	if defined(FO4_TRUE_PBR_BRANCH)
@@ -670,7 +673,7 @@ struct PS_OUTPUT
 #	if defined(EXTENDED_MATERIALS)
 		float parallaxShadow = 1.0;
 #	endif
-#	if defined(TERRAIN_VARIATION_LOD) || defined(EMAT)
+#	if defined(TERRAIN_VARIATION_LOD) || defined(EMAT) || (defined(FO4_TRUE_PBR_BRANCH) && BLEND)
 		float screenNoise = Random::InterleavedGradientNoise(input.position.xy, SharedData::FrameCount);
 #	endif
 #	if defined(LOD_BLENDING) && (LANDSCAPE || GRASS) && VC
@@ -1231,21 +1234,21 @@ struct PS_OUTPUT
 		float4 eyeParams =
 			g_bEyeInstances[input.instanceIndex].alphaRefAndFlags;
 #	endif
+#	if (ALPHA_TEST || BLEND) && defined(EMAT_OBJECT) && defined(FO4_TRUE_PBR_BRANCH)
+		// FO4: upstream reads test and blend alpha at uvOriginal (Lighting.hlsl:1759,3232).
+		[branch] if (any(pbrUvDelta != 0.0))
+		{
+			albedoSample.a = SAMPLE_MATERIAL(g_tAlbedo, g_sAlbedo, geometricUv).a
+#		if VC
+		                     * input.vertexColor.a
+#		endif
+				;
+		}
+#	endif
 #	if ALPHA_TEST && !SKIN_TINT
 #		if EYE && COMBINED
 		clip(albedoSample.a - eyeParams.x);
 #		else
-#			if defined(EMAT_OBJECT) && defined(FO4_TRUE_PBR_BRANCH)
-		// Upstream tests alpha at the geometric uv; the vertex alpha multiply stays.
-		[branch] if (any(pbrUvDelta != 0.0))
-		{
-			albedoSample.a = SAMPLE_MATERIAL(g_tAlbedo, g_sAlbedo, geometricUv).a
-#				if VC
-		                     * input.vertexColor.a
-#				endif
-				;
-		}
-#			endif
 		clip(albedoSample.a - EmissiveColor_row0.w);
 #		endif
 #	endif
@@ -1798,16 +1801,24 @@ struct PS_OUTPUT
 			const float wetDarkening = WetnessControl_Spec.w == -1.0 ? 0.0 : saturate(WorldWetnessAndRainTransition.x);
 			surface.baseColor = TruePBRPrepass::WetDarkening(surface.baseColor, surface.metallic, wetDarkening);
 
+#		if BLEND
+			// FO4: upstream's stochasticBlend (Lighting.hlsl:3414); class travels with gloss.
+			const float stochasticBlend = screenNoise * screenNoise < output.albedo.w ? 1.0 : 0.0;
+			output.albedo.xyz = surface.baseColor;
+			output.normalOct.w = stochasticBlend;
+			output.auxA = float4(1.0 - surface.roughness, 0.0, 0.0, stochasticBlend);
+#		else
 			output.albedo = float4(surface.baseColor, 0.0);
-			output.material = 0.0;
 			output.auxA = float4(1.0 - surface.roughness, 0.0, 0.0, TruePBRRecord::ClassTag / 255.0);
+#		endif
+			output.material = 0.0;
 			float3 emission = 0.0;
 #		if GLOWMAP
 			[branch] if ((pbrRow.flags & TruePBRRecord::HasEmissive) != 0)
 				emission = TruePBRPrepass::Emission(glowMapSample.xyz, EmissiveColor_row0.xyz, asfloat(PrepassFeatureLane.z), encodedVertexColor);
 #		endif
 			output.specTint.xyz = emission;
-#		if defined(FO4_PREPASS_VERTEX_AO)
+#		if defined(FO4_PREPASS_VERTEX_AO) && !BLEND
 #			if VC
 			output.specTint.w = TruePBRPrepass::VertexOcclusion(encodedVertexColor);
 #			else
@@ -1823,6 +1834,14 @@ struct PS_OUTPUT
 				TruePBRDebug::ApplyParallax(pbrUvDelta, auxParallaxShadow, output.albedo.xyz, output.specTint.xyz);
 #		endif
 		}
+#		if BLEND
+		// A claimed draw that is not PBR keeps the class, normal and gloss beneath.
+		else if ((PrepassFeatureLane.x & PrepassLaneFlag::BlendedClass) != 0)
+		{
+			output.normalOct.w = 0.0;
+			output.auxA.w = 0.0;
+		}
+#		endif
 #	endif
 #	if defined(FO4_TRUE_PBR) && !LANDSCAPE
 		// FO4: landscape draws carry no lane.

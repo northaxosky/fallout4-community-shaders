@@ -1,5 +1,6 @@
 #include "PrepassClassifier.h"
 
+#include "../Shaders/FO4/TruePBR/Record.h"
 #include "MaterialTags.h"
 #include "Render/PrepassLane.h"
 
@@ -14,7 +15,10 @@ namespace cs::features::true_pbr
 			if (!a_draw.InWorldPrepass())
 				return {};
 			const auto* property = a_draw.LightingProperty();
-			return property && property->material ? Tags().Lookup(property->material) : engine::PrepassRecord{};
+			auto record = property && property->material ? Tags().Lookup(property->material) : engine::PrepassRecord{};
+			if (record.id != 0)
+				record.blendedClass = static_cast<std::uint8_t>(TruePBRRecord::ClassTag);
+			return record;
 		}
 	}
 
