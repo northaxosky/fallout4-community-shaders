@@ -6,7 +6,7 @@
 #include "Render/ShaderInjectionTargets.h"
 #include "Render/SharedData.h"
 #include "Utils/CSUtil.h"
-#include "Utils/ShaderSamplerBindings.h"
+#include "Utils/ShaderResourceUse.h"
 
 #include <chrono>
 #include <cstddef>
@@ -329,6 +329,10 @@ namespace cs::engine
 	bool ActiveShaderInjectionVariantHasAnyDefine(
 		ShaderInjectionTarget a_target,
 		std::span<const std::string_view> a_defines) noexcept;
+	// From the compiled reflection, so it follows every gate in the source.
+	[[nodiscard]] bool ActiveShaderInjectionVariantBinds(
+		ShaderInjectionTarget a_target,
+		const render::SlotBlock& a_block) noexcept;
 	// Draws this injection frame that ran the native pixel shader.
 	[[nodiscard]] std::uint64_t GetShaderInjectionNativeDraws(ShaderInjectionTarget a_target) noexcept;
 	ShaderInjectionTargetSnapshot GetShaderInjectionTargetSnapshot(ShaderInjectionTarget a_target);

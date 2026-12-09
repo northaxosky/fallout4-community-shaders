@@ -8,6 +8,7 @@
 #include "Render/RenderHooks.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjection.h"
+#include "Render/ShaderObservers.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSBuffer.h"
@@ -57,6 +58,8 @@ namespace cs::engine
 		constexpr std::size_t kVertexAOSlot = 4;
 		// Policy bit beside the phase: mask MRT4 alpha for a hair blend.
 		constexpr std::uint32_t kHairPolicy = 1u << 8;
+		// Policy bit beside the phase: MRT3 alpha takes the claimed class.
+		constexpr std::uint32_t kClassPolicy = 1u << 9;
 		constexpr std::uint32_t kPhasePolicyMask = kHairPolicy - 1;
 
 		struct AuxClaim
@@ -72,12 +75,14 @@ namespace cs::engine
 
 		// Render thread only.
 		PrepassExtraWritePhase g_phase = PrepassExtraWritePhase::kNative;
+		std::uint8_t g_blendedClass = 0;
 		render::DerivedBlendStateCache g_blend{ "PrepassExtraTargets/Blend" };
 		std::atomic<std::uint64_t> g_finalizedDraws{ 0 };
 		std::atomic<std::uint64_t> g_derivedBinds{ 0 };
 		std::atomic<std::uint64_t> g_derivedSeenAsSource{ 0 };
 		std::atomic<std::uint64_t> g_unscopedSkips{ 0 };
 		std::atomic<std::uint64_t> g_nullBlendDraws{ 0 };
+		std::atomic<std::uint64_t> g_blendedClassBinds{ 0 };
 
 		// Frame bindings track only the pixel and compute stages.
 		template <class Fn>
@@ -211,7 +216,15 @@ namespace cs::engine
 			return color && (!a_holder.BlendEnable || coverage);
 		}
 
-		std::optional<D3D11_BLEND_DESC> DeriveBlend(D3D11_BLEND_DESC a_desc, PrepassExtraWritePhase a_phase, bool a_hair)
+		// The derived state takes MRT3 alpha from the blend factor.
+		bool WritesClass(ID3D11BlendState* a_state) noexcept
+		{
+			D3D11_BLEND_DESC desc{};
+			a_state->GetDesc(&desc);
+			return desc.IndependentBlendEnable && desc.RenderTarget[kMaterialHolderSlot].SrcBlendAlpha == D3D11_BLEND_BLEND_FACTOR;
+		}
+
+		std::optional<D3D11_BLEND_DESC> DeriveBlend(D3D11_BLEND_DESC a_desc, PrepassExtraWritePhase a_phase, bool a_hair, bool a_class)
 		{
 			const auto expand = [&a_desc] {
 				if (a_desc.IndependentBlendEnable)
@@ -259,6 +272,16 @@ namespace cs::engine
 					a_desc.RenderTarget[kVertexAOSlot].RenderTargetWriteMask &= static_cast<std::uint8_t>(~D3D11_COLOR_WRITE_ENABLE_ALPHA);
 					changed = true;
 				}
+				// Shader alpha is a 0/1 stochastic coverage, so the class lands whole or not at all.
+				if (a_class && holder.BlendEnable && WritesMaterial(holder)) {
+					expand();
+					auto& classTarget = a_desc.RenderTarget[kMaterialHolderSlot];
+					classTarget.SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR;
+					classTarget.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+					classTarget.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+					classTarget.RenderTargetWriteMask |= D3D11_COLOR_WRITE_ENABLE_ALPHA;
+					changed = true;
+				}
 				return changed ? std::optional{ a_desc } : std::nullopt;
 			}
 			expand();
@@ -296,15 +319,22 @@ namespace cs::engine
 				return;
 			}
 			const auto phase = g_phase;
-			const auto policy = static_cast<std::uint32_t>(phase) | (a_hair ? kHairPolicy : 0);
-			auto* const target = g_blend.Resolve(bound.get(), policy, [phase, a_hair](const D3D11_BLEND_DESC& a_desc) {
-				return DeriveBlend(a_desc, phase, a_hair);
+			// Only a variant with the PBR branch writes the stochastic coverage.
+			const bool claimed = g_blendedClass != 0 && phase == PrepassExtraWritePhase::kNative &&
+			                     ActiveShaderInjectionVariantBinds(ShaderInjectionTarget::kDeferredPrepass, render::kTruePBRRecordTableSlot);
+			const auto policy = static_cast<std::uint32_t>(phase) | (a_hair ? kHairPolicy : 0) | (claimed ? kClassPolicy : 0);
+			auto* const target = g_blend.Resolve(bound.get(), policy, [phase, a_hair, claimed](const D3D11_BLEND_DESC& a_desc) {
+				return DeriveBlend(a_desc, phase, a_hair, claimed);
 			});
 			if (target == bound.get())
 				return;
 			if (!CaptureShaderInjectionBlendState(a_context)) {
 				g_unscopedSkips.fetch_add(1, std::memory_order_relaxed);
 				return;
+			}
+			if (claimed && WritesClass(target)) {
+				factor[3] = g_blendedClass / 255.0f;
+				g_blendedClassBinds.fetch_add(1, std::memory_order_relaxed);
 			}
 			a_context->OMSetBlendState(target, factor, sampleMask);
 			g_derivedBinds.fetch_add(1, std::memory_order_relaxed);
@@ -357,12 +387,21 @@ namespace cs::engine
 
 	namespace
 	{
+		void KeepBlendedClass(RE::BSShader*, RE::BSRenderPass*) noexcept {}
+
+		void ClearBlendedClass(RE::BSShader*, RE::BSRenderPass*) noexcept
+		{
+			g_blendedClass = 0;
+		}
+
 		bool EnsureHooked()
 		{
 			if (!g_hooked) {
 				g_hooked = RegisterPreDeferredPrePass(&BeginPrepass, kBeginPriority) &&
 				           RegisterPostDeferredPrePass(&PublishTargets) &&
 				           RegisterShaderInjectionFinalizer(ShaderInjectionTarget::kDeferredPrepass, &FinalizeTargets);
+				if (g_hooked)
+					ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { &KeepBlendedClass, &ClearBlendedClass });
 			}
 			return g_hooked;
 		}
@@ -449,6 +488,11 @@ namespace cs::engine
 		g_phase = _previous;
 	}
 
+	void SetPrepassBlendedClass(std::uint8_t a_class) noexcept
+	{
+		g_blendedClass = a_class;
+	}
+
 	void WritePrepassExtraTargetTelemetry(telemetry::Sink& a_sink)
 	{
 		auto census = g_blend.TakeCensus();
@@ -459,10 +503,11 @@ namespace cs::engine
 			.Field("derived_seen_as_source", g_derivedSeenAsSource.load(std::memory_order_relaxed))
 			.Field("unscoped_skips", g_unscopedSkips.load(std::memory_order_relaxed))
 			.Field("null_blend_draws", g_nullBlendDraws.load(std::memory_order_relaxed))
+			.Field("blended_class_binds", g_blendedClassBinds.load(std::memory_order_relaxed))
 			.Field("cache_entries", census.size());
 		std::size_t index = 0;
 		for (const auto& entry : census) {
-			a_sink.Field(std::format("state_{}", index++), std::format("phase={} hair={} derived={} uses={} {}", kPhaseNames[entry.policy & kPhasePolicyMask], (entry.policy & kHairPolicy) != 0, entry.derived, entry.uses, entry.description));
+			a_sink.Field(std::format("state_{}", index++), std::format("phase={} hair={} class={} derived={} uses={} {}", kPhaseNames[entry.policy & kPhasePolicyMask], (entry.policy & kHairPolicy) != 0, (entry.policy & kClassPolicy) != 0, entry.derived, entry.uses, entry.description));
 		}
 	}
 

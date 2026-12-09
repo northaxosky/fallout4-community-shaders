@@ -194,10 +194,10 @@ namespace cs::engine::injection
 		std::atomic<bool> pendingObserved{ false };
 		// Published after preparation stores its final compilation (or none).
 		std::atomic<bool> settled{ false };
-		std::atomic<util::ShaderSamplerUse> samplers{ util::ShaderSamplerUse{} };
+		std::atomic<util::ShaderResourceUse> samplers{ util::ShaderResourceUse{} };
 		// Render thread: PS sampler slots its last engine-flush dispatch bound.
 		std::uint16_t samplerRequests = 0;
-		static_assert(std::atomic<util::ShaderSamplerUse>::is_always_lock_free);
+		static_assert(std::atomic<util::ShaderResourceUse>::is_always_lock_free);
 	};
 
 	struct Service

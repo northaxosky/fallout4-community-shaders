@@ -28,6 +28,8 @@ namespace PrepassLaneFlag
 		ObjectLOD = 1,
 		TerrainVariation = 2,
 		ExtendedMaterials = 4,
-		HumanSkin = 8;
+		HumanSkin = 8,
+		// Set by the lane: the draw's blend writes its class into MRT3 alpha.
+		BlendedClass = 16;
 }
 #endif

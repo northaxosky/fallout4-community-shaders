@@ -13,7 +13,7 @@
 #include "ScreenSpaceGIConstants.h"
 #include "ShaderTestCache.h"
 #include "SubsurfaceScatteringConstants.h"
-#include "Utils/ShaderSamplerBindings.h"
+#include "Utils/ShaderResourceUse.h"
 
 #include <algorithm>
 #include <array>
@@ -520,7 +520,7 @@ namespace
 			BindPoint(consumer.Get(), "DirectionalShadowLights") != cs::render::kVolumetricShadowsLightsSlot)
 			return "consumer: ABI slot mismatch";
 		// Injection binds the host sampler only for shaders declaring it by name.
-		const auto use = cs::util::ReflectShaderSamplers(consumerBlob->GetBufferPointer(), consumerBlob->GetBufferSize());
+		const auto use = cs::util::ReflectShaderResources(consumerBlob->GetBufferPointer(), consumerBlob->GetBufferSize());
 		if (!use || !use->hostLinearClamp)
 			return "consumer: host sampler not detected by name and slot";
 		D3D11_SHADER_INPUT_BIND_DESC lights{};

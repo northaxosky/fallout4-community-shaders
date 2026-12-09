@@ -210,6 +210,7 @@ namespace cs::features
 			.Field("texture_warnings", Notices().WarningCount())
 			.Field("textured_draws", lanes.textured)
 			.Field("bakes_kept_immediate", lanes.keptImmediate)
+			.Field("blended_class_claims", lanes.blendedClaims)
 			.Field("live_tags", Tags().Count())
 			.Field("retag_conflicts", Tags().Conflicts())
 			.Field("foreign_material_path", Tags().ForeignPaths())

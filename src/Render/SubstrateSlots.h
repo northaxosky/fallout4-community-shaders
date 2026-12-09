@@ -171,4 +171,13 @@ namespace cs::render
 		&kSkylightingCoverageSlot, &kSkylightingShadowVisibilitySlot, &kTerrainShadowsHeightSlot,
 		&kVanillaPbrEnvironmentSlot, &kLlfTiledSlot
 	};
+
+	// Position in kSlotTable; kSlotTable.size() for an unlisted block.
+	[[nodiscard]] constexpr std::size_t SlotTableIndex(const SlotBlock& a_block) noexcept
+	{
+		std::size_t index = 0;
+		while (index < kSlotTable.size() && kSlotTable[index] != &a_block)
+			++index;
+		return index;
+	}
 }

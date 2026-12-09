@@ -412,9 +412,9 @@ namespace cs::engine
 		void DispatchTarget(
 			const PublishedTarget& a_target,
 			ID3D11DeviceContext* a_context,
-			util::ShaderSamplerUse a_samplers) noexcept
+			util::ShaderResourceUse a_samplers) noexcept
 		{
-			const auto previousMask = std::exchange(t_samplerMask, a_samplers.declared);
+			const auto previousMask = std::exchange(t_samplerMask, static_cast<std::uint16_t>(a_samplers.declared));
 			if (a_samplers.hostLinearClamp) {
 				auto* sampler = render::GetLinearClampSampler();
 				BindInjectionSamplers(a_context, render::kLinearClampSamplerSlot, 1, &sampler);
@@ -721,6 +721,14 @@ namespace cs::engine
 	{
 		const auto* defines = GetActiveShaderInjectionVariantDefines(a_target);
 		return defines && std::ranges::any_of(a_defines, [&](std::string_view a_define) { return defines->contains(a_define); });
+	}
+
+	bool ActiveShaderInjectionVariantBinds(
+		ShaderInjectionTarget a_target,
+		const render::SlotBlock& a_block) noexcept
+	{
+		const auto* variant = t_activeVariant;
+		return variant && variant->target == a_target && variant->samplers.load(std::memory_order_relaxed).Binds(a_block);
 	}
 
 	const ShaderInjectionDefines* GetActiveShaderInjectionVariantDefines(

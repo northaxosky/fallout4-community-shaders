@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "PCH.h"
 #include "Render/Engine.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassTechnique.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderHookSupport.h"
@@ -64,6 +65,7 @@ namespace cs::engine
 		std::atomic<std::uint64_t> g_laneUnavailable{ 0 };
 		std::atomic<std::uint64_t> g_laneTextured{ 0 };
 		std::atomic<std::uint64_t> g_laneKeptImmediate{ 0 };
+		std::atomic<std::uint64_t> g_laneBlendedClaims{ 0 };
 		std::atomic_bool g_inWorldPrepass{ false };
 
 		// Stock never reads the cb2 pad before material flags.
@@ -84,6 +86,7 @@ namespace cs::engine
 			std::int32_t offset;  // -1 when unresolved
 			// Baked draws cannot carry plugin textures, so they stay immediate.
 			bool keepImmediate = false;
+			std::uint8_t blendedClass = 0;
 			RE::BSGraphics::TextureAddressMode addressMode = RE::BSGraphics::TextureAddressMode::kWrap_S_Wrap_T;
 			std::array<const RE::BSGraphics::Texture*, kRecordTextureCount> textures{};
 		};
@@ -158,6 +161,19 @@ namespace cs::engine
 				a_request.addressMode = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->textureClampMode;
 		}
 
+		// A baked record binds its own blend state, so the claim needs the draw immediate.
+		void ResolveBlendedClass(const PrepassRecord& a_record, PrepassLaneRequest& a_request) noexcept
+		{
+			if (a_request.path == PrepassBakePath::kCommandBuffer) {
+				a_request.keepImmediate = true;
+				return;
+			}
+			if (!g_recordClassifier.owner->IsEnabled())
+				return;
+			a_request.blendedClass = a_record.blendedClass;
+			a_request.payload.flags |= PrepassLaneFlag::BlendedClass;
+		}
+
 		void BindRecordTextures(const PrepassLaneRequest& a_request) noexcept
 		{
 			if (a_request.payload.texturesBound == 0)
@@ -202,6 +218,8 @@ namespace cs::engine
 				request.payload.recordId = record.id;
 				if (record.id != 0)
 					ResolveRecordTextures(record, draw, request);
+				if (record.blendedClass != 0 && (request.descriptor & prepass_technique::kBlend) != 0)
+					ResolveBlendedClass(record, request);
 			}
 			if (request.payload.recordId != 0) {
 				if (const auto* property = draw.LightingProperty())
@@ -220,10 +238,14 @@ namespace cs::engine
 				RE::BSRenderPass* a_pass)
 			{
 				if (!g_prepassLaneActive || !a_pass || (a_pass->passEnum & kPrepassLandscapeBit) != 0) {
+					SetPrepassBlendedClass(0);
 					func(a_self, a_pass);
 					return;
 				}
 				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kImmediate);
+				SetPrepassBlendedClass(request.blendedClass);
+				if (request.blendedClass != 0)
+					g_laneBlendedClaims.fetch_add(1, std::memory_order_relaxed);
 				{
 					const util::ScopedValue scope{ t_prepassLane, &request };
 					func(a_self, a_pass);
@@ -376,7 +398,8 @@ namespace cs::engine
 	{
 		return {
 			g_laneBaked.load(std::memory_order_relaxed), g_laneUnavailable.load(std::memory_order_relaxed),
-			g_laneTextured.load(std::memory_order_relaxed), g_laneKeptImmediate.load(std::memory_order_relaxed)
+			g_laneTextured.load(std::memory_order_relaxed), g_laneKeptImmediate.load(std::memory_order_relaxed),
+			g_laneBlendedClaims.load(std::memory_order_relaxed)
 		};
 	}
 

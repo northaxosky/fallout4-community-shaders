@@ -82,6 +82,9 @@ namespace cs::engine
 		PrepassExtraWritePhase _previous;
 	};
 
+	// Render thread, from SetupGeometry; the draw's restore clears it. 0 is none.
+	void SetPrepassBlendedClass(std::uint8_t a_class) noexcept;
+
 	void WritePrepassExtraTargetTelemetry(telemetry::Sink& a_sink);
 	// The target's SRV for a compute consumer; null unless written this frame.
 	[[nodiscard]] ID3D11ShaderResourceView* GetPrepassExtraTargetSRV(PrepassExtraTargetId a_id) noexcept;

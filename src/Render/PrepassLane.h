@@ -92,6 +92,8 @@ namespace cs::engine
 	struct PrepassRecord
 	{
 		std::uint16_t id = 0;  // 0 is none
+		// MRT3 class a blended draw writes while the owner is enabled; 0 is none.
+		std::uint8_t blendedClass = 0;
 		std::array<RE::NiTexture*, static_cast<std::size_t>(PrepassRecordTexture::kCount)> textures{};
 
 		[[nodiscard]] bool HasTextures() const noexcept
@@ -112,7 +114,8 @@ namespace cs::engine
 		std::uint64_t baked = 0;          // draws whose lane was written
 		std::uint64_t unavailable = 0;    // landscape excluded
 		std::uint64_t textured = 0;       // immediate draws that bound a record texture
-		std::uint64_t keptImmediate = 0;  // bakes skipped for record textures
+		std::uint64_t keptImmediate = 0;  // bakes skipped for record textures or a blended class
+		std::uint64_t blendedClaims = 0;  // immediate draws that claimed a blended class
 	};
 
 	struct PrepassClassifierStats
