@@ -148,9 +148,13 @@ namespace VanillaPBR
 		                  BRDF::F_Schlick(f0, 1.0.xxx, VdotH) * BRDF::GGXEnergyCompensation(roughness, NdotV, f0);
 		if (masked)
 			specular *= intensity;
+		// FO4: stock's specMag ceiling, scaled as a whole to keep metal hue.
+		float peak = max3(specular);
+		float ceiling = 15.0 * intensity;
+		if (peak > ceiling)
+			specular *= ceiling / peak;
 		// FO4: native specular accumulation is not divided by three.
-		float outputScale = NdotL * Math::PI;
-		return min(specular * outputScale, 15.0 * intensity * outputScale);
+		return specular * (NdotL * Math::PI);
 	}
 
 #ifdef VANILLA_PBR_FULLSCREEN_DEBUG

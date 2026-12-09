@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Vanilla PBR: nearby lights no longer make glossy surfaces flash or blow out; highlights stop at vanilla's brightness limit.
 - Light Limit Fix: lamp reflections on water are no longer three times brighter than vanilla, and lights set to skip water no longer reflect on it.
 - Upscaling: with DLSS or FSR at the waterline, the view above the water now fills the screen instead of a top-left rectangle.
 - HDR Display: bright sight dots no longer spread a square glow over the weapon when aiming.
