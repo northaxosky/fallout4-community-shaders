@@ -180,6 +180,8 @@ namespace cs::render
 		ID3D11PixelShader* GetDepthRefractionUpscalePS();
 		winrt::com_ptr<ID3D11PixelShader> chainInputsUpscalePS;
 		ID3D11PixelShader* GetChainInputsUpscalePS();
+		winrt::com_ptr<ID3D11PixelShader> aboveWaterStencilUpscalePS;
+		ID3D11PixelShader* GetAboveWaterStencilUpscalePS();
 
 		winrt::com_ptr<ID3D11VertexShader> upscaleVS;
 		ID3D11VertexShader* GetUpscaleVS();
@@ -187,6 +189,7 @@ namespace cs::render
 		ID3D11PixelShader* GetSpatialFallbackPS();
 
 		winrt::com_ptr<ID3D11DepthStencilState> upscaleDepthStencilState;
+		winrt::com_ptr<ID3D11DepthStencilState> aboveWaterStencilState;
 		winrt::com_ptr<ID3D11BlendState> upscaleBlendState;
 		winrt::com_ptr<ID3D11RasterizerState> upscaleRasterizerState;
 
@@ -204,6 +207,8 @@ namespace cs::render
 		// FO4 creates neither the copyable refraction normals nor a full-size depth copy that upstream samples.
 		std::unique_ptr<cs::buffer::Texture2D> refractionNormalsCopy;
 		std::unique_ptr<cs::buffer::Texture2D> sceneDepthCopy;
+		winrt::com_ptr<ID3D11ShaderResourceView> sceneStencilSRV;
+		ID3D11ShaderResourceView* GetSceneStencilSRV();
 		std::unique_ptr<cs::buffer::Texture2D> pipboyMaskCopy;
 		std::unique_ptr<cs::buffer::Texture2D> vatsMaskFull;
 		std::unique_ptr<cs::buffer::Texture2D> motionVectorSourceCopy;
@@ -247,6 +252,7 @@ namespace cs::render
 		// Full-extent copies of what the imagespace chain reads at plain UV.
 		void UpscaleChainInputs();
 		void UpscaleDepth(ID3D11DeviceContext* a_context);
+		void UpscaleAboveWaterStencil(ID3D11DeviceContext* a_context, ID3D11DepthStencilView* a_depthDSV);
 		void UpscaleMotionAndMasks(ID3D11DeviceContext* a_context);
 		// kSkipped is transient: no provider work.
 		temporal::ProviderResultCode Upscale();

@@ -648,6 +648,36 @@ namespace cs::render
 
 		ID3D11ShaderResourceView* nullPSResources[2] = { nullptr, nullptr };
 		a_context->PSSetShaderResources(0, ARRAYSIZE(nullPSResources), nullPSResources);
+
+		UpscaleAboveWaterStencil(a_context, depthDSV);
+	}
+
+	void TemporalRenderer::UpscaleAboveWaterStencil(
+		ID3D11DeviceContext* a_context, ID3D11DepthStencilView* a_depthDSV)
+	{
+		// Split-screen depth of field is the only chain reader of this stencil.
+		auto* splitScreenEffect = cs::engine::GetImageSpaceEffect(
+			RE::ImageSpaceManager::ImageSpaceEffectEnum::EFFECT_DEPTH_OF_FIELD_SPLIT_SCREEN);
+		if (!splitScreenEffect || !splitScreenEffect->IsActive() || !aboveWaterStencilState) {
+			return;
+		}
+		auto* stencilSRV = GetSceneStencilSRV();
+		auto* stencilPS = GetAboveWaterStencilUpscalePS();
+		if (!stencilSRV || !stencilPS) {
+			return;
+		}
+		cs::render::annotation::ScopedEvent annotationScope("Upscaling::UpscaleAboveWaterStencil");
+
+		a_context->ClearDepthStencilView(a_depthDSV, D3D11_CLEAR_STENCIL, 0.0f, 0);
+		a_context->OMSetRenderTargets(0, nullptr, a_depthDSV);
+		a_context->OMSetDepthStencilState(aboveWaterStencilState.get(), 0xFF);
+		a_context->PSSetShaderResources(0, 1, &stencilSRV);
+		a_context->PSSetShader(stencilPS, nullptr, 0);
+		a_context->Draw(3, 0);
+		a_context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
+
+		ID3D11ShaderResourceView* nullSource = nullptr;
+		a_context->PSSetShaderResources(0, 1, &nullSource);
 	}
 
 	void TemporalRenderer::UpscaleMotionAndMasks(ID3D11DeviceContext* a_context)

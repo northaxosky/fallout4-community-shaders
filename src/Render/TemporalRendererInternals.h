@@ -72,6 +72,7 @@ namespace cs::render::renderer_detail
 	constexpr const wchar_t* kSanitizeColorPath = L"Data\\Shaders\\FO4\\Upscaling\\SanitizeColorCS.hlsl";
 	constexpr const wchar_t* kDepthRefractionUpscalePath = L"Data\\Shaders\\FO4\\Upscaling\\DepthRefractionUpscalePS.hlsl";
 	constexpr const wchar_t* kChainInputsUpscalePath = L"Data\\Shaders\\FO4\\Upscaling\\ChainInputsUpscalePS.hlsl";
+	constexpr const wchar_t* kAboveWaterStencilUpscalePath = L"Data\\Shaders\\FO4\\Upscaling\\AboveWaterStencilUpscalePS.hlsl";
 	constexpr const wchar_t* kUpscaleVSPath = L"Data\\Shaders\\FO4\\Upscaling\\UpscaleVS.hlsl";
 	constexpr const wchar_t* kSpatialFallbackPath =
 		L"Data\\Shaders\\Upscaling\\SpatialFallbackPS.hlsl";

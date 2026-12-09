@@ -66,12 +66,14 @@ namespace cs::settings
 		{
 			std::string debugViewFeature;
 			std::string debugView;
+			bool wumbo = false;
 		};
 
 		inline constexpr Schema kMenu{
 			std::tuple{
 				Field{ "debug_view_feature", "Feature owning the selected fullscreen debug view.", &Menu::debugViewFeature },
-				Field{ "debug_view", "Selected fullscreen debug view; empty disables it.", &Menu::debugView } }
+				Field{ "debug_view", "Selected fullscreen debug view; empty disables it.", &Menu::debugView },
+				Field{ "wumbo", "Wumbo.", &Menu::wumbo } }
 		};
 
 		struct Preset

@@ -28,7 +28,7 @@ namespace cs::render
 		~PresentationHost();
 
 		// a_provider: the admitted FG provider, or null for the D3D11 presenter.
-		[[nodiscard]] HRESULT Initialize(InteropBridge& a_bridge,
+		[[nodiscard]] temporal::ProviderResult Initialize(InteropBridge& a_bridge,
 			ID3D11Device* a_device, ID3D11DeviceContext* a_context,
 			const DXGI_SWAP_CHAIN_DESC& a_desc, temporal::IFrameGenerationProvider* a_provider,
 			TemporalPresentationCallbacks a_callbacks);

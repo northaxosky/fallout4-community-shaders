@@ -72,6 +72,14 @@ namespace cs::render::temporal
 				.failureDomain = a_domain };
 		}
 
+		[[nodiscard]] static ProviderResult FailHresult(
+			std::string a_message, FailureDomain a_domain, HRESULT a_result)
+		{
+			auto failure = Fail(std::move(a_message), a_domain);
+			failure.hresult = a_result;
+			return failure;
+		}
+
 		[[nodiscard]] bool Succeeded() const noexcept
 		{
 			return code == ProviderResultCode::kSuccess;

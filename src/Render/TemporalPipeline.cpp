@@ -960,7 +960,7 @@ namespace cs::render
 			return std::nullopt;
 		}
 
-		HRESULT proxyResult = E_FAIL;
+		temporal::ProviderResult hostResult;
 		try {
 			// A failed bridge leaves D3D11 presentation intact.
 			const HRESULT bridgeResult = !request.NeedsBridge() ? S_OK : _impl->bridge.Initialize(a_context.adapter, device, immediateContext, _impl->interop, [this] {
@@ -977,7 +977,7 @@ namespace cs::render
 			std::string refusal;
 			auto* presentation = _impl->StartupFrameGeneration(request, refusal);
 			_impl->frameGenerationFallback = refusal;
-			proxyResult = _impl->host.Initialize(
+			hostResult = _impl->host.Initialize(
 				_impl->bridge, device, immediateContext, *a_context.swapChainDesc,
 				presentation,
 				TemporalPresentationCallbacks{
@@ -1081,30 +1081,26 @@ namespace cs::render
 					temporal::FailureDomain::kTransport,
 					"Presentation host rollback failed after initialization error.");
 			}
-			PostFailure(temporal::FailureDomain::kTransport, e.what());
+			hostResult = temporal::ProviderResult::Fail(e.what(), temporal::FailureDomain::kTransport);
 		} catch (...) {
 			if (FAILED(_impl->host.Rollback())) {
 				PostFailure(
 					temporal::FailureDomain::kTransport,
 					"Presentation host rollback failed after initialization error.");
 			}
-			PostFailure(
-				temporal::FailureDomain::kTransport,
-				"Presentation host construction raised a non-standard exception.");
+			hostResult = temporal::ProviderResult::Fail(
+				"non-standard exception", temporal::FailureDomain::kTransport);
 		}
-		if (FAILED(proxyResult) || !_impl->host.GetProxy()) {
+		if (!hostResult.Succeeded()) {
 			// Native presentation: no bridge, no external super resolution.
 			(void)_impl->bridge.Rollback();
 			immediateContext->Release();
 			device->Release();
 			_impl->creationState.store(TemporalCreationState::kNative,
 				std::memory_order_release);
-			if (SUCCEEDED(proxyResult)) {
-				proxyResult = E_FAIL;
-			}
-			L->error(
-				"Presentation host construction failed ({:#010x}); native creation remains safe",
-				static_cast<std::uint32_t>(proxyResult));
+			PostFailure(hostResult.failureDomain,
+				temporal::FormatProviderFailure("Start the presentation host", hostResult) +
+					"; native presentation remains active.");
 			return std::nullopt;
 		}
 

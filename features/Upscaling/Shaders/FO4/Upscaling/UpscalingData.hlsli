@@ -8,4 +8,9 @@ cbuffer UpscalingData : register(b0)
 	float2 Jitter;
 };
 
+uint2 NearestSourceTexel(float2 position, float2 allocation)
+{
+	return min(uint2(position * (TrueSamplingDim / allocation)), uint2(TrueSamplingDim) - 1);
+}
+
 #endif

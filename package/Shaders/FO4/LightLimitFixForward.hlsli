@@ -110,7 +110,7 @@ namespace FO4LightLimitFix
 		return result;
 	}
 
-	// FO4: 3x the native water specular lane; the caller applies Fresnel.
+	// FO4: native water specular lane; the caller applies Fresnel.
 	float3 GetWaterSpecularLighting(float3 viewPosition, float3 worldPosition, float3 normal, float specularPower, float2 screenPosition)
 	{
 		float3 viewDirection = normalize(worldPosition);
@@ -120,7 +120,7 @@ namespace FO4LightLimitFix
 		[loop] for (uint i = 0; i < lightCount; i++)
 		{
 			LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[lightOffset + i]];
-			if (IsClusterLightSkipped(light))
+			if (IsClusterLightSkipped(light) || (light.lightFlags & LightLimitFix::LightFlags::NoWater) != 0)
 				continue;
 			float3 lightDirection = light.positionWS.xyz - worldPosition;
 			float distance = length(lightDirection);
@@ -132,7 +132,7 @@ namespace FO4LightLimitFix
 			[branch] if (HasLocalShadow(light)) lightColor = ApplyLocalShadow(light, lightColor, viewPosition, worldPosition, towardLight, screenPosition);
 			result += lightColor;
 		}
-		return result * 3;
+		return result;
 	}
 }
 #endif
