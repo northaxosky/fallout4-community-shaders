@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Light Limit Fix: lamp reflections on water are no longer three times brighter than vanilla, and lights set to skip water no longer reflect on it.
 - Upscaling: with DLSS or FSR at the waterline, the view above the water now fills the screen instead of a top-left rectangle.
 - HDR Display: bright sight dots no longer spread a square glow over the weapon when aiming.
 - Shader Fixes: the sun glare and lens flares fade behind terrain and buildings instead of showing through gaps between distant ridges.

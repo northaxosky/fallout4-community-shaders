@@ -15,6 +15,7 @@ namespace cs::features::light_limit_fix
 		kSimple = 1 << 2,
 		kShadowCaster = 1 << 3,
 		kLocalShadow = 1 << 4,
+		kNoWater = 1 << 6,
 		kInitialised = 1 << 8,
 		kDisabled = 1 << 9,
 		kInverseSquare = 1 << 10,
