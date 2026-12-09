@@ -7,7 +7,8 @@
 | Divergence | Roughness, ambient occlusion and F0 are material inputs of the lighting pass | Carried through the deferred G-buffer: roughness and occlusion are 8-bit, F0 is 11/11/10-bit float | FO4 lights deferred |
 | Divergence | Wet surfaces gain a water lobe | Native wetness smooths and darkens them | Wetness Effects is not ported |
 | Divergence | Screen-space occlusion applies to the lit color | Without SSGI, native SSAO occludes only the ambient diffuse and the environment of a PBR pixel | Direct light and emission are not ambient |
-| Divergence | Each pixel shades one surface | Blended edges between PBR and non-PBR surfaces mix parameters, and the class follows 50% coverage | Deferred G-buffer |
+| Divergence | Each pixel shades one surface | Terrain blend edges between PBR and non-PBR surfaces mix parameters, and the class follows 50% coverage | Deferred G-buffer |
+| Divergence | Blended decals are lit per layer | Decals blend into the G-buffer: color, emission, F0 and occlusion by coverage; normal, roughness and class stochastically, on PBR decals only | FO4 lights deferred |
 | Divergence | No-specular and attenuation-only lights are separate permutations | Tiled lights map attenuation-only and no-specular flags as the raster families do | One tiled shader serves every light |
 | N/A | Point-light parallax soft shadows on PBR surfaces | Not applied | See Extended Materials |
 | Pending | Interlayer parallax of two-layer materials | Those records render flat | Needs the two-layer lobe |
