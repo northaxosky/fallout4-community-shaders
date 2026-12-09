@@ -20,6 +20,7 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
+#include "TextureSetHooks.h"
 #include "Utils/CSUtil.h"
 
 #include <DearModdingUI/Client.h>
@@ -160,7 +161,7 @@ namespace cs::features
 			return;
 		}
 		// Tag hooks first and the parse last, so a partial install tags nothing.
-		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallMaterialLoadHooks()) {
+		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallTextureSetHooks() || !true_pbr::InstallMaterialLoadHooks()) {
 			FailLoad("True PBR material hooks failed to install.");
 			return;
 		}
@@ -214,6 +215,7 @@ namespace cs::features
 			.Field("live_tags", Tags().Count())
 			.Field("retag_conflicts", Tags().Conflicts())
 			.Field("foreign_material_path", Tags().ForeignPaths())
+			.Field("texture_sets_cleared", TextureSetStats().cleared)
 			.Field("float_emissive_requested", _floatEmissiveRequested.load(std::memory_order_relaxed))
 			.Field("float_emissive", _emissiveFormat.load(std::memory_order_relaxed) == DXGI_FORMAT_R16G16B16A16_FLOAT)
 			.Field("emissive_clamp_frames", _clampFrames.load(std::memory_order_relaxed))
