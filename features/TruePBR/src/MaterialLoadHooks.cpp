@@ -34,16 +34,9 @@ namespace cs::features::true_pbr
 				"TruePBR material '{}' is not applied: {}", a_name, a_reason);
 		}
 
-		// Shared tail of every carrier: ingest the decoded material, then swap it in.
+		// Mesh tail: only a lighting texture set can take the swap.
 		void ApplyDecoded(RE::BSShaderData& a_data, const std::string& a_name, DecodeResult a_decoded)
 		{
-			if (!a_decoded) {
-				Reject(a_name, a_decoded.error());
-				return;
-			}
-			for (const auto& unknown : a_decoded->unknown)
-				L->warn("TruePBR material '{}' ignores unknown '{}'.", a_name, unknown);
-
 			if (!a_data.textureSet) {
 				Reject(a_name, "the vanilla keys give no texture set");
 				return;
@@ -52,22 +45,8 @@ namespace cs::features::true_pbr
 				Reject(a_name, "the vanilla keys make it skin tint, facegen or hair, which this version does not swap");
 				return;
 			}
-
-			auto ingested = Records().Ingest(a_name, std::move(a_decoded->material));
-			if (!ingested) {
-				Reject(a_name, ingested.error().errors.front());
-				return;
-			}
-			const auto& record = *ingested->record;
-			if (ingested->outcome == IngestOutcome::kPublished) {
-				for (const auto& warning : ingested->warnings)
-					L->warn("TruePBR material '{}': {}", a_name, warning);
-				L->debug("TruePBR material '{}' is record {}.", a_name, record.id);
-			} else if (ingested->outcome == IngestOutcome::kChangedOnDisk) {
-				CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, a_name,
-					"TruePBR material '{}' changed on disk; restart to apply.", a_name);
-			}
-			ShaderDataSwap(a_data, record);
+			if (const auto* record = IngestDecoded(a_name, std::move(a_decoded)))
+				ShaderDataSwap(a_data, *record);
 		}
 
 		bool NamesTruePbr(std::string_view a_text)
@@ -134,6 +113,32 @@ namespace cs::features::true_pbr
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+	}
+
+	const MaterialRecord* IngestDecoded(const std::string& a_name, DecodeResult a_decoded)
+	{
+		if (!a_decoded) {
+			Reject(a_name, a_decoded.error());
+			return nullptr;
+		}
+		for (const auto& unknown : a_decoded->unknown)
+			L->warn("TruePBR material '{}' ignores unknown '{}'.", a_name, unknown);
+
+		auto ingested = Records().Ingest(a_name, std::move(a_decoded->material));
+		if (!ingested) {
+			Reject(a_name, ingested.error().errors.front());
+			return nullptr;
+		}
+		const auto* record = ingested->record;
+		if (ingested->outcome == IngestOutcome::kPublished) {
+			for (const auto& warning : ingested->warnings)
+				L->warn("TruePBR material '{}': {}", a_name, warning);
+			L->debug("TruePBR material '{}' is record {}.", a_name, record->id);
+		} else if (ingested->outcome == IngestOutcome::kChangedOnDisk) {
+			CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, a_name,
+				"TruePBR material '{}' changed on disk; restart to apply.", a_name);
+		}
+		return record;
 	}
 
 	bool InstallMaterialLoadHooks()
