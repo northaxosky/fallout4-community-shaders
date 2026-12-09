@@ -50,6 +50,42 @@ namespace cs::features::true_pbr
 				"TruePBR material '{}' rendered as its vanilla part: {}", a_name, a_reason);
 		}
 
+		// Shared tail of every carrier: ingest the decoded material, then swap it in.
+		void ApplyDecoded(RE::BSShaderData& a_data, const std::string& a_name, DecodeResult a_decoded)
+		{
+			if (!a_decoded) {
+				Reject(a_name, a_decoded.error());
+				return;
+			}
+			for (const auto& unknown : a_decoded->unknown)
+				L->warn("TruePBR material '{}' ignores unknown '{}'.", a_name, unknown);
+
+			if (!a_data.textureSet) {
+				Reject(a_name, "the vanilla part has no texture set");
+				return;
+			}
+			if (a_data.skinTint || a_data.facegen || a_data.hair) {
+				Reject(a_name, "the vanilla part is skin tint, facegen or hair, which this version does not swap");
+				return;
+			}
+
+			auto ingested = Records().Ingest(a_name, std::move(a_decoded->material));
+			if (!ingested) {
+				Reject(a_name, ingested.error().errors.front());
+				return;
+			}
+			const auto& record = *ingested->record;
+			if (ingested->outcome == IngestOutcome::kPublished) {
+				for (const auto& warning : ingested->warnings)
+					L->warn("TruePBR material '{}': {}", a_name, warning);
+				L->debug("TruePBR material '{}' is record {}.", a_name, record.id);
+			} else if (ingested->outcome == IngestOutcome::kChangedOnDisk) {
+				CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, a_name,
+					"TruePBR material '{}' changed on disk; restart to apply.", a_name);
+			}
+			ShaderDataSwap(a_data, record);
+		}
+
 		// Part 2 follows Part 1 in the same stream, at the cursor.
 		void HandleVersion100(LoadContext& a_context)
 		{
@@ -76,39 +112,7 @@ namespace cs::features::true_pbr
 				return;
 			}
 
-			auto decoded = DecodePart2({ cursor, static_cast<std::size_t>(begin + stream.length - cursor) });
-			if (!decoded) {
-				Reject(*name, decoded.error());
-				return;
-			}
-			for (const auto& tag : decoded->unknownTags)
-				L->debug("TruePBR material '{}' has unknown block '{}', skipped.", *name, tag);
-
-			auto& data = a_context.data;
-			if (!data.textureSet) {
-				Reject(*name, "the vanilla part has no texture set");
-				return;
-			}
-			if (data.skinTint || data.facegen || data.hair) {
-				Reject(*name, "the vanilla part is skin tint, facegen or hair, which this version does not swap");
-				return;
-			}
-
-			auto ingested = Records().Ingest(*name, std::move(decoded->material));
-			if (!ingested) {
-				Reject(*name, ingested.error().errors.front());
-				return;
-			}
-			const auto& record = *ingested->record;
-			if (ingested->outcome == IngestOutcome::kPublished) {
-				for (const auto& warning : ingested->warnings)
-					L->warn("TruePBR material '{}': {}", *name, warning);
-				L->debug("TruePBR material '{}' is record {}.", *name, record.id);
-			} else if (ingested->outcome == IngestOutcome::kChangedOnDisk) {
-				CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, *name,
-					"TruePBR material '{}' changed on disk; restart to apply.", *name);
-			}
-			ShaderDataSwap(data, record);
+			ApplyDecoded(a_context.data, *name, DecodePart2({ cursor, static_cast<std::size_t>(begin + stream.length - cursor) }));
 		}
 
 		constexpr std::array kHandlers{

@@ -150,9 +150,9 @@ namespace cs::features::true_pbr
 		return version;
 	}
 
-	std::expected<DecodedPart2, std::string> DecodePart2(std::span<const std::uint8_t> a_part2)
+	DecodeResult DecodePart2(std::span<const std::uint8_t> a_part2)
 	{
-		DecodedPart2 decoded;
+		DecodedMaterial decoded;
 		bytes::ByteReader in(a_part2);
 		std::span<const std::uint8_t> cspb, csts, csfz;
 		bool hasCspb = false, hasCsts = false, hasCsfz = false;
@@ -183,7 +183,7 @@ namespace cs::features::true_pbr
 			else if (name == "CSFZ")
 				seen = claim(hasCsfz, csfz);
 			else
-				decoded.unknownTags.push_back(name);
+				decoded.unknown.push_back(name);
 			if (!seen)
 				return std::unexpected(seen.error());
 		}

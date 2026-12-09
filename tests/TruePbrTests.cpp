@@ -105,7 +105,7 @@ namespace
 		auto decoded = DecodePart2(a_part2);
 		if (!decoded)
 			return { std::unexpected(Rejection{ { decoded.error() } }), {} };
-		return { a_registry.Ingest(a_name, std::move(decoded->material)), std::move(decoded->unknownTags) };
+		return { a_registry.Ingest(a_name, std::move(decoded->material)), std::move(decoded->unknown) };
 	}
 
 	std::string Stem(const std::string& a_file)

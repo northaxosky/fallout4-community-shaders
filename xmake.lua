@@ -372,6 +372,7 @@ target("FeatureConfigTests", function()
         "src/Settings/FeatureKeys.h",
         "src/Utils/ByteCodec.h",
         "features/TruePBR/src/Format/BgsmV100.h",
+        "features/TruePBR/src/Format/PbrDecoded.h",
         "features/TruePBR/src/Format/PbrMaterial.h",
         "features/TruePBR/src/Format/PbrSchema.h",
         "features/TruePBR/src/Format/PbrValidation.h",
