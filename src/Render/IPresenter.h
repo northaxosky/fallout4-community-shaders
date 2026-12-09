@@ -17,9 +17,8 @@ namespace cs::render
 	{
 		ID3D11DeviceContext4* context = nullptr;
 		hdr::Compose* compose = nullptr;
-		// What the game drew; only the interface while the HDR scene is split out.
+		// What the game drew.
 		SharedD3D11D3D12Texture* proxy = nullptr;
-		SharedD3D11D3D12Texture* scene = nullptr;
 		SharedD3D11D3D12Texture* output = nullptr;
 		// Set when the chain is fp16 scRGB: the signal is converted into it.
 		SharedD3D11D3D12Texture* scRgbOutput = nullptr;
@@ -27,7 +26,6 @@ namespace cs::render
 		UINT height = 0;
 		hdr::OutputSettings hdr;
 		bool hdrContainer = false;
-		bool separated = false;
 
 		// The signal on screen; null when the container has nothing to show.
 		[[nodiscard]] const SharedD3D11D3D12Texture* ComposeDisplay() const noexcept;
@@ -41,7 +39,7 @@ namespace cs::render
 		UINT width = 0;
 		UINT height = 0;
 		DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
-		// The game's creation flags; only the ones that survive a flip chain apply.
+		// The chain's creation flags, tearing included where the system supports it.
 		UINT flags = 0;
 	};
 

@@ -54,6 +54,14 @@ namespace FO4LightLimitFix
 		return shadow * (1.0 - distanceFade);
 	}
 
+	// Reads the filtered cube lookup only where the light adds something.
+	float3 ApplyLocalShadow(LightLimitFix::Light light, float3 color, float3 viewPosition, float3 worldPosition, float3 towardLight, float2 screenPosition)
+	{
+		[branch] if (max(color.x, max(color.y, color.z)) > 1e-4)
+			color *= GetLocalShadow(light, viewPosition, worldPosition, towardLight, Random::InterleavedGradientNoise(screenPosition, SharedData::FrameCount));
+		return color;
+	}
+
 	// FO4: native effect point-light lane, without upstream's pi and 0.5.
 	float3 GetEffectLightColor(uint lightIndex, LightLimitFix::Light light, float3 viewPosition, float3 worldPosition, float2 screenPosition)
 	{
@@ -64,7 +72,7 @@ namespace FO4LightLimitFix
 		float attenuation = GetAttenuation(light, distance, pow(1.0 - x * x, 2.2));
 		float3 color = GetLinearColor(light.color, light.lightFlags) * light.fade * attenuation;
 		// FO4: the local shadow carries the spot falloff; skip the cone.
-		[branch] if (HasLocalShadow(light)) return color * GetLocalShadow(light, viewPosition, worldPosition, lightDirection / max(distance, 1e-5), Random::InterleavedGradientNoise(screenPosition, SharedData::FrameCount));
+		[branch] if (HasLocalShadow(light)) return ApplyLocalShadow(light, color, viewPosition, worldPosition, lightDirection / max(distance, 1e-5), screenPosition);
 		return color * GetConeAttenuation(lightIndex, lightPosition, worldPosition);
 	}
 
@@ -102,7 +110,7 @@ namespace FO4LightLimitFix
 		return result;
 	}
 
-	// FO4: 3x the native water specular lane; the caller applies Fresnel.
+	// FO4: native water specular lane; the caller applies Fresnel.
 	float3 GetWaterSpecularLighting(float3 viewPosition, float3 worldPosition, float3 normal, float specularPower, float2 screenPosition)
 	{
 		float3 viewDirection = normalize(worldPosition);
@@ -112,7 +120,7 @@ namespace FO4LightLimitFix
 		[loop] for (uint i = 0; i < lightCount; i++)
 		{
 			LightLimitFix::Light light = LightLimitFix::lights[LightLimitFix::lightList[lightOffset + i]];
-			if (IsClusterLightSkipped(light))
+			if (IsClusterLightSkipped(light) || (light.lightFlags & LightLimitFix::LightFlags::NoWater) != 0)
 				continue;
 			float3 lightDirection = light.positionWS.xyz - worldPosition;
 			float distance = length(lightDirection);
@@ -121,13 +129,10 @@ namespace FO4LightLimitFix
 			float3 towardLight = normalize(lightDirection);
 			float3 H = normalize(towardLight - viewDirection);
 			float3 lightColor = GetLinearColor(light.color, light.lightFlags) * GuardedPow(saturate(dot(H, normal)), specularPower) * light.fade * attenuation;
-			// Water lights only with its narrow specular lobe, which a lamp's reflection fills on a few pixels: the local
-			// shadow (a filtered cube map lookup) is only read where the lobe adds something.
-			[branch] if (HasLocalShadow(light) && max(lightColor.x, max(lightColor.y, lightColor.z)) > 1e-4)
-				lightColor *= GetLocalShadow(light, viewPosition, worldPosition, towardLight, Random::InterleavedGradientNoise(screenPosition, SharedData::FrameCount));
+			[branch] if (HasLocalShadow(light)) lightColor = ApplyLocalShadow(light, lightColor, viewPosition, worldPosition, towardLight, screenPosition);
 			result += lightColor;
 		}
-		return result * 3;
+		return result;
 	}
 }
 #endif

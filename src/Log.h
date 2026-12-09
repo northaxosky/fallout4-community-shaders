@@ -23,7 +23,7 @@ namespace cs::log
 	std::string_view LevelToString(spdlog::level::level_enum a_level) noexcept;
 	std::vector<std::string> ListLoggers();
 
-	void ApplyConfigFromToml(const toml::table& a_logging);
+	void ApplyConfigFromToml(const toml::table& a_root);
 	bool SaveConfigToToml();
 	toml::table ConfigAsToml();
 	std::string GetDumpHotkey();

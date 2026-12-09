@@ -107,7 +107,7 @@ namespace cs::render
 		void QuarantineAfterException(const char* a_where) noexcept;
 		// One record per world frame decides frame generation.
 		[[nodiscard]] bool GeneratesThisFrame() noexcept;
-		// Present takes the record once; true when it asks for a generated frame.
+		// Present takes the record once; captured inputs never made ready fail it.
 		[[nodiscard]] bool TakeFrameGenerationFrame() noexcept;
 		[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> GetRenderSize() const noexcept;
 		[[nodiscard]] float2 GetAppliedJitter() const noexcept { return jitter; }
@@ -125,50 +125,51 @@ namespace cs::render
 
 		float2 jitter = { 0, 0 };
 
-		struct JitterCB
-		{
-			float2 jitter;
-			float2 trueSamplingDim;
-		};
-
 		struct UpscalingDataCB
 		{
 			float2 trueSamplingDim;
-			float2 pad0;
+			float2 jitter;
 		};
 
-		cs::buffer::ConstantBuffer* jitterCB = nullptr;
 		cs::buffer::ConstantBuffer* upscalingDataCB = nullptr;
 
 		temporal::RenderSizeState _renderSize;
 		struct ResourceConfiguration
 		{
-			temporal::UpscaleMethod method = temporal::UpscaleMethod::kTAA;
-			temporal::SuperResolutionSizeRequest size;
-			Extent render;
+			temporal::SuperResolutionMethod method = temporal::SuperResolutionMethod::kTAA;
+			Extent output;
 
 			bool operator==(const ResourceConfiguration&) const noexcept = default;
 		};
 		std::optional<ResourceConfiguration> _resourceConfiguration;
-		ResourceConfiguration GetResourceConfiguration(temporal::UpscaleMethod a_method) const noexcept;
+		ResourceConfiguration GetResourceConfiguration(temporal::SuperResolutionMethod a_method) const noexcept;
 
 		bool IsUpscalingActive() const;
 		struct FrameGenerationFrame
 		{
 			std::uint64_t worldFrame = 0;
 			bool generate = false;
+			bool inputsCaptured = false;
 			bool inputsReady = false;
 		};
 		// Built on first use in a world frame; callers hold _frameGenerationMutex.
 		FrameGenerationFrame& CurrentFrameGenerationFrame() noexcept;
 		void SetFrameGenerationInputsReady(bool a_ready) noexcept;
-		temporal::UpscaleMethod GetUpscaleMethod() const;
+		temporal::SuperResolutionMethod GetUpscaleMethod() const;
 
-		bool CheckResources(temporal::UpscaleMethod a_upscalemethod);
-		bool CreateUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod);
-		void DestroyUpscalingTextureResources(temporal::UpscaleMethod a_upscalemethod);
-		bool HasRequiredResources(temporal::UpscaleMethod a_upscalemethod) const noexcept;
-		winrt::com_ptr<ID3D11ComputeShader> encodeTexturesCS[static_cast<std::size_t>(temporal::UpscaleMethod::kCount)];
+		enum class RebuildReason : std::uint8_t
+		{
+			kFrame,
+			kTargetsCreated,
+			kResized
+		};
+		// Failure latches native rendering until the next render-target creation.
+		bool RebuildSuperResolution(RebuildReason a_reason);
+		bool CheckResources(temporal::SuperResolutionMethod a_upscalemethod);
+		bool CreateUpscalingTextureResources(temporal::SuperResolutionMethod a_upscalemethod);
+		void DestroyUpscalingTextureResources(temporal::SuperResolutionMethod a_upscalemethod);
+		bool HasRequiredResources(temporal::SuperResolutionMethod a_upscalemethod) const noexcept;
+		winrt::com_ptr<ID3D11ComputeShader> encodeTexturesCS[static_cast<std::size_t>(temporal::SuperResolutionMethod::kCount)];
 		ID3D11ComputeShader* GetEncodeTexturesCS();
 		winrt::com_ptr<ID3D11ComputeShader> reactiveMaskCS;
 		ID3D11ComputeShader* GetReactiveMaskCS();
@@ -179,6 +180,8 @@ namespace cs::render
 		ID3D11PixelShader* GetDepthRefractionUpscalePS();
 		winrt::com_ptr<ID3D11PixelShader> chainInputsUpscalePS;
 		ID3D11PixelShader* GetChainInputsUpscalePS();
+		winrt::com_ptr<ID3D11PixelShader> aboveWaterStencilUpscalePS;
+		ID3D11PixelShader* GetAboveWaterStencilUpscalePS();
 
 		winrt::com_ptr<ID3D11VertexShader> upscaleVS;
 		ID3D11VertexShader* GetUpscaleVS();
@@ -186,6 +189,7 @@ namespace cs::render
 		ID3D11PixelShader* GetSpatialFallbackPS();
 
 		winrt::com_ptr<ID3D11DepthStencilState> upscaleDepthStencilState;
+		winrt::com_ptr<ID3D11DepthStencilState> aboveWaterStencilState;
 		winrt::com_ptr<ID3D11BlendState> upscaleBlendState;
 		winrt::com_ptr<ID3D11RasterizerState> upscaleRasterizerState;
 
@@ -203,6 +207,8 @@ namespace cs::render
 		// FO4 creates neither the copyable refraction normals nor a full-size depth copy that upstream samples.
 		std::unique_ptr<cs::buffer::Texture2D> refractionNormalsCopy;
 		std::unique_ptr<cs::buffer::Texture2D> sceneDepthCopy;
+		winrt::com_ptr<ID3D11ShaderResourceView> sceneStencilSRV;
+		ID3D11ShaderResourceView* GetSceneStencilSRV();
 		std::unique_ptr<cs::buffer::Texture2D> pipboyMaskCopy;
 		std::unique_ptr<cs::buffer::Texture2D> vatsMaskFull;
 		std::unique_ptr<cs::buffer::Texture2D> motionVectorSourceCopy;
@@ -213,8 +219,7 @@ namespace cs::render
 		void GenerateReactiveMask();
 		static bool EnsureShaderReadableCopy(
 			std::unique_ptr<cs::buffer::Texture2D>& a_copy,
-			ID3D11Texture2D* a_source,
-			DXGI_FORMAT a_viewFormat,
+			ID3D11ShaderResourceView* a_source,
 			std::string_view a_name,
 			bool a_renderTarget = false);
 
@@ -228,6 +233,8 @@ namespace cs::render
 		void EndRenderUI();
 		bool PerformUpscaling();
 		bool CaptureInputColor(ID3D11DeviceContext* a_context, ID3D11Texture2D* a_sceneColor, std::uint32_t a_width, std::uint32_t a_height);
+		ID3D11Buffer* UpdateUpscalingData(
+			std::uint32_t a_width, std::uint32_t a_height, float2 a_jitter = {});
 		void DispatchRenderSizeCompute(
 			ID3D11DeviceContext* a_context,
 			ID3D11ComputeShader* a_shader,
@@ -235,7 +242,7 @@ namespace cs::render
 			ID3D11UnorderedAccessView* a_uav,
 			std::uint32_t a_width,
 			std::uint32_t a_height);
-		bool PreflightExternalResolve(temporal::UpscaleMethod a_method);
+		bool PreflightExternalResolve(temporal::SuperResolutionMethod a_method);
 		bool ApplySpatialFallback(
 			ID3D11Texture2D* a_sceneColor,
 			const D3D11_TEXTURE2D_DESC& a_sceneColorDesc,
@@ -245,6 +252,7 @@ namespace cs::render
 		// Full-extent copies of what the imagespace chain reads at plain UV.
 		void UpscaleChainInputs();
 		void UpscaleDepth(ID3D11DeviceContext* a_context);
+		void UpscaleAboveWaterStencil(ID3D11DeviceContext* a_context, ID3D11DepthStencilView* a_depthDSV);
 		void UpscaleMotionAndMasks(ID3D11DeviceContext* a_context);
 		// kSkipped is transient: no provider work.
 		temporal::ProviderResultCode Upscale();
@@ -271,7 +279,7 @@ namespace cs::render
 		void CaptureSelectedDebugSnapshot();
 		[[nodiscard]] temporal::ProviderResult PrepareRenderSize(
 			RE::BSGraphics::State* a_state,
-			temporal::UpscaleMethod a_method);
+			temporal::SuperResolutionMethod a_method);
 		void PublishDynamicResolution();
 		void ReleaseRenderScale();
 
@@ -471,8 +479,9 @@ namespace cs::render
 		cs::engine::ImageSpaceTriangleSwap _chainTriangle;
 		cs::engine::RenderTargetSwap _vatsMaskSwap;
 		bool _vatsMaskUpscaled = false;
-		bool _frameGenerationInputsCaptured = false;
 		bool _hudlessCapturePending = false;
+		// Fixed at capture so a live toggle cannot split one frame's inputs.
+		bool _hudlessColorRequired = true;
 		winrt::com_ptr<ID3D11ComputeShader> _copyDepthForFrameGenerationCS;
 		cs::buffer::ConstantBuffer* _frameGenerationCopyCB = nullptr;
 

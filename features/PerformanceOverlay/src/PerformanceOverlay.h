@@ -56,6 +56,7 @@ namespace cs::features
 		void DrawGraph(const char*, const char*, const CircularBuffer<float>&, dmui::ui::Vec4 DMUI_ThemeColors::*);
 		static float OverlayContentWidth() noexcept;
 		void UpdateGraphValues();
+		void AccumulateFrameGeneration(double a_decay);
 		void ResetFrameStats();
 		void AccumulatePresentTime();
 		bool FramesCapped() const;
@@ -69,7 +70,6 @@ namespace cs::features
 		float _frameMs{}, _fps{}, _displayMs{}, _displayFps{};
 		float _postDisplayMs{}, _postDisplayFps{}, _updateTimer{};
 		float _graphMin{}, _graphMax = 50.0f;
-		float _minFrameMs = 1000.0f, _maxFrameMs{};
 		float _averageMs{}, _refreshHz{};
 		// Both sums decay with wall time, so smoothing is frame-rate independent.
 		double _smoothTimeSumMs{}, _smoothFrameWeight{};
@@ -78,7 +78,10 @@ namespace cs::features
 		std::deque<float> _windowFrameMs;
 		double _windowSumMs{};
 		float _windowAvgMs{}, _windowP99Ms{};
-		bool _frameGeneration{};
+		bool _frameGeneration{}, _postMeasured{}, _postBaseline{};
+		float _postMultiplier = Settings::kFrameGenerationMultiplier;
+		std::uint64_t _presentedFrames{}, _dispatches{};
+		double _smoothPresented{}, _smoothDispatches{};
 		std::uint64_t _vramUsed{}, _vramBudget{};
 		performance_overlay::ABComparison _comparison{ *this };
 		Util::GraphSampleGate _graphGate;

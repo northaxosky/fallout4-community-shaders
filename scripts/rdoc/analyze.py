@@ -23,7 +23,7 @@ def _progress(out_dir, message):
 
 def _terminate():
     # os._exit runs driver DLL teardown, which can block forever after a GPU replay;
-    # on Windows os.kill is TerminateProcess, and qrenderdoc's Python lacks ctypes.
+    # on Windows os.kill is TerminateProcess.
     os.kill(os.getpid(), signal.SIGTERM)
 
 

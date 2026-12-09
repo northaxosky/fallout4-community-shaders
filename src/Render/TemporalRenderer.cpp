@@ -12,11 +12,11 @@ namespace cs::render
 		return &TemporalPipeline::Get().Renderer();
 	}
 
-	temporal::UpscaleMethod TemporalRenderer::GetUpscaleMethod() const
+	temporal::SuperResolutionMethod TemporalRenderer::GetUpscaleMethod() const
 	{
 		const auto effective =
 			render::TemporalPipeline::Get().GetEffectiveConfiguration();
-		return effective.superResolutionEnabled ? effective.superResolution : temporal::UpscaleMethod::kNone;
+		return effective.superResolutionEnabled ? effective.superResolution : temporal::SuperResolutionMethod::kNone;
 	}
 
 	bool TemporalRenderer::IsUpscalingActive() const
@@ -54,11 +54,20 @@ namespace cs::render
 
 	bool TemporalRenderer::TakeFrameGenerationFrame() noexcept
 	{
-		std::scoped_lock lock(_frameGenerationMutex);
-		auto& record = CurrentFrameGenerationFrame();
-		const bool generate = record.generate && record.inputsReady;
-		record.generate = false;
-		record.inputsReady = false;
+		bool generate = false;
+		bool starved = false;
+		{
+			std::scoped_lock lock(_frameGenerationMutex);
+			auto& record = CurrentFrameGenerationFrame();
+			generate = record.generate && record.inputsReady;
+			starved = record.generate && record.inputsCaptured && !record.inputsReady;
+			record.generate = false;
+			record.inputsReady = false;
+		}
+		if (starved) {
+			render::TemporalPipeline::Get().FailFrameGenerationFrame(
+				"captured frame-generation inputs were incomplete at Present");
+		}
 		return generate;
 	}
 
@@ -91,19 +100,19 @@ namespace cs::render
 
 	bool TemporalRenderer::IsTemporalActive() const
 	{
-		return GetUpscaleMethod() != temporal::UpscaleMethod::kNone;
+		return GetUpscaleMethod() != temporal::SuperResolutionMethod::kNone;
 	}
 
 	void TemporalRenderer::ConfigureTAA()
 	{
 		auto upscaleMethod = GetUpscaleMethod();
 
-		SetTemporalEnabled(upscaleMethod != temporal::UpscaleMethod::kNone);
+		SetTemporalEnabled(upscaleMethod != temporal::SuperResolutionMethod::kNone);
 	}
 
 	temporal::ProviderResult TemporalRenderer::PrepareRenderSize(
 		RE::BSGraphics::State* a_state,
-		temporal::UpscaleMethod a_method)
+		temporal::SuperResolutionMethod a_method)
 	{
 		if (!a_state || !a_state->screenWidth || !a_state->screenHeight) {
 			_renderSize.SetNative(0, 0);
@@ -148,38 +157,12 @@ namespace cs::render
 			return;
 		}
 
-		auto upscaleMethod = GetUpscaleMethod();
-		const auto sizeResult = PrepareRenderSize(state, upscaleMethod);
-		if (!sizeResult.Succeeded()) {
-			_resourcesReady.store(false, std::memory_order_release);
-			_spatialFallbackPreflightReady.store(
-				false, std::memory_order_release);
-			render::TemporalPipeline::Get().PostFailure(
-				render::temporal::FailureDomain::kSuperResolution,
-				std::format(
-					"Super-resolution render-size query failed: {} (SDK {})",
-					sizeResult.message,
-					sizeResult.sdkResult));
-			RestoreNativeFrameState();
-			return;
-		}
-		const auto [renderWidth, renderHeight] = GetRenderSize();
-
 		// Fail closed before publishing any jitter, ratios, or mip bias.
-		const bool resourcesReady = CheckResources(upscaleMethod);
-		const bool recoveryReady =
-			resourcesReady && PreflightExternalResolve(upscaleMethod);
-		_spatialFallbackPreflightReady.store(
-			recoveryReady, std::memory_order_release);
-		if (!recoveryReady) {
-			_resourcesReady.store(false, std::memory_order_release);
-			render::TemporalPipeline::Get().PostFailure(
-				render::temporal::FailureDomain::kEngine,
-				"External super resolution recovery resources failed preflight before reduced-resolution commitment.");
-			RestoreNativeFrameState();
+		if (!RebuildSuperResolution(RebuildReason::kFrame)) {
 			return;
 		}
-		_renderSize.CommitRequested();
+		const auto upscaleMethod = GetUpscaleMethod();
+		const auto [renderWidth, renderHeight] = GetRenderSize();
 
 		float2 screenSize{ (float)state->screenWidth, (float)state->screenHeight };
 		const bool upscalerActive = IsExternalUpscaler(upscaleMethod);
@@ -203,7 +186,7 @@ namespace cs::render
 		const float mipBias = upscalerActive ? CalculateMipBias(
 												   static_cast<float>(renderWidth),
 												   screenSize.x,
-												   upscaleMethod == temporal::UpscaleMethod::kDLSS) :
+												   upscaleMethod == temporal::SuperResolutionMethod::kDLSS) :
 		                                       0.0f;
 		_mipBias.store(mipBias, std::memory_order_relaxed);
 	}

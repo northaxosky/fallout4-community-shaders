@@ -75,16 +75,12 @@ namespace cs::engine
 					}
 				}
 
+				// Variants gather their own defines; this only reports conflicts early.
 				std::string defineError;
-				if (auto defines = GatherShaderInjectionDefines(
-						metadata.id, SupportedStages(metadata.id), target.contributions, &defineError)) {
-					target.defines = std::move(*defines);
-				} else {
+				if (!GatherShaderInjectionDefines(
+						metadata.id, SupportedStages(metadata.id), target.contributions, &defineError))
 					L->error("Shader target '{}': {}", metadata.name, defineError);
-				}
-				auto& runtime = GetService().runtime[targetIndex];
-				runtime.contributors.store(target.contributors, std::memory_order_relaxed);
-				runtime.defines = target.defines;
+				GetService().runtime[targetIndex].contributors.store(target.contributors, std::memory_order_relaxed);
 
 				frozen.push_back(std::move(target));
 			}
@@ -407,7 +403,6 @@ namespace cs::engine
 				plan && FindPublishedTarget(*plan, a_target);
 			snapshot.contributors =
 				runtime.contributors.load(std::memory_order_relaxed);
-			snapshot.defines = runtime.defines;
 			snapshot.publicationError = runtime.publicationError;
 			snapshot.matches = runtime.matches.load(std::memory_order_relaxed);
 			snapshot.substitutions = runtime.substitutions.load(std::memory_order_relaxed);

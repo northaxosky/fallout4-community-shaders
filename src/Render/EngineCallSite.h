@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <expected>
 #include <functional>
 #include <span>
@@ -36,13 +35,6 @@ namespace cs::engine
 	};
 	using ContextCallSiteAnchor = SiteAnchor<ContextVtableCall>;
 
-	// The call itself, call [r10+disp32], with the vtable pointer already loaded.
-	struct ContextIndirectCall
-	{
-		std::uint16_t offset = 0;
-	};
-	using ContextIndirectCallSiteAnchor = SiteAnchor<ContextIndirectCall>;
-
 	// A tail call, jmp [rax+disp32], with the context vtable already loaded.
 	struct ContextTailJump
 	{
@@ -65,8 +57,6 @@ namespace cs::engine
 		std::span<const CallSiteAnchor> a_anchors);
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextCallSiteAnchor& a_anchor) noexcept;
-	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
-		const ContextIndirectCallSiteAnchor& a_anchor) noexcept;
 	[[nodiscard]] std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextTailJumpSiteAnchor& a_anchor) noexcept;
 
@@ -124,21 +114,6 @@ namespace cs::engine
 		std::span<const PatchSiteAnchor> a_sites,
 		std::span<const std::uint8_t> a_patch) noexcept;
 
-	// Overwrites SiteLength bytes at a_site with a_branch padded by NOPs.
-	template <std::size_t SiteLength, class Branch>
-	[[nodiscard]] std::expected<std::array<std::uint8_t, SiteLength>, std::string> WriteBranchPatch(
-		std::uintptr_t a_site,
-		const Branch& a_branch) noexcept
-	{
-		static_assert(sizeof(Branch) <= SiteLength);
-		std::array<std::uint8_t, SiteLength> patch;
-		patch.fill(REL::NOP);
-		std::memcpy(patch.data(), std::addressof(a_branch), sizeof(Branch));
-		if (auto written = WriteVerifiedPatch(a_site, patch); !written)
-			return std::unexpected(std::move(written.error()));
-		return patch;
-	}
-
 	// Replaces a resolved context call with a call to a same-signature thunk.
 	[[nodiscard]] std::expected<void, std::string> RedirectContextCall(
 		std::uintptr_t a_site,
@@ -153,8 +128,8 @@ namespace cs::engine
 	// Resolves every site before redirecting any.
 	[[nodiscard]] std::expected<void, std::string> RedirectContextCalls(
 		std::span<const ContextCallRedirect> a_redirects);
-	// Same for a site resolved from a ContextIndirectCallSiteAnchor.
-	[[nodiscard]] std::expected<void, std::string> RedirectContextIndirectCall(
+	// Jumps instead, so the thunk returns to the tail-calling function's caller.
+	[[nodiscard]] std::expected<void, std::string> RedirectContextTailJump(
 		std::uintptr_t a_site,
 		std::uintptr_t a_thunk) noexcept;
 }

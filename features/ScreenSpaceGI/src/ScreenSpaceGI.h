@@ -25,7 +25,6 @@ namespace cs::features
 		std::string_view GetDisplayName() const override { return "Screen Space GI"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override { return "Screen-space ambient occlusion and indirect lighting."; }
-		bool Configure(const toml::table&, std::string&) override;
 		void Load() override;
 		void Prepass() override;
 		void OnEnabledChanged(bool) noexcept override { QueueReset("enabled_changed"); }
@@ -42,8 +41,10 @@ namespace cs::features
 
 		struct alignas(16) ConsumerCB
 		{
-			std::uint32_t Enabled{}, Tiled{}, pad[2]{};
+			std::uint32_t Enabled{}, Tiled{}, Specular{}, pad{};
+			bool operator==(const ConsumerCB&) const = default;
 		};
+		static_assert(sizeof(ConsumerCB) == 16);
 		using Texture = std::unique_ptr<cs::buffer::Texture2D>;
 		using TexturePair = std::array<Texture, 2>;
 		struct MipTexture

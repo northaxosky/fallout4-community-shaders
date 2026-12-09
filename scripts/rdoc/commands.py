@@ -5,6 +5,7 @@ import os
 from bindings import decode_cbuffer, pipeline_state, stage_shader, state_record
 from common import enum_name, extended_path, plain_path, resource_id, safe_get, sanitize_filename
 from resources import dump_bound_textures, is_write_usage, texture_stats, usage_name, usage_records
+from shaders import default_compiler, default_table, shader_costs, shader_swap
 from triage import run_triage
 
 
@@ -21,7 +22,8 @@ def _option(args, name, default=None, cast=str):
 def _positionals(args):
     values = []
     skip = False
-    options = ("--eid", "--mip", "--slice", "--slot", "--space", "--outdir")
+    options = ("--eid", "--mip", "--slice", "--slot", "--space", "--outdir",
+               "--table", "--repeat", "--compiler")
     for value in args:
         if skip:
             skip = False
@@ -222,6 +224,25 @@ def triage(session, actions, args, out_dir):
     return run_triage(session, actions)
 
 
+def shaders(session, actions, args, out_dir):
+    _require(args, 0, "shaders [--table PATH] [--repeat N]")
+    return shader_costs(session, actions, _option(args, "table", default_table()),
+                        _option(args, "repeat", 5, int), out_dir)
+
+
+def swap(session, actions, args, out_dir):
+    values = _require(
+        args, 1,
+        "swap <eid> [capture|<shader-root>|<file.dxbc>] [--repeat N] "
+        "[--compiler d3dcompiler_47.dll]")
+    return shader_swap(
+        session, actions, int(values[0], 0),
+        values[1] if len(values) > 1 else "capture",
+        _option(args, "repeat", 10, int),
+        _option(args, "compiler", default_compiler()),
+        out_dir)
+
+
 def script(session, actions, args, out_dir):
     if not args:
         raise ValueError("Usage: script <file.py> [args...]")
@@ -244,6 +265,8 @@ COMMANDS = {
     "cbuffer": cbuffer,
     "disasm": disasm,
     "triage": triage,
+    "shaders": shaders,
+    "swap": swap,
     "script": script,
 }
 

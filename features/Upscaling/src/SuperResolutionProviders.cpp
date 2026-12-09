@@ -4,8 +4,18 @@
 
 namespace cs::features
 {
+	namespace
+	{
+		using render::temporal::SuperResolutionMethod;
+
+		sl::FSRAlgorithm FsrAlgorithm(SuperResolutionMethod a_method) noexcept
+		{
+			return a_method == SuperResolutionMethod::kFSR4 ? sl::FSRAlgorithm::eFSR4 : sl::FSRAlgorithm::eFSR3;
+		}
+	}
+
 	StreamlineSuperResolution::StreamlineSuperResolution(
-		Streamline& a_runtime, Method a_method) noexcept :
+		Streamline& a_runtime, SuperResolutionMethod a_method) noexcept :
 		_runtime(a_runtime),
 		_method(a_method)
 	{}
@@ -13,14 +23,15 @@ namespace cs::features
 	const char* StreamlineSuperResolution::Name() const noexcept
 	{
 		switch (_method) {
-		case Method::kDLSS:
+		case SuperResolutionMethod::kDLSS:
 			return "DLSS Super Resolution";
-		case Method::kFSR3:
+		case SuperResolutionMethod::kFSR3:
 			return "FSR 3 Super Resolution (Streamline)";
-		case Method::kFSR4:
+		case SuperResolutionMethod::kFSR4:
 			return "FSR 4 Super Resolution (Streamline)";
+		default:
+			return "Unknown Super Resolution";
 		}
-		return "Unknown Super Resolution";
 	}
 
 	render::temporal::ProviderResult StreamlineSuperResolution::Initialize(
@@ -35,7 +46,7 @@ namespace cs::features
 				"graphics API.",
 				render::temporal::FailureDomain::kStreamline);
 		}
-		if (_method == Method::kDLSS) {
+		if (_method == SuperResolutionMethod::kDLSS) {
 			return _runtime.featureDLSS &&
 			               _runtime.slDLSSGetOptimalSettings ?
 			           render::temporal::ProviderResult::Ok() :
@@ -44,8 +55,7 @@ namespace cs::features
 						   "session.",
 						   render::temporal::FailureDomain::kStreamline);
 		}
-		return _runtime.ValidateFSRAlgorithm(
-			_method == Method::kFSR4 ? sl::FSRAlgorithm::eFSR4 : sl::FSRAlgorithm::eFSR3);
+		return _runtime.ValidateFSRAlgorithm(FsrAlgorithm(_method));
 	}
 
 	render::temporal::SuperResolutionSizeResult
@@ -55,7 +65,7 @@ namespace cs::features
 		if (const auto* cached = _sizeCache.Find(a_request)) {
 			return *cached;
 		}
-		auto result = _method == Method::kDLSS ? _runtime.QueryDLSSRenderSize(a_request) : _runtime.QueryFSRRenderSize(a_request, _method == Method::kFSR4 ? sl::FSRAlgorithm::eFSR4 : sl::FSRAlgorithm::eFSR3);
+		auto result = _method == SuperResolutionMethod::kDLSS ? _runtime.QueryDLSSRenderSize(a_request) : _runtime.QueryFSRRenderSize(a_request, FsrAlgorithm(_method));
 		_sizeCache.Store(a_request, result);
 		return result;
 	}
@@ -63,10 +73,8 @@ namespace cs::features
 	render::temporal::ProviderResult StreamlineSuperResolution::Record(
 		const render::temporal::SuperResolutionRequest& a_request)
 	{
-		if (_method != Method::kDLSS) {
-			return _runtime.UpscaleFSRD3D12(
-				a_request,
-				_method == Method::kFSR4 ? sl::FSRAlgorithm::eFSR4 : sl::FSRAlgorithm::eFSR3);
+		if (_method != SuperResolutionMethod::kDLSS) {
+			return _runtime.UpscaleFSRD3D12(a_request, FsrAlgorithm(_method));
 		}
 		return _runtime.UpscaleD3D12(a_request);
 	}
@@ -75,9 +83,8 @@ namespace cs::features
 	StreamlineSuperResolution::DestroyAfterDrain() noexcept
 	{
 		_sizeCache.Clear();
-		return _method == Method::kDLSS ?
+		return _method == SuperResolutionMethod::kDLSS ?
 		           _runtime.DestroyDLSSResources() :
-		           _runtime.DestroyFSRResources(
-					   _method == Method::kFSR4 ? sl::FSRAlgorithm::eFSR4 : sl::FSRAlgorithm::eFSR3);
+		           _runtime.DestroyFSRResources(FsrAlgorithm(_method));
 	}
 }

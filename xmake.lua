@@ -96,8 +96,6 @@ task("release-info", function()
     }
 end)
 
-add_repositories("fo4cs-repository xmake")
-
 -- vcpkg 2026.10.16; xmake's default baseline moves with each xmake release
 add_requireconfs("vcpkg::*", {
     configs = { baseline = "9eec002df1cd109f8f104cd966a763daf9751489" }
@@ -127,38 +125,24 @@ rule("fo4cs.directxtk", function()
     end)
 end)
 
-local required_sdk_assets = {
-    "features/Upscaling/Shaders/Upscaling/Streamline/nvngx_dlss.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/nvngx_dlssg.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/sl.interposer.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/sl.common.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/sl.dlss.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/sl.dlss_g.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/sl.fsr.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/sl.fsr_g.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/sl.pcl.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/sl.reflex.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/amd_fidelityfx_framegeneration_dx12.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/amd_fidelityfx_upscaler_dx12.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/cs_fidelityfx_framegeneration_dx12.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/cs_fidelityfx_upscaler_dx12.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/D3D12/D3D12Core.dll",
-    "features/Upscaling/Shaders/Upscaling/Streamline/D3D12/LICENSE.txt",
-    "features/Upscaling/Shaders/Upscaling/Streamline/license.txt",
-    "features/Upscaling/Shaders/Upscaling/Streamline/3rd-party-licenses.md",
-    "features/Upscaling/Shaders/Upscaling/Streamline/amd-fidelityfx-license.md",
-    "features/Upscaling/Shaders/Upscaling/Streamline/amd-fidelityfx-third-party-notices.md",
-    "features/Upscaling/Shaders/Upscaling/Streamline/nvngx_dlss.license.txt",
-    "features/Upscaling/Shaders/Upscaling/Streamline/reflex.license.txt"
+-- scripts\fetch-sdks.ps1 stamps each package once all its files are staged.
+local sdk_stamps = {
+    { dir = "features/Upscaling/Shaders/Upscaling/Streamline", submodule = "extern/Streamline" },
+    { dir = "features/Upscaling/Shaders/Upscaling/Streamline/D3D12" }
 }
 
 rule("fo4cs.sdk-assets", function()
-    before_package(function()
-        for _, asset in ipairs(required_sdk_assets) do
-            assert(
-                os.isfile(path.join(os.projectdir(), asset)),
-                "Missing required SDK package asset: " .. asset
-            )
+    on_config(function()
+        import("core.base.json")
+        for _, sdk in ipairs(sdk_stamps) do
+            local file = path.join(os.projectdir(), sdk.dir, ".sdk-stamp.json")
+            assert(os.isfile(file), "SDK runtimes are not staged in " .. sdk.dir .. "; run scripts\\fetch-sdks.ps1")
+            if sdk.submodule then
+                local pinned = os.iorunv("git", { "-C", path.join(os.projectdir(), sdk.submodule), "rev-parse", "HEAD" }):trim()
+                local staged = json.loadfile(file).commit
+                assert(staged == pinned, format("%s staged runtimes were built from %s, but %s is at %s; run scripts\\fetch-sdks.ps1",
+                    sdk.dir, tostring(staged), sdk.submodule, pinned))
+            end
         end
     end)
 end)
@@ -339,7 +323,7 @@ target(plugin_name, function()
     add_deps("ShaderStage")
     add_installfiles("package/(**)|Shaders/**", { prefixdir = "." })
     add_installfiles("build/ShaderStage/(Shaders/**)", { prefixdir = "." })
-    add_installfiles("features/Upscaling/(Shaders/Upscaling/Streamline/**)",
+    add_installfiles("features/Upscaling/(Shaders/Upscaling/Streamline/**)|**.sdk-stamp.json",
         { prefixdir = "." })
     add_installfiles("LICENSE", "EXCEPTIONS.md", { prefixdir = "." })
     add_installfiles("extern/AntiLag2-SDK/LICENSE-AMD-AntiLag2-MIT.txt",
@@ -369,6 +353,7 @@ target("FeatureConfigTests", function()
         add_includedirs("features/" .. feature .. "/src")
     end
     add_packages("spdlog", "vcpkg::tomlplusplus")
+    add_tests("FeatureConfig")
 end)
 
 target("AgilityBootstrapTests", function()
@@ -523,12 +508,5 @@ target("ShaderCacheTests", function()
         "src/Utils/ShaderCache/SourceCompile.h"
     )
     add_syslinks("bcrypt", "d3dcompiler", "d3d11", "version")
-end)
-
-target("FeatureConfigTests", function()
-    add_tests("FeatureConfig")
-end)
-
-target("ShaderCacheTests", function()
     add_tests("ShaderCache")
 end)

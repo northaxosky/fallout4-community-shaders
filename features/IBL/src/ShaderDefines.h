@@ -3,7 +3,7 @@
 
 namespace cs::features::ibl_shader
 {
-	// Raster and tiled lighting take the ambient; the rest take the fog tint.
+	// Lighting and lit effects take the ambient; the rest take the fog tint.
 	inline const engine::ShaderDefineDeclaration kShaderDefines{
 		"IBL",
 		{ engine::ShaderInjectionTarget::kBsdfLight, engine::ShaderInjectionTarget::kDfTiledLighting,

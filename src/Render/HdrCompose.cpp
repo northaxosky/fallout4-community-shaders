@@ -53,10 +53,8 @@ namespace cs::render::hdr
 		desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 		_shader = CompileCompute(a_device, L"Data\\Shaders\\HDRDisplay\\HDROutputCS.hlsl", "HDROutputCS");
-		_encodeInterface = CompileCompute(a_device, L"Data\\Shaders\\HDRDisplay\\UIBrightnessCS.hlsl", "UIBrightnessCS");
-		_compositeInterface = CompileCompute(a_device, L"Data\\Shaders\\HDRDisplay\\InterfaceCompositeCS.hlsl", "InterfaceCompositeCS");
 		_toScRgb = CompileCompute(a_device, L"Data\\Shaders\\HDRDisplay\\PqToScRgbCS.hlsl", "PqToScRgbCS");
-		if (!_shader || !_encodeInterface || !_compositeInterface || !_toScRgb || FAILED(a_device.CreateBuffer(&desc, nullptr, _constants.put()))) {
+		if (!_shader || !_toScRgb || FAILED(a_device.CreateBuffer(&desc, nullptr, _constants.put()))) {
 			Reset();
 			return false;
 		}
@@ -67,20 +65,18 @@ namespace cs::render::hdr
 	void Compose::Reset() noexcept
 	{
 		_shader = nullptr;
-		_encodeInterface = nullptr;
-		_compositeInterface = nullptr;
 		_toScRgb = nullptr;
 		_constants = nullptr;
 	}
 
-	bool Compose::UpdateConstants(ID3D11DeviceContext& a_context, const OutputSettings& a_settings, bool a_skipInterface)
+	bool Compose::UpdateConstants(ID3D11DeviceContext& a_context, const OutputSettings& a_settings)
 	{
+		// The interface is already in the frame, so HDROutputCS skips its UI path.
 		const PerFrame constants{
 			.enableHDR = a_settings.enabled ? 1.0f : 0.0f,
-			.paperWhite = a_settings.paperWhite,
+			.paperWhite = a_settings.FrameWhite(),
 			.peakNits = a_settings.peakNits,
-			.skipUIComposite = a_skipInterface ? 1.0f : 0.0f,
-			.uiBrightness = a_settings.uiBrightness,
+			.skipUIComposite = 1.0f,
 			.windowsHdr = a_settings.windowsHdr ? 1.0f : 0.0f
 		};
 		return SUCCEEDED(engine::WriteDiscard(&a_context, _constants.get(), constants));
@@ -102,41 +98,23 @@ namespace cs::render::hdr
 		a_context.Dispatch((a_width + 7) / 8, (a_height + 7) / 8, 1);
 	}
 
-	void Compose::Dispatch(ID3D11DeviceContext& a_context, ID3D11ShaderResourceView& a_scene,
-		ID3D11ShaderResourceView* a_interface, ID3D11UnorderedAccessView& a_output,
-		UINT a_width, UINT a_height, const OutputSettings& a_settings)
+	void Compose::Dispatch(ID3D11DeviceContext& a_context, ID3D11ShaderResourceView& a_frame,
+		ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const OutputSettings& a_settings)
 	{
-		if (!UpdateConstants(a_context, a_settings, !a_interface))
+		if (!UpdateConstants(a_context, a_settings))
 			return;
 		annotation::ScopedEvent annotationScope("Render::HdrCompose", false);
-		ID3D11ShaderResourceView* inputs[]{ &a_scene, a_interface ? a_interface : &a_scene };
+		ID3D11ShaderResourceView* inputs[]{ &a_frame, nullptr };
 		Run(a_context, *_shader, inputs, a_output, a_width, a_height);
 	}
 
 	void Compose::ConvertToScRgb(ID3D11DeviceContext& a_context, ID3D11ShaderResourceView& a_signal,
 		ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const OutputSettings& a_settings)
 	{
-		if (!UpdateConstants(a_context, a_settings, true))
+		if (!UpdateConstants(a_context, a_settings))
 			return;
 		annotation::ScopedEvent annotationScope("Render::HdrCompose::ToScRgb", false);
 		ID3D11ShaderResourceView* inputs[]{ &a_signal };
 		Run(a_context, *_toScRgb, inputs, a_output, a_width, a_height);
-	}
-
-	void Compose::EncodeInterface(ID3D11DeviceContext& a_context, ID3D11UnorderedAccessView& a_interface,
-		UINT a_width, UINT a_height, const OutputSettings& a_settings)
-	{
-		if (!UpdateConstants(a_context, a_settings, true))
-			return;
-		annotation::ScopedEvent annotationScope("Render::HdrCompose::EncodeInterface", false);
-		Run(a_context, *_encodeInterface, {}, a_interface, a_width, a_height);
-	}
-
-	void Compose::CompositeInterface(ID3D11DeviceContext& a_context, ID3D11ShaderResourceView& a_hudless,
-		ID3D11ShaderResourceView& a_interface, ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height)
-	{
-		annotation::ScopedEvent annotationScope("Render::HdrCompose::CompositeInterface", false);
-		ID3D11ShaderResourceView* inputs[]{ &a_hudless, &a_interface };
-		Run(a_context, *_compositeInterface, inputs, a_output, a_width, a_height);
 	}
 }

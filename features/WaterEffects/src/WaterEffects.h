@@ -41,7 +41,6 @@ namespace cs::features
 
 		std::string_view GetName() const override { return "WaterEffects"; }
 		std::string_view GetDisplayName() const override { return "Water Effects"; }
-		std::string GetConfigKey() const override { return "WaterEffects"; }
 		std::string GetCategory() const override { return FeatureCategories::kWater; }
 		std::string GetFeatureSummary() const override
 		{

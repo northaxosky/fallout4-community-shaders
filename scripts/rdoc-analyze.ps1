@@ -45,6 +45,19 @@
 
 .EXAMPLE
     pwsh scripts\rdoc-analyze.ps1 FO4_frame67748 script $env:TEMP\probe.py 55259
+
+.EXAMPLE
+    pwsh scripts\rdoc-analyze.ps1 FO4_frame67748 shaders --table tests\data\stock-shader-identity-AE.tsv
+
+    Per-shader draw count, GPU duration, samples and stock-table keys (shader-costs.tsv).
+
+.EXAMPLE
+    pwsh scripts\rdoc-analyze.ps1 FO4_frame67748 swap 527 build\ShaderStage\Shaders --repeat 30
+
+    Replaces the shader that dominates event 527 (pixel, compute, or vertex for depth-only
+    draws) with its recipe recompiled from a shader root (or `capture` for the original
+    bytecode, or a .dxbc file), compares raw output targets and times both variants
+    interleaved.
 #>
 [CmdletBinding()]
 param(

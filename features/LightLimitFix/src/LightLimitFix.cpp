@@ -439,7 +439,8 @@ namespace cs::features
 			Log()->warn("Rejected LLF light document {}", rejection);
 		g_state.rejectedDocuments = documents.rejected.size();
 		g_state.definitions = std::move(documents.definitions);
-		render::forward_draw::Subscribe(this, "LLF strict lights", &OnForwardDraw);
+		render::forward_draw::Subscribe(this, "LLF strict lights",
+			{ engine::ShaderInjectionTarget::kEffect, engine::ShaderInjectionTarget::kBsWater }, &OnForwardDraw);
 		if (!engine::RegisterFeatureShaderBindings(*this, [](engine::ShaderReplacementRegistration& registration) {
 				switch (registration.targetId) {
 				case engine::ShaderInjectionTarget::kDfTiledLighting:
@@ -555,10 +556,6 @@ namespace cs::features
 	std::span<const FeatureDebugView> LightLimitFix::GetDebugViews() const noexcept
 	{
 		return kDebugViews;
-	}
-	FullscreenDebugData LightLimitFix::GetFullscreenDebugData() const noexcept
-	{
-		return { .owner = FullscreenDebugOwner::LightLimitFix, .mode = GetDebugView() };
 	}
 	void LightLimitFix::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4)
 	{

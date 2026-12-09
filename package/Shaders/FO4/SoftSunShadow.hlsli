@@ -29,6 +29,9 @@
 		FO4_SKYLIGHTING_DISABLED { FO4_UNLOADED_SOFT_SHADOW_BEGIN(softShadow, viewPosition); }
 #	define FO4_SOFT_SHADOW_NATIVE(softShadow, shadow) \
 		FO4_SKYLIGHTING_DISABLED { FO4_UNLOADED_SOFT_SHADOW_NATIVE(softShadow, shadow); }
+// Probes are coarse and lagged, so the map shadow caps them to keep shaded foliage unlit.
+#	define FO4_SOFT_SHADOW_MAP_CAP(softShadow, mapShadow) \
+		[branch] if (Skylighting::SoftSunVisibilityApplies()) softShadow = min(softShadow, mapShadow)
 #elif defined(FO4_UNLOADED_SOFT_SHADOW)
 #	define FO4_SOFT_SUN_SHADOW_ACTIVE
 #	define FO4_SOFT_SHADOW_BEGIN(softShadow, viewPosition, normalView, albedoSample, matSample) \
@@ -38,6 +41,9 @@
 #endif
 #ifndef FO4_SOFT_SHADOW_NATIVE
 #	define FO4_SOFT_SHADOW_NATIVE(softShadow, shadow)
+#endif
+#ifndef FO4_SOFT_SHADOW_MAP_CAP
+#	define FO4_SOFT_SHADOW_MAP_CAP(softShadow, mapShadow)
 #endif
 
 #ifdef FO4_SOFT_SUN_SHADOW_ACTIVE

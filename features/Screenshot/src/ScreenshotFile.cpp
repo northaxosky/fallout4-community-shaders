@@ -160,7 +160,7 @@ namespace cs::features::screenshot_file
 			const auto* source = a_job.image.GetImage(0, 0, 0);
 			if (!source)
 				return false;
-			// PNG drops alpha, which the interface layer leaves undefined.
+			// PNG drops alpha, which the interface's blends leave undefined.
 			DirectX::ScratchImage converted;
 			const DirectX::Image* image = source;
 			if (source->format != DXGI_FORMAT_B8G8R8X8_UNORM) {

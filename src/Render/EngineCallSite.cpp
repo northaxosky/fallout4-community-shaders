@@ -53,7 +53,7 @@ namespace cs::engine
 			       a_bytes[3] == 0xFF && a_bytes[4] == 0x50 && a_bytes[5] == a_vtableOffset;
 		}
 
-		constexpr std::size_t kIndirectCallLength = 7;
+		constexpr std::size_t kTailJumpLength = 7;
 
 		// A 3-byte opcode then disp32, the vtable offset.
 		struct Disp32Indirect
@@ -61,20 +61,29 @@ namespace cs::engine
 			std::array<std::uint8_t, 3> opcode;
 			std::string_view mnemonic;
 		};
-		// call qword ptr [r10+disp32]: 41 FF 92 <disp32>.
-		constexpr Disp32Indirect kR10IndirectCall{ { 0x41, 0xFF, 0x92 }, "call [r10" };
 		// jmp qword ptr [rax+disp32]: 48 FF A0 <disp32>.
 		constexpr Disp32Indirect kRaxTailJump{ { 0x48, 0xFF, 0xA0 }, "jmp [rax" };
 
-		template <std::size_t SiteLength>
-		std::expected<void, std::string> RedirectCall(std::uintptr_t a_site, std::uintptr_t a_thunk) noexcept
+		template <class Branch, std::size_t SiteLength>
+		std::expected<void, std::string> RedirectBranch(
+			std::uintptr_t a_site,
+			std::uintptr_t a_thunk,
+			std::string_view a_kind) noexcept
 		{
 			try {
-				const REL::ASM::CALL5 call(a_site, REL::GetTrampoline().allocate_branch5(a_thunk));
-				if (const auto patched = WriteBranchPatch<SiteLength>(a_site, call); !patched)
-					return std::unexpected(std::format("context call redirect: {}", patched.error()));
+				auto& trampoline = REL::GetTrampoline();
+				// Trampoline exhaustion is fatal inside CommonLib, so refuse first.
+				if (trampoline.free_size() < sizeof(REL::ASM::JMP14))
+					return std::unexpected(std::format("context {} redirect at {:#x}: trampoline is full", a_kind, a_site));
+				const Branch branch(a_site, trampoline.allocate_branch5(a_thunk));
+				static_assert(sizeof(Branch) <= SiteLength);
+				std::array<std::uint8_t, SiteLength> patch;
+				patch.fill(REL::NOP);
+				std::memcpy(patch.data(), &branch, sizeof(Branch));
+				if (const auto patched = WriteVerifiedPatch(a_site, patch); !patched)
+					return std::unexpected(std::format("context {} redirect: {}", a_kind, patched.error()));
 			} catch (const std::exception& e) {
-				return std::unexpected(std::format("context call redirect at {:#x}: {}", a_site, e.what()));
+				return std::unexpected(std::format("context {} redirect at {:#x}: {}", a_kind, a_site, e.what()));
 			}
 			return {};
 		}
@@ -123,7 +132,7 @@ namespace cs::engine
 			const SiteAnchor<Target>& a_anchor,
 			const Disp32Indirect& a_form) noexcept
 		{
-			const auto read = ReadSite<kIndirectCallLength>(a_anchor);
+			const auto read = ReadSite<kTailJumpLength>(a_anchor);
 			if (!read)
 				return std::unexpected(read.error());
 			const auto& [site, bytes] = *read;
@@ -203,12 +212,6 @@ namespace cs::engine
 	}
 
 	std::expected<std::uintptr_t, std::string> ResolveCallSite(
-		const ContextIndirectCallSiteAnchor& a_anchor) noexcept
-	{
-		return ResolveDisp32Site(a_anchor, kR10IndirectCall);
-	}
-
-	std::expected<std::uintptr_t, std::string> ResolveCallSite(
 		const ContextTailJumpSiteAnchor& a_anchor) noexcept
 	{
 		return ResolveDisp32Site(a_anchor, kRaxTailJump);
@@ -272,7 +275,7 @@ namespace cs::engine
 		std::uintptr_t a_site,
 		std::uintptr_t a_thunk) noexcept
 	{
-		return RedirectCall<6>(a_site, a_thunk);
+		return RedirectBranch<REL::ASM::CALL5, 6>(a_site, a_thunk, "call");
 	}
 
 	std::expected<void, std::string> RedirectContextCalls(
@@ -288,10 +291,10 @@ namespace cs::engine
 		return {};
 	}
 
-	std::expected<void, std::string> RedirectContextIndirectCall(
+	std::expected<void, std::string> RedirectContextTailJump(
 		std::uintptr_t a_site,
 		std::uintptr_t a_thunk) noexcept
 	{
-		return RedirectCall<kIndirectCallLength>(a_site, a_thunk);
+		return RedirectBranch<REL::ASM::JMP5, kTailJumpLength>(a_site, a_thunk, "tail jump");
 	}
 }

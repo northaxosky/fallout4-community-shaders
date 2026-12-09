@@ -4,8 +4,10 @@
 
 .DESCRIPTION
 	Reads scripts/sdk-manifest.psd1, downloads each archive, verifies its SHA-256 against the
-	manifest pin or, for Repository packages, the latest release's SHA256SUMS.txt, and stages
-	the required files into their manifest destinations, removing files the package no longer lists. Re-running is cheap: an archive whose digest
+	manifest pin or, for Repository packages, the SHA256SUMS.txt of the release built from the
+	pinned Submodule commit, and stages the required files into their manifest destinations,
+	removing files the package no longer lists. Each staged package gets a .sdk-stamp.json, naming
+	the commit for Repository packages, which the build checks. Re-running is cheap: an archive whose digest
 	already matches the cached copy is not downloaded again. Archives are downloaded to a unique temp
 	file and renamed into place only after the digest verifies, and extraction uses a unique temp
 	directory, so concurrent runs can share one cache.
@@ -63,7 +65,8 @@ function Get-Archive {
 	param([hashtable]$Package)
 
 	if ($Package.ContainsKey('Repository')) {
-		Resolve-LatestRelease -Package $Package
+		$Package.Commit = Get-SubmoduleCommit -Package $Package
+		Resolve-SubmoduleRelease -Package $Package
 	}
 	if (-not $Package.Url -or -not $Package.Sha256) {
 		throw "[$($Package.Name)] has no archive URL and SHA-256 pin."
@@ -95,14 +98,30 @@ function Get-Archive {
 	return $archivePath
 }
 
-function Resolve-LatestRelease {
+function Get-SubmoduleCommit {
+	param([hashtable]$Package)
+
+	$commit = (& git -C (Join-Path $repoRoot $Package.Submodule) rev-parse HEAD 2>$null)
+	if ($LASTEXITCODE -ne 0 -or -not $commit) {
+		throw "[$($Package.Name)] $($Package.Submodule) is not initialized; run scripts\fetch-submodules.ps1."
+	}
+	return $commit.Trim()
+}
+
+function Resolve-SubmoduleRelease {
 	param([hashtable]$Package)
 
 	$headers = @{ Accept = 'application/vnd.github+json' }
 	$token = if ($env:GH_TOKEN) { $env:GH_TOKEN } else { $env:GITHUB_TOKEN }
 	if ($token) { $headers.Authorization = "Bearer $token" }
-	$release = Invoke-RestMethod -Headers $headers `
-		-Uri "https://api.github.com/repos/$($Package.Repository)/releases/latest"
+	# The fork tags each release <version>-<short SHA of the commit it built>.
+	$short = $Package.Commit.Substring(0, 7)
+	$releases = Invoke-RestMethod -Headers $headers `
+		-Uri "https://api.github.com/repos/$($Package.Repository)/releases?per_page=100"
+	$release = $releases | Where-Object { $_.tag_name -like "*-$short" } | Select-Object -First 1
+	if (-not $release) {
+		throw "[$($Package.Name)] $($Package.Repository) has no release tagged for $($Package.Submodule) commit $short."
+	}
 	$base = "https://github.com/$($Package.Repository)/releases/download/$($release.tag_name)"
 	$sums = (Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.txt").Content
 	if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
@@ -114,7 +133,7 @@ function Resolve-LatestRelease {
 	$Package.Version = $release.tag_name
 	$Package.Url = "$base/$($Package.Asset)"
 	$Package.Sha256 = ($line -split '\s+')[0]
-	Write-Host "[$($Package.Name)] latest release $($Package.Version)"
+	Write-Host "[$($Package.Name)] release $($Package.Version) for $($Package.Submodule) $short"
 }
 function Copy-StagedFile {
 	param([string]$ExtractRoot, [string]$FileName, [string]$Destination, [bool]$Required)
@@ -150,6 +169,9 @@ try {
 		$extractRoot = Join-Path $runRoot ("{0}-{1}" -f $package.Name, $package.Version)
 		$destination = Join-Path $repoRoot $package.Destination
 		New-Item -ItemType Directory -Force -Path $destination | Out-Null
+		# A partial restage must not keep the previous release's stamp.
+		$stamp = Join-Path $destination '.sdk-stamp.json'
+		Remove-Item -LiteralPath $stamp -Force -ErrorAction SilentlyContinue
 
 		if ($package.ContainsKey('Members')) {
 			New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
@@ -172,13 +194,6 @@ try {
 			foreach ($license in $package.Licenses) {
 				Copy-StagedFile -ExtractRoot $extractRoot -FileName $license -Destination $destination -Required $true
 			}
-			if ($package.ContainsKey('Headers')) {
-				$headerDestination = Join-Path $repoRoot $package.HeaderDestination
-				New-Item -ItemType Directory -Force -Path $headerDestination | Out-Null
-				foreach ($header in $package.Headers) {
-					Copy-StagedFile -ExtractRoot $extractRoot -FileName $header -Destination $headerDestination -Required $true
-				}
-			}
 			$owned = @($package.Files) + @($package.Licenses) | ForEach-Object { Split-Path -Path $_ -Leaf }
 		}
 
@@ -187,6 +202,10 @@ try {
 			Remove-Item -LiteralPath $_.FullName -Force
 			Write-Host "  removed stale $($_.Name)"
 		}
+		# xmake needs it, with its commit matching the submodule's.
+		$stampData = [ordered]@{ package = $package.Name; release = $package.Version }
+		if ($package.ContainsKey('Commit')) { $stampData.commit = $package.Commit }
+		$stampData | ConvertTo-Json | Set-Content -LiteralPath $stamp -Encoding utf8NoBOM
 
 		Remove-Item -LiteralPath $extractRoot -Recurse -Force
 		Write-Host "[$($package.Name)] staged into $($package.Destination)"

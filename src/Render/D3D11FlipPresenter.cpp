@@ -10,9 +10,6 @@ namespace cs::render
 	namespace
 	{
 		auto* L = cs::log::Get("cs.render.d3d11presenter");
-
-		constexpr UINT kInheritedFlags =
-			DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
 	}
 
 	HRESULT D3D11FlipPresenter::Create(ID3D11Device& a_device,
@@ -35,13 +32,6 @@ namespace cs::render
 		if (FAILED(result)) {
 			return result;
 		}
-		BOOL tearing = FALSE;
-		if (const auto factory5 = factory.try_as<IDXGIFactory5>()) {
-			if (FAILED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing)))) {
-				tearing = FALSE;
-			}
-		}
-
 		auto presenter = std::make_unique<D3D11FlipPresenter>();
 		auto& desc = presenter->_chain.desc;
 		desc.Width = a_request.width;
@@ -52,8 +42,7 @@ namespace cs::render
 		desc.BufferCount = 2;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 		desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-		desc.Flags = (a_request.flags & kInheritedFlags) | (tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
-		presenter->_tearing = tearing != FALSE;
+		desc.Flags = a_request.flags;
 
 		winrt::com_ptr<IDXGISwapChain1> chain;
 		result = factory->CreateSwapChainForHwnd(&a_device, a_request.window, &desc, nullptr, nullptr, chain.put());
@@ -68,8 +57,8 @@ namespace cs::render
 		if (FAILED(result)) {
 			return result;
 		}
-		L->info("D3D11 flip presenter created at {}x{} format {}, tearing {}",
-			desc.Width, desc.Height, static_cast<unsigned>(desc.Format), presenter->_tearing ? "on" : "off");
+		L->info("D3D11 flip presenter created at {}x{} format {}",
+			desc.Width, desc.Height, static_cast<unsigned>(desc.Format));
 		a_presenter = std::move(presenter);
 		return S_OK;
 	}
@@ -78,17 +67,6 @@ namespace cs::render
 	{
 		_backBuffer = nullptr;
 		return _chain.chain->GetBuffer(0, IID_PPV_ARGS(_backBuffer.put()));
-	}
-
-	HRESULT D3D11FlipPresenter::PresentChain(const PresentArgs& a_args) noexcept
-	{
-		auto args = a_args;
-		// Tearing needs interval 0 and a tearing chain; the facade is always windowed.
-		args.flags &= ~DXGI_PRESENT_ALLOW_TEARING;
-		if (_tearing && !args.syncInterval) {
-			args.flags |= DXGI_PRESENT_ALLOW_TEARING;
-		}
-		return _chain.Present(args);
 	}
 
 	HRESULT D3D11FlipPresenter::Present(const PresentFrame& a_frame, const PresentArgs& a_args) noexcept
@@ -106,7 +84,7 @@ namespace cs::render
 		cs::render::annotation::SetMarker("Presentation/D3D11Flip/Present");
 		auto& pipeline = render::TemporalPipeline::Get();
 		pipeline.BeginPresentAttempt(a_args.flags);
-		const HRESULT result = PresentChain(a_args);
+		const HRESULT result = _chain.Present(a_args);
 		pipeline.EndPresentAttempt(a_args.flags, result);
 		if (result != DXGI_ERROR_WAS_STILL_DRAWING) {
 			_framePending = false;

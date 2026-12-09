@@ -11,6 +11,7 @@ namespace cs::features::light_limit_fix
 	{
 		constexpr auto kInitialised = static_cast<std::uint32_t>(LightFlags::kInitialised);
 		constexpr auto kShadowCaster = static_cast<std::uint32_t>(LightFlags::kShadowCaster);
+		constexpr auto kNoWater = static_cast<std::uint32_t>(LightFlags::kNoWater);
 	}
 
 	LightGather::LightGather()
@@ -53,6 +54,8 @@ namespace cs::features::light_limit_fix
 				return;
 			}
 
+			if (!a_light->affectWater)
+				light.lightFlags |= kNoWater;
 			if (a_shadowList) {
 				light.lightFlags |= kShadowCaster;
 				if (a_localShadow && a_light->IsShadowLight())

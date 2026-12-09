@@ -243,9 +243,9 @@ float4 main() : SV_Target { return Wrapped() * 0.5; }
 		const auto primed = Prime(workspace, release);
 
 		auto debug = release;
-		SetDebugCompile(true);
+		SetDebugCompile(DebugCompile::kOptimized);
 		ApplyDebugCompile(debug);
-		SetDebugCompile(false);
+		SetDebugCompile(DebugCompile::kOff);
 		const auto debugCold = LoadOrCompileShader(debug, workspace.Options());
 		CHECK_MSG(
 			debugCold.succeeded && debugCold.recordPath != primed.cold.recordPath && debugCold.bytecode != primed.cold.bytecode,

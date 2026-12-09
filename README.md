@@ -50,7 +50,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Features
 
-> Features ship **inactive** and are not all fully validated. See
+> Features except Shader Fixes ship **inactive** and are not all fully validated. See
 > [activation](#feature-activation).
 
 | Feature | Purpose |
@@ -73,6 +73,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Image Based Lighting** | Ambient light and fog tint from environment and sky cubemaps; requires Dynamic Cubemaps. |
 | **Water Effects** | Water parallax and sunlight caustics on submerged surfaces. |
 | **Unified Water** | Distant water matches near water; placed water keeps vanilla distance rendering. |
+| **Shader Fixes** | Fixes for bugs in vanilla shaders, such as black pixels in ambient lighting. |
 | **Motion Vector Fixes** | Motion-data corrections for temporal rendering. |
 | **Upscaling** | TAA, FSR 3/4, and DLSS. |
 | **Frame Generation** | FSR 3/4, DLSS, and supported Multi Frame Generation modes. |
@@ -87,7 +88,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Feature activation
 
-Every feature starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
+Every feature except Shader Fixes starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
 
 ```toml
 [features.ScreenSpaceShadows]
@@ -128,7 +129,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, building, testing, and deploym
 - Linux/Proton needs a Windows 10 `d3dcompiler_47.dll` in the prefix's `system32` or next to `Fallout4.exe`; Proton's built-in compiler cannot build the shaders.
 - Upscaling requires a DX12-capable GPU. DLSS requires compatible NVIDIA RTX hardware.
 - FSR 4 requires compatible AMD Radeon hardware.
-- Upscaling (except TAA) and frame generation require borderless windowed mode.
+- Upscaling (except TAA), frame generation and HDR output require windowed or borderless mode, not exclusive fullscreen (`bFull Screen=1`).
 - ReShade (standard `dxgi.dll` install) works with Upscaling and Frame Generation: effects apply before the UI, appear in generated frames, and get non-reversed depth (`RESHADE_DEPTH_INPUT_IS_REVERSED=0`).
 - Upscaling methods can change while playing, and switching may briefly pause rendering; frame generation on/off and its method need a restart.
 - Terrain Shadows ships heightmaps for the base-game and DLC worldspaces; other worldspaces need an xLODGen height map export.

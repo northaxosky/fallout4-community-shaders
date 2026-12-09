@@ -9,7 +9,6 @@
 #include <utility>
 
 #include "Log.h"
-#include "LogThrottle.h"
 #include "Render/Annotation.h"
 #include "Render/DXGISwapChainFacadeContract.h"
 #include "Render/TemporalPipeline.h"
@@ -34,9 +33,6 @@ namespace cs::render
 			return barrier;
 		}
 
-		constexpr UINT kInheritedFlags =
-			DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT |
-			DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
 		constexpr UINT kBufferCount = 2;
 	}  // namespace
 
@@ -60,7 +56,7 @@ namespace cs::render
 				InteropBridge::Retain(submission.commandList.get());
 			}
 			InteropBridge::Retain(_chain.chain.get());
-			for (const auto* textures : { &_buffers.hudless, &_buffers.ui, &_buffers.depth, &_buffers.motion }) {
+			for (const auto* textures : { &_buffers.hudless, &_buffers.depth, &_buffers.motion }) {
 				for (const auto& texture : *textures) {
 					InteropBridge::Retain(texture);
 				}
@@ -132,7 +128,7 @@ namespace cs::render
 		desc.BufferCount = kBufferCount;
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 		desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-		desc.Flags = a_request.flags & kInheritedFlags;
+		desc.Flags = a_request.flags;
 
 		const auto created = _provider.CreatePresentation(
 			{ .adapter = a_request.adapter,
@@ -172,7 +168,6 @@ namespace cs::render
 	{
 		return IsReady() && !_failures.Latched() && _provider.IsReady() &&
 		       _buffers.hudless[0] && _buffers.hudless[1] &&
-		       (!_hdrContainer || (_buffers.ui[0] && _buffers.ui[1])) &&
 		       _buffers.depth[0] && _buffers.depth[1] && _buffers.motion[0] &&
 		       _buffers.motion[1];
 	}
@@ -221,12 +216,6 @@ namespace cs::render
 		FrameGenerationBuffers buffers;
 		desc.Format = _hdrContainer ? _chain.desc.Format : DXGI_FORMAT_R8G8B8A8_UNORM;
 		buffers.hudless = CreateSlotBuffers(desc, "Upscaling/HUDLess");
-		if (_hdrContainer) {
-			auto uiDesc = desc;
-			uiDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-			uiDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-			buffers.ui = CreateSlotBuffers(uiDesc, "Upscaling/UI");
-		}
 		for (UINT slot = 0; slot < 2; ++slot) {
 			desc.Format = DXGI_FORMAT_R32_FLOAT;
 			buffers.depth[slot] = SharedD3D11D3D12Texture::Create(
@@ -238,7 +227,6 @@ namespace cs::render
 				std::format("Upscaling/FrameGenerationMotion[{}]", slot));
 		}
 		const bool complete = buffers.hudless[0] && buffers.hudless[1] &&
-		                      (!_hdrContainer || (buffers.ui[0] && buffers.ui[1])) &&
 		                      buffers.depth[0] && buffers.depth[1] && buffers.motion[0] && buffers.motion[1];
 		if (!complete) {
 			return E_OUTOFMEMORY;
@@ -473,44 +461,6 @@ namespace cs::render
 		return false;
 	}
 
-	const SharedD3D11D3D12Texture* D3D12FrameGenPresenter::ComposeHdrFrameGenerationInputs(
-		const PresentFrame& a_frame) noexcept
-	{
-		// No separate interface means no clean HUD-less frame; skip this frame only.
-		if (!a_frame.separated) {
-			return nullptr;
-		}
-		const auto* hudless = _buffers.hudless[_frameSlot].get();
-		const auto* ui = _buffers.ui[_frameSlot].get();
-		// The provider composites the interface itself over a scene-only back buffer.
-		const bool sceneOnly = _provider.PresentsSceneOnlyBackBuffer();
-		auto& compose = *a_frame.compose;
-		auto& context = *a_frame.context;
-		if (!compose.IsReady() || !a_frame.output || !hudless || !ui || !a_frame.proxy || !a_frame.scene ||
-			!hudless->srv11 || !hudless->uav11 || !ui->srv11 || !ui->uav11 ||
-			!a_frame.scene->srv11 || !a_frame.output->uav11) {
-			CS_LOG_EVERY_MS(L, 5000, spdlog::level::err, "HDR frame-generation inputs are unavailable; the frame is not generated.");
-			return nullptr;
-		}
-		const bool written = temporal::WriteFrameGenerationInput(
-			[this] { return AcquireFrameGenerationInputWrite(); },
-			[&] {
-				cs::render::annotation::ScopedEvent annotationScope("FrameGeneration::EncodeHdrInputs");
-				compose.Dispatch(context, *a_frame.scene->srv11, nullptr, *hudless->uav11,
-					a_frame.width, a_frame.height, a_frame.hdr);
-				context.CopyResource(ui->texture11.get(), a_frame.proxy->texture11.get());
-				compose.EncodeInterface(context, *ui->uav11, a_frame.width, a_frame.height, a_frame.hdr);
-				if (!sceneOnly) {
-					compose.CompositeInterface(context, *hudless->srv11, *ui->srv11, *a_frame.output->uav11,
-						a_frame.width, a_frame.height);
-				}
-			});
-		if (!written) {
-			return nullptr;
-		}
-		return sceneOnly ? hudless : a_frame.output;
-	}
-
 	HRESULT D3D12FrameGenPresenter::Present(const PresentFrame& a_frame, const PresentArgs& a_args) noexcept
 	{
 		try {
@@ -577,15 +527,10 @@ namespace cs::render
 			                 request.enabled;
 			// An R8 proxy copied into the R10 chain would be reinterpreted bit for bit.
 			const SharedD3D11D3D12Texture* copySource = a_frame.proxy;
-			// Frame generation blends in the output encoding so real and generated match.
-			const SharedD3D11D3D12Texture* hdrFrameGenerationBackBuffer = nullptr;
 			if (_hdrContainer) {
 				ApplyHdrColorSpace(a_frame.hdr);
-				if (requested) {
-					hdrFrameGenerationBackBuffer = ComposeHdrFrameGenerationInputs(a_frame);
-					requested = hdrFrameGenerationBackBuffer != nullptr;
-				}
-				copySource = hdrFrameGenerationBackBuffer ? hdrFrameGenerationBackBuffer : a_frame.ComposeDisplay();
+				copySource = a_frame.ComposeDisplay();
+				requested = requested && copySource;
 			}
 			if (copySource && !_chain.AcceptsSource(*copySource)) {
 				copySource = nullptr;
@@ -594,7 +539,7 @@ namespace cs::render
 			// D3D11 time across the round trip; minus D3D12::Present is the handoff.
 			cs::render::annotation::SpannedEvent handoff;
 			handoff.Begin("Render::PresentHandoff");
-			_bridge.QueueWaitsForD3D11();
+			DX::ThrowIfFailed(_bridge.JoinD3D11());
 			DX::ThrowIfFailed(submission->allocator->Reset());
 			DX::ThrowIfFailed(submission->commandList->Reset(
 				submission->allocator.get(), nullptr));
@@ -676,26 +621,19 @@ namespace cs::render
 					.resource = _buffers.motion[_frameSlot]->resource12.get(),
 					.state = D3D12_RESOURCE_STATE_COMMON
 				};
-				request.hudlessColor = temporal::D3D12GpuView{
-					.resource = _buffers.hudless[_frameSlot]->resource12.get(),
-					.state = D3D12_RESOURCE_STATE_COMMON
-				};
-				request.finalColor = temporal::D3D12GpuView{
-					.resource = (hdrFrameGenerationBackBuffer ? hdrFrameGenerationBackBuffer : a_frame.proxy)->resource12.get(),
-					.state = D3D12_RESOURCE_STATE_COMMON
-				};
 				request.outputWidth = _chain.desc.Width;
 				request.outputHeight = _chain.desc.Height;
 				request.enabled = requested;
-				request.uiMode = temporal::UiCompositionMode::kHudlessAndFinal;
-				if (hdrFrameGenerationBackBuffer) {
+				// Frame generation blends in the output encoding so real and generated match.
+				if (_hdrContainer) {
 					request.peakLuminanceNits = a_frame.hdr.peakNits;
-					request.uiColorAndAlpha = temporal::D3D12GpuView{
-						.resource = _buffers.ui[_frameSlot]->resource12.get(),
+					request.color = temporal::ContainerContract(a_frame.hdr.enabled);
+				}
+				if (!request.interpolateUi) {
+					request.hudlessColor = temporal::D3D12GpuView{
+						.resource = _buffers.hudless[_frameSlot]->resource12.get(),
 						.state = D3D12_RESOURCE_STATE_COMMON
 					};
-					request.uiMode = temporal::UiCompositionMode::kHudlessAndPremultipliedLayer;
-					request.color = temporal::ContainerContract(a_frame.hdr.enabled);
 				}
 				pipeline.RecordFrameGenerationFrameTimeInput(
 					request.frameTimeMilliseconds);

@@ -45,14 +45,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool ScreenSpaceGI::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		if (!_live.Configure(a_config, a_error))
-			return false;
-		_recompile = true;
-		return true;
-	}
-
 	void ScreenSpaceGI::OnSettingsChanged(const Settings& a_previous)
 	{
 		// Only these fields change the shaders or history.
@@ -195,7 +187,8 @@ namespace cs::features
 			auto* device = cs::engine::GetDevice();
 			const auto mip = [&](MipTexture& a_texture, DXGI_FORMAT a_format, const char* a_name) {
 				a_texture.texture = CreateComputeTexture(width, height, a_format, a_name, 5);
-				for (UINT i = 0; i < 5; ++i) {
+				// Mips the target cannot hold keep null UAVs, which the passes bind as no-ops.
+				for (UINT i = 0; i < a_texture.texture->desc.MipLevels; ++i) {
 					D3D11_UNORDERED_ACCESS_VIEW_DESC desc{};
 					desc.Format = a_format;
 					desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
@@ -432,8 +425,8 @@ namespace cs::features
 
 	void ScreenSpaceGI::UpdateConsumer(bool a_enabled, bool a_tiled)
 	{
-		const ConsumerCB data{ a_enabled, a_tiled, {} };
-		if (_consumerData && _consumerData->Enabled == data.Enabled && _consumerData->Tiled == data.Tiled)
+		const ConsumerCB data{ a_enabled, a_tiled, _settings.enableExperimentalSpecularGI, {} };
+		if (_consumerData == data)
 			return;
 		_consumer->Update(data);
 		_consumerData = data;
@@ -456,11 +449,9 @@ namespace cs::features
 		ID3D11ShaderResourceView* views[cs::render::kSsgiCompositionSlot.count]{};
 		if (ready) {
 			auto& t = _textures;
-			const bool hq = _settings.enableExperimentalSpecularGI;
 			views[0] = t.aoOutput->srv.get();
-			// Upstream Deferred.cpp:362-364 binds null diffuse GI in HQ mode.
-			views[1] = hq ? nullptr : t.luma[_outputGI]->srv.get();
-			views[2] = hq ? nullptr : t.chroma[_outputGI]->srv.get();
+			views[1] = t.luma[_outputGI]->srv.get();
+			views[2] = t.chroma[_outputGI]->srv.get();
 			views[3] = t.normalGloss->srv.get();
 		}
 		cs::engine::BindFrameShaderResources(a_context, cs::engine::ShaderStage::kPixel, cs::render::kSsgiCompositionSlot.first, cs::render::kSsgiCompositionSlot.count, views);

@@ -4,7 +4,7 @@
 |---|---|---|---|
 | Forced | Amount from diffuse alpha | Amount is 1 on skin | FO4 skin diffuse alpha is an alpha-test cutout, so it has no authored amount |
 | Forced | Base profile when the race has `IsBeastRace` | Base when the race has the Ghoul, SuperMutant, SuperMutantBehemoth, Creature or Animal actor-type keyword; Human otherwise | FO4 has no `IsBeastRace` keyword |
-| Forced | First-person meshes are drawn after the pass and never scattered | First-person skin keeps the stock ring blur and its first-person depth scale; the pass skips those pixels | FO4 draws first-person in the deferred pass with its own projection, so it would otherwise be scattered at the wrong scale |
+| Forced | First-person meshes are drawn after the pass and never scattered | First-person skin keeps the stock ring blur and its first-person depth scale when the INI enables native SSS; the pass skips those pixels | FO4 draws first-person in the deferred pass with its own projection, so it would otherwise be scattered at the wrong scale |
 | Forced | Octahedral normals and opaque albedo alpha | Native spherical normals are re-encoded and albedo alpha is 1 | FO4's alpha is a material scalar |
 | Forced | Blur runs before SSGI in `DeferredCompositeCS` | SSS also blurs SSGI's diffuse on skin, pending SSGI split from the first composite | FO4 composes SSGI in the first composite |
 | Divergence | No native skin blur | Replaces the native second-composite skin blur outside first person; it runs again when the feature is disabled or did not run that frame | Disabled must be stock |

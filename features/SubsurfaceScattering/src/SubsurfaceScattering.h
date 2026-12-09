@@ -45,8 +45,10 @@ namespace cs::features
 
 		struct alignas(16) ConsumerCB
 		{
-			std::uint32_t Produced{}, pad[3]{};
+			std::uint32_t Produced{}, NativeDisabled{}, pad[2]{};
+			bool operator==(const ConsumerCB&) const = default;
 		};
+		static_assert(sizeof(ConsumerCB) == 16);
 
 		// Upstream-shaped mask, normal and albedo inputs plus blur intermediates.
 		struct Resources
@@ -99,6 +101,7 @@ namespace cs::features
 		static constexpr std::uint32_t kMaxSkinBounds = 512;
 		std::array<SkinBound, kMaxSkinBounds> _skinBounds{};
 		std::atomic_uint32_t _skinBoundCount{ 0 };
+		std::atomic_bool _skinFullScreen{ false };
 		cs::render::PixelRect _skinRect;
 		std::array<float, 12> _kernelKey{};
 		bool _kernelsBuilt = false;

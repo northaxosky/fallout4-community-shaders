@@ -30,7 +30,6 @@ namespace cs::features
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 		void DrawSettings() override;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		// Applies at the next launch: the boot value gates light creation.

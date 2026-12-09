@@ -92,14 +92,11 @@ namespace cs
 {
 	void Menu::DrawShaderSettings(dmui::Client& a_client)
 	{
-		// Draw live ownership; the stored table may be invalid.
-		const auto stored = feature_config::ParseShaderOwnership(feature_config::GetRoot());
 		auto config = engine::GetShaderOwnershipConfig();
 		if (!DrawSectionTable(a_client, { "section-shader-ownership", "Shader Ownership", "advanced-shader-ownership", "draw shader ownership table" }, [&] {
 				// A comparison restores the ownership it started from.
 				const dmui::DisabledScope disabled{ cs::settings::liveComparisonActive };
 				if (!ui::DrawRow(a_client, "shader-ownership-status", "Use Custom Shaders", "", [&](auto&) {
-						const dmui::DisabledScope readOnly{ !stored.valid };
 						if (dmui::ui::Checkbox("##enable-shaders", &config.enableShaders))
 							SaveShaderOwnership(config);
 						return true;
@@ -108,21 +105,11 @@ namespace cs
 
 				for (const auto& target : engine::GetShaderInjectionTargets()) {
 					if (!ui::DrawRow(a_client, target.name.data(), target.label.data(), "", [&](auto&) {
-							const dmui::DisabledScope readOnly{ !stored.valid };
 							if (dmui::ui::Checkbox("##enabled", &config.targets[target.id]))
 								SaveShaderOwnership(config);
 							return true;
 						}))
 						return false;
-				}
-				if (!stored.valid) {
-					if (!ui::DrawRow(a_client, "shader-ownership-error", "Configuration error", "", dmui::RowPresentation::Layout::kFullSpan, [&](auto&) -> bool { return dmui::DrawStyledText(a_client, stored.error, { .tone = dmui::TextTone::kStatusError }); }))
-						return false;
-					return ui::DrawRow(a_client, "shader-ownership-restore", "Restore default ownership", "Replaces the invalid stored table.", [&](auto&) {
-						if (dmui::ui::Button("Restore"))
-							SaveShaderOwnership(feature_config::DefaultShaderOwnership());
-						return true;
-					});
 				}
 				return true;
 			}))

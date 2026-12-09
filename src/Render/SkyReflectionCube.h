@@ -29,6 +29,9 @@ namespace cs::engine
 		std::function<bool()> a_wantsCube,
 		std::function<bool()> a_wantsLod = {});
 
+	// One side face per world frame; the polar faces alternate within it.
+	inline constexpr std::uint32_t kSkyReflectionCubeFramesPerCube = 4;
+
 	// Render thread. Null unless all six faces are fresh; at most 256² a face.
 	[[nodiscard]] ID3D11ShaderResourceView* GetSkyReflectionCubeSRV() noexcept;
 

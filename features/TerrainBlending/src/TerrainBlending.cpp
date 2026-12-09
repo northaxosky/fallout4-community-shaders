@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -29,8 +28,6 @@ namespace cs::features
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.terrainblending");
-
 		using ShaderFlag = RE::BSShaderProperty::EShaderPropertyFlag;
 
 		using namespace cs::engine::prepass_technique;

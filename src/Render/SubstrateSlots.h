@@ -75,9 +75,11 @@ namespace cs::render
 	inline constexpr SlotBlock kCanonicalDepthSlot{ SlotKind::kTexture, kSlotAnyStage, true, 17, { "DepthTexture" } };
 	inline constexpr SlotBlock kFullscreenDebugTextureSlot{ SlotKind::kTexture, kSlotAnyStage, true, 61, { "DebugTexture" } };
 
-	// Pixel, host-owned.
+	// Vertex and pixel, host-owned.
 	// Per-draw; TerrainBlending reuses b8 in a disjoint PS.
-	inline constexpr SlotBlock kForwardDrawSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8, { "PerShader" } };
+	inline constexpr SlotBlock kForwardDrawSlot{ SlotKind::kConstantBuffer, kSlotVertex | kSlotPixel, false, 8, { "PerShader" } };
+
+	// Pixel, host-owned.
 	// Engine owns s0-s15; ShaderInjection binds this per draw, never per frame.
 	inline constexpr SlotBlock kLinearClampSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 13, { "LinearSampler" } };
 	// Stock Sky reads the world depth at the canonical slot under its own name.
@@ -130,7 +132,7 @@ namespace cs::render
 		{ "SkylightingProbeCoverage", "SkylightingZenithDepth" } };
 	inline constexpr SlotBlock kTerrainShadowsHeightSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 60,
 		{ "ShadowHeightTexture" } };
-	inline constexpr SlotBlock kVanillaPbrLiveLODSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "LiveLODTexture" } };
+	inline constexpr SlotBlock kVanillaPbrEnvmapTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "EnvmapTableTexture" } };
 	// The prepass MRT2 envmap slot, for the light passes only.
 	inline constexpr SlotBlock kVanillaPbrEnvironmentSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 43,
 		{ "EnvironmentGBufferTexture" } };
@@ -151,7 +153,7 @@ namespace cs::render
 		&kCloudOverlayConstantsSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kParallaxShadowSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
-		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrLiveLODSlot,
+		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kIblSHSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kVanillaPbrEnvironmentSlot,

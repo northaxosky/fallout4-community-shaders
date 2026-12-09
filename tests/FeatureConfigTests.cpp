@@ -62,6 +62,7 @@ namespace
 			std::pair{ "TerrainVariation", MakeSchemaView(terrain_variation::kSchema) },
 			std::pair{ "TerrainBlending", SchemaView{} },
 			std::pair{ "ExtendedMaterials", MakeSchemaView(extended_materials::kSchema) },
+			std::pair{ "ShaderFixes", SchemaView{} },
 			std::pair{ "MotionVectorFixes", SchemaView{} },
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
@@ -73,18 +74,19 @@ namespace
 			std::pair{ "CSEditor", SchemaView{} }
 		};
 		CHECK(features.size() == kAllFeatureKeys.size());
-		// Mirrors Feature::SupportsEnableToggle and DefaultEnabled.
+		// Mirrors Feature::SupportsEnableToggle, DefaultEnabled and DefaultLoaded.
 		const auto enabledDefault = [](std::string_view a_key) -> std::optional<bool> {
-			for (const auto optOut : { "LightLimitFix", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
+			for (const auto optOut : { "LightLimitFix", "ShaderFixes", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
 				if (a_key == optOut)
 					return std::nullopt;
 			}
 			return a_key != "ImageBasedLighting";
 		};
+		const cs::weather::VariableRegistry iblWeather{ image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables };
 		for (const auto& [key, schema] : features) {
 			AddFeatureSections(
-				registry, key, schema,
-				std::string_view(key) == "ImageBasedLighting",
+				registry, key, schema, std::string_view(key) == "ShaderFixes",
+				std::string_view(key) == "ImageBasedLighting" ? iblWeather.Entry() : SchemaView{},
 				enabledDefault(key));
 		}
 		return registry;
@@ -159,7 +161,7 @@ namespace
 		CHECK(!root["unknown"]);
 		CHECK(!root["features"]["RetiredFeature"]);
 		const auto activeFeature = GetFeature("ScreenSpaceShadows");
-		CHECK(activeFeature && ParseActivation(*activeFeature).load);
+		CHECK(activeFeature && ParseActivation("ScreenSpaceShadows", *activeFeature));
 
 		CHECK(UpdateOwnedSettings(path, {}));
 		const auto reset = ReadFile(a_path);
@@ -196,6 +198,7 @@ namespace
 		// A value where an owned table belongs must still render a parseable document.
 		const auto blocked = RenderDocument(a_registry, toml::parse("[features.ScreenSpaceShadows]\nsettings = false\n"));
 		CHECK(RenderDocument(a_registry, toml::parse(blocked)) == blocked);
+		CHECK(RenderDocument(a_registry, toml::parse("[features.DynamicCubemaps.settings]\nengine_cube_size = '4096'\n")) == fresh);
 
 		// Wider-range saves load clamped; bad values are rejected untouched.
 		namespace sss = cs::features::sss_settings;
@@ -216,8 +219,10 @@ namespace
 	{
 		namespace ibl = cs::features::image_based_lighting;
 		using Profiles = cs::weather::VariableRegistry<std::remove_cv_t<decltype(ibl::kWeatherSchema)>>;
-		WriteFile(a_path, "[features.ImageBasedLighting.weather]\n\"0x1~Fallout4.esm\" = { __enabled = true, SkyIBLScale = 2.0 }\n");
-		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		// A bad value, key or entry drops alone instead of failing the feature.
+		WriteFile(a_path, "[features.ImageBasedLighting.weather]\n\"0x1~Fallout4.esm\" = { __enabled = true, SkyIBLScale = 2.0, EnvIBLScale = 'high', SkyIBLScal = 2.0 }\n\"0x2~Fallout4.esm\" = 1\n");
+		const auto loaded = InitializeAt(a_path, a_registry);
+		CHECK(loaded.error.empty() && loaded.warnings.size() == 3);
 		std::string error;
 		Profiles edited{ ibl::kWeatherSchema, ibl::kWeatherVariables };
 		CHECK(edited.Configure(LoadFile(a_path).table["features"]["ImageBasedLighting"]["weather"].node(), error));
@@ -249,10 +254,31 @@ namespace
 		WriteFile(a_path, invalid);
 		const auto loaded = InitializeAt(a_path, a_registry);
 		CHECK(loaded.status == FileLoadStatus::kParseError);
-		CHECK(!ParseActivation(*loaded.root["features"]["ScreenSpaceShadows"].as_table()).load);
+		CHECK(!ParseActivation("ScreenSpaceShadows", *loaded.root["features"]["ScreenSpaceShadows"].as_table()));
 		constexpr std::array path{ std::string_view("logging") };
 		CHECK(!UpdateOwnedSettings(path, toml::parse("level = 'debug'")));
 		CHECK(ReadFile(a_path) == invalid);
+	}
+
+	// A missing load key takes the registered default; opt-outs persist.
+	void TestLoadDefault(const std::filesystem::path& a_path)
+	{
+		auto registry = BuildCoreRegistry();
+		AddFeatureSections(registry, "OnByDefault", {}, true);
+		AddFeatureSections(registry, "OffByDefault", {}, false);
+		CHECK(InitializeAt(a_path, registry).error.empty());
+		CHECK(LoadsAtStartup("OnByDefault"));
+		CHECK(!LoadsAtStartup("OffByDefault"));
+		CHECK(ReadFile(a_path).find("# load = true\n") != std::string::npos);
+
+		CHECK(UpdateFeatureLoad("OnByDefault", false));
+		CHECK(LoadFile(a_path).table["features"]["OnByDefault"]["load"].value<bool>() == false);
+		CHECK(InitializeAt(a_path, registry).error.empty());
+		CHECK(!LoadsAtStartup("OnByDefault"));
+
+		CHECK(UpdateFeatureLoad("OnByDefault", true));
+		CHECK(!LoadFile(a_path).table["features"]["OnByDefault"].as_table()->contains("load"));
+		CHECK(LoadsAtStartup("OnByDefault"));
 	}
 
 	// Writes merge onto the file and refuse a broken one.
@@ -411,6 +437,7 @@ int main()
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestWeatherProfiles(registry, directory / "weather.toml");
+		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
 	} catch (const std::exception& error) {
 		std::cerr << "Unexpected exception: " << error.what() << '\n';

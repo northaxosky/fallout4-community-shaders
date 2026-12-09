@@ -54,8 +54,6 @@ namespace cs::render
 		struct FrameGenerationBuffers
 		{
 			SlotTextures hudless;
-			// HDR container only: the encoded interface layer frame generation recomposes.
-			SlotTextures ui;
 			SlotTextures depth;
 			SlotTextures motion;
 		};
@@ -84,8 +82,6 @@ namespace cs::render
 		// The only release path: pause, drain, then free the provider's resources.
 		[[nodiscard]] temporal::ProviderResult DrainAndDestroy(std::atomic_uint64_t& a_drains) noexcept;
 		[[nodiscard]] HRESULT PresentImpl(const PresentFrame& a_frame, const PresentArgs& a_args);
-		// Writes this slot's inputs, returns the encoded back buffer; null skips.
-		[[nodiscard]] const SharedD3D11D3D12Texture* ComposeHdrFrameGenerationInputs(const PresentFrame& a_frame) noexcept;
 		// False when the drain failed and the list is closed.
 		[[nodiscard]] bool ProveIdle(ID3D12GraphicsCommandList* a_list) noexcept;
 

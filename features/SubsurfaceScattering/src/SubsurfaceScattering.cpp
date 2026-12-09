@@ -222,8 +222,9 @@ namespace cs::features
 
 	void SubsurfaceScattering::UpdateConsumer(bool a_produced)
 	{
-		const ConsumerCB data{ a_produced, {} };
-		if (_consumerData && _consumerData->Produced == data.Produced)
+		// Forcing the native flag on must not blur skin the user's INI left unblurred.
+		const ConsumerCB data{ .Produced = a_produced, .NativeDisabled = _native && !_native->screenSpaceSubsurfaceScattering };
+		if (_consumerData == data)
 			return;
 		_consumer->Update(data);
 		_consumerData = data;
@@ -248,23 +249,26 @@ namespace cs::features
 		// FO4: Prepare masks out first-person skin, so it never needs a dispatch.
 		if (accumulator->firstPerson || !cs::engine::IsWorldAccumulator(accumulator))
 			return;
+		const auto& bound = a_call.geometry->worldBound;
+		// A fixed, empty or non-finite bound may miss the skin; go full screen.
+		if (a_call.geometry->HasFlag(RE::NiAVObject::Flag::kFixedWorldBound) || !(bound.fRadius > 0.0f) || !std::isfinite(bound.fRadius + bound.center.x + bound.center.y + bound.center.z))
+			self->_skinFullScreen.store(true, std::memory_order_relaxed);
 		const auto index = self->_skinBoundCount.fetch_add(1, std::memory_order_relaxed);
-		if (index < kMaxSkinBounds) {
-			const auto& bound = a_call.geometry->worldBound;
+		if (index < kMaxSkinBounds)
 			self->_skinBounds[index] = { { bound.center.x, bound.center.y, bound.center.z }, bound.fRadius };
-		}
 	}
 
 	render::PixelRect SubsurfaceScattering::ResolveSkinRect()
 	{
 		// Overflow keeps counting, so a full buffer widens to the whole frame.
 		const auto count = _skinBoundCount.exchange(0, std::memory_order_relaxed);
+		const bool fullScreen = _skinFullScreen.exchange(false, std::memory_order_relaxed);
 		if (!count)
 			return {};
 		const auto extent = cs::render::GetRenderResolution().render;
 		const auto full = cs::render::PixelRect::Full(extent);
 		const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
-		if (!camera || !extent.IsValid() || count > kMaxSkinBounds)
+		if (!camera || !extent.IsValid() || count > kMaxSkinBounds || fullScreen)
 			return full;
 		// Separable taps reach 6 blur radii in world units past the skin.
 		const float reach = _settings.ssMode == sss::kSeparable ? 6.0f * (std::max)(_settings.baseProfileBlurRadius, _settings.humanProfileBlurRadius) : 0.0f;

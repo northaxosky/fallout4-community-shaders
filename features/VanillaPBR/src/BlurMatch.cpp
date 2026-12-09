@@ -12,6 +12,7 @@
 #include <d3d11.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <utility>
 #include <vector>
@@ -32,6 +33,39 @@ namespace cs::features::vanilla_pbr
 		{
 			return (1u << a_mips) - 1u;
 		}
+
+		// The engine's copy condition: a slot takes a new cube when either changes.
+		struct SlotIdentity
+		{
+			std::atomic<const RE::BSGraphics::Texture*> texture{ nullptr };
+			std::atomic_uint32_t creationFrame{ 0 };
+		};
+		std::array<SlotIdentity, kBlurMatchMaxSlots> g_slotIdentity;
+		std::atomic_uint64_t g_changedSlots{ 0 };
+		static_assert(kBlurMatchMaxSlots <= 64);
+
+		struct AssignUsedTexture
+		{
+			// Prepass threads claim slots with interlocked ops; returns 255 when full.
+			static std::uint32_t thunk(RE::BSGraphics::Texture* a_texture)
+			{
+				const auto slot = func(a_texture);
+				if (a_texture && slot < g_slotIdentity.size()) {
+					auto& identity = g_slotIdentity[slot];
+					const bool moved = identity.texture.exchange(a_texture, std::memory_order_relaxed) != a_texture;
+					if (identity.creationFrame.exchange(a_texture->creationFrame, std::memory_order_relaxed) != a_texture->creationFrame || moved)
+						g_changedSlots.fetch_or(1ull << slot, std::memory_order_release);
+				}
+				return slot;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
+	bool BlurMatch::InstallSlotTracking() noexcept
+	{
+		stl::detour_thunk<AssignUsedTexture>(RE::ID::BSDFCompositeShaderEnvmapAccumulator::AssignUsedTexture);
+		return AssignUsedTexture::func.address() != 0;
 	}
 
 	bool BlurMatch::Create(ID3D11Device* a_device, spdlog::logger& a_log) noexcept
@@ -78,7 +112,7 @@ namespace cs::features::vanilla_pbr
 			DX::ThrowIfFailed(a_device->CreateTexture2D(&tableDesc, &tableData, _table.put()));
 			DX::ThrowIfFailed(a_device->CreateShaderResourceView(_table.get(), nullptr, _tableSRV.put()));
 			DX::ThrowIfFailed(a_device->CreateUnorderedAccessView(_table.get(), nullptr, _tableUAV.put()));
-			render::annotation::SetName(_table.get(), "VanillaPBR/LiveLOD.Texture");
+			render::annotation::SetName(_table.get(), "VanillaPBR/EnvmapTable.Texture");
 		} catch (const std::exception& e) {
 			a_log.warn("Authored envmap table unavailable: {}", e.what());
 			return false;
@@ -172,10 +206,19 @@ namespace cs::features::vanilla_pbr
 					_slotCount = std::min(_authored.cubes, kBlurMatchMaxSlots);
 					_slotMips.fill(0);
 					_cursor = 0;
+					_requeued = 0;
+					_markedSlots = 0;
 					_authoredSlots.store(_slotCount, std::memory_order_relaxed);
 					_log->info("Authored envmaps adopted: {} cubes of {} mips.", _slotCount, _authored.mips);
 				}
 			}
+			// A mark can precede this frame's cube copy, so requeue one Update late.
+			const auto slots = _slotCount < 64 ? (1ull << _slotCount) - 1 : ~0ull;
+			const auto marked = g_changedSlots.exchange(0, std::memory_order_acquire) & slots;
+			const auto changed = std::exchange(_markedSlots, marked);
+			for (auto pending = marked | changed; pending; pending &= pending - 1)
+				_slotMips[std::countr_zero(pending)] = 0;
+			_requeued |= changed;
 			if (std::exchange(_liveGeneration, a_generation) != a_generation) {
 				for (auto& stream : _live) {
 					stream.profiledMips = 0;
@@ -195,13 +238,22 @@ namespace cs::features::vanilla_pbr
 				const std::uint32_t total = _slotCount * _authored.mips;
 				const std::uint32_t count = std::min(kAuthoredJobsPerFrame, total);
 				for (std::uint32_t job = 0; job < count; ++job) {
-					const std::uint32_t slot = _cursor / _authored.mips;
-					const std::uint32_t mip = _cursor % _authored.mips;
+					std::uint32_t slot;
+					std::uint32_t mip;
+					if (_requeued) {
+						slot = static_cast<std::uint32_t>(std::countr_zero(_requeued));
+						mip = static_cast<std::uint32_t>(std::countr_one(_slotMips[slot]));
+						if ((_slotMips[slot] | 1u << mip) == FullMask(_authored.mips))
+							_requeued &= _requeued - 1;
+					} else {
+						slot = _cursor / _authored.mips;
+						mip = _cursor % _authored.mips;
+						_cursor = (_cursor + 1) % total;
+					}
 					jobs.Jobs[job][0] = slot;
 					jobs.Jobs[job][1] = mip;
 					jobs.Jobs[job][2] = slot * 6;
 					_slotMips[slot] |= 1u << mip;
-					_cursor = (_cursor + 1) % total;
 				}
 				Profile(a_context, _authored.faces.get(), jobs, count);
 			}
@@ -218,7 +270,7 @@ namespace cs::features::vanilla_pbr
 			BlurMatchCB match;
 			std::uint32_t profiled = 0;
 			for (std::uint32_t slot = 0; slot < _slotCount; ++slot) {
-				if (_slotMips[slot] != FullMask(_authored.mips))
+				if (_slotMips[slot] != FullMask(_authored.mips) || ((_markedSlots >> slot) & 1))
 					continue;
 				match.SlotReady[slot / 32] |= 1u << (slot % 32);
 				++profiled;
@@ -266,6 +318,8 @@ namespace cs::features::vanilla_pbr
 		_slotCount = 0;
 		_slotMips.fill(0);
 		_cursor = 0;
+		_requeued = 0;
+		_markedSlots = 0;
 		_liveTarget = 0;
 		_authoredSlots.store(0, std::memory_order_relaxed);
 		_profiledSlots.store(0, std::memory_order_relaxed);

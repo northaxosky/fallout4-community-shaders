@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Render/Engine.h"
+#include "Render/FrameDispatcher.h"
 #include "Render/NativeShaderFamily.h"
 #include "Render/ShaderCompileGate.h"
 #include "Render/ShaderFamilyDescriptor.h"
@@ -24,6 +25,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -187,6 +190,8 @@ namespace cs::engine
 					error);
 				return candidate;
 			}
+			if (a_key.scoped)
+				effective->defines.insert_or_assign(std::string(a_key.scoped->name), "1");
 
 			ShaderVariantCompilationRequest request;
 			request.device = a_plan.device;
@@ -246,7 +251,7 @@ namespace cs::engine
 				return false;
 			const auto* target =
 				FindPublishedTarget(*plan, a_key.family.target);
-			if (!target)
+			if (!target || !ScopedDefinePublished(*target, a_key))
 				return false;
 			return static_cast<bool>(
 				FindOrPrepareNativeVariant(*plan, *target, a_key));
@@ -257,14 +262,12 @@ namespace cs::engine
 			const PublishedPlan& a_plan,
 			const PublishedTarget& a_target,
 			const NativeVariantKey& a_key,
-			AcquireOutcome* a_outcome = nullptr)
+			AcquireOutcome& a_outcome)
 		{
-			AcquireOutcome local;
-			auto& outcome = a_outcome ? *a_outcome : local;
-			outcome = {};
-			outcome.variant = FindOrPrepareNativeVariant(
+			a_outcome = {};
+			a_outcome.variant = FindOrPrepareNativeVariant(
 				a_plan, a_target, a_key);
-			const auto& variant = outcome.variant;
+			const auto& variant = a_outcome.variant;
 			if (!variant)
 				return nullptr;
 			// Read before the compilation so a concurrently prepared one is visible.
@@ -275,7 +278,7 @@ namespace cs::engine
 				compilation = variant->compilation;
 			}
 			if (!settled)
-				outcome.pending = { variant, compilation };
+				a_outcome.pending = { variant, compilation };
 			if (!compilation)
 				return nullptr;
 			auto shader = compilation->Acquire();
@@ -289,7 +292,7 @@ namespace cs::engine
 							1, std::memory_order_relaxed);
 					}
 				} else {
-					outcome.pending = { variant, compilation };
+					a_outcome.pending = { variant, compilation };
 					if (!variant->pendingObserved.exchange(
 							true, std::memory_order_relaxed)) {
 						a_plan.compilationCache->Demand(compilation);
@@ -299,7 +302,7 @@ namespace cs::engine
 				}
 				return nullptr;
 			}
-			outcome.pending = {};
+			a_outcome.pending = {};
 
 			variant->samplers.store(compilation->GetSamplerUse(), std::memory_order_relaxed);
 			return static_cast<TShader*>(shader.detach());
@@ -307,21 +310,16 @@ namespace cs::engine
 
 		template <class TWrapper, class TD3DShader>
 		TWrapper* CacheNativeReplacementWrapper(
+			NativeVariant& a_variant,
 			TWrapper* a_nativeWrapper,
 			TD3DShader* a_replacement)
 		{
 			if (!a_nativeWrapper || !a_replacement)
 				return nullptr;
 
-			auto& service = GetService();
-			std::scoped_lock lock(service.nativeVariantMutex);
-			const NativeReplacementWrapperKey key{
-				.nativeWrapper = a_nativeWrapper,
-				.replacementShader = a_replacement
-			};
-			if (const auto existing =
-					service.nativeReplacementWrappers.find(key);
-				existing != service.nativeReplacementWrappers.end()) {
+			std::scoped_lock lock(a_variant.mutex);
+			if (const auto existing = a_variant.wrappers.find(a_nativeWrapper);
+				existing != a_variant.wrappers.end()) {
 				return reinterpret_cast<TWrapper*>(
 					existing->second.storage.get());
 			}
@@ -353,8 +351,8 @@ namespace cs::engine
 				return nullptr;
 			}
 			const auto [inserted, unused] =
-				service.nativeReplacementWrappers.emplace(
-					key,
+				a_variant.wrappers.emplace(
+					a_nativeWrapper,
 					NativeReplacementWrapper{
 						.storage = std::move(storage),
 						.shader = std::move(shaderLifetime) });
@@ -391,14 +389,16 @@ namespace cs::engine
 	{
 		if (!a_nativeWrapper)
 			return nullptr;
+		AcquireOutcome local;
+		auto& outcome = a_outcome ? *a_outcome : local;
 		auto* replacement = AcquireNativeReplacement<TD3DShader>(
-			a_plan, a_target, a_key, a_outcome);
+			a_plan, a_target, a_key, outcome);
 		if (!replacement)
 			return nullptr;
 		winrt::com_ptr<TD3DShader> replacementReference;
 		replacementReference.attach(replacement);
 		return CacheNativeReplacementWrapper(
-			a_nativeWrapper, replacementReference.get());
+			*outcome.variant, a_nativeWrapper, replacementReference.get());
 	}
 
 	template RE::BSGraphics::VertexShader* injection::AcquireNativeReplacementWrapper<RE::BSGraphics::VertexShader, ID3D11VertexShader>(
@@ -464,6 +464,19 @@ namespace cs::engine
 
 	namespace
 	{
+		// a_key, then each scoped define that reaches it.
+		template <class TVisit>
+		void VisitGraphicsVariants(NativeVariantKey a_key, TVisit& a_visit)
+		{
+			a_visit(a_key, nullptr);
+			for (const auto* scoped : GetScopedShaderDefineRegistry()) {
+				if (!ScopedDefineReaches(*scoped, a_key))
+					continue;
+				a_key.scoped = scoped;
+				a_visit(a_key, nullptr);
+			}
+		}
+
 		// Each loaded technique of a shader; compute entries carry their object.
 		template <class TVisit>
 		void ForEachNativeTechnique(
@@ -475,15 +488,15 @@ namespace cs::engine
 			if ((supportedStages & ShaderStageBit(ShaderStage::kVertex)) != 0) {
 				for (auto* entry : a_shader.GetVertexShaders()) {
 					if (entry && entry->shader)
-						a_visit(NativeVariantKey{ a_family, ShaderStage::kVertex, entry->id }, nullptr);
+						VisitGraphicsVariants(NativeVariantKey{ a_family, ShaderStage::kVertex, entry->id }, a_visit);
 				}
 			}
 			if ((supportedStages & ShaderStageBit(ShaderStage::kPixel)) != 0) {
 				for (auto* entry : a_shader.GetPixelShaders()) {
 					if (entry && entry->shader) {
-						a_visit(
+						VisitGraphicsVariants(
 							NativeVariantKey{ a_family, ShaderStage::kPixel, entry->id, NativePixelForcesEarlyDepthStencil(entry) },
-							nullptr);
+							a_visit);
 					}
 				}
 			}
@@ -512,7 +525,7 @@ namespace cs::engine
 					(SupportedStages(targetId) & ShaderStageBit(a_key.stage)) == 0)
 					return;
 				const auto* target = FindPublishedTarget(*plan, targetId);
-				if (!target || target->contributions.empty())
+				if (!target || target->contributions.empty() || !ScopedDefinePublished(*target, a_key))
 					return;
 				const auto variant = FindOrPrepareNativeVariant(*plan, *target, a_key);
 				if (!variant)
@@ -551,6 +564,46 @@ namespace cs::engine
 			}
 			L->info("Shader prewarm: {} variants queued ({})", total, breakdown.empty() ? "none" : breakdown);
 		}
+
+		// Runs one boundary after retirement; the batch frees when the task does.
+		void ForgetRetiredWrappers(std::span<const std::shared_ptr<NativeVariant>> a_retired) noexcept
+		{
+			auto* context = GetActiveContext();
+			if (!context)
+				return;
+			auto& state = context->shadowState;
+			for (const auto& variant : a_retired) {
+				std::scoped_lock lock(variant->mutex);
+				for (const auto& wrapper : variant->wrappers | std::views::values) {
+					// A reused address would make the engine skip its next rebind.
+					const void* storage = wrapper.storage.get();
+					if (state.currentVertexShader == storage)
+						state.currentVertexShader = nullptr;
+					if (state.currentPixelShader == storage)
+						state.currentPixelShader = nullptr;
+				}
+			}
+		}
+
+		// Caller holds nativeVariantMutex; wrappers outlive the current frame.
+		template <class TPredicate>
+		void RetireNativeVariants(Service& a_service, TPredicate a_dropped)
+		{
+			auto& retired = a_service.retiredVariants;
+			std::erase_if(a_service.nativeVariants, [&](auto& a_entry) {
+				if (!a_dropped(a_entry.first))
+					return false;
+				retired.push_back(std::move(a_entry.second));
+				return true;
+			});
+			a_service.bindingEpoch.fetch_add(1, std::memory_order_release);
+			if (retired.empty())
+				return;
+			if (render::GetFrameDispatcher().Post([batch = retired] { ForgetRetiredWrappers(batch); }))
+				retired.clear();
+			else
+				L->warn("Frame queue is full; {} retired shader variants wait for the next rebuild", retired.size());
+		}
 	}
 
 	void RebuildShaderInjectionVariants(std::span<const ShaderInjectionTarget> a_targets)
@@ -560,10 +613,9 @@ namespace cs::engine
 		auto& service = GetService();
 		{
 			std::scoped_lock lock(service.nativeVariantMutex);
-			std::erase_if(service.nativeVariants, [a_targets](const auto& a_entry) {
-				return std::ranges::find(a_targets, a_entry.first.family.target) != a_targets.end();
+			RetireNativeVariants(service, [a_targets](const NativeVariantKey& a_key) {
+				return std::ranges::find(a_targets, a_key.family.target) != a_targets.end();
 			});
-			service.bindingEpoch.fetch_add(1, std::memory_order_release);
 		}
 		PrewarmVariants(a_targets, false);
 	}
@@ -579,10 +631,9 @@ namespace cs::engine
 		plan->compilationCache->Invalidate();
 		{
 			std::scoped_lock lock(service.nativeVariantMutex);
-			service.nativeVariants.clear();
+			RetireNativeVariants(service, [](const NativeVariantKey&) { return true; });
 			service.shaderSourceAvailability.clear();
 			service.unsupportedNativeVariantReported.fill(false);
-			service.bindingEpoch.fetch_add(1, std::memory_order_release);
 		}
 		PrewarmVariants({}, true);
 	}

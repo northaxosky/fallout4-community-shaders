@@ -1,4 +1,5 @@
 #include "UnifiedWater.h"
+#include "Features/UnifiedWater/LoadWatchdog.h"
 #include "Render/SharedDataLayout.h"
 
 #include "Log.h"
@@ -98,7 +99,10 @@ namespace cs::features
 			throw std::runtime_error("Unified Water mesh has no valid water shape/property; terrain gates remain vanilla.");
 		}
 		_mesh = shape;
-		_cache.LoadOrGenerateCaches(unified_water::WaterCache::LoadOrderChanged());
+		{
+			const LoadWatchdog watchdog;
+			_cache.LoadOrGenerateCaches(unified_water::WaterCache::LoadOrderChanged());
+		}
 		if (!_cache.IsReady() || !engine::water::DisableVanillaWaterLOD()) {
 			throw std::runtime_error("Unified Water cache or native branch validation failed; terrain gates remain vanilla.");
 		}
@@ -449,7 +453,7 @@ namespace cs::features
 	{
 		if (dmui::ui::Button("Regenerate Caches on Next Launch"))
 			_cache.ScheduleRegeneration();
-		dmui::ui::Text("%s", "Activation and shader ownership changes require a restart.");
+		dmui::ui::Text("%s", "Activation changes require a restart.");
 	}
 
 	bool UnifiedWater::IsOverlayActive() const

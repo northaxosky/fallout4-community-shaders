@@ -42,7 +42,7 @@ namespace cs::render::temporal
 		};
 
 		template <class Initialize>
-		[[nodiscard]] SuperResolutionAdmission InitializeSelectedSuperResolution(
+		[[nodiscard]] SuperResolutionAdmission AdmitSuperResolution(
 			const RequestedTopology& a_request,
 			Initialize&& a_initialize)
 		{
@@ -50,36 +50,20 @@ namespace cs::render::temporal
 			if (!a_request.upscalingEligible)
 				return admission;
 
-			admission.methods[static_cast<std::size_t>(SuperResolutionMethod::kNone)] = true;
-			admission.methods[static_cast<std::size_t>(SuperResolutionMethod::kTAA)] = true;
-			const auto initialize = [&](SuperResolutionMethod a_method) -> ProviderResult {
-				const auto index = static_cast<std::size_t>(a_method);
-				if (index >= admission.methods.size()) {
-					return {
-						.code = ProviderResultCode::kUnavailable,
-						.message = "Invalid startup super-resolution method."
-					};
+			for (std::size_t index = 0; index < admission.methods.size(); ++index) {
+				const auto method = static_cast<SuperResolutionMethod>(index);
+				if (!IsExternalUpscaler(method)) {
+					admission.methods[index] = true;
+					continue;
 				}
-				if (a_method == SuperResolutionMethod::kNone || a_method == SuperResolutionMethod::kTAA)
-					return { .code = ProviderResultCode::kSuccess };
-				auto result = a_initialize(a_method);
+				const auto result = a_initialize(method);
 				admission.methods[index] = result.Succeeded();
-				return result;
-			};
-
-			const auto requested = initialize(a_request.superResolution);
-			if (requested.Succeeded())
-				return admission;
-
-			admission.detail = std::format(
-				"Requested super resolution is unavailable: {} (SDK {}).",
-				requested.message, requested.sdkResult);
-			const bool externalRequested =
-				a_request.superResolution == SuperResolutionMethod::kFSR3 ||
-				a_request.superResolution == SuperResolutionMethod::kDLSS ||
-				a_request.superResolution == SuperResolutionMethod::kFSR4;
-			if (externalRequested)
-				admission.detail += " Native TAA remains active for this startup.";
+				if (method == a_request.superResolution && !result.Succeeded()) {
+					admission.detail = std::format(
+						"Requested super resolution is unavailable: {} (SDK {}). Native TAA remains active for this startup.",
+						result.message, result.sdkResult);
+				}
+			}
 			return admission;
 		}
 	}
@@ -208,23 +192,9 @@ namespace cs::render
 		bool UsesSharedStreamlineConstants(
 			const temporal::EffectiveConfiguration& a_effective) noexcept
 		{
-			const bool streamlineSuperResolution =
-				a_effective.superResolution ==
-					temporal::SuperResolutionMethod::kDLSS ||
-				a_effective.superResolution ==
-					temporal::SuperResolutionMethod::kFSR3 ||
-				a_effective.superResolution ==
-					temporal::SuperResolutionMethod::kFSR4;
-			const bool streamlineFrameGeneration =
-				a_effective.frameGenerationEnabled &&
-				(a_effective.frameGeneration ==
-						temporal::FrameGenerationMethod::kDLSSG ||
-					a_effective.frameGeneration ==
-						temporal::FrameGenerationMethod::kFSR3 ||
-					a_effective.frameGeneration ==
-						temporal::FrameGenerationMethod::kFSR4);
-			return streamlineSuperResolution &&
-			       streamlineFrameGeneration;
+			return temporal::IsExternalUpscaler(a_effective.superResolution) &&
+			       a_effective.frameGenerationEnabled &&
+			       a_effective.frameGeneration != temporal::FrameGenerationMethod::kOff;
 		}
 	}  // namespace
 
@@ -241,8 +211,15 @@ namespace cs::render
 		temporal::TopologyState topology;
 		temporal::DisplayState display;
 		temporal::ResetEpochs resetEpochs;
-		temporal::FailureDomain failureDomain = temporal::FailureDomain::kNone;
-		std::string failure;
+		temporal::Failure standingFailure;
+		// Shadows standingFailure while frame generation is failing.
+		temporal::Failure frameFailure;
+		// The newest standing failure outranks an earlier per-frame one.
+		void SetStandingFailure(temporal::FailureDomain a_domain, std::string a_message)
+		{
+			standingFailure = { .domain = a_domain, .message = std::move(a_message) };
+			frameFailure = {};
+		}
 		std::atomic<TemporalCreationState> creationState{
 			TemporalCreationState::kUnregistered
 		};
@@ -250,6 +227,7 @@ namespace cs::render
 		std::atomic_bool d3d11Ready{ false };
 		std::atomic_bool frameGenerationEnabled{ false };
 		std::atomic_bool allowFrameGenerationInMenus{ false };
+		std::atomic_bool interpolateFrameGenerationUi{ false };
 		std::atomic_uint64_t configurationRevision{ 1 };
 		temporal::LatencyTimeline latency;
 		temporal::WorldFrameClaim worldFrameClaim;
@@ -286,30 +264,11 @@ namespace cs::render
 			{ temporal::LatencyBackend::kReflex, &nvapiReflex },
 			{ temporal::LatencyBackend::kAntiLag2, &antiLag2 }
 		};
-		features::StreamlineSuperResolution dlssProvider{
-			streamline,
-			features::StreamlineSuperResolution::Method::kDLSS
-		};
-		features::StreamlineSuperResolution fsrProvider{
-			streamline,
-			features::StreamlineSuperResolution::Method::kFSR3
-		};
-		features::StreamlineSuperResolution fsr4Provider{
-			streamline,
-			features::StreamlineSuperResolution::Method::kFSR4
-		};
-		features::StreamlinePresentation streamlineFsrPresentation{
-			streamline,
-			features::StreamlinePresentation::Method::kFSRG
-		};
-		features::StreamlinePresentation streamlinePresentation{
-			streamline,
-			features::StreamlinePresentation::Method::kDLSSG
-		};
-		features::StreamlinePresentation streamlineFsr4Presentation{
-			streamline,
-			features::StreamlinePresentation::Method::kFSR4
-		};
+		features::StreamlineSuperResolution dlssProvider{ streamline, temporal::SuperResolutionMethod::kDLSS };
+		features::StreamlineSuperResolution fsrProvider{ streamline, temporal::SuperResolutionMethod::kFSR3 };
+		features::StreamlineSuperResolution fsr4Provider{ streamline, temporal::SuperResolutionMethod::kFSR4 };
+		// The FG method is restart-only, so one provider serves the session.
+		std::optional<features::StreamlinePresentation> presentation;
 		temporal::IFrameGenerationProvider* activePresentation = nullptr;
 		std::string frameGenerationFallback;
 		features::StreamlineInterop interop{ streamline };
@@ -332,22 +291,6 @@ namespace cs::render
 			}
 		}
 
-		temporal::IFrameGenerationProvider*
-		FrameGenerationProvider(
-			temporal::FrameGenerationMethod a_method) noexcept
-		{
-			switch (a_method) {
-			case temporal::FrameGenerationMethod::kFSR3:
-				return &streamlineFsrPresentation;
-			case temporal::FrameGenerationMethod::kDLSSG:
-				return &streamlinePresentation;
-			case temporal::FrameGenerationMethod::kFSR4:
-				return &streamlineFsr4Presentation;
-			default:
-				return nullptr;
-			}
-		}
-
 		// The provider whose presenter carries the session, or null with a_reason.
 		temporal::IFrameGenerationProvider*
 		StartupFrameGeneration(const temporal::RequestedTopology& a_request, std::string& a_reason)
@@ -357,11 +300,12 @@ namespace cs::render
 			}
 			const auto method = a_request.frameGeneration;
 			const std::string name{ temporal::presentation::Name(method) };
-			auto* provider = FrameGenerationProvider(method);
+			if (!presentation) {
+				presentation.emplace(streamline, method);
+			}
+			auto* provider = &*presentation;
 			if (!bridge.IsReady()) {
 				a_reason = "The interop bridge is unavailable, so " + name + " frame generation cannot run.";
-			} else if (!provider) {
-				a_reason = name + " frame generation has no provider.";
 			} else if (method == temporal::FrameGenerationMethod::kDLSSG &&
 					   !latencyHooksInstalled.load(std::memory_order_acquire)) {
 				a_reason = "DLSS frame generation needs the latency hooks, which failed to install.";
@@ -525,6 +469,9 @@ namespace cs::render
 			std::memory_order_release);
 		_impl->allowFrameGenerationInMenus.store(
 			requested.allowFrameGenerationInMenus, std::memory_order_release);
+		_impl->interpolateFrameGenerationUi.store(
+			frameGeneration && frameGeneration->settings.frameGenerationInterpolateUi,
+			std::memory_order_release);
 		_impl->requestFrozen.store(true, std::memory_order_release);
 		_impl->creationState.store(TemporalCreationState::kFrozen,
 			std::memory_order_release);
@@ -556,6 +503,8 @@ namespace cs::render
 		_impl->bridge.SuperResolutionPolicy().Retry();
 		_impl->host.RetryFrameGeneration();
 		std::scoped_lock lock(_impl->mutex);
+		// The retried latch makes the last frame failure moot.
+		_impl->frameFailure = {};
 		_impl->requestedRenderSettings = upscaling->settings;
 		const auto superResolution =
 			static_cast<temporal::SuperResolutionMethod>(
@@ -573,6 +522,9 @@ namespace cs::render
 			std::memory_order_release);
 		_impl->allowFrameGenerationInMenus.store(
 			frameGeneration->settings.frameGenerationAllowInMenus,
+			std::memory_order_release);
+		_impl->interpolateFrameGenerationUi.store(
+			frameGeneration->settings.frameGenerationInterpolateUi,
 			std::memory_order_release);
 	}
 
@@ -609,6 +561,17 @@ namespace cs::render
 		if (!pending) {
 			return;
 		}
+		const auto reject = [&](const temporal::ProviderResult& a_result,
+								temporal::FailureDomain a_domain, std::string_view a_message) {
+			std::string message = a_result.message.empty() ? std::string(a_message) : a_result.message;
+			L->warn("Rejected a live configuration: {}", message);
+			std::scoped_lock lock(_impl->mutex);
+			_impl->topology.RejectPendingTransition(pending->revision,
+				{ .domain = a_result.failureDomain == temporal::FailureDomain::kNone ?
+			                    a_domain :
+			                    a_result.failureDomain,
+					.message = std::move(message) });
+		};
 
 		// Frame generation is fixed at startup; only its configuration moves live.
 		auto* presentation = _impl->activePresentation;
@@ -628,87 +591,40 @@ namespace cs::render
 				return;
 			}
 			if (!validation.Succeeded()) {
-				std::scoped_lock lock(_impl->mutex);
-				_impl->topology.RejectPendingTransition(
-					pending->revision);
-				_impl->failureDomain =
-					validation.failureDomain ==
-							temporal::FailureDomain::kNone ?
-						temporal::FailureDomain::kFrameGeneration :
-						validation.failureDomain;
-				_impl->failure = validation.message.empty() ? "The requested frame-generation options are unavailable." : validation.message;
+				reject(validation, temporal::FailureDomain::kFrameGeneration,
+					"The requested frame-generation options are unavailable.");
 				return;
 			}
 		}
 
-		const bool srResourcesChange =
+		const bool srChange =
 			pending->superResolution != current.superResolution ||
 			pending->qualityMode != current.qualityMode;
-		const auto usesLiveD3D12SuperResolution =
-			[](temporal::SuperResolutionMethod a_method) {
-				return a_method ==
-			               temporal::SuperResolutionMethod::kDLSS ||
-			           a_method ==
-			               temporal::SuperResolutionMethod::kFSR3 ||
-			           a_method ==
-			               temporal::SuperResolutionMethod::kFSR4;
-			};
-		if (srResourcesChange &&
-			usesLiveD3D12SuperResolution(
-				pending->superResolution)) {
-			temporal::SuperResolutionInitContext init{};
-			init.device = _impl->bridge.GetD3D12Device();
+		if (srChange &&
+			temporal::IsExternalUpscaler(pending->superResolution)) {
 			auto* provider =
 				_impl->SuperResolutionProvider(pending->superResolution);
-			auto initialized = provider ? provider->Initialize(init) : temporal::ProviderResult{ .code = temporal::ProviderResultCode::kUnavailable, .message = "The requested super-resolution provider is unavailable." };
-			const auto* state = cs::engine::GetGraphicsState();
-			if (initialized.Succeeded() && !state) {
-				initialized = {
+			auto validation = temporal::ProviderResult::Ok();
+			if (const auto* state = cs::engine::GetGraphicsState(); !state) {
+				validation = {
 					.code = temporal::ProviderResultCode::kFailure,
 					.message =
 						"The requested super-resolution configuration has no current output "
 						"extent.",
 					.failureDomain = temporal::FailureDomain::kEngine
 				};
-			} else if (initialized.Succeeded()) {
+			} else {
 				const auto size = provider->QueryRenderSize(
 					{ .outputWidth = state->screenWidth,
 						.outputHeight = state->screenHeight,
 						.qualityMode = pending->qualityMode });
 				if (!size.Succeeded()) {
-					initialized = size.result;
+					validation = size.result;
 				}
 			}
-			if (!initialized.Succeeded()) {
-				std::scoped_lock lock(_impl->mutex);
-				_impl->topology.RejectPendingTransition(pending->revision);
-				_impl->failureDomain =
-					initialized.failureDomain ==
-							temporal::FailureDomain::kNone ?
-						temporal::FailureDomain::kSuperResolution :
-						initialized.failureDomain;
-				_impl->failure = initialized.message.empty() ? "The requested super-resolution configuration was rejected." : initialized.message;
-				return;
-			}
-		}
-
-		if (srResourcesChange &&
-			usesLiveD3D12SuperResolution(
-				current.superResolution)) {
-			const auto destroy = DestroySuperResolutionResources(
-				current.superResolution);
-			if (!destroy.Succeeded()) {
-				{
-					std::scoped_lock lock(_impl->mutex);
-					_impl->topology.RejectPendingTransition(
-						pending->revision);
-				}
-				PostFailure(
-					destroy.failureDomain ==
-							temporal::FailureDomain::kNone ?
-						temporal::FailureDomain::kStreamline :
-						destroy.failureDomain,
-					destroy.message.empty() ? "Super-resolution resources could not be retired for a live transition." : destroy.message);
+			if (!validation.Succeeded()) {
+				reject(validation, temporal::FailureDomain::kSuperResolution,
+					"The requested super-resolution configuration was rejected.");
 				return;
 			}
 		}
@@ -733,7 +649,7 @@ namespace cs::render
 					effective.frameGenerationEnabled &&
 						!_impl->frameGenerationQuarantined,
 					std::memory_order_release);
-				if (srResourcesChange) {
+				if (srChange) {
 					_impl->resetEpochs.RequestSuperResolution();
 					_impl->resetEpochs.RequestFrameGeneration();
 				} else if (frameGenerationConfigurationChange) {
@@ -767,9 +683,13 @@ namespace cs::render
 		}
 		// DLSS-G cannot run without Reflex; elsewhere latency is best effort.
 		const bool dlssgDependsOnLatency =
-			_impl->activePresentation == &_impl->streamlinePresentation &&
+			_impl->activePresentation &&
 			_impl->frameGenerationEnabled.load(std::memory_order_acquire) &&
-			_impl->activePresentation->IsReady();
+			_impl->activePresentation->IsReady() &&
+			[&] {
+				std::scoped_lock lock(_impl->mutex);
+				return _impl->topology.Effective().frameGeneration == temporal::FrameGenerationMethod::kDLSSG;
+			}();
 		if (dlssgDependsOnLatency &&
 			!_impl->latencyFailureReported.exchange(
 				true, std::memory_order_acq_rel)) {
@@ -954,17 +874,15 @@ namespace cs::render
 			std::scoped_lock lock(_impl->mutex);
 			request = *_impl->topology.StartupRequest();
 		}
-		const bool streamlineRequested =
-			request.upscalingEligible || request.frameGenerationEligible;
-		if (streamlineRequested) {
-			// sl.dlss_g needs sl.reflex, which only a frame-generation session loads.
-			const bool loadDlssFrameGeneration = request.StartsFrameGeneration();
+		if (request.NeedsBridge()) {
+			// Only the session's FG method loads its plugin; the others report unknown.
+			const bool frameGeneration = request.StartsFrameGeneration();
+			// sl.reflex is the only Reflex path on the D3D12 FG device.
 			_impl->streamline.LoadInterposer(
-				request.streamlineLogLevel, request.upscalingEligible,
-				request.upscalingEligible,
-				loadDlssFrameGeneration,
-				request.frameGenerationEligible,
-				request.StartsFrameGeneration());
+				request.streamlineLogLevel, request.upscalingEligible, request.upscalingEligible,
+				frameGeneration && request.frameGeneration == temporal::FrameGenerationMethod::kDLSSG,
+				frameGeneration && temporal::IsFsrFamily(request.frameGeneration),
+				frameGeneration);
 		}
 	}
 
@@ -1002,8 +920,11 @@ namespace cs::render
 		if (!request.upscalingEligible && !request.frameGenerationEligible && !hdrOutput) {
 			return std::nullopt;
 		}
-		// The facade does not support exclusive fullscreen.
-		if (!a_context.swapChainDesc->Windowed) {
+		// The engine creates its chain windowed and enters exclusive fullscreen later.
+		const auto* rendererData = RE::BSGraphics::GetRendererData();
+		const bool appFullScreen = rendererData && rendererData->appFullScreen;
+		L->info("Swap-chain creation: bFull Screen {}, windowed desc {}", appFullScreen, a_context.swapChainDesc->Windowed != FALSE);
+		if (appFullScreen || !a_context.swapChainDesc->Windowed) {
 			_impl->creationState.store(TemporalCreationState::kNative,
 				std::memory_order_release);
 			PostFailure(temporal::FailureDomain::kTransport,
@@ -1042,8 +963,7 @@ namespace cs::render
 		HRESULT proxyResult = E_FAIL;
 		try {
 			// A failed bridge leaves D3D11 presentation intact.
-			const bool needsBridge = request.upscalingEligible || request.frameGenerationEligible;
-			const HRESULT bridgeResult = !needsBridge ? S_OK : _impl->bridge.Initialize(a_context.adapter, device, immediateContext, _impl->interop, [this] {
+			const HRESULT bridgeResult = !request.NeedsBridge() ? S_OK : _impl->bridge.Initialize(a_context.adapter, device, immediateContext, _impl->interop, [this] {
 				if (_impl->host.GetPresentationProvider()) {
 					_impl->latencyRouter.QuarantinePresentation();
 				}
@@ -1071,7 +991,7 @@ namespace cs::render
 						[](const char* a_reason) {
 							auto& pipeline = TemporalPipeline::Get();
 							pipeline.RecordFrameGenerationFailure();
-							pipeline.PostFailure(
+							pipeline.PostFrameFailure(
 								temporal::FailureDomain::kFrameGeneration, a_reason);
 						},
 					.queryFrameState =
@@ -1195,8 +1115,8 @@ namespace cs::render
 			_impl->frameGenerationFallback += " Presenting through D3D11 without frame generation.";
 			L->warn("{}", _impl->frameGenerationFallback);
 			std::scoped_lock lock(_impl->mutex);
-			_impl->failureDomain = temporal::FailureDomain::kFrameGeneration;
-			_impl->failure = _impl->frameGenerationFallback;
+			_impl->SetStandingFailure(temporal::FailureDomain::kFrameGeneration,
+				_impl->frameGenerationFallback);
 		}
 		if (_impl->host.IsHdrDegraded()) {
 			FeatureManager::Get().ReportDegraded(
@@ -1242,53 +1162,19 @@ namespace cs::render
 		if (temporalProxyPath && a_device) {
 			_impl->host.SetOutwardD3D11Device(*a_device);
 		}
-		auto srAdmission = temporal::InitializeSelectedSuperResolution(
+		auto srAdmission = temporal::AdmitSuperResolution(
 			request,
-			[&](temporal::SuperResolutionMethod a_method)
-				-> temporal::ProviderResult {
-				temporal::SuperResolutionInitContext init{};
-				init.device = a_device ? *a_device : nullptr;
-				if (a_method == temporal::SuperResolutionMethod::kFSR3 ||
-					a_method == temporal::SuperResolutionMethod::kFSR4 ||
-					a_method == temporal::SuperResolutionMethod::kDLSS) {
-					if (!_impl->bridge.IsReady()) {
-						return {
-							.code =
-								temporal::ProviderResultCode::kUnavailable,
-							.message =
-								"Native super resolution has no usable D3D12 "
-								"transport after presentation initialization."
-						};
-					}
-					init.device = _impl->bridge.GetD3D12Device();
-					return _impl->SuperResolutionProvider(a_method)
-				        ->Initialize(init);
+			[&](temporal::SuperResolutionMethod a_method) -> temporal::ProviderResult {
+				if (!_impl->bridge.IsReady()) {
+					return {
+						.code = temporal::ProviderResultCode::kUnavailable,
+						.message = "Native super resolution has no usable D3D12 transport after presentation initialization."
+					};
 				}
-				return {
-					.code = temporal::ProviderResultCode::kUnavailable,
-					.message =
-						"The selected super-resolution method has no usable provider."
-				};
+				return _impl->SuperResolutionProvider(a_method)->Initialize({ .device = _impl->bridge.GetD3D12Device() });
 			});
 		if (!srAdmission.detail.empty())
 			L->warn("{}", srAdmission.detail);
-		if (request.upscalingEligible && _impl->streamline.featureDLSS &&
-			_impl->streamline.slDLSSGetOptimalSettings) {
-			srAdmission.methods[static_cast<std::size_t>(
-				temporal::SuperResolutionMethod::kDLSS)] = true;
-		}
-		if (request.upscalingEligible && temporalProxyPath &&
-			_impl->streamline.featureFSR &&
-			_impl->streamline.slFSRGetOptimalSettings) {
-			srAdmission.methods[static_cast<std::size_t>(
-				temporal::SuperResolutionMethod::kFSR3)] = true;
-			srAdmission.methods[static_cast<std::size_t>(
-				temporal::SuperResolutionMethod::kFSR4)] =
-				_impl->streamline
-					.ValidateFSRAlgorithm(
-						sl::FSRAlgorithm::eFSR4)
-					.Succeeded();
-		}
 
 		temporal::SessionTopology session;
 		session.valid = true;
@@ -1370,17 +1256,23 @@ namespace cs::render
 	void TemporalPipeline::PostFailure(temporal::FailureDomain a_domain,
 		std::string a_message) noexcept
 	{
-		Report(a_domain, std::move(a_message), false);
+		Report(a_domain, std::move(a_message), false, false);
+	}
+
+	void TemporalPipeline::PostFrameFailure(temporal::FailureDomain a_domain,
+		std::string a_message) noexcept
+	{
+		Report(a_domain, std::move(a_message), false, true);
 	}
 
 	void TemporalPipeline::Quarantine(temporal::FailureDomain a_domain,
 		std::string a_message) noexcept
 	{
-		Report(a_domain, std::move(a_message), true);
+		Report(a_domain, std::move(a_message), true, false);
 	}
 
 	void TemporalPipeline::Report(temporal::FailureDomain a_domain,
-		std::string a_message, bool a_quarantine) noexcept
+		std::string a_message, bool a_quarantine, bool a_perFrame) noexcept
 	{
 		try {
 			std::array<TemporalTraceEntry, Impl::kTraceCapacity> trace;
@@ -1389,12 +1281,16 @@ namespace cs::render
 			{
 				std::scoped_lock lock(_impl->mutex);
 				// A skipped frame repeats its message every frame.
-				if (!a_quarantine && _impl->failureDomain == a_domain &&
-					_impl->failure == a_message) {
+				auto& stored = a_perFrame ? _impl->frameFailure : _impl->standingFailure;
+				if (!a_quarantine && stored.domain == a_domain &&
+					stored.message == a_message) {
 					return;
 				}
-				_impl->failureDomain = a_domain;
-				_impl->failure = a_message;
+				if (a_perFrame) {
+					stored = { .domain = a_domain, .message = a_message };
+				} else {
+					_impl->SetStandingFailure(a_domain, a_message);
+				}
 				const auto& effective = _impl->topology.Effective();
 				auto impact = temporal::ClassifyFailure(
 					a_domain, effective.superResolution, effective.frameGeneration);
@@ -1453,7 +1349,7 @@ namespace cs::render
 			_impl->topology.FailSuperResolutionToNative(revision);
 			_impl->effectiveRenderSettings.upscaleMethod =
 				static_cast<std::uint32_t>(
-					temporal::UpscaleMethod::kTAA);
+					temporal::SuperResolutionMethod::kTAA);
 			_impl->effectiveRenderSettings.enabled = true;
 			_impl->resetEpochs.RequestSuperResolution();
 			_impl->resetEpochs.RequestFrameGeneration();
@@ -1471,6 +1367,7 @@ namespace cs::render
 		_impl->topology.RetrySuperResolution(
 			_impl->configurationRevision.fetch_add(1, std::memory_order_acq_rel) + 1);
 		_impl->bridge.SuperResolutionPolicy().Retry();
+		_impl->frameFailure = {};
 	}
 
 	void TemporalPipeline::RequestSuperResolutionReset() noexcept
@@ -1514,13 +1411,7 @@ namespace cs::render
 	bool TemporalPipeline::SuperResolutionResetPending() const noexcept
 	{
 		std::scoped_lock lock(_impl->mutex);
-		const bool frameGenerationConsumes =
-			_impl->renderer.GeneratesThisFrame();
-		const auto& effective = _impl->topology.Effective();
-		return _impl->resetEpochs.SuperResolutionPending() ||
-		       (frameGenerationConsumes &&
-				   UsesSharedStreamlineConstants(effective) &&
-				   _impl->resetEpochs.FrameGenerationPending());
+		return _impl->resetEpochs.SuperResolutionPending();
 	}
 
 	bool TemporalPipeline::ArmFrameGenerationReset() noexcept
@@ -1574,6 +1465,8 @@ namespace cs::render
 			a_request.frameTimeMilliseconds =
 				frozen->frameTimeMilliseconds;
 			a_request.camera = frozen->camera;
+			// One sl::Constants reset serves both consumers of this frame.
+			a_request.resetHistory = a_request.resetHistory || frozen->resetHistory;
 			return true;
 		}
 		return false;
@@ -1606,7 +1499,7 @@ namespace cs::render
 			}
 		}
 		if (!valid) {
-			PostFailure(temporal::FailureDomain::kPresentation,
+			PostFrameFailure(temporal::FailureDomain::kPresentation,
 				failure.empty() ? "Frame-generation input packet was rejected" : failure);
 		}
 		return valid;
@@ -1633,7 +1526,7 @@ namespace cs::render
 			}
 		}
 		if (!prepared) {
-			PostFailure(temporal::FailureDomain::kPresentation,
+			PostFrameFailure(temporal::FailureDomain::kPresentation,
 				failure.empty() ? "Frame-generation presentation packet was rejected" : failure);
 		}
 		return prepared;
@@ -1675,13 +1568,14 @@ namespace cs::render
 				failure = frame.Failure();
 			} else if (consumedFrameGenerationReset) {
 				_impl->resetEpochs.ConsumeFrameGeneration(true);
+				_impl->frameFailure = {};
 			}
 			if (!testOnly && !retryable) {
 				_impl->frozenFrameConstants[a_slot].reset();
 			}
 		}
 		if (!failure.empty()) {
-			PostFailure(temporal::FailureDomain::kPresentation, failure);
+			PostFrameFailure(temporal::FailureDomain::kPresentation, failure);
 		}
 	}
 
@@ -1733,7 +1627,23 @@ namespace cs::render
 			status.session = *_impl->topology.Session();
 		}
 		status.display = _impl->display;
-		status.failureDomain = _impl->failureDomain;
+		const temporal::Failure admission{
+			.domain = status.session.rejectionReason.empty() ?
+			              temporal::FailureDomain::kNone :
+			              temporal::FailureDomain::kSuperResolution,
+			.message = status.session.rejectionReason
+		};
+		const temporal::Failure* failure = &admission;
+		// A rejected request keeps the old setup running, so live failures win.
+		for (const auto* candidate : std::array<const temporal::Failure*, 3>{
+				 &_impl->frameFailure, &_impl->standingFailure, &_impl->topology.Rejection() }) {
+			if (candidate->domain != temporal::FailureDomain::kNone) {
+				failure = candidate;
+				break;
+			}
+		}
+		status.failureDomain = failure->domain;
+		status.failure = failure->message;
 		status.creationState = _impl->creationState.load(std::memory_order_acquire);
 		status.requestFrozen = _impl->requestFrozen.load(std::memory_order_acquire);
 		status.d3d11Ready = _impl->d3d11Ready.load(std::memory_order_acquire);
@@ -1761,11 +1671,6 @@ namespace cs::render
 		status.traceSequence = _impl->traceSequence;
 		status.traceEntryCount = static_cast<std::uint32_t>(_impl->traceCount);
 		status.transitionInFlight = _impl->topology.TransitionInFlight();
-		status.failure =
-			_impl->failure.empty() ? status.session.rejectionReason : _impl->failure;
-		if (status.failureDomain == temporal::FailureDomain::kNone &&
-			!status.session.rejectionReason.empty())
-			status.failureDomain = temporal::FailureDomain::kSuperResolution;
 		return status;
 	}
 
@@ -1792,16 +1697,19 @@ namespace cs::render
 		return IsFrameGenerationProxyActive() && _impl->host.IsHdrContainer();
 	}
 
-	hdr::SceneTarget TemporalPipeline::GetHdrSceneTarget() const noexcept
-	{
-		return IsHdrContainerActive() ? _impl->host.GetHdrSceneTarget() : hdr::SceneTarget{};
-	}
-
-	bool TemporalPipeline::ComposeToTarget(ID3D11ShaderResourceView& a_scene, ID3D11ShaderResourceView* a_interface,
-		ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept
+	bool TemporalPipeline::ComposeToTarget(ID3D11ShaderResourceView& a_frame, ID3D11UnorderedAccessView& a_output,
+		UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept
 	{
 		return IsHdrContainerActive() &&
-		       _impl->host.ComposeToTarget(a_scene, a_interface, a_output, a_width, a_height, a_settings);
+		       _impl->host.ComposeToTarget(a_frame, a_output, a_width, a_height, a_settings);
+	}
+
+	bool TemporalPipeline::EncodeHudless(ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height) noexcept
+	{
+		const auto* proxy = _impl->host.GetProxyTexture();
+		return proxy && proxy->srv11 &&
+		       ComposeToTarget(*proxy->srv11, a_output, a_width, a_height,
+				   features::HDRDisplay::GetSingleton()->GetOutputSettings());
 	}
 
 	bool TemporalPipeline::CanGenerateFrame(const FrameState& a_frame) const noexcept
@@ -1840,12 +1748,9 @@ namespace cs::render
 				configuration.frameGenerationEnabled &&
 				_impl->frameGenerationEnabled.load(std::memory_order_acquire);
 			ready = _impl->host.IsFrameGenerationReady();
-			const auto& frame = _impl->frames[_impl->currentFrameSlot];
-			active = temporal::IsFrameGenerationActive(
-				configured, effective, ready, _impl->latency.Frame(),
-				state ? std::optional<std::uint64_t>{ state->frameCount } : frame.Identity().engineFrame ? std::optional<std::uint64_t>{ frame.Identity().engineFrame } :
-																										   std::nullopt,
-				frame);
+			// The presenter states it every present, so any sampling point agrees.
+			active = configured && effective && ready &&
+			         !_impl->resetEpochs.FrameGenerationInterrupted();
 		}
 		return {
 			.ready = ready,
@@ -1909,6 +1814,7 @@ namespace cs::render
 			.depth = captureTexture(_impl->host.GetDepthTexture()),
 			.hudlessColor = captureTexture(_impl->host.GetHudlessTexture()),
 			.hdrContainer = _impl->host.IsHdrContainer(),
+			.interpolateUi = _impl->interpolateFrameGenerationUi.load(std::memory_order_acquire),
 			.width = _impl->host.GetWidth(),
 			.height = _impl->host.GetHeight(),
 			.frameSlot = _impl->host.GetFrameSlot() };
@@ -2013,10 +1919,7 @@ namespace cs::render
 		temporal::SuperResolutionMethod a_method,
 		const temporal::SuperResolutionSizeRequest& a_request)
 	{
-		const auto status = GetStatus();
-		const auto index = static_cast<std::size_t>(a_method);
-		if (!status.session.valid || index >= status.session.admittedSr.size() ||
-			!status.session.admittedSr[index]) {
+		if (!IsSuperResolutionAdmitted(a_method)) {
 			return {
 				.result = {
 					.code = temporal::ProviderResultCode::kUnavailable,
@@ -2034,22 +1937,11 @@ namespace cs::render
 		}
 	}
 
-	bool TemporalPipeline::IsSuperResolutionRuntimeReady(
+	bool TemporalPipeline::IsSuperResolutionAdmitted(
 		temporal::SuperResolutionMethod a_method) const noexcept
 	{
-		switch (a_method) {
-		case temporal::SuperResolutionMethod::kFSR3:
-			return _impl->streamline.featureFSR &&
-			       _impl->streamline.slFSRGetOptimalSettings;
-		case temporal::SuperResolutionMethod::kFSR4:
-			return _impl->streamline
-			    .ValidateFSRAlgorithm(sl::FSRAlgorithm::eFSR4)
-			    .Succeeded();
-		case temporal::SuperResolutionMethod::kDLSS:
-			return _impl->streamline.featureDLSS;
-		default:
-			return true;
-		}
+		std::scoped_lock lock(_impl->mutex);
+		return _impl->topology.IsAdmitted(a_method);
 	}
 
 	std::unique_ptr<cs::buffer::Texture2D>
@@ -2067,20 +1959,6 @@ namespace cs::render
 		temporal::SuperResolutionMethod a_method) noexcept
 	{
 		if (auto* provider = _impl->SuperResolutionProvider(a_method)) {
-			if (a_method == temporal::SuperResolutionMethod::kDLSS &&
-				!_impl->streamline.HasDLSSResources()) {
-				return {
-					.code = temporal::ProviderResultCode::kSuccess
-				};
-			}
-			if (a_method == temporal::SuperResolutionMethod::kFSR3 ||
-				a_method == temporal::SuperResolutionMethod::kFSR4) {
-				if (!_impl->streamline.HasFSRResources()) {
-					return {
-						.code = temporal::ProviderResultCode::kSuccess
-					};
-				}
-			}
 			const HRESULT drainResult = _impl->bridge.Drain();
 			if (FAILED(drainResult)) {
 				return {

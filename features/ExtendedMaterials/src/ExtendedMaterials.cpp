@@ -7,10 +7,6 @@
 #include <array>
 #include <string>
 
-#include <toml++/toml.hpp>
-
-#include "Log.h"
-#include "LogThrottle.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Engine.h"
@@ -33,8 +29,6 @@ namespace cs::features
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.extendedmaterials");
-
 		// Height lives in the _s alpha, so only formats that store alpha can carry it.
 		[[nodiscard]] bool HasAlphaChannel(DXGI_FORMAT a_format) noexcept
 		{

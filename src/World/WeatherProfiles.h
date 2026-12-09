@@ -2,6 +2,7 @@
 
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsMetadata.h"
+#include "Settings/SettingsSchema.h"
 
 #include <optional>
 #include <string>
@@ -13,6 +14,15 @@ namespace cs::weather
 {
 	inline constexpr std::string_view kEnabledKey = "__enabled";
 
+	struct EntryFlags
+	{
+		bool enabled = false;
+	};
+
+	inline constexpr settings::Schema kEntryFlags{
+		std::tuple{ settings::Field{ kEnabledKey, "Apply this weather's overrides.", &EntryFlags::enabled } }
+	};
+
 	// A feature's per-weather overrides, keyed by engine::WeatherKey.
 	class Profiles
 	{
@@ -21,6 +31,13 @@ namespace cs::weather
 
 		// The overridable variables, in registration order.
 		virtual settings::SchemaView Variables() const = 0;
+		// The fields one weather table may hold.
+		settings::SchemaView Entry() const
+		{
+			auto fields = Variables();
+			fields.push_back(settings::MakeSchemaView(kEntryFlags).front());
+			return fields;
+		}
 		// True when the weather has an enabled override.
 		virtual bool IsActive(std::string_view a_weather) const = 0;
 		// The weather's `__enabled` flag and overridden variables, as written to TOML.

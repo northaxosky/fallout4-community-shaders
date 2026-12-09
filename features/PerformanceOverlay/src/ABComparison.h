@@ -28,13 +28,17 @@ namespace cs::features::performance_overlay
 			kCapped
 		};
 
-		// Total frame time; delta is B minus A, set only when comparable.
+		// Total frame time; comparable once a window pair completed.
 		struct Summary
 		{
 			bool comparable{};
-			float meanA{}, meanB{}, medianA{}, medianB{}, delta{};
-			// Standard error of delta over paired B/A windows; set from two pairs.
+			float meanA{}, meanB{}, medianA{}, medianB{};
+			// Mean and median of B minus A over adjacent window pairs.
+			float delta{}, deltaMedian{};
+			// Standard error of delta; set from two pairs.
 			std::optional<float> deltaStdErr;
+			// B's frame time trend in ms per minute; set from two B windows.
+			std::optional<float> driftPerMinute;
 			int pairs{};
 			float fpsA{}, fpsB{};
 			int frames{}, excluded{}, windows{};
@@ -122,6 +126,7 @@ namespace cs::features::performance_overlay
 		void Begin(State a_a, State a_b, std::string a_labelA, std::string a_labelB, int a_interval, int a_windowLimit, double a_settleSeconds);
 		void Attempt(std::function<void()> a_action);
 		void LogSummary() const;
+		static std::string DescribeDelta(const Summary& a_summary);
 
 		const Feature& _owner;
 		State _baseline, _a, _b;
