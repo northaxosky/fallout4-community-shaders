@@ -25,10 +25,10 @@ description: Use when a fix belongs in community-shaders-shared or upstream Skyr
 
 ## A fix in shared code
 
-1. Fix it in the shared repository on a branch from `main`. Open a pull request to `main` of
-   `northaxosky/community-shaders-shared`.
+1. Fix it in the shared repository on a branch from `main`. Push it to `main` of
+   `northaxosky/community-shaders-shared`. It needs no pull request.
 2. Apply the same diff on a branch from upstream `dev`, and open the upstream pull request.
-3. After the shared merge, move the pin here as `<type>(<feature>): pin <summary>`, for example
+3. After the shared push, move the pin here as `<type>(<feature>): pin <summary>`, for example
    `fix(ssgi): pin HQ specular from lobe coverage`. The commit carries the `CHANGELOG.md` line.
    A plain resync with upstream is `chore(shared): pin upstream dev <sha8>`.
 

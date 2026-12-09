@@ -29,7 +29,7 @@ fork (`Dear-Modding-FO4/commonlibf4`) first. Community Shaders then moves its pi
 - Resolve the IDs with an IDA or Ghidra MCP server, one database per runtime executable.
 - Confirm that all three addresses start the same function. Matching callers, strings or byte
   patterns are valid proof.
-- State the evidence for all three runtimes in the fork pull request.
+- Give the user the evidence for all three runtimes before the push.
 - The fork has no test for IDs, so a wrong value ships unchecked.
 
 ## Wrappers and layouts
@@ -67,9 +67,10 @@ fork (`Dear-Modding-FO4/commonlibf4`) first. Community Shaders then moves its pi
 1. Branch from the fork's `main`. Commit as `feat(re): add the <thing> id`, or `fix(re): ...` for a
    correction.
 2. Format with the fork's `.clang-format` (tabs). CI does not check formatting.
-3. Open a pull request to `main` of `Dear-Modding-FO4/commonlibf4`. CI builds `debug` and
-   `releasedbg` with `msvc` and `clang-cl`, and runs `res\scripts\generate_headers.py --check`.
-4. After the merge, check out the merged commit in `extern\CommonLibF4` and commit the pin here as
+3. Push the commit to `main` of `Dear-Modding-FO4/commonlibf4`. It needs no pull request. CI
+   builds `debug` and `releasedbg` with `msvc` and `clang-cl`, and runs
+   `res\scripts\generate_headers.py --check`.
+4. After the push, check out the pushed commit in `extern\CommonLibF4` and commit the pin here as
    `chore(deps): pin CommonLibF4 <sha8>`. The pin commit changes only `extern/CommonLibF4`.
 5. Use the entry by name, for example `stl::detour_thunk<SetWeather_Hook>(RE::ID::Sky::SetWeather);`.
    `src\` and `features\` hold no `REL::VariantID{ <number> }` literal.
