@@ -10,7 +10,7 @@ namespace cs::features::true_pbr
 {
 	TruePBRRecord::Row MakeRecordRow(const MaterialRecord& a_record) noexcept
 	{
-		const auto parameters = a_record.material.ResolvedParameters();
+		const auto& parameters = a_record.material.parameters;
 		const bool hasEmissive = !a_record.material.Texture(PbrTexture::kEmissive).empty();
 		const bool interlayer = (a_record.material.featureFlags & feature::kInterlayerParallax) != 0;
 		return {

@@ -36,6 +36,7 @@ namespace cs::features::true_pbr
 		PbrParameter{ "coatSpecularLevel", "Coat Specular Level", 1, 0.04f, 0.0f, 1.0f },
 		PbrParameter{ "fuzzColor", "Fuzz Color", 3, 1.0f, 0.0f, kUnbounded },
 		PbrParameter{ "fuzzWeight", "Fuzz Weight", 1, 0.0f, 0.0f, 1.0f },
+		PbrParameter{ "fuzzRoughness", "Fuzz Roughness", 1, -1.0f, -kUnbounded, kUnbounded },  // negative keeps the base roughness
 		PbrParameter{ "glintScreenSpaceScale", "Glint Screen Space Scale", 1, 1.5f, 1.0f, kUnbounded },
 		PbrParameter{ "glintLogMicrofacetDensity", "Glint Log Microfacet Density", 1, 40.0f, 1.0f, 40.0f },
 		PbrParameter{ "glintMicrofacetRoughness", "Glint Microfacet Roughness", 1, 0.015f, 0.005f, 0.3f },
@@ -55,7 +56,7 @@ namespace cs::features::true_pbr
 	}
 
 	inline constexpr std::size_t kParameterCount = CountParameterComponents();
-	static_assert(kParameterCount == 25);
+	static_assert(kParameterCount == 26);
 
 	consteval std::size_t ParameterIndex(std::string_view a_name)
 	{

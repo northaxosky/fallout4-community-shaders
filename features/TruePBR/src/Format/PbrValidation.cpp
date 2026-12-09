@@ -23,8 +23,9 @@ namespace cs::features::true_pbr
 		{
 			if (std::isfinite(a_value) && a_value >= a_parameter.min && a_value <= a_parameter.max)
 				return;
-			const auto upper = std::isinf(a_parameter.max) ? std::string{} : std::format(" and at most {}", a_parameter.max);
-			a_errors.push_back(std::format("{} must be finite, at least {}{} (is {}).", a_label, a_parameter.min, upper, a_value));
+			const auto lower = std::isinf(a_parameter.min) ? std::string{} : std::format(", at least {}", a_parameter.min);
+			const auto upper = std::isinf(a_parameter.max) ? std::string{} : std::format("{} at most {}", lower.empty() ? "," : " and", a_parameter.max);
+			a_errors.push_back(std::format("{} must be finite{}{} (is {}).", a_label, lower, upper, a_value));
 		}
 
 		bool AllFinite(const std::array<float, 2>& a_values)
@@ -62,18 +63,10 @@ namespace cs::features::true_pbr
 			}
 		}
 
-		const auto resolved = a_material.ResolvedParameters();
-		constexpr auto overrideFirst = ParameterIndex("subsurfaceBalance");
 		for (std::size_t index = 0; index < kParameterCount; ++index) {
 			const auto at = ParameterAt(index);
-			const auto label = ComponentLabel(at);
-			CheckRange(errors, label, *at.parameter, a_material.parameters[index]);
-			// An override replaces the parameter, so it gets the same range.
-			if (a_material.thinSurface && index >= overrideFirst && index < overrideFirst + 4)
-				CheckRange(errors, "Thin Surface Override " + label, *at.parameter, resolved[index]);
+			CheckRange(errors, ComponentLabel(at), *at.parameter, a_material.parameters[index]);
 		}
-		if (a_material.fuzz && !std::isfinite(a_material.fuzz->roughness))
-			errors.emplace_back("Fuzz Override Roughness must be finite.");
 
 		for (std::size_t slot = 0; slot < kTextureSlots.size(); ++slot) {
 			const auto& info = kTextureSlots[slot];

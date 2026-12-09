@@ -4,32 +4,11 @@
 
 #include <array>
 #include <cstdint>
-#include <optional>
 #include <string>
 
 namespace cs::features::true_pbr
 {
 	using PbrParameters = std::array<float, kParameterCount>;
-
-	// Upstream PBRThinSurface; replaces four parameters.
-	struct ThinSurfaceOverride
-	{
-		float subsurfaceBalance = 0.0f;
-		float frontSpecularWeight = 0.0f;
-		float backSpecularWeight = 0.0f;
-		float backRoughnessScale = 0.0f;
-
-		bool operator==(const ThinSurfaceOverride&) const = default;
-	};
-
-	// Upstream PBRFuzz; its values are not among the 25 parameters.
-	struct FuzzOverride
-	{
-		float roughness = -1.0f;  // negative keeps the base roughness
-		bool roughnessFromDisplacementGreen = false;
-
-		bool operator==(const FuzzOverride&) const = default;
-	};
 
 	constexpr PbrParameters DefaultParameters()
 	{
@@ -64,27 +43,11 @@ namespace cs::features::true_pbr
 		std::uint32_t payloadVersion = kPayloadVersion;
 		std::uint32_t featureFlags = 0;
 		PbrParameters parameters = DefaultParameters();
-		std::optional<ThinSurfaceOverride> thinSurface;
-		std::optional<FuzzOverride> fuzz;
+		bool fuzzRoughnessTexture = false;  // fuzz roughness from the displacement green channel
 
 		[[nodiscard]] const std::string& Texture(PbrTexture a_slot) const noexcept
 		{
 			return textures[static_cast<std::size_t>(a_slot)];
-		}
-
-		// TruePBR 2.0 order: the block's values, then the overrides.
-		[[nodiscard]] PbrParameters ResolvedParameters() const noexcept
-		{
-			auto resolved = parameters;
-			if (thinSurface) {
-				constexpr auto first = ParameterIndex("subsurfaceBalance");
-				static_assert(ParameterIndex("thinSurfaceBackRoughnessScale") == first + 3);
-				resolved[first] = thinSurface->subsurfaceBalance;
-				resolved[first + 1] = thinSurface->frontSpecularWeight;
-				resolved[first + 2] = thinSurface->backSpecularWeight;
-				resolved[first + 3] = thinSurface->backRoughnessScale;
-			}
-			return resolved;
 		}
 
 		bool operator==(const PbrMaterial&) const = default;

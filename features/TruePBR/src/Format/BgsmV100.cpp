@@ -2,6 +2,7 @@
 
 #include "Utils/ByteCodec.h"
 
+#include <algorithm>
 #include <format>
 #include <string_view>
 
@@ -97,7 +98,11 @@ namespace cs::features::true_pbr
 				path = in.Text();
 			a_material.payloadVersion = in.U32();
 			a_material.featureFlags = in.U32();
-			a_material.parameters = in.Floats<kParameterCount>();
+			// CSPB layout 1 predates fuzzRoughness, which only CSFZ sets.
+			constexpr auto fuzzRoughness = ParameterIndex("fuzzRoughness");
+			const auto stored = in.Floats<kParameterCount - 1>();
+			std::copy_n(stored.begin(), fuzzRoughness, a_material.parameters.begin());
+			std::copy(stored.begin() + fuzzRoughness, stored.end(), a_material.parameters.begin() + fuzzRoughness + 1);
 
 			if (!in.Ok())
 				return std::unexpected("CSPB payload is truncated or malformed.");
@@ -112,7 +117,7 @@ namespace cs::features::true_pbr
 			const auto values = in.Floats<4>();
 			if (!in.Ok() || !in.AtEnd())
 				return std::unexpected("CSTS payload must be four floats.");
-			a_material.thinSurface = ThinSurfaceOverride{ values[0], values[1], values[2], values[3] };
+			std::ranges::copy(values, a_material.parameters.begin() + ParameterIndex("subsurfaceBalance"));
 			return {};
 		}
 
@@ -123,7 +128,8 @@ namespace cs::features::true_pbr
 			const auto fromGreen = in.U32();
 			if (!in.Ok() || !in.AtEnd() || fromGreen > 1)
 				return std::unexpected("CSFZ payload must be a float and a 0 or 1 flag.");
-			a_material.fuzz = FuzzOverride{ roughness, fromGreen != 0 };
+			a_material.parameters[ParameterIndex("fuzzRoughness")] = roughness;
+			a_material.fuzzRoughnessTexture = fromGreen != 0;
 			return {};
 		}
 

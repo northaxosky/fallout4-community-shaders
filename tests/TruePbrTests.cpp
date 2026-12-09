@@ -59,9 +59,7 @@ namespace
 		cells.push_back(std::format("payloadVersion={}", m.payloadVersion));
 		cells.push_back(std::format("featureFlags={}", m.featureFlags));
 		cells.push_back("parameters=" + Hex(m.parameters));
-		cells.push_back("resolved=" + Hex(m.ResolvedParameters()));
-		cells.push_back("thin=" + (m.thinSurface ? Hex(std::array{ m.thinSurface->subsurfaceBalance, m.thinSurface->frontSpecularWeight, m.thinSurface->backSpecularWeight, m.thinSurface->backRoughnessScale }) : "-"));
-		cells.push_back("fuzz=" + (m.fuzz ? Hex(m.fuzz->roughness) + std::format(",{}", static_cast<int>(m.fuzz->roughnessFromDisplacementGreen)) : "-"));
+		cells.push_back(std::format("fuzzRoughnessTexture={}", static_cast<int>(m.fuzzRoughnessTexture)));
 		std::string tags;
 		for (const auto& tag : a_unknownTags)
 			tags += (tags.empty() ? "" : ",") + tag;
