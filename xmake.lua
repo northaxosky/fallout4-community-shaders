@@ -109,6 +109,7 @@ add_requires("vcpkg::directxmath")
 add_requires("vcpkg::directxtex")
 add_requires("vcpkg::directxtk")
 add_requires("vcpkg::magic-enum")
+add_requires("vcpkg::nlohmann-json")
 add_requires("vcpkg::tomlplusplus")
 
 if has_config("tracy") then
@@ -301,6 +302,7 @@ target(plugin_name, function()
         "vcpkg::directxtex",
         "vcpkg::directxtk",
         "vcpkg::magic-enum",
+        "vcpkg::nlohmann-json",
         "vcpkg::tomlplusplus"
     )
     if has_config("tracy") then
@@ -379,7 +381,7 @@ target("FeatureConfigTests", function()
     for _, feature in ipairs(features) do
         add_includedirs("features/" .. feature .. "/src")
     end
-    add_packages("spdlog", "vcpkg::tomlplusplus")
+    add_packages("spdlog", "vcpkg::nlohmann-json", "vcpkg::tomlplusplus")
 end)
 
 target("AgilityBootstrapTests", function()

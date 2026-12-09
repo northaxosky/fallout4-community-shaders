@@ -124,8 +124,5 @@ function main(target)
             target:add("includedirs", directory)
         end
     end
-    if target then
-        target:add("sysincludedirs", path.join(os.projectdir(), "extern/Streamline/external/json/include"))
-    end
     return shared
 end
