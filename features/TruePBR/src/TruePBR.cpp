@@ -22,6 +22,7 @@
 #include "Telemetry/Telemetry.h"
 #include "TextureSetHooks.h"
 #include "Utils/CSUtil.h"
+#include "World/EditorIDs.h"
 
 #include <DearModdingUI/Client.h>
 
@@ -160,6 +161,8 @@ namespace cs::features
 			FailLoad("True PBR prepass registration failed.");
 			return;
 		}
+		// Editor IDs are recorded as forms load, so the cache must precede game data.
+		engine::InstallEditorIDCache();
 		// Tag hooks first and the parse last, so a partial install tags nothing.
 		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallTextureSetHooks() || !true_pbr::InstallMaterialLoadHooks()) {
 			FailLoad("True PBR material hooks failed to install.");
@@ -175,6 +178,12 @@ namespace cs::features
 		_floatEmissiveRequested.store(floatEmissive, std::memory_order_relaxed);
 		if (!floatEmissive)
 			Log()->warn("The emissive target stays 8-bit; PBR emission clips at 1.");
+	}
+
+	void TruePBR::OnDataLoaded()
+	{
+		const auto sets = true_pbr::TextureSetStats();
+		Log()->info("Texture sets: {} probed, {} associated, {} cleared.", sets.probed, sets.associated, sets.cleared);
 	}
 
 	bool TruePBR::ValidateInjectionPrerequisites(std::string& a_error)
@@ -205,6 +214,7 @@ namespace cs::features
 	{
 		using namespace true_pbr;
 		const auto lanes = engine::GetPrepassLaneStats();
+		const auto sets = TextureSetStats();
 		a_sink
 			.Field("records", Records().Count())
 			.Field("rejected", Notices().RejectedCount())
@@ -215,7 +225,8 @@ namespace cs::features
 			.Field("live_tags", Tags().Count())
 			.Field("retag_conflicts", Tags().Conflicts())
 			.Field("foreign_material_path", Tags().ForeignPaths())
-			.Field("texture_sets_cleared", TextureSetStats().cleared)
+			.Field("texture_sets", sets.associated)
+			.Field("texture_sets_cleared", sets.cleared)
 			.Field("float_emissive_requested", _floatEmissiveRequested.load(std::memory_order_relaxed))
 			.Field("float_emissive", _emissiveFormat.load(std::memory_order_relaxed) == DXGI_FORMAT_R16G16B16A16_FLOAT)
 			.Field("emissive_clamp_frames", _clampFrames.load(std::memory_order_relaxed))
