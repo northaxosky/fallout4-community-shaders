@@ -31,8 +31,17 @@ namespace cs::shader_cache
 		std::uint32_t flags2 = 0;
 	};
 
+	enum class DebugCompile : std::uint8_t
+	{
+		kOff,
+		// Debug info at the release optimization level, so timings stay real.
+		kOptimized,
+		// Unoptimized for step debugging.
+		kUnoptimized
+	};
+
 	// RenderDoc sets this in Load(), before any compile.
-	void SetDebugCompile(bool a_enabled) noexcept;
+	void SetDebugCompile(DebugCompile a_mode) noexcept;
 	// Flags and defines are digested, so debug and optimized caches stay apart.
 	void ApplyDebugCompile(ShaderRecipe& a_recipe);
 

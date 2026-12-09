@@ -1,5 +1,6 @@
 #include "Common/ColorManagement.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
+#include "FO4/ShaderFixes.hlsli"
 #include "ScreenSpaceGI/common.hlsli"
 
 Texture2D<float2> Normal : register(t0);
@@ -23,7 +24,7 @@ RWTexture2D<float3> ShadedDiffuse : register(u1);
 	float3 normal = FO4GBuffer::DecodeViewNormal(Normal[pixel]);
 	// FO4: spherical native normals become upstream's negated octahedral normal/gloss input.
 #ifdef GI_SPECULAR
-	NormalGloss[pixel] = float4(GBuffer::EncodeNormal(normal), Material[pixel].x, 0);
+	NormalGloss[pixel] = float4(GBuffer::EncodeNormal(normal), ShaderFixes::VanillaMaterial(Material[pixel]).x, 0);
 #else
 	NormalGloss[pixel] = GBuffer::EncodeNormal(normal);
 #endif

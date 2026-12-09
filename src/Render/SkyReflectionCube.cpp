@@ -44,9 +44,10 @@ namespace cs::engine
 		using FaceFlags = CubeCamera::FaceEnableFlags;
 
 		constexpr std::uint32_t kAllFaces = 0x3F;
-		// Beyond this the eye has left the dome the faces came from.
-		constexpr float kEyeJumpLimit = 512.0f;
+		// Side-face LOD drawn from farther than this is stale.
+		constexpr float kLodRefreshDistance = 512.0f;
 		constexpr std::uint32_t kSideFaces = 0xF;
+		static_assert(kSkyReflectionCubeFramesPerCube == std::popcount(kSideFaces));
 		constexpr std::uint32_t kPolarFirstFace = 4;
 		constexpr std::uint32_t kDownFace = 5;
 		// World frames: menus do not age faces; a longer gap means stale faces.
@@ -159,7 +160,6 @@ namespace cs::engine
 		std::uint32_t g_sideNext = 0;
 		std::uint32_t g_sidePending = kSideFaces;
 		bool g_lastLod = false;
-		std::optional<RE::NiPoint3> g_lastEye;
 		std::optional<RE::NiPoint3> g_lodEye;
 		const void* g_lodWorldSpace = nullptr;
 		WeatherSnapshot g_lodWeather;
@@ -192,7 +192,6 @@ namespace cs::engine
 			g_polarNext = 0;
 			g_sideNext = 0;
 			g_sidePending = kSideFaces;
-			g_lastEye.reset();
 			g_lodEye.reset();
 		}
 
@@ -538,7 +537,7 @@ namespace cs::engine
 			const auto* tes = RE::TES::GetSingleton();
 			const void* worldSpace = tes ? tes->worldSpace : nullptr;
 			const auto weather = SnapshotWeather();
-			const bool changed = a_lod != g_lastLod || !g_lodEye || g_lodEye->GetDistance(a_eye) > kEyeJumpLimit ||
+			const bool changed = a_lod != g_lastLod || !g_lodEye || g_lodEye->GetDistance(a_eye) > kLodRefreshDistance ||
 			                     worldSpace != g_lodWorldSpace || weather.current != g_lodWeather.current ||
 			                     weather.previous != g_lodWeather.previous;
 			if (!changed)
@@ -683,10 +682,6 @@ namespace cs::engine
 				g_counters.skippedNoCamera.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}
-			if (g_lastEye && g_lastEye->GetDistance(eye) > kEyeJumpLimit)
-				Invalidate();
-			g_lastEye = eye;
-
 			if (!EnsureCamera())
 				return;
 

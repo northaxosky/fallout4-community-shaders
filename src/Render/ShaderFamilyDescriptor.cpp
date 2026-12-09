@@ -397,8 +397,6 @@ namespace cs::engine
 				Define(a_defines, "SPOT");
 			if ((d & 0x20000U) != 0)
 				Define(a_defines, "AMBIENT");
-			if ((d & 0x20000U) != 0 && family == Family::kDirSplits2)
-				Define(a_defines, "AMBIENT_IBL_IN_LIGHT");
 			switch (family) {
 			case Family::kDirSplits1:
 			case Family::kShadowOnly:
@@ -416,10 +414,6 @@ namespace cs::engine
 				Define(a_defines, "DIRSPLITS", "2");
 				break;
 			}
-			if (family == Family::kDeferred)
-				Define(a_defines, "LIGHT_TYPE", "3");
-			else if (family == Family::kDirSplits2 || family == Family::kShadowOnly)
-				Define(a_defines, "LIGHT_TYPE", "1");
 			return true;
 		}
 
@@ -714,19 +708,6 @@ namespace cs::engine
 			ShaderInjectionDefines& a_defines,
 			const ShaderFamilyDescriptor& a_descriptor)
 		{
-			switch (a_descriptor.stage) {
-			case ShaderStage::kVertex:
-				Define(a_defines, "VSHADER");
-				break;
-			case ShaderStage::kPixel:
-				Define(a_defines, "PSHADER");
-				break;
-			case ShaderStage::kCompute:
-				Define(a_defines, "CSHADER");
-				break;
-			default:
-				break;
-			}
 			std::string_view define;
 			switch (a_descriptor.target) {
 			case ShaderInjectionTarget::kDeferredPrepass:

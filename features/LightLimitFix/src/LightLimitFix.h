@@ -30,13 +30,13 @@ namespace cs::features
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
-		FullscreenDebugData GetFullscreenDebugData() const noexcept override;
 		void DrawSettings() override;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		// Applies at the next launch: the boot value gates light creation.
 		bool DeriveUnauthoredLights() const noexcept { return _settings.deriveUnauthoredLights; }
 		light_limit_fix::LocalShadowConfig GetLocalShadowConfig() const noexcept;
 		void DrawFailLoadMessage() override { DrawSettings(); }
+		std::string GetStartupNotice() const override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 

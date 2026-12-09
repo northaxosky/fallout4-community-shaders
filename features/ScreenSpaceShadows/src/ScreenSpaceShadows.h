@@ -3,6 +3,7 @@
 #include "Feature.h"
 #include "FeatureCategories.h"
 #include "Render/Extent.h"
+#include "Render/ShaderVariantCompilation.h"
 #include "ScreenSpaceShadowsSettings.h"
 #include "ShaderDefines.h"
 #include "Utils/CSBuffer.h"
@@ -104,10 +105,12 @@ namespace cs::features
 		std::unique_ptr<cs::buffer::ConstantBuffer> _raymarchCB;
 		std::unique_ptr<cs::buffer::Texture2D> _maskTexture;
 		winrt::com_ptr<ID3D11SamplerState> _pointBorderSampler;
+		std::shared_ptr<engine::ShaderVariantCompilationCache> _raymarchCompiler;
+		std::shared_ptr<engine::ShaderVariantCompilationHandle> _raymarchPending;
 		winrt::com_ptr<ID3D11ComputeShader> _raymarchCS;
 		winrt::com_ptr<ID3D11ShaderResourceView> _whiteFallbackSRV;
 		std::uint32_t _allocWidth = 0;
 		std::uint32_t _allocHeight = 0;
-		std::uint32_t _lastCompiledSampleCount = 0;
+		std::uint32_t _requestedSampleCount = 0;
 	};
 }

@@ -55,14 +55,12 @@ namespace cs::engine::injection
 		std::atomic<std::uint64_t> draws{ 0 };
 		// Counted regardless of telemetry; TruePBR reads it.
 		std::atomic<std::uint64_t> frameNativeDraws{ 0 };
-		ShaderInjectionDefines defines;
 		std::string publicationError;
 	};
 
 	struct FrozenTarget
 	{
 		const ShaderInjectionTargetMetadata* metadata = nullptr;
-		ShaderInjectionDefines defines;
 		std::vector<ShaderReplacementRegistration> contributions;
 		struct Bind
 		{
@@ -110,6 +108,8 @@ namespace cs::engine::injection
 		ShaderStage stage = ShaderStage::kPixel;
 		std::uint32_t descriptor = 0;
 		bool forceEarlyDepthStencil = false;
+		// Compiled in on top of the contributions; null for the shared variant.
+		const ScopedShaderDefine* scoped = nullptr;
 
 		static NativeVariantKey From(const ShaderFamilyDescriptor& a_descriptor)
 		{
@@ -150,6 +150,7 @@ namespace cs::engine::injection
 			value = value * 131U + std::hash<std::string>{}(family.nativeClassName);
 			value = value * 131U + std::hash<std::string>{}(family.nativeSourceGroup);
 			value = value * 131U + a_key.forceEarlyDepthStencil;
+			value = value * 131U + std::hash<const void*>{}(a_key.scoped);
 			for (const auto& [name, macroValue] : family.nativeMacros) {
 				value = value * 131U + std::hash<std::string>{}(name);
 				value = value * 131U + std::hash<std::string>{}(macroValue);
@@ -158,10 +159,34 @@ namespace cs::engine::injection
 		}
 	};
 
+	inline bool ScopedDefineReaches(const ScopedShaderDefine& a_define, const NativeVariantKey& a_key)
+	{
+		return a_define.target == a_key.family.target && a_define.stage == a_key.stage &&
+		       a_define.source == ResolveShaderSourceName(a_key.View());
+	}
+
+	// A scoped variant compiles only beside its owner's contribution.
+	inline bool ScopedDefinePublished(const PublishedTarget& a_target, const NativeVariantKey& a_key)
+	{
+		return !a_key.scoped || std::ranges::any_of(a_target.contributions, [&](const auto& a_contribution) {
+			return a_contribution.feature && a_contribution.feature->IsLoaded() &&
+			       a_contribution.feature->GetShaderDefineDeclaration() == a_key.scoped->owner;
+		});
+	}
+
+	// A native wrapper copy that points at a replacement shader.
+	struct NativeReplacementWrapper
+	{
+		std::unique_ptr<std::byte[]> storage;
+		winrt::com_ptr<ID3D11DeviceChild> shader;
+	};
+
 	struct NativeVariant
 	{
 		mutable std::mutex mutex;
 		std::shared_ptr<ShaderVariantCompilationHandle> compilation;
+		// Keyed by native wrapper; freed only when the variant retires.
+		std::unordered_map<const void*, NativeReplacementWrapper> wrappers;
 		ShaderInjectionDefines effectiveDefines;
 		ShaderInjectionTarget target = ShaderInjectionTarget::kCount;
 		ShaderStage stage = ShaderStage::kPixel;
@@ -173,34 +198,6 @@ namespace cs::engine::injection
 		// Render thread: PS sampler slots its last engine-flush dispatch bound.
 		std::uint16_t samplerRequests = 0;
 		static_assert(std::atomic<util::ShaderSamplerUse>::is_always_lock_free);
-	};
-
-	struct NativeReplacementWrapperKey
-	{
-		const void* nativeWrapper = nullptr;
-		const void* replacementShader = nullptr;
-
-		bool operator==(
-			const NativeReplacementWrapperKey&) const = default;
-	};
-
-	struct NativeReplacementWrapperKeyHash
-	{
-		std::size_t operator()(
-			const NativeReplacementWrapperKey& a_key) const noexcept
-		{
-			auto value = std::hash<const void*>{}(
-				a_key.nativeWrapper);
-			value = value * 131U + std::hash<const void*>{}(
-									   a_key.replacementShader);
-			return value;
-		}
-	};
-
-	struct NativeReplacementWrapper
-	{
-		std::unique_ptr<std::byte[]> storage;
-		winrt::com_ptr<ID3D11DeviceChild> shader;
 	};
 
 	struct Service
@@ -246,11 +243,8 @@ namespace cs::engine::injection
 			nativeShaderMetadata;
 		std::unordered_map<ID3D11ComputeShader*, NativeVariantKey>
 			nativeComputeOwners;
-		std::unordered_map<
-			NativeReplacementWrapperKey,
-			NativeReplacementWrapper,
-			NativeReplacementWrapperKeyHash>
-			nativeReplacementWrappers;
+		// Dropped variants the engine may still reference until the next boundary.
+		std::vector<std::shared_ptr<NativeVariant>> retiredVariants;
 		// Bumped on publish, define invalidation and shader reload.
 		std::atomic<std::uint64_t> bindingEpoch{ 0 };
 	};

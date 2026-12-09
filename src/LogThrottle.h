@@ -79,7 +79,6 @@ namespace cs::log
 		}
 
 		void Reset() noexcept { _last.reset(); }
-		[[nodiscard]] bool Latched() const noexcept { return _last.has_value(); }
 
 	private:
 		std::optional<T> _last;

@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+- Vanilla PBR: nearby lights no longer make glossy surfaces flash or blow out; highlights stop at vanilla's brightness limit.
+- Light Limit Fix: lamp reflections on water are no longer three times brighter than vanilla, and lights set to skip water no longer reflect on it.
+- Upscaling: with DLSS or FSR at the waterline, the view above the water now fills the screen instead of a top-left rectangle.
+- Upscaling: when the upscaling and frame generation presenter cannot start, the menu now shows which step failed and its error code.
+- HDR Display: bright sight dots no longer spread a square glow over the weapon when aiming.
+- Shader Fixes: the sun glare and lens flares fade behind terrain and buildings instead of showing through gaps between distant ridges.
+- HDR Display: the sun and its glare brighten toward the display's peak brightness.
+- Unified Water: the settings note no longer says shader ownership changes need a restart; they apply live.
+- Settings: an unreadable value in FO4CommunityShaders.toml now resets to its default with a warning instead of turning off the feature; an unreadable Image Based Lighting weather override is dropped instead; presets skip such values instead of failing to apply.
+- Menu: an empty or unrecognized hotkey setting no longer disables the whole menu; that hotkey starts unbound instead.
+- Light Limit Fix: an invalid `Lights\*.toml` file is now skipped with a warning instead of turning off the whole feature.
+- Light Limit Fix: lights that appear while custom shaders are off, such as during a Performance Overlay A/B run, get inverse-square falloff once they are back on.
+- Dynamic Cubemaps, Image Based Lighting: sky reflections and ambient no longer drop out for a few frames after a long camera jump, such as a VATS kill cam or `player.setpos`.
+- Light Limit Fix: with local shadows on, smoke and water behind wall and ceiling lamps no longer light up.
+- Cloud Shadows: after a load or leaving an interior, the previous sky's cloud shadows no longer flash on the ground for a few frames.
+- Sky Sync: at dawn after a moonless night, light and shadows no longer come from overhead before swinging to the sun.
+- Sky Sync: lightning holds light and shadows overhead for the whole flash instead of pulling them partway.
+- Dynamic Cubemaps: water reflections no longer show an outdated cube for a few frames when water comes back into view.
+- Unified Water: a failed water cache generation now shows an on-screen message.
+- Subsurface Scattering: with `bScreenSpaceSubsurfaceScattering=0` in `Fallout4Prefs.ini`, first-person skin is no longer blurred.
+- Vanilla PBR: envmapped materials no longer keep a previous envmap's reflection blur and metal tint after moving between interiors and exteriors.
+- Skylighting: foliage and other back-lit surfaces in shadow no longer catch sunlight through their soft, rim and back lobes.
+- CS Editor: an instant change between two weathers with sky effects, such as radiation storms, shows the new weather's effect instead of keeping the old one.
+- Terrain Variation: mesh support also covers meshes that share a texture with the landscape surface, including mod landscape textures outside the vanilla folders.
+- Subsurface Scattering: skin on a mesh with a fixed or empty bound is no longer left unblurred.
+- Cloud Shadows: lit effects such as smoke and mist take cloud shadows from the sun.
+- Frame Generation: new Interpolate UI setting generates frames from the final image, so the interface moves at the output frame rate.
+- Shader Fixes: new default-loaded feature for vanilla shader bugs; ambient lighting no longer leaves black pixels, lit surfaces at grazing angles no longer show rare single-pixel specks, motion blur now works on OG 1.10.163, invalid G-buffer normals no longer reach the SAO, SSLR and deferred composite shaders, hair highlights follow the full strand direction instead of a clamped one, and the 0.6.0 water NaN and shoreline fringe fixes no longer need a CS water feature.
+- HDR Display: menus and overlays blend exactly as in SDR.
+- Screenshot: capture without the interface now also works while the game is paused.
+- Frame Generation: with vsync off, frames no longer wait for vblank when High FPS Physics Fix is absent, so variable refresh rate works in borderless mode.
+- Upscaling: when the D3D12 device for DLSS and FSR fails to start, those methods show as unavailable and TAA runs instead of a reduced-resolution image.
+- Upscaling: changing the quality mode no longer hitches.
+- Upscaling, Frame Generation, HDR Display: exclusive fullscreen (`bFull Screen=1`) presents natively with TAA, without frame generation or HDR output, instead of as a fullscreen-sized window.
+- Upscaling: with Windows HDR on, VATS, workshop highlights and item previews no longer turn off upscaling and frame generation until restart.
+- Item previews: the scanline highlight in loot, barter and cooking menus covers only the item again instead of the whole screen.
+- Screen Space GI: minimizing the game window no longer logs a resource error every frame and drops the effect.
+- Cloud Shadows: turning Cloud Shadows back on no longer flashes the previous sky's cloud shadows for a few frames.
+- Unified Water: a water cache load that stalls now logs which step it is stuck on every 10 seconds.
+- Image Based Lighting: new Reflection Cubemap Distance Fallback settings, on by default, fade distant ambient and fog from the environment IBL to the sky IBL in the Luminance Ratio and Color Ratio DALC modes.
+- Effects: with Image Based Lighting, Skylighting or a shadow feature on, lit smoke, steam and fog cards take the scene's sun and ambient light instead of the weather's flat effect lighting color, and darken in dim light.
+- Dynamic Cubemaps: reflections no longer pick up points floating between foreground and background at object edges.
+- Screen Space GI: with experimental HQ specular on, diffuse indirect lighting is no longer lost.
+- Screen Space GI: experimental HQ specular brightness changed; it no longer applies the surface's reflectance twice.
+
 ## 0.6.0
 
 ### Highlights

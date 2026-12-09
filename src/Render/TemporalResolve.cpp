@@ -9,7 +9,7 @@ namespace cs::render
 {
 	using namespace renderer_detail;
 
-	bool TemporalRenderer::PreflightExternalResolve(temporal::UpscaleMethod a_method)
+	bool TemporalRenderer::PreflightExternalResolve(temporal::SuperResolutionMethod a_method)
 	{
 		if (!IsExternalUpscaler(a_method)) {
 			return true;
@@ -53,7 +53,7 @@ namespace cs::render
 		if (!context || !state) {
 			return render::temporal::ProviderResultCode::kFailure;
 		}
-		// Resources are recreated across render-size and load transitions.
+		// Resources are recreated on method and output-size changes.
 		if (!upscalingTexture || !superResolutionDepthTexture ||
 			!reactiveMaskTexture || !transparencyCompositionMaskTexture) {
 			return render::temporal::ProviderResultCode::kSkipped;
@@ -94,13 +94,8 @@ namespace cs::render
 				context->CSSetShaderResources(0, ARRAYSIZE(views), views);
 				context->CSSetShader(encodeShader, nullptr, 0);
 
-				UpscalingDataCB upscalingData;
-				upscalingData.trueSamplingDim =
-					float2((float)renderWidth, (float)renderHeight);
-				upscalingData.pad0 = { 0.0f, 0.0f };
-				upscalingDataCB->Update(upscalingData);
-				auto upscalingBuffer = upscalingDataCB->CB();
-				context->CSSetConstantBuffers(0, 1, &upscalingBuffer);
+				auto* constants = UpdateUpscalingData(renderWidth, renderHeight);
+				context->CSSetConstantBuffers(0, 1, &constants);
 
 				ID3D11UnorderedAccessView* uavs[3] = {
 					transparencyCompositionMaskTexture->uav.get(),
@@ -126,9 +121,6 @@ namespace cs::render
 			}
 			const bool resetHistory =
 				render::TemporalPipeline::Get().SuperResolutionResetPending();
-			if (resetHistory) {
-				_resetSubmissions.fetch_add(1, std::memory_order_relaxed);
-			}
 			const auto* timer = RE::BSTimer::GetSingleton();
 			const auto realFrame = render::TemporalPipeline::Get().CurrentRealFrame();
 			const auto snapshot = cs::engine::GetCapturedWorldCameraRecord(frameCount);
@@ -192,7 +184,7 @@ namespace cs::render
 					(timer ? timer->realTimeDelta : 0.0f) * 1000.0f,
 				.resetHistory = resetHistory,
 				.postProcessSharpening =
-					upscaleMethod == temporal::UpscaleMethod::kDLSS &&
+					upscaleMethod == temporal::SuperResolutionMethod::kDLSS &&
 					settings.sharpnessEnabledDLSS &&
 					settings.sharpnessDLSS > 0.0f,
 				.color = { .resourceFormat = upscalingTexture->desc.Format,
@@ -206,17 +198,19 @@ namespace cs::render
 			};
 			(void)render::TemporalPipeline::Get().ApplyFrozenFrameConstants(
 				request);
+			if (request.resetHistory) {
+				_resetSubmissions.fetch_add(1, std::memory_order_relaxed);
+			}
 
 			render::temporal::ProviderResult providerResult;
-			if (upscaleMethod == temporal::UpscaleMethod::kDLSS) {
+			if (upscaleMethod == temporal::SuperResolutionMethod::kDLSS) {
 				cs::render::annotation::ScopedEvent providerScope("Upscaling::DLSS");
 				providerResult =
 					render::TemporalPipeline::Get().EvaluateSuperResolution(
 						render::temporal::SuperResolutionMethod::kDLSS, request);
-			} else if (upscaleMethod == temporal::UpscaleMethod::kFSR3 ||
-					   upscaleMethod == temporal::UpscaleMethod::kFSR4) {
+			} else if (temporal::IsFsrFamily(upscaleMethod)) {
 				cs::render::annotation::ScopedEvent providerScope(
-					upscaleMethod == temporal::UpscaleMethod::kFSR4 ? "Upscaling::FSR4" : "Upscaling::FSR3");
+					upscaleMethod == temporal::SuperResolutionMethod::kFSR4 ? "Upscaling::FSR4" : "Upscaling::FSR3");
 				providerResult =
 					render::TemporalPipeline::Get().EvaluateSuperResolution(
 						upscaleMethod, request);
@@ -275,14 +269,14 @@ namespace cs::render
 	void TemporalRenderer::CapturePreAlphaScene()
 	{
 		_preAlphaSceneFrame.reset();
-		if (!IsDrivingVendorUpscaler() || GetUpscaleMethod() != temporal::UpscaleMethod::kFSR3) {
+		if (!IsDrivingVendorUpscaler() || GetUpscaleMethod() != temporal::SuperResolutionMethod::kFSR3) {
 			return;
 		}
 		auto* context = cs::engine::GetImmediateContext();
 		auto* sceneColor = cs::engine::GetRenderTargetTexture(kSceneColorTarget);
-		if (!context || !sceneColor ||
-			!EnsureShaderReadableCopy(preAlphaSceneCopy, sceneColor,
-				DXGI_FORMAT_R11G11B10_FLOAT, "Upscaling/PreAlphaScene")) {
+		auto* sceneColorSRV = cs::engine::GetRenderTargetSRV(kSceneColorTarget);
+		if (!context || !sceneColor || !sceneColorSRV ||
+			!EnsureShaderReadableCopy(preAlphaSceneCopy, sceneColorSRV, "Upscaling/PreAlphaScene")) {
 			return;
 		}
 		cs::render::annotation::ScopedEvent captureScope("Upscaling::CapturePreAlphaScene");
@@ -292,7 +286,7 @@ namespace cs::render
 
 	void TemporalRenderer::GenerateReactiveMask()
 	{
-		if (!IsDrivingVendorUpscaler() || GetUpscaleMethod() != temporal::UpscaleMethod::kFSR3 ||
+		if (!IsDrivingVendorUpscaler() || GetUpscaleMethod() != temporal::SuperResolutionMethod::kFSR3 ||
 			!reactiveMaskTexture || !reactiveMaskTexture->uav) {
 			return;
 		}
@@ -319,17 +313,22 @@ namespace cs::render
 		DispatchRenderSizeCompute(context, shader, views, reactiveMaskTexture->uav.get(), width, height);
 	}
 
+	ID3D11Buffer* TemporalRenderer::UpdateUpscalingData(
+		std::uint32_t a_width, std::uint32_t a_height, float2 a_jitter)
+	{
+		upscalingDataCB->Update(UpscalingDataCB{
+			.trueSamplingDim = { static_cast<float>(a_width), static_cast<float>(a_height) },
+			.jitter = a_jitter });
+		return upscalingDataCB->CB();
+	}
+
 	void TemporalRenderer::DispatchRenderSizeCompute(
 		ID3D11DeviceContext* a_context, ID3D11ComputeShader* a_shader,
 		std::span<ID3D11ShaderResourceView* const> a_views, ID3D11UnorderedAccessView* a_uav,
 		std::uint32_t a_width, std::uint32_t a_height)
 	{
 		cs::engine::ComputeOMScope scope(a_context, static_cast<UINT>(a_views.size()), 0, 1, 1);
-		UpscalingDataCB data;
-		data.trueSamplingDim = float2(static_cast<float>(a_width), static_cast<float>(a_height));
-		data.pad0 = { 0.0f, 0.0f };
-		upscalingDataCB->Update(data);
-		auto* constants = upscalingDataCB->CB();
+		auto* constants = UpdateUpscalingData(a_width, a_height);
 		a_context->CSSetConstantBuffers(0, 1, &constants);
 		a_context->CSSetShaderResources(0, static_cast<UINT>(a_views.size()), a_views.data());
 		a_context->CSSetUnorderedAccessViews(0, 1, &a_uav, nullptr);
@@ -438,13 +437,12 @@ namespace cs::render
 
 		const auto method = GetUpscaleMethod();
 		bool published = false;
-		if (method == temporal::UpscaleMethod::kFSR3 ||
-			method == temporal::UpscaleMethod::kFSR4) {
+		if (temporal::IsFsrFamily(method)) {
 			published = PublishUpscalingOutput(
 				context, sceneColor.get(),
 				sharpenerTexture ? sharpenerTexture->resource.get() : nullptr,
 				_upscaledThisFrame);
-		} else if (method == temporal::UpscaleMethod::kDLSS) {
+		} else if (method == temporal::SuperResolutionMethod::kDLSS) {
 			auto* output = _providerPublicationOutputReady ? publicationTexture : sharpenerTexture;
 			published = PublishUpscalingOutput(
 				context, sceneColor.get(),
@@ -521,13 +519,7 @@ namespace cs::render
 			auto* fallbackRTV = publicationTexture->rtv.get();
 			context->OMSetRenderTargets(1, &fallbackRTV, nullptr);
 
-			const UpscalingDataCB data{
-				.trueSamplingDim = { static_cast<float>(a_sourceWidth),
-					static_cast<float>(a_sourceHeight) },
-				.pad0 = { 0.0f, 0.0f }
-			};
-			upscalingDataCB->Update(data);
-			auto* constants = upscalingDataCB->CB();
+			auto* constants = UpdateUpscalingData(a_sourceWidth, a_sourceHeight);
 			context->PSSetConstantBuffers(0, 1, &constants);
 			auto* source = upscalingTexture->srv.get();
 			context->PSSetShaderResources(0, 1, &source);
@@ -559,7 +551,7 @@ namespace cs::render
 		auto* state = cs::engine::GetGraphicsState();
 		auto* fullscreenVS = GetUpscaleVS();
 		if (!context || !state || !fullscreenVS || !cs::render::GetLinearClampSampler() ||
-			!jitterCB || !upscalingDataCB || !upscaleRasterizerState ||
+			!upscalingDataCB || !upscaleRasterizerState ||
 			!upscaleBlendState || !upscaleDepthStencilState) {
 			return;
 		}
@@ -610,20 +602,17 @@ namespace cs::render
 			cs::engine::GetRenderTargetTexture(kRefractionNormalTarget);
 		auto* refractionNormalsRTV =
 			cs::engine::GetRenderTargetRTV(kRefractionNormalTarget);
+		auto* refractionNormalsSRV =
+			cs::engine::GetRenderTargetSRV(kRefractionNormalTarget);
 		auto* depthUpscalePS = GetDepthRefractionUpscalePS();
 		if (!depthTexture || !depthDSV || !depthSRV || !refractionNormalsTexture ||
-			!refractionNormalsRTV || !depthUpscalePS) {
+			!refractionNormalsRTV || !refractionNormalsSRV || !depthUpscalePS) {
 			return;
 		}
 
-		D3D11_SHADER_RESOURCE_VIEW_DESC depthSRVDesc{};
-		depthSRV->GetDesc(&depthSRVDesc);
-		D3D11_TEXTURE2D_DESC refractionNormalsDesc{};
-		refractionNormalsTexture->GetDesc(&refractionNormalsDesc);
-		if (!EnsureShaderReadableCopy(sceneDepthCopy, depthTexture, depthSRVDesc.Format,
-				"Upscaling/SceneDepthCopy") ||
-			!EnsureShaderReadableCopy(refractionNormalsCopy, refractionNormalsTexture,
-				refractionNormalsDesc.Format, "Upscaling/RefractionNormalsCopy")) {
+		if (!EnsureShaderReadableCopy(sceneDepthCopy, depthSRV, "Upscaling/SceneDepthCopy") ||
+			!EnsureShaderReadableCopy(refractionNormalsCopy, refractionNormalsSRV,
+				"Upscaling/RefractionNormalsCopy")) {
 			return;
 		}
 		cs::render::annotation::ScopedEvent annotationScope("Upscaling::UpscaleDepth");
@@ -632,12 +621,8 @@ namespace cs::render
 		a_context->PSSetSamplers(0, ARRAYSIZE(samplers), samplers);
 
 		const auto [renderWidth, renderHeight] = GetRenderSize();
-		JitterCB jitterData{};
-		jitterData.jitter = jitter;
-		jitterData.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) };
-		jitterCB->Update(jitterData);
-		auto bufferArray = jitterCB->CB();
-		a_context->PSSetConstantBuffers(0, 1, &bufferArray);
+		auto* constants = UpdateUpscalingData(renderWidth, renderHeight, jitter);
+		a_context->PSSetConstantBuffers(0, 1, &constants);
 
 		// Depth-stencil copies must cover the whole subresource.
 		a_context->CopyResource(sceneDepthCopy->resource.get(), depthTexture);
@@ -657,27 +642,55 @@ namespace cs::render
 
 		ID3D11ShaderResourceView* nullPSResources[2] = { nullptr, nullptr };
 		a_context->PSSetShaderResources(0, ARRAYSIZE(nullPSResources), nullPSResources);
+
+		UpscaleAboveWaterStencil(a_context, depthDSV);
+	}
+
+	void TemporalRenderer::UpscaleAboveWaterStencil(
+		ID3D11DeviceContext* a_context, ID3D11DepthStencilView* a_depthDSV)
+	{
+		// Split-screen depth of field is the only chain reader of this stencil.
+		auto* splitScreenEffect = cs::engine::GetImageSpaceEffect(
+			RE::ImageSpaceManager::ImageSpaceEffectEnum::EFFECT_DEPTH_OF_FIELD_SPLIT_SCREEN);
+		if (!splitScreenEffect || !splitScreenEffect->IsActive() || !aboveWaterStencilState) {
+			return;
+		}
+		auto* stencilSRV = GetSceneStencilSRV();
+		auto* stencilPS = GetAboveWaterStencilUpscalePS();
+		if (!stencilSRV || !stencilPS) {
+			return;
+		}
+		cs::render::annotation::ScopedEvent annotationScope("Upscaling::UpscaleAboveWaterStencil");
+
+		a_context->ClearDepthStencilView(a_depthDSV, D3D11_CLEAR_STENCIL, 0.0f, 0);
+		a_context->OMSetRenderTargets(0, nullptr, a_depthDSV);
+		a_context->OMSetDepthStencilState(aboveWaterStencilState.get(), 0xFF);
+		a_context->PSSetShaderResources(0, 1, &stencilSRV);
+		a_context->PSSetShader(stencilPS, nullptr, 0);
+		a_context->Draw(3, 0);
+		a_context->OMSetDepthStencilState(upscaleDepthStencilState.get(), 0x00);
+
+		ID3D11ShaderResourceView* nullSource = nullptr;
+		a_context->PSSetShaderResources(0, 1, &nullSource);
 	}
 
 	void TemporalRenderer::UpscaleMotionAndMasks(ID3D11DeviceContext* a_context)
 	{
 		auto* motionTexture = cs::engine::GetRenderTargetTexture(kMotionVectorTarget);
 		auto* motionRTV = cs::engine::GetRenderTargetRTV(kMotionVectorTarget);
+		auto* motionSRV = cs::engine::GetRenderTargetSRV(kMotionVectorTarget);
 		auto* maskTexture = cs::engine::GetRenderTargetTexture(kMaterialClassTarget);
 		auto* maskRTV = cs::engine::GetRenderTargetRTV(kMaterialClassTarget);
+		auto* maskSRV = cs::engine::GetRenderTargetSRV(kMaterialClassTarget);
 		auto* chainInputsPS = GetChainInputsUpscalePS();
-		if (!motionTexture || !motionRTV || !maskTexture || !maskRTV || !chainInputsPS) {
+		if (!motionTexture || !motionRTV || !motionSRV || !maskTexture || !maskRTV || !maskSRV ||
+			!chainInputsPS) {
 			return;
 		}
 
-		D3D11_TEXTURE2D_DESC motionDesc{};
-		D3D11_TEXTURE2D_DESC maskDesc{};
-		motionTexture->GetDesc(&motionDesc);
-		maskTexture->GetDesc(&maskDesc);
-		if (!EnsureShaderReadableCopy(motionVectorSourceCopy, motionTexture, motionDesc.Format,
+		if (!EnsureShaderReadableCopy(motionVectorSourceCopy, motionSRV,
 				"Upscaling/MotionVectorSourceCopy") ||
-			!EnsureShaderReadableCopy(pipboyMaskCopy, maskTexture, maskDesc.Format,
-				"Upscaling/PipboyMaskCopy")) {
+			!EnsureShaderReadableCopy(pipboyMaskCopy, maskSRV, "Upscaling/PipboyMaskCopy")) {
 			return;
 		}
 		cs::render::annotation::ScopedEvent annotationScope("Upscaling::UpscaleMotionAndMasks");
@@ -685,17 +698,12 @@ namespace cs::render
 		// Logical 15 doubles as the menu background; VATS gets its own copy.
 		auto* vatsEffect = cs::engine::GetImageSpaceEffect(
 			RE::ImageSpaceManager::ImageSpaceEffectEnum::EFFECT_VATS_TARGET);
-		auto* vatsSource = cs::engine::GetRenderTargetTexture(kVatsMaskTarget);
 		auto* vatsSourceSRV = cs::engine::GetRenderTargetSRV(kVatsMaskTarget);
-		const bool vats = vatsEffect && vatsEffect->IsActive() && vatsSource && vatsSourceSRV &&
-		                  EnsureShaderReadableCopy(vatsMaskFull, vatsSource, DXGI_FORMAT_R8G8B8A8_UNORM,
-							  "Upscaling/VatsMaskFull", true);
+		const bool vats = vatsEffect && vatsEffect->IsActive() && vatsSourceSRV &&
+		                  EnsureShaderReadableCopy(vatsMaskFull, vatsSourceSRV, "Upscaling/VatsMaskFull", true);
 
 		const auto [renderWidth, renderHeight] = GetRenderSize();
-		upscalingDataCB->Update(UpscalingDataCB{
-			.trueSamplingDim = { static_cast<float>(renderWidth), static_cast<float>(renderHeight) },
-			.pad0 = { 0.0f, 0.0f } });
-		auto constants = upscalingDataCB->CB();
+		auto* constants = UpdateUpscalingData(renderWidth, renderHeight);
 		a_context->PSSetConstantBuffers(0, 1, &constants);
 
 		CopyRenderRegion(a_context, motionVectorSourceCopy->resource.get(), motionTexture, renderWidth, renderHeight);
@@ -774,7 +782,7 @@ namespace cs::render
 		cs::engine::SetJitter({});
 		FinishPreUiScene(
 			_sceneResolved, _preUiHandoff.ShouldCaptureHudlessColor(_sceneResolved));
-		SetTemporalEnabled(GetUpscaleMethod() == temporal::UpscaleMethod::kTAA);
+		SetTemporalEnabled(GetUpscaleMethod() == temporal::SuperResolutionMethod::kTAA);
 	}
 
 }  // namespace cs::render

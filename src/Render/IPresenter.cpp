@@ -15,14 +15,11 @@ namespace cs::render
 		if (!hdrContainer) {
 			return proxy;
 		}
-		const auto* source = separated ? scene : proxy;
-		if (!compose || !compose->IsReady() || !output || !source || !source->srv11 ||
-			!proxy || !proxy->srv11 || !output->uav11) {
+		if (!compose || !compose->IsReady() || !output || !proxy || !proxy->srv11 || !output->uav11) {
 			CS_LOG_EVERY_MS(L, 5000, spdlog::level::err, "HDR compose is unavailable; the frame is not presented.");
 			return nullptr;
 		}
-		compose->Dispatch(*context, *source->srv11, separated ? proxy->srv11.get() : nullptr,
-			*output->uav11, width, height, hdr);
+		compose->Dispatch(*context, *proxy->srv11, *output->uav11, width, height, hdr);
 		if (!scRgbOutput) {
 			return output;
 		}
@@ -39,7 +36,12 @@ namespace cs::render
 		if (!chain) {
 			return DXGI_ERROR_INVALID_CALL;
 		}
-		return a_args.present1 ? chain->Present1(a_args.syncInterval, a_args.flags, a_args.parameters) : chain->Present(a_args.syncInterval, a_args.flags);
+		// Tearing needs interval 0 and a tearing chain; the facade is always windowed.
+		UINT flags = a_args.flags & ~DXGI_PRESENT_ALLOW_TEARING;
+		if ((desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && !a_args.syncInterval) {
+			flags |= DXGI_PRESENT_ALLOW_TEARING;
+		}
+		return a_args.present1 ? chain->Present1(a_args.syncInterval, flags, a_args.parameters) : chain->Present(a_args.syncInterval, flags);
 	}
 
 	bool PresenterChain::AcceptsSource(const SharedD3D11D3D12Texture& a_source) const noexcept

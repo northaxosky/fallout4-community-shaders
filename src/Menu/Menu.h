@@ -109,7 +109,8 @@ namespace cs
 			dmui::Client& a_client,
 			const DMUI_DialogDescriptor& a_descriptor,
 			dmui::DialogSession::Submit a_submit);
-		bool ClearShaderCache(std::string& a_error);
+		// Posted to the frame boundary; failures surface as a toast.
+		static void ClearShaderCache();
 		bool DrawRestartRequired(dmui::Client& a_client, std::string_view a_operation);
 		// False only when the host failed the table; a closed section is true.
 		bool DrawSectionTable(
@@ -123,6 +124,7 @@ namespace cs
 
 		debug_view::SelectionState _debugViews;
 		StartupLoadSnapshot _startupLoads;
+		bool _wumbo{};
 		std::unordered_map<std::string, DebugImage> _debugImages;
 		std::unordered_map<std::string, log::ChangeLatch<DMUI_Result>> _hostCallFailures;
 		dmui::DialogSession _dialog;

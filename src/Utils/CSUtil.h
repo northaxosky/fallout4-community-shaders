@@ -7,7 +7,6 @@
 #include <d3d11.h>
 #include <winrt/base.h>
 
-#include <cctype>
 #include <span>
 #include <stdexcept>
 #include <string>

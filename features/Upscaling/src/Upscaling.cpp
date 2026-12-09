@@ -29,7 +29,7 @@ namespace cs::features
 		std::string_view MethodName(std::uint32_t a_method) noexcept
 		{
 			return render::temporal::presentation::Name(
-				static_cast<render::temporal::UpscaleMethod>(a_method));
+				static_cast<render::temporal::SuperResolutionMethod>(a_method));
 		}
 
 	}
@@ -125,18 +125,18 @@ namespace cs::features
 			methodOption(4, "fsr-4")
 		};
 		if (const ui::Section section{ "upscaling-super-resolution", "Super Resolution" }; section) {
-			dmui::ui::TextDisabled("DLSS and FSR require borderless windowed mode.");
+			dmui::ui::TextDisabled("DLSS and FSR require windowed or borderless mode; exclusive fullscreen uses TAA.");
 			field.Choice(&Settings::upscaleMethod, methods, { .label = "Method" });
 
 			const bool externalMethod =
-				render::temporal::IsExternalUpscaler(static_cast<render::temporal::UpscaleMethod>(_live.Draft().upscaleMethod));
+				render::temporal::IsExternalUpscaler(static_cast<render::temporal::SuperResolutionMethod>(_live.Draft().upscaleMethod));
 			if (externalMethod) {
 				const std::array qualityModes{
 					dmui::ChoiceOption<std::uint32_t>{
 						0,
 						_live.Draft().upscaleMethod ==
 								static_cast<std::uint32_t>(
-									render::temporal::UpscaleMethod::kDLSS) ?
+									render::temporal::SuperResolutionMethod::kDLSS) ?
 							"DLAA" :
 							"Native AA",
 						"native-aa" },
@@ -150,7 +150,7 @@ namespace cs::features
 				field.Choice(&Settings::qualityMode, qualityModes, { .label = "Quality" });
 
 				if (_live.Draft().upscaleMethod ==
-					static_cast<std::uint32_t>(render::temporal::UpscaleMethod::kDLSS)) {
+					static_cast<std::uint32_t>(render::temporal::SuperResolutionMethod::kDLSS)) {
 					// One slider over the enable flag and strength; zero turns it off.
 					const Settings defaults = _live.DefaultSettings();
 					float sharpness = _live.Draft().sharpnessEnabledDLSS ? _live.Draft().sharpnessDLSS : 0.0f;
@@ -169,7 +169,7 @@ namespace cs::features
 					field(&Settings::sharpnessFSR, { .label = "Sharpening" });
 				}
 				if (_live.Draft().upscaleMethod ==
-					static_cast<std::uint32_t>(render::temporal::UpscaleMethod::kDLSS)) {
+					static_cast<std::uint32_t>(render::temporal::SuperResolutionMethod::kDLSS)) {
 					static const std::array presets{
 						dmui::ChoiceOption<std::uint32_t>{
 							0, "NVIDIA default", "default" },
@@ -194,7 +194,7 @@ namespace cs::features
 			} else if (selectedAvailability.kind !=
 					   render::temporal::presentation::AvailabilityKind::kAvailable) {
 				dmui::ui::TextWrapped(
-					"%s. %.*s remains active.",
+					"%s %.*s remains active.",
 					selectedAvailability.reason.c_str(),
 					static_cast<int>(effectiveName.size()),
 					effectiveName.data());

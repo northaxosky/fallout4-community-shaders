@@ -66,12 +66,14 @@ namespace cs::settings
 		{
 			std::string debugViewFeature;
 			std::string debugView;
+			bool wumbo = false;
 		};
 
 		inline constexpr Schema kMenu{
 			std::tuple{
 				Field{ "debug_view_feature", "Feature owning the selected fullscreen debug view.", &Menu::debugViewFeature },
-				Field{ "debug_view", "Selected fullscreen debug view; empty disables it.", &Menu::debugView } }
+				Field{ "debug_view", "Selected fullscreen debug view; empty disables it.", &Menu::debugView },
+				Field{ "wumbo", "Wumbo.", &Menu::wumbo } }
 		};
 
 		struct Preset
@@ -105,17 +107,17 @@ namespace cs::settings
 		};
 	}
 
+	// The store root holds only readable values, so this cannot fail.
 	template <class... Fields>
 	typename Schema<Fields...>::SettingsType ParseCoreSection(
 		const Schema<Fields...>& a_schema,
 		const toml::table& a_root,
-		std::string_view a_section,
-		std::string& a_error)
+		std::string_view a_section)
 	{
 		typename Schema<Fields...>::SettingsType value{};
 		if (const auto* table = a_root[a_section].as_table()) {
-			if (!ParseTable(a_schema, *table, value, a_error))
-				a_error.insert(0, std::string(a_section) + ".");
+			std::string error;
+			ParseTable(a_schema, *table, value, error);
 		}
 		return value;
 	}
@@ -141,23 +143,29 @@ namespace cs::settings
 		return registry;
 	}
 
+	inline FieldView EnabledField(bool a_default)
+	{
+		auto field = MakeSchemaView(core::kEnabled).front();
+		field.defaultValue = a_default;
+		return field;
+	}
+
 	inline void AddFeatureSections(
 		Registry& a_registry,
 		std::string_view a_key,
 		SchemaView a_schema,
-		bool a_weatherProfiles = false,
+		bool a_loadDefault,
+		SchemaView a_weatherEntry = {},
 		std::optional<bool> a_enabledDefault = std::nullopt)
 	{
 		auto activation = MakeSchemaView(core::kActivation);
-		if (a_enabledDefault) {
-			auto enabled = MakeSchemaView(core::kEnabled);
-			enabled.front().defaultValue = *a_enabledDefault;
-			activation.push_back(std::move(enabled.front()));
-		}
+		activation.front().defaultValue = a_loadDefault;
+		if (a_enabledDefault)
+			activation.push_back(EnabledField(*a_enabledDefault));
 		a_registry.push_back({ { "features", std::string(a_key) }, std::move(activation) });
 		if (!a_schema.empty())
 			a_registry.push_back({ { "features", std::string(a_key), "settings" }, std::move(a_schema) });
-		if (a_weatherProfiles)
-			a_registry.push_back({ { "features", std::string(a_key), "weather" }, {}, true });
+		if (!a_weatherEntry.empty())
+			a_registry.push_back({ .path = { "features", std::string(a_key), "weather" }, .openMap = true, .entry = std::move(a_weatherEntry) });
 	}
 }

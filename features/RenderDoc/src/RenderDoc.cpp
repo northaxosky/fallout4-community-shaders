@@ -244,7 +244,7 @@ namespace cs::features
 		ApplyCapturePath();
 		_captures.Attach(_api);
 		_captureCount.store(_captures.Count(), std::memory_order_relaxed);
-		shader_cache::SetDebugCompile(true);
+		shader_cache::SetDebugCompile(_settings.unoptimizedShaders ? shader_cache::DebugCompile::kUnoptimized : shader_cache::DebugCompile::kOptimized);
 		L->info("RenderDoc runtime loaded from '{}'", pathUtf8);
 		return true;
 	}
@@ -576,11 +576,6 @@ namespace cs::features
 		return kPerformanceWarning;
 	}
 
-	void RenderDoc::DrawOverlay()
-	{
-		ApplyPendingComments();
-	}
-
 	void RenderDoc::OnFrameBoundary()
 	{
 		ApplyPendingComments();
@@ -671,6 +666,7 @@ namespace cs::features
 
 			field(&Settings::dllPath, { .label = "DLL path" });
 			field(&Settings::captureFolder, { .label = "Capture folder" });
+			field(&Settings::unoptimizedShaders, { .label = "Unoptimized shaders" });
 
 			field(&Settings::captureFrameCount);
 			dmui::ui::TextDisabled("Required free space: %llu MiB.",

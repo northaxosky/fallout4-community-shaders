@@ -1,5 +1,6 @@
 #include "Render/ShaderCacheClear.h"
 
+#include "Render/FrameThread.h"
 #include "Render/ShaderInjection.h"
 #include "Utils/ShaderCache/CacheStorage.h"
 
@@ -9,6 +10,7 @@ namespace cs::engine
 {
 	ShaderCacheClearResult ClearShaderCache(ShaderCacheScope a_scope)
 	{
+		render::CheckFrameBoundary("engine::ClearShaderCache");
 		ShaderCacheClearResult result;
 		if (a_scope == ShaderCacheScope::kMemoryAndDisk) {
 			result.root = shader_cache::DefaultCacheRoot();

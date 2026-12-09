@@ -8,8 +8,8 @@
 
 namespace VanillaPBR
 {
-	// FO4: live LOD per authored slot (row) and mip, matched to its baked blur.
-	Texture2D<float> LiveLODTexture : register(t42);
+	// FO4: a row per authored slot: matched live LOD per mip, then RowTail.
+	Texture2D<float> EnvmapTableTexture : register(t42);
 	// FO4: prepass MRT2; .y holds the envmap slot id.
 	Texture2D<float4> EnvironmentGBufferTexture : register(t43);
 
@@ -101,8 +101,8 @@ namespace VanillaPBR
 	float RowTail(int slot, int column)
 	{
 		uint tableWidth, tableHeight;
-		LiveLODTexture.GetDimensions(tableWidth, tableHeight);
-		return LiveLODTexture.Load(int3(int(tableWidth) - 4 + column, slot, 0));
+		EnvmapTableTexture.GetDimensions(tableWidth, tableHeight);
+		return EnvmapTableTexture.Load(int3(int(tableWidth) - 4 + column, slot, 0));
 	}
 
 	// An unbound or unready table, or a slot past it, reads zero.
@@ -148,6 +148,12 @@ namespace VanillaPBR
 		                  BRDF::F_Schlick(f0, 1.0.xxx, VdotH) * BRDF::GGXEnergyCompensation(roughness, NdotV, f0);
 		if (masked)
 			specular *= intensity;
+		// FO4: stock's specMag cap is 15 x intensity, 75 x its F0; MinF0 floors F0.
+		float ceiling = masked ? 15.0 * intensity : 75.0 * max(0.2 * intensity, FO4SharedData::VanillaPBRMinF0);
+		// FO4: scale the whole lobe so tinted metal keeps its hue.
+		float peak = max3(specular);
+		if (peak > ceiling)
+			specular *= ceiling / peak;
 		// FO4: native specular accumulation is not divided by three.
 		return specular * (NdotL * Math::PI);
 	}

@@ -17,6 +17,7 @@
 
 #include <DirectXMath.h>
 #include <d3d11.h>
+#include <winrt/base.h>
 
 #include <array>
 #include <cmath>
@@ -442,39 +443,6 @@ namespace cs::engine
 		RE::BSGraphics::RenderTarget _saved{};
 	};
 
-	// The engine skips rebinding a target it thinks is current; fix OM after swaps.
-	inline void ReplaceBoundRenderTargetView(
-		ID3D11DeviceContext& a_context,
-		ID3D11RenderTargetView* a_from,
-		ID3D11RenderTargetView* a_to) noexcept
-	{
-		if (!a_from || !a_to || a_from == a_to) {
-			return;
-		}
-		std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> bound{};
-		ID3D11DepthStencilView* depth = nullptr;
-		a_context.OMGetRenderTargets(static_cast<UINT>(bound.size()), bound.data(), &depth);
-		auto rebind = bound;
-		bool replaced = false;
-		for (std::size_t i = 0; i < bound.size(); ++i) {
-			if (bound[i] == a_from) {
-				rebind[i] = a_to;
-				replaced = true;
-			}
-		}
-		if (replaced) {
-			a_context.OMSetRenderTargets(static_cast<UINT>(rebind.size()), rebind.data(), depth);
-		}
-		for (auto* view : bound) {
-			if (view) {
-				view->Release();
-			}
-		}
-		if (depth) {
-			depth->Release();
-		}
-	}
-
 	[[nodiscard]] inline ID3D11ShaderResourceView* GetRenderTargetSRV(RE::BSGraphics::RenderTargetID a_renderTarget)
 	{
 		auto* target = ResolveRenderTarget(a_renderTarget);
@@ -555,7 +523,18 @@ namespace cs::engine
 	[[nodiscard]] inline ID3D11Texture2D* GetRenderTargetTexture(RE::BSGraphics::RenderTargetID a_renderTarget)
 	{
 		auto* target = ResolveRenderTarget(a_renderTarget);
-		return target ? reinterpret_cast<ID3D11Texture2D*>(target->texture) : nullptr;
+		if (!target)
+			return nullptr;
+		if (target->texture)
+			return reinterpret_cast<ID3D11Texture2D*>(target->texture);
+		// The frame buffer keeps only views of the swap-chain buffer, which own it.
+		auto* rtv = reinterpret_cast<ID3D11RenderTargetView*>(target->rtView);
+		if (!rtv)
+			return nullptr;
+		winrt::com_ptr<ID3D11Resource> resource;
+		rtv->GetResource(resource.put());
+		const auto texture = resource.try_as<ID3D11Texture2D>();
+		return texture.get();
 	}
 
 	[[nodiscard]] inline ID3D11Texture2D* GetDepthStencilTexture(RE::BSGraphics::DepthStencilTargetID a_target)

@@ -80,6 +80,7 @@ namespace cs::engine
 		HookPoint g_postForwardSky{ "PostForwardSky", {}, EnsureForwardSkyInstalled };
 		HookPoint g_preImagespace{ "PreImagespace", {}, EnsureImagespaceInstalled };
 		HookPoint g_preInterface{ "PreInterface", {}, EnsurePreInterfaceInstalled };
+		HookPoint g_sceneFinal{ "SceneFinal", {}, [] { return EnsureImagespaceInstalled() && EnsurePreInterfaceInstalled(); } };
 		HookPoint g_postImagespace{ "PostImagespace", {}, EnsureImagespaceInstalled };
 		HookPoint g_prePrecipitationOcclusion{ "PrePrecipitationOcclusion", {}, EnsurePrecipitationOcclusionInstalled };
 		HookPoint g_postPrecipitationOcclusion{ "PostPrecipitationOcclusion", {}, EnsurePrecipitationOcclusionInstalled };
@@ -147,6 +148,7 @@ namespace cs::engine
 		bool g_waterUpdateInstalled = false;
 		bool g_resetStateInstalled = false;
 		bool g_insideDeferredLightsImpl = false;
+		bool g_sceneFinalPending = false;
 
 		// Registration closes when the first render hook runs.
 		const DWORD g_registrationThreadId = ::GetCurrentThreadId();
@@ -288,7 +290,7 @@ namespace cs::engine
 
 		private:
 			DrawRoute _previous;
-			ScopedPixelShaderInjectionBindings _bindings;
+			ScopedShaderInjectionBindings _bindings;
 		};
 
 		template <DrawRoute Route, auto Draw, class = decltype(Draw)>
@@ -381,13 +383,22 @@ namespace cs::engine
 				func;
 		};
 
+		void DispatchSceneFinal() noexcept
+		{
+			if (std::exchange(g_sceneFinalPending, false))
+				Dispatch(g_sceneFinal, "Scene final");
+		}
+
 		struct Imagespace_Hook
 		{
 			static void thunk()
 			{
 				MarkRegistrationClosed();
 				Dispatch(g_preImagespace, "Imagespace pre");
+				g_sceneFinalPending = true;
 				func();
+				// Pause frames skip the pre-interface point.
+				DispatchSceneFinal();
 				Dispatch(g_postImagespace, "Imagespace post");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -400,6 +411,7 @@ namespace cs::engine
 			{
 				func(a_this, a_enabled);
 				Dispatch(g_preInterface, "Pre interface");
+				DispatchSceneFinal();
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -974,6 +986,7 @@ namespace cs::engine
 	CS_DEFINE_RENDER_HOOK(RegisterPostForwardSky, g_postForwardSky)
 	CS_DEFINE_RENDER_HOOK(RegisterPreImagespace, g_preImagespace)
 	CS_DEFINE_RENDER_HOOK(RegisterPreInterface, g_preInterface)
+	CS_DEFINE_RENDER_HOOK(RegisterSceneFinal, g_sceneFinal)
 	CS_DEFINE_RENDER_HOOK(RegisterPostImagespace, g_postImagespace)
 	CS_DEFINE_RENDER_HOOK(RegisterPostSunShadowRender, g_postSunShadowRender)
 	CS_DEFINE_RENDER_HOOK(RegisterPrePrecipitationOcclusion, g_prePrecipitationOcclusion)

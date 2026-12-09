@@ -153,8 +153,9 @@ namespace cs::render
 			Texture motion;
 			Texture depth;
 			Texture hudlessColor;
-			// The HDR container presents PQ, so the presenter writes the HUD-less input.
+			// The HDR container's HUD-less input is encoded, not copied.
 			bool hdrContainer = false;
+			bool interpolateUi = false;
 			std::uint32_t width = 0;
 			std::uint32_t height = 0;
 			std::uint32_t frameSlot = 0;
@@ -224,11 +225,11 @@ namespace cs::render
 		[[nodiscard]] bool IsFrameGenerationPresenterActive() const noexcept;
 		// True while the presenter carries the HDR container; never in fullscreen.
 		[[nodiscard]] bool IsHdrContainerActive() const noexcept;
-		// The fp16 scene texture rendered into while the interface is separate.
-		[[nodiscard]] hdr::SceneTarget GetHdrSceneTarget() const noexcept;
 		// Runs the presenter's HDR compose into a_output; false unless the container is active.
-		[[nodiscard]] bool ComposeToTarget(ID3D11ShaderResourceView& a_scene, ID3D11ShaderResourceView* a_interface,
-			ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept;
+		[[nodiscard]] bool ComposeToTarget(ID3D11ShaderResourceView& a_frame, ID3D11UnorderedAccessView& a_output,
+			UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept;
+		// The proxy, before the UI draws, in the encoding the presented frame gets.
+		[[nodiscard]] bool EncodeHudless(ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height) noexcept;
 		// The one gate for a frame: presenter, readiness, enablement and menus.
 		[[nodiscard]] bool CanGenerateFrame(const FrameState& a_frame) const noexcept;
 		[[nodiscard]] FrameGenerationDiagnostics
@@ -265,7 +266,7 @@ namespace cs::render
 		QuerySuperResolutionRenderSize(
 			temporal::SuperResolutionMethod a_method,
 			const temporal::SuperResolutionSizeRequest& a_request);
-		[[nodiscard]] bool IsSuperResolutionRuntimeReady(
+		[[nodiscard]] bool IsSuperResolutionAdmitted(
 			temporal::SuperResolutionMethod a_method) const noexcept;
 		[[nodiscard]] std::unique_ptr<cs::buffer::Texture2D>
 		CreateSuperResolutionTexture(
@@ -296,8 +297,11 @@ namespace cs::render
 			std::uint64_t a_frame) noexcept;
 		void ReportLatencyResult(const temporal::ProviderResult& a_result) noexcept;
 		void ApplyPendingConfiguration();
+		// Records the failure of one frame-generation frame.
+		void PostFrameFailure(temporal::FailureDomain a_domain,
+			std::string a_message) noexcept;
 		void Report(temporal::FailureDomain a_domain, std::string a_message,
-			bool a_quarantine) noexcept;
+			bool a_quarantine, bool a_perFrame) noexcept;
 
 		struct Impl;
 		std::unique_ptr<Impl> _impl;

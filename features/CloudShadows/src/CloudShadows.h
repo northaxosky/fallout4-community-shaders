@@ -3,9 +3,11 @@
 #include "CloudShadowsSettings.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "Features/CloudCaptureWindow.h"
 #include "Render/FullscreenPass.h"
 #include "Render/RgbaPreview.h"
 #include "Render/SharedFeatureData.h"
+#include "Render/SkyReflectionCube.h"
 #include "ShaderDefines.h"
 
 #include <d3d11.h>
@@ -95,6 +97,8 @@ namespace cs::features
 		winrt::com_ptr<ID3D11ShaderResourceView> _cubeSRV;
 		std::array<winrt::com_ptr<ID3D11RenderTargetView>, kFaceCount> _faceRTV;
 		const ID3D11Texture2D* _engineCube = nullptr;
+		// The occlusion is bound only while this reports it current.
+		CloudCaptureWindow _captureWindow{ .framesPerCube = cs::engine::kSkyReflectionCubeFramesPerCube };
 		winrt::com_ptr<ID3D11BlendState> _blend;
 		std::uint64_t _clearedSerial = 0;
 		bool _clearedWithoutClouds = false;

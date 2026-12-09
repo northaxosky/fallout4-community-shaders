@@ -54,8 +54,6 @@ namespace cs::features
 			L"Data\\Shaders\\DynamicCubemaps\\InferCubemapCS.hlsl";
 		constexpr const wchar_t* kIrradiancePath =
 			L"Data\\Shaders\\DynamicCubemaps\\SpecularIrradianceCS.hlsl";
-		constexpr const wchar_t* kBc6hPath =
-			L"Data\\Shaders\\DynamicCubemaps\\BC6HEncodeCS.hlsl";
 		constexpr const wchar_t* kPreviewPath =
 			L"Data\\Shaders\\FO4\\CubemapPreviewCS.hlsl";
 		constexpr std::string_view kPreviewUnavailable = "Cubemap preview not populated.";
@@ -205,10 +203,6 @@ namespace cs::features
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& registration) {
 				if (registration.targetId == cs::engine::ShaderInjectionTarget::kImageSpace)
 					registration.bind = [this](ID3D11DeviceContext* a_context) { BindImageSpace(a_context); };
-				else if (registration.targetId == cs::engine::ShaderInjectionTarget::kBsWater)
-					registration.bind = [this](ID3D11DeviceContext*) {
-						_waterFrame.store(cs::engine::GetFrameCount(), std::memory_order_relaxed);
-					};
 			})) {
 			FailLoad(
 				"DynamicCubemaps could not register its water, composite, "
@@ -332,7 +326,6 @@ namespace cs::features
 			_inferReflectionsCS = cs::util::RequireComputeShader("DynamicCubemaps/InferReflections.CS", kInferPath, { { "REFLECTIONS", "" } });
 			_inferFakeReflectionsCS = cs::util::RequireComputeShader("DynamicCubemaps/InferFakeReflections.CS", kInferPath, { { "FAKEREFLECTIONS", "" } });
 			_irradianceCS = cs::util::RequireComputeShader("DynamicCubemaps/SpecularIrradiance.CS", kIrradiancePath);
-			_bc6hEncodeCS = cs::util::RequireComputeShader("DynamicCubemaps/BC6HEncode.CS", kBc6hPath);
 			_previewCS = cs::util::RequireComputeShader("DynamicCubemaps/CubemapPreview.CS", kPreviewPath);
 
 			if (!CreateResources(a_device)) {
@@ -340,11 +333,10 @@ namespace cs::features
 			}
 			_resourcesReady.store(true, std::memory_order_release);
 			L->info(
-				"Resources ready ({}x{}, {} mips, {} BC6H mips).",
+				"Resources ready ({}x{}, {} mips).",
 				kCubemapSize,
 				kCubemapSize,
-				kMipLevels,
-				kBc6hMipLevels);
+				kMipLevels);
 		} catch (const std::exception& e) {
 			_resourcesReady.store(false, std::memory_order_release);
 			L->error("Initialization failed: {}", e.what());
@@ -460,104 +452,6 @@ namespace cs::features
 			_preparedUV.texture.get(), &preparedSrvDesc, _preparedUVArraySRV.put()));
 		cs::render::annotation::SetName(_preparedUVArraySRV.get(), "DynamicCubemaps/PreparedUV.ArraySRV");
 
-		// The BC6H encoder loads through a Texture2DArray view.
-		D3D11_SHADER_RESOURCE_VIEW_DESC arraySrvDesc{};
-		arraySrvDesc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
-		arraySrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
-		arraySrvDesc.Texture2DArray.MostDetailedMip = 0;
-		arraySrvDesc.Texture2DArray.MipLevels = kMipLevels;
-		arraySrvDesc.Texture2DArray.FirstArraySlice = 0;
-		arraySrvDesc.Texture2DArray.ArraySize = 6;
-		DX::ThrowIfFailed(a_device->CreateShaderResourceView(
-			_filtered.texture.get(), &arraySrvDesc, _filteredArraySRV.put()));
-		cs::render::annotation::SetName(
-			_filteredArraySRV.get(), "DynamicCubemaps/Filtered.ArraySRV");
-
-		D3D11_TEXTURE2D_DESC scratchDesc{};
-		scratchDesc.Width = kCubemapSize / 4;
-		scratchDesc.Height = kCubemapSize / 4;
-		scratchDesc.MipLevels = kBc6hScratchMipLevels;
-		scratchDesc.ArraySize = 6;
-		scratchDesc.Format = DXGI_FORMAT_R32G32B32A32_UINT;
-		scratchDesc.SampleDesc.Count = 1;
-		scratchDesc.Usage = D3D11_USAGE_DEFAULT;
-		scratchDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-		DX::ThrowIfFailed(a_device->CreateTexture2D(
-			&scratchDesc, nullptr, _bc6hScratchTexture.put()));
-		cs::render::annotation::SetName(
-			_bc6hScratchTexture.get(),
-			"DynamicCubemaps/BC6H.Scratch.Texture");
-		D3D11_UNORDERED_ACCESS_VIEW_DESC scratchUavDesc{};
-		scratchUavDesc.Format = DXGI_FORMAT_R32G32B32A32_UINT;
-		scratchUavDesc.ViewDimension =
-			D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
-		scratchUavDesc.Texture2DArray.FirstArraySlice = 0;
-		scratchUavDesc.Texture2DArray.ArraySize = 6;
-		for (std::uint32_t mip = 0; mip < kBc6hScratchMipLevels; ++mip) {
-			scratchUavDesc.Texture2DArray.MipSlice = mip;
-			DX::ThrowIfFailed(a_device->CreateUnorderedAccessView(
-				_bc6hScratchTexture.get(),
-				&scratchUavDesc,
-				_bc6hScratchUAVs[mip].put()));
-			cs::render::annotation::SetName(
-				_bc6hScratchUAVs[mip].get(),
-				std::format("DynamicCubemaps/BC6H.Scratch.Mip{}.UAV", mip));
-		}
-
-		// Sub-4x4 mips still take one block each, so they encode into a 1x1 tail.
-		D3D11_TEXTURE2D_DESC tailDesc = scratchDesc;
-		tailDesc.Width = 1;
-		tailDesc.Height = 1;
-		tailDesc.MipLevels = 1;
-		tailDesc.ArraySize = 6 * (kBc6hMipLevels - kBc6hScratchMipLevels);
-		DX::ThrowIfFailed(a_device->CreateTexture2D(
-			&tailDesc, nullptr, _bc6hTailScratchTexture.put()));
-		cs::render::annotation::SetName(
-			_bc6hTailScratchTexture.get(),
-			"DynamicCubemaps/BC6H.TailScratch.Texture");
-		scratchUavDesc.Texture2DArray.MipSlice = 0;
-		for (std::uint32_t mip = kBc6hScratchMipLevels; mip < kBc6hMipLevels; ++mip) {
-			scratchUavDesc.Texture2DArray.FirstArraySlice =
-				6 * (mip - kBc6hScratchMipLevels);
-			DX::ThrowIfFailed(a_device->CreateUnorderedAccessView(
-				_bc6hTailScratchTexture.get(),
-				&scratchUavDesc,
-				_bc6hScratchUAVs[mip].put()));
-			cs::render::annotation::SetName(
-				_bc6hScratchUAVs[mip].get(),
-				std::format("DynamicCubemaps/BC6H.TailScratch.Mip{}.UAV", mip));
-		}
-
-		const auto createCompressedCube = [a_device](
-											  CompressedCube& a_cube,
-											  std::string_view a_name) {
-			D3D11_TEXTURE2D_DESC textureDesc{};
-			textureDesc.Width = kCubemapSize;
-			textureDesc.Height = kCubemapSize;
-			textureDesc.MipLevels = kBc6hMipLevels;
-			textureDesc.ArraySize = 6;
-			textureDesc.Format = DXGI_FORMAT_BC6H_UF16;
-			textureDesc.SampleDesc.Count = 1;
-			textureDesc.Usage = D3D11_USAGE_DEFAULT;
-			textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			textureDesc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
-			DX::ThrowIfFailed(a_device->CreateTexture2D(
-				&textureDesc, nullptr, a_cube.texture.put()));
-			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-			srvDesc.Format = textureDesc.Format;
-			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
-			srvDesc.TextureCube.MostDetailedMip = 0;
-			srvDesc.TextureCube.MipLevels = kBc6hMipLevels;
-			DX::ThrowIfFailed(a_device->CreateShaderResourceView(
-				a_cube.texture.get(), &srvDesc, a_cube.srv.put()));
-			cs::render::annotation::SetName(
-				a_cube.texture.get(), std::format("{}.Texture", a_name));
-			cs::render::annotation::SetName(
-				a_cube.srv.get(), std::format("{}.SRV", a_name));
-		};
-		createCompressedCube(_environmentBC6H, "DynamicCubemaps/Environment.BC6H");
-		createCompressedCube(_reflectionsBC6H, "DynamicCubemaps/Reflections.BC6H");
-
 		D3D11_BUFFER_DESC stateDesc{};
 		stateDesc.ByteWidth = sizeof(CaptureLightingState);
 		stateDesc.Usage = D3D11_USAGE_DEFAULT;
@@ -620,11 +514,6 @@ namespace cs::features
 			&bufferDesc, nullptr, _filterBuffer.put()));
 		cs::render::annotation::SetName(
 			_filterBuffer.get(), "DynamicCubemaps/Filter.Buffer");
-		bufferDesc = cs::buffer::ConstantBufferDesc<BC6HEncodeCB>();
-		DX::ThrowIfFailed(a_device->CreateBuffer(
-			&bufferDesc, nullptr, _bc6hBuffer.put()));
-		cs::render::annotation::SetName(
-			_bc6hBuffer.get(), "DynamicCubemaps/BC6H.Buffer");
 
 		DX::ThrowIfFailed(DirectX::CreateDDSTextureFromFile(
 			a_device,
@@ -654,19 +543,9 @@ namespace cs::features
 		std::array<ID3D11ShaderResourceView*, cs::render::kDynamicCubemapsSlot.count> views{};
 		if (_injectionsOperational.load(std::memory_order_acquire) &&
 			_resourcesReady.load(std::memory_order_acquire)) {
-			const bool active =
-				_activeReflections.load(std::memory_order_acquire);
-			const auto bc6hValid = [this](std::uint32_t a_index) {
-				return _cubemapValid[a_index].load(std::memory_order_acquire) &&
-				       _bc6hValid[a_index].load(std::memory_order_acquire);
-			};
 			views = {
-				bc6hValid(active ? 1 : 0) ?
-					(active ? _reflectionsBC6H : _environmentBC6H).srv.get() :
-					nullptr,
-				bc6hValid(0) ?
-					_environmentBC6H.srv.get() :
-					nullptr,
+				GetReflectionsSRV(),
+				GetEnvironmentSRV(),
 				cs::engine::GetSkyReflectionCubeSRV()
 			};
 			if (Visualization() ==
@@ -807,11 +686,11 @@ namespace cs::features
 			break;
 		case NextTask::kIrradianceBA:
 			Irradiance(kIrradianceSplit, kIrradianceSplitB, false);
-			_nextTask.store(NextTask::kIrradianceBBAndBC6H, std::memory_order_relaxed);
+			_nextTask.store(NextTask::kIrradianceBBAndPublish, std::memory_order_relaxed);
 			break;
-		case NextTask::kIrradianceBBAndBC6H:
+		case NextTask::kIrradianceBBAndPublish:
 			Irradiance(kIrradianceSplitB, kMipLevels, false);
-			CompressToBC6H(false);
+			Publish(false);
 			_nextTask.store(
 				activeReflections ?
 					NextTask::kCaptureInferAndIrradianceA2 :
@@ -826,11 +705,11 @@ namespace cs::features
 			break;
 		case NextTask::kIrradianceBA2:
 			Irradiance(kIrradianceSplit, kIrradianceSplitB, false);
-			_nextTask.store(NextTask::kIrradianceBBAndBC6H2, std::memory_order_relaxed);
+			_nextTask.store(NextTask::kIrradianceBBAndPublish2, std::memory_order_relaxed);
 			break;
-		case NextTask::kIrradianceBBAndBC6H2:
+		case NextTask::kIrradianceBBAndPublish2:
 			Irradiance(kIrradianceSplitB, kMipLevels, false);
-			CompressToBC6H(true);
+			Publish(true);
 			_nextTask.store(NextTask::kCaptureInferAndIrradianceA, std::memory_order_relaxed);
 			break;
 		}
@@ -903,8 +782,6 @@ namespace cs::features
 		context->CSSetUnorderedAccessViews(0, static_cast<UINT>(preparedUavs.size()), preparedUavs.data(), nullptr);
 		ID3D11Buffer* buffer = _prepareBuffer.get();
 		context->CSSetConstantBuffers(0, 1, &buffer);
-		ID3D11SamplerState* sampler = _computeSampler.get();
-		context->CSSetSamplers(0, 1, &sampler);
 
 		const bool captureSky = a_reflections && !_fakeReflections.load(std::memory_order_relaxed);
 		{
@@ -1030,80 +907,15 @@ namespace cs::features
 		UnbindCompute(context);
 	}
 
-	bool DynamicCubemaps::WaterRecentlyDrew() const noexcept
-	{
-		const auto stamp = _waterFrame.load(std::memory_order_relaxed);
-		return stamp != UINT32_MAX && cs::engine::GetFrameCount() - stamp <= kWaterDrawHysteresisFrames;
-	}
-
-	void DynamicCubemaps::CompressToBC6H(bool a_reflections)
+	void DynamicCubemaps::Publish(bool a_reflections)
 	{
 		auto* context = cs::engine::GetImmediateContext();
 		if (!context) {
 			return;
 		}
-		const std::uint32_t index = a_reflections ? 1 : 0;
-		const bool reset = std::exchange(_resetCaptured[index], false);
-		// FO4: water alone reads BC6H; skip the encode while none draws.
-		const bool bc6h = WaterRecentlyDrew();
-		if (bc6h) {
-			ID3D11ShaderResourceView* source = _filteredArraySRV.get();
-			context->CSSetShaderResources(0, 1, &source);
-			context->CSSetShader(_bc6hEncodeCS.get(), nullptr, 0);
-			ID3D11Buffer* buffer = _bc6hBuffer.get();
-			context->CSSetConstantBuffers(0, 1, &buffer);
-
-			// Keep the mip batch in one sample, including frames where this sparse pass is inactive.
-			cs::render::annotation::ScopedEvent timing(a_reflections ?
-														   "DynamicCubemaps::CompressReflections" :
-														   "DynamicCubemaps::Compress");
-			for (std::uint32_t level = 0;
-				level < kBc6hMipLevels;
-				++level) {
-				const std::uint32_t sourceSize =
-					std::max(1u, kCubemapSize >> level);
-				const std::uint32_t blocks =
-					std::max(1u, sourceSize / 4);
-				const BC6HEncodeCB constants{
-					.textureSizeInBlocksX = blocks,
-					.textureSizeInBlocksY = blocks,
-					.mipLevel = level
-				};
-				DX::ThrowIfFailed(engine::WriteDiscard(context, _bc6hBuffer.get(), constants));
-				ID3D11UnorderedAccessView* output =
-					_bc6hScratchUAVs[level].get();
-				context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
-				context->Dispatch(
-					DispatchGroups(blocks),
-					DispatchGroups(blocks),
-					6);
-				_compressionDispatchCount.fetch_add(
-					1, std::memory_order_relaxed);
-			}
-			UnbindCompute(context);
-		}
-
-		auto& compressed =
-			a_reflections ? _reflectionsBC6H : _environmentBC6H;
+		const bool reset = std::exchange(_resetCaptured[a_reflections ? 1 : 0], false);
 		auto& published = a_reflections ? _reflections : _environment;
 		cs::render::annotation::ScopedEvent timing("DynamicCubemaps::Publish");
-		if (bc6h) {
-			for (std::uint32_t level = 0; level < kBc6hMipLevels; ++level) {
-				for (std::uint32_t face = 0; face < 6; ++face) {
-					const bool tail = level >= kBc6hScratchMipLevels;
-					context->CopySubresourceRegion(
-						compressed.texture.get(),
-						D3D11CalcSubresource(level, face, kBc6hMipLevels),
-						0, 0, 0,
-						tail ? _bc6hTailScratchTexture.get() : _bc6hScratchTexture.get(),
-						tail ? D3D11CalcSubresource(0, (level - kBc6hScratchMipLevels) * 6 + face, 1) :
-							   D3D11CalcSubresource(level, face, kBc6hScratchMipLevels),
-						nullptr);
-				}
-			}
-		}
-		if (bc6h || reset)
-			_bc6hValid[index].store(bc6h, std::memory_order_release);
 		context->CopyResource(
 			published.texture.get(),
 			_filtered.texture.get());
@@ -1155,13 +967,13 @@ namespace cs::features
 				return "base_capture_infer_mip_1";
 			case NextTask::kIrradianceBA:
 				return "base_mips_2_7";
-			case NextTask::kIrradianceBBAndBC6H:
+			case NextTask::kIrradianceBBAndPublish:
 				return "base_mip_8_publish";
 			case NextTask::kCaptureInferAndIrradianceA2:
 				return "reflections_capture_infer_mip_1";
 			case NextTask::kIrradianceBA2:
 				return "reflections_mips_2_7";
-			case NextTask::kIrradianceBBAndBC6H2:
+			case NextTask::kIrradianceBBAndPublish2:
 				return "reflections_mip_8_publish";
 			}
 			return "unknown";
@@ -1210,11 +1022,6 @@ namespace cs::features
 				static_cast<std::int64_t>(
 					_dispatchCount.load(std::memory_order_relaxed)))
 			.Field(
-				"compression_dispatches",
-				static_cast<std::int64_t>(
-					_compressionDispatchCount.load(
-						std::memory_order_relaxed)))
-			.Field(
 				"preview_dispatches",
 				static_cast<std::int64_t>(
 					_previewDispatchCount.load(std::memory_order_relaxed)))
@@ -1245,14 +1052,7 @@ namespace cs::features
 			field(&Settings::enabledSSR, { .label = "Enable Screen Space Reflections" });
 		if (const ui::Section section{ "dynamic-cubemaps-engine-cube", "Engine Reflection Cube" }; section) {
 			field(&Settings::engineCubeLod, { .label = "Engine Cube LOD" });
-			using dynamic_cubemaps::EngineCubeSize;
-			static constexpr std::array kSizes{
-				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k256, "256", "256", true },
-				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k512, "512", "512", true },
-				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k1024, "1024", "1024", true },
-				dmui::ChoiceOption<EngineCubeSize>{ EngineCubeSize::k2048, "2048", "2048", true }
-			};
-			field.Choice(&Settings::engineCubeSize, kSizes, { .label = "Engine Cube Size" });
+			field.Choice(&Settings::engineCubeSize, { .label = "Engine Cube Size" });
 		}
 	}
 

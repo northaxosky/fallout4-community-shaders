@@ -54,7 +54,7 @@ namespace Skylighting
 		[branch] if (!ProbesSampled)
 		{
 #	ifdef SKYLIGHTING_SHADOW_VIS
-			// Upstream samples shadow visibility separately, height clamped.
+			// FO4: SampleShadowVisibility runs first and fills this cache when unclamped.
 			float unusedVisibility;
 			ProbesSH = Sample(positionMS, normalWS, unusedVisibility, false);
 #	else
@@ -140,7 +140,14 @@ namespace Skylighting
 		float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
 		float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
 		// Height clamped so visibility stays valid above the volume, unlike the diffuse fade.
-		Sample(ClampToArrayHeight(positionMS), normalWS, ShadowVisibility);
+		const float3 positionVisibility = ClampToArrayHeight(positionMS);
+		const sh2 sh = Sample(positionVisibility, normalWS, ShadowVisibility);
+		// One probe pass serves both lookups when the height clamp leaves the position unchanged.
+		[branch] if (positionVisibility.z == positionMS.z)
+		{
+			ProbesSH = sh;
+			ProbesSampled = true;
+		}
 	}
 
 #	endif

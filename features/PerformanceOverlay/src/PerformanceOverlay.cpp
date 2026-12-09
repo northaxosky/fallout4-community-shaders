@@ -176,17 +176,8 @@ namespace cs::features
 		if (!_graphGate.ShouldSample(++_hostTick))
 			return;
 
-		const float oldFrame = _history.GetData()[_history.GetHeadIdx()];
 		_history.Push(_frameMs);
 		const auto samples = _history.GetData();
-		if (_frameMs > _maxFrameMs)
-			_maxFrameMs = _frameMs;
-		else if (_frameMs < _minFrameMs)
-			_minFrameMs = _frameMs;
-		else if (oldFrame == _minFrameMs)
-			_minFrameMs = *std::ranges::min_element(samples);
-		else if (oldFrame == _maxFrameMs)
-			_maxFrameMs = *std::ranges::max_element(samples);
 		_averageMs = std::accumulate(samples.begin(), samples.end(), 0.0f) / static_cast<float>(samples.size());
 		float variance{};
 		for (float sample : samples) {
@@ -198,10 +189,8 @@ namespace cs::features
 			Settings::kGraphMinSpread, Settings::kGraphMaxSpread);
 		_graphMin += Settings::kSmoothingFactor * (std::max(0.0f, _averageMs - spread) - _graphMin);
 		_graphMax += Settings::kSmoothingFactor * (_averageMs + spread - _graphMax);
-		_frameGeneration = render::TemporalPipeline::Get().GetFrameGenerationDiagnostics(false).active;
 		if (_frameGeneration) {
-			// Upstream derives post-FG figures from the fixed multiplier.
-			_postHistory.Push(_frameMs / Settings::kFrameGenerationMultiplier);
+			_postHistory.Push(_frameMs / _postMultiplier);
 		}
 		if (_smoothFrameWeight > 0.0 && _smoothTimeSumMs > 0.0) {
 			_displayMs = static_cast<float>(_smoothTimeSumMs / _smoothFrameWeight);
@@ -211,8 +200,8 @@ namespace cs::features
 			_displayFps = _fps;
 		}
 		if (_frameGeneration) {
-			_postDisplayMs = _displayMs / Settings::kFrameGenerationMultiplier;
-			_postDisplayFps = _displayFps * Settings::kFrameGenerationMultiplier;
+			_postDisplayMs = _displayMs / _postMultiplier;
+			_postDisplayFps = _displayFps * _postMultiplier;
 		}
 		// Avg and 1% low sort the whole window, so they refresh on an interval.
 		_updateTimer += delta;
@@ -222,8 +211,33 @@ namespace cs::features
 		}
 	}
 
+	void PerformanceOverlay::AccumulateFrameGeneration(double a_decay)
+	{
+		const auto diagnostics = render::TemporalPipeline::Get().GetFrameGenerationDiagnostics(false);
+		const bool baseline = std::exchange(_postBaseline, true);
+		const auto presented = diagnostics.providerPresentedFrames - _presentedFrames;
+		const auto dispatches = diagnostics.dispatches - _dispatches;
+		_presentedFrames = diagnostics.providerPresentedFrames;
+		_dispatches = diagnostics.dispatches;
+		_frameGeneration = diagnostics.active;
+		_postMeasured = _frameGeneration && diagnostics.providerPresentedFrameCountAvailable;
+		// A provider that reports no count generates one frame per real frame.
+		if (!_postMeasured)
+			_postMultiplier = Settings::kFrameGenerationMultiplier;
+		// Presents outside measured generation still count, so the ratio restarts.
+		if (!_postMeasured || !baseline) {
+			_smoothPresented = _smoothDispatches = 0.0;
+			return;
+		}
+		_smoothPresented = _smoothPresented * a_decay + static_cast<double>(presented);
+		_smoothDispatches = _smoothDispatches * a_decay + static_cast<double>(dispatches);
+		if (_smoothDispatches > 0.0)
+			_postMultiplier = std::max(1.0f, static_cast<float>(_smoothPresented / _smoothDispatches));
+	}
+
 	void PerformanceOverlay::ResetFrameStats()
 	{
+		_postBaseline = false;
 		_smoothTimeSumMs = 0.0;
 		_smoothFrameWeight = 0.0;
 		_windowFrameMs.clear();
@@ -241,6 +255,7 @@ namespace cs::features
 		const double decay = std::exp(-_frameMs / timeConstantMs);
 		_smoothTimeSumMs = _smoothTimeSumMs * decay + _frameMs;
 		_smoothFrameWeight = _smoothFrameWeight * decay + 1.0;
+		AccumulateFrameGeneration(decay);
 
 		// Hitches stay in so the average matches frames / elapsed time.
 		_windowFrameMs.push_back(_frameMs);
@@ -414,7 +429,7 @@ namespace cs::features
 					DrawGraph("##frametime", overlay.c_str(), _history, &DMUI_ThemeColors::success);
 				}
 				if (_frameGeneration) {
-					dmui::ui::Text("[Post-FG calculated, 2x] %.1f FPS (%.2f ms)", _postDisplayFps, _postDisplayMs);
+					dmui::ui::Text("[Post-FG %s, %.1fx] %.1f FPS (%.2f ms)", _postMeasured ? "measured" : "calculated", _postMultiplier, _postDisplayFps, _postDisplayMs);
 					if (settings.ShowPostFGFrameTimeGraph) {
 						const auto overlay = std::format("Post-FG: {:.2f} ms ({:.1f} FPS)", _postDisplayMs, _postDisplayFps);
 						DrawGraph("##postfgframetime", overlay.c_str(), _postHistory, &DMUI_ThemeColors::info);
@@ -544,8 +559,6 @@ namespace cs::features
 		ResetFrameStats();
 		_graphMin = 0.0f;
 		_graphMax = 50.0f;
-		_minFrameMs = 1000.0f;
-		_maxFrameMs = 0.0f;
 	}
 
 	void PerformanceOverlay::CollectTelemetry(cs::telemetry::Sink& a_sink) const
@@ -560,7 +573,9 @@ namespace cs::features
 			.Field("ab_testing", _comparison.Testing())
 			.Field("ab_restore_pending", _comparison.RestorePending())
 			.Field("ab_scripted_running", _comparison.ScriptedRunning())
-			.Field("post_fg_calculated", _frameGeneration)
+			.Field("post_fg_shown", _frameGeneration)
+			.Field("post_fg_measured", _postMeasured)
+			.Field("post_fg_multiplier", static_cast<double>(_postMultiplier))
 			.Field("vram_available", _vramBudget > 0)
 			.Field("vram_used_mb", static_cast<std::int64_t>(_vramUsed / (1024 * 1024)))
 			.Field("vram_budget_mb", static_cast<std::int64_t>(_vramBudget / (1024 * 1024)));

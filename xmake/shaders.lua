@@ -2,11 +2,7 @@ local root = os.projectdir()
 
 local function excluded(relative)
     -- SDK runtimes keep their manifest-owned install path.
-    return relative == "Upscaling/XeSS"
-        or relative:startswith("Upscaling/XeSS/")
-        or relative == "Upscaling/FidelityFX"
-        or relative:startswith("Upscaling/FidelityFX/")
-        or relative == "Upscaling/Streamline"
+    return relative == "Upscaling/Streamline"
         or relative:startswith("Upscaling/Streamline/")
 end
 

@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsLayout.h"
+#include "Render/FrameDispatcher.h"
 #include "Render/ShaderCacheClear.h"
 #include "RenderDoc.h"
 #include "Settings/FeatureConfig.h"
@@ -24,7 +25,7 @@ namespace cs
 		if (const auto* features = a_root["features"].as_table()) {
 			for (const auto& [key, node] : *features) {
 				if (const auto* feature = node.as_table())
-					_loads.emplace(std::string(key.str()), (*feature)["load"].value_or(false));
+					_loads.emplace(std::string(key.str()), feature_config::ParseActivation(key.str(), *feature));
 			}
 		}
 	}
@@ -58,9 +59,8 @@ namespace cs
 		if (!menu)
 			return;
 
-		settings::core::Menu selection;
-		if (std::string error; !settings::ParseTable(settings::core::kMenu, *menu, selection, error))
-			L->warn("menu.{}; ignoring the fullscreen debug view", error);
+		const auto selection = settings::ParseCoreSection(settings::core::kMenu, root, "menu");
+		_wumbo = selection.wumbo;
 		if (const auto* previews = (*menu)["debug_view_previews"].as_table()) {
 			for (const auto& [feature, node] : *previews) {
 				if (const auto view = node.value<std::string>()) {
@@ -86,7 +86,8 @@ namespace cs
 		const auto& fullscreen = _debugViews.Fullscreen();
 		auto menu = settings::SerializeFull(settings::core::kMenu, settings::core::Menu{
 																	   .debugViewFeature = fullscreen.feature,
-																	   .debugView = fullscreen.view });
+																	   .debugView = fullscreen.view,
+																	   .wumbo = _wumbo });
 		toml::table previews;
 		for (const auto& [feature, view] : _debugViews.Previews())
 			previews.insert_or_assign(feature, view);
@@ -94,7 +95,7 @@ namespace cs
 
 		const auto result = feature_config::UpdateTopLevelSection("menu", menu);
 		if (!result) {
-			L->warn("Failed to save debug-view configuration: {}", result.error);
+			L->warn("Failed to save menu configuration: {}", result.error);
 			return false;
 		}
 		return true;
@@ -136,10 +137,8 @@ namespace cs
 				return std::nullopt;
 			});
 		} else {
-			StartDialog(a_client, descriptor, [this](std::string_view) -> std::optional<std::string> {
-				std::string error;
-				if (!ClearShaderCache(error))
-					return error;
+			StartDialog(a_client, descriptor, [](std::string_view) -> std::optional<std::string> {
+				render::PostToFrame(&ClearShaderCache);
 				return std::nullopt;
 			});
 		}
@@ -169,7 +168,7 @@ namespace cs
 		}
 	}
 
-	bool Menu::ClearShaderCache(std::string& a_error)
+	void Menu::ClearShaderCache()
 	{
 		const auto cleared = engine::ClearShaderCache(engine::ShaderCacheScope::kMemoryAndDisk);
 		if (!cleared.succeeded) {
@@ -178,12 +177,10 @@ namespace cs
 				"Failed to clear the shader cache (see log)",
 				4.0,
 				DMUI_STATUS_SEVERITY_ERROR);
-			a_error = "Failed to clear the shader cache; see the log.";
-			return false;
+			return;
 		}
 		L->info("Cleared {} shader cache entries from '{}'", cleared.removed, cleared.root.string());
 		ShowToast("Shader cache cleared", 2.5);
-		return true;
 	}
 
 	void Menu::RequestClearShaderCache() noexcept

@@ -7,7 +7,6 @@
 #include "Menu/SettingsEdit.h"
 #include "Render/HookRegistry.h"
 #include "Telemetry/Telemetry.h"
-#include "Utils/CSUtil.h"
 #include "World/CelestialTransition.h"
 #include "World/Moon.h"
 #include "World/Sky.h"
@@ -208,13 +207,13 @@ namespace cs::features
 	void SkySync::OnSkyUpdateColors(RE::Sky* a_sky)
 	{
 		if (!IsEnabled() || !_active || !a_sky) {
-			_flashWeight = 0.0f;
+			_directionalFlashActive = false;
 			return;
 		}
 
 		ApplyMoonlightColors(*a_sky);
 
-		const float lightFactor = (_settings.DimSunlightUnderHorizon ? _shadowFader.intensityFactor * _currentDim : _shadowFader.intensityFactor) * _shadowFader.casterFade;
+		const float lightFactor = GetLightFactor(_settings.DimSunlightUnderHorizon);
 		auto& dirLight = a_sky->skyColor[RE::TESWeather::kSunlight];
 		// Lightning strikes overhead, so only the light under the flash dims
 		const float flash = GetDirectionalFlash(*a_sky);
@@ -222,8 +221,7 @@ namespace cs::features
 		dirLight = { (dirLight.r - flashLight.r) * lightFactor + flashLight.r,
 			(dirLight.g - flashLight.g) * lightFactor + flashLight.g,
 			(dirLight.b - flashLight.b) * lightFactor + flashLight.b };
-		const float totalLight = dirLight.r + dirLight.g + dirLight.b;
-		_flashWeight = totalLight > 0.0f ? (flashLight.r + flashLight.g + flashLight.b) / totalLight : 0.0f;
+		_directionalFlashActive = flashLight.r > 0.0f || flashLight.g > 0.0f || flashLight.b > 0.0f;
 	}
 
 	bool SkySync::CanRebuildNightColors(const RE::Sky& a_sky) const
@@ -279,7 +277,7 @@ namespace cs::features
 			AccumulateGodrays(a_sky->lastWeather ? a_sky->lastWeather->godRays[night] : nullptr, lastWeight, a_medium, a_postprocess);
 		}
 
-		a_postprocess.intensity *= (_settings.DimVolumetricLighting ? _shadowFader.intensityFactor * _currentDim : _shadowFader.intensityFactor) * _shadowFader.casterFade;
+		a_postprocess.intensity *= GetLightFactor(_settings.DimVolumetricLighting);
 	}
 
 	float SkySync::GetDirectionalFlash(const RE::Sky& a_sky) const
@@ -382,7 +380,7 @@ namespace cs::features
 		_lastGameHour = hour;
 
 		const bool transitionCompleted = std::exchange(_immediateTransitionReady, false);
-		const FadeContext context{ _sunBelowHorizon, _flashWeight, _settings.MinShadowElevation };
+		const FadeContext context{ _sunBelowHorizon, _directionalFlashActive, _settings.MinShadowElevation };
 		const bool wasTransitioning = _shadowFader.transitioning;
 		const Caster previousTarget = _shadowFader.target;
 		_shadowFader.Update(*a_sky, context, directions, intensities, _settings.ShadowTransitionDuration, fadeAdvance, transitionCompleted || resetTransition);
@@ -587,7 +585,7 @@ namespace cs::features
 	bool SkySync::IsListed(const std::vector<std::string>& a_list, std::string_view a_editorID)
 	{
 		// Editor IDs are case-insensitive in the engine
-		return !a_editorID.empty() && std::ranges::any_of(a_list, [a_editorID](const std::string& a_listed) { return util::EqualsIgnoreCase(a_listed, a_editorID); });
+		return !a_editorID.empty() && std::ranges::any_of(a_list, [a_editorID](const std::string& a_listed) { return REX::STR::IEQUALS(a_listed, a_editorID); });
 	}
 
 	bool SkySync::IsWorldspaceListed(const RE::TESWorldSpace* a_worldspace) const
@@ -708,7 +706,8 @@ namespace cs::features
 			source = target;
 			target = best;
 			startDir = currentDir;
-			startIntensityFactor = intensityFactor;
+			// The zenith casts no light, so there is nothing to fade out while leaving it
+			startIntensityFactor = source == Caster::kZenith ? 0.0f : intensityFactor;
 			startCasterFade = casterFade;
 			fadeTimer = 0.0f;
 			transitioning = true;
@@ -762,13 +761,11 @@ namespace cs::features
 
 	void SkySync::ShadowFader::SetLighting(const RE::Sky& a_sky, const FadeContext& a_context, RE::NiPoint3 a_dir)
 	{
-		// Steer to the strike while the flash outshines the caster
-		if (a_context.flashWeight > 0.0f) {
-			a_dir = a_dir + (kZenithDirection - a_dir) * a_context.flashWeight;
-			if (a_dir.Unitize() <= FLT_EPSILON)
-				a_dir = kZenithDirection;
-		}
-		ClampDirection(a_dir, a_context.minShadowElevation);
+		// Lightning strikes from overhead: hold the light there for the whole visible flash, not just while it outshines the caster
+		if (a_context.directionalFlashActive)
+			a_dir = kZenithDirection;
+		else
+			ClampDirection(a_dir, a_context.minShadowElevation);
 		engine::SetSunLightDirection(a_sky, a_dir);
 	}
 

@@ -12,7 +12,6 @@
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
 #include "Render/FrameBoundary.h"
-#include "Render/InterfaceLayer.h"
 #include "Render/RenderHooks.h"
 #include "Render/ScreenshotSites.h"
 #include "ScreenshotFile.h"
@@ -99,7 +98,7 @@ namespace cs::features
 
 	void Screenshot::Load()
 	{
-		if (!engine::RegisterPreInterface(*this, [this] { OnPreInterface(); }) ||
+		if (!engine::RegisterSceneFinal(*this, [this] { OnSceneFinal(); }) ||
 			!render::RegisterPostSwap(*this, [this] { OnFrameBoundary(); })) {
 			FailLoad("Screenshot needs the interface and frame boundary hooks.");
 			return;
@@ -125,11 +124,10 @@ namespace cs::features
 		_observers.Add(std::move(a_observer));
 	}
 
-	void Screenshot::OnPreInterface()
+	void Screenshot::OnSceneFinal()
 	{
-		if (!_queuedThisFrame || !_settings.captureWithoutInterface || render::InterfaceLayer::Get().IsSceneActive())
+		if (!_queuedThisFrame || !_settings.captureWithoutInterface)
 			return;
-		// Not split: the frame buffer holds the scene alone right now.
 		auto* frame = engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
 		auto* context = engine::GetImmediateContext();
 		if (!frame || !context)
@@ -137,10 +135,9 @@ namespace cs::features
 		D3D11_TEXTURE2D_DESC desc{};
 		frame->GetDesc(&desc);
 		if (!_scene || _scene->desc.Width != desc.Width || _scene->desc.Height != desc.Height || _scene->desc.Format != desc.Format) {
-			desc.BindFlags = 0;
-			desc.MiscFlags = 0;
 			try {
-				_scene = std::make_unique<buffer::Texture2D>(desc);
+				// HDR Display encodes the copy, so it needs a view.
+				_scene = buffer::CreateRenderSizeTexture(desc.Width, desc.Height, desc.Format, D3D11_BIND_SHADER_RESOURCE, "Screenshot/Scene");
 			} catch (const std::exception& error) {
 				L->error("Scene snapshot creation failed: {}", error.what());
 				return;
@@ -154,19 +151,18 @@ namespace cs::features
 	{
 		auto* hdrDisplay = HDRDisplay::GetSingleton();
 		const bool wantHdr = hdrDisplay->IsHdrActive();
+		if (!a_interface && !_sceneKept)
+			L->warn("No interface-free frame was available; saving the full frame.");
+		auto* scene = !a_interface && _sceneKept ? _scene->srv.get() : nullptr;
 		// SDR with the interface is already in the engine's copy target.
-		if (wantHdr || !a_interface) {
-			if (const auto* frame = hdrDisplay->ComposeCapture(wantHdr, a_interface)) {
+		if (wantHdr || scene) {
+			if (const auto* frame = hdrDisplay->ComposeCapture(wantHdr, scene)) {
 				a_hdr = wantHdr;
 				return frame->resource.get();
 			}
 		}
 		a_hdr = false;
-		if (!a_interface && _sceneKept)
-			return _scene->resource.get();
-		if (!a_interface)
-			L->warn("No interface-free frame was available; saving the full frame.");
-		return engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kScreenshot);
+		return scene ? _scene->resource.get() : engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kScreenshot);
 	}
 
 	bool Screenshot::OnTakeScreenShot()

@@ -248,6 +248,12 @@ namespace cs::host
 			.categoryId = std::string(kOverlayCategoryId),
 			.sortKey = kOverlaySortKey,
 			.kind = HostPageKind::kShaderCompileOverlay });
+		pages.push_back(HostPageDescriptor{
+			.id = std::string(kFeatureStatusOverlayPageId),
+			.displayName = "Feature Status Overlay",
+			.categoryId = std::string(kOverlayCategoryId),
+			.sortKey = kOverlaySortKey,
+			.kind = HostPageKind::kFeatureStatusOverlay });
 
 		return catalog;
 	}

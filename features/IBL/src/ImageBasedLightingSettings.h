@@ -22,6 +22,8 @@ namespace cs::features::image_based_lighting
 		float FogAmount = 0.0f;
 		// 0: Luminance Ratio, 1: Color Ratio, 2: DALC + Sky, 3: DALC + Sky (Directional)
 		std::uint32_t DALCMode = 2;
+		bool EnableReflectionFallback = true;
+		float ReflectionFallbackDistance = 1024.0f;
 		bool DisableInLoadingScreen = true;
 	};
 
@@ -43,6 +45,8 @@ namespace cs::features::image_based_lighting
 				"Color Ratio: per-channel ratio (preserves DALC color tint). "
 				"DALC + Sky: uses vanilla ambient as base, sky IBL on top; Skylighting only affects sky. "
 				"DALC + Sky (Directional): same, but Skylighting also dims vanilla ambient per-direction."),
+			settings::Field{ "EnableReflectionFallback", "Reflection Cubemap Distance Fallback", &Settings::EnableReflectionFallback }.Help("Fades the dynamic environment IBL toward the sky reflection cubemap-only IBL at distance."),
+			settings::Field{ "ReflectionFallbackDistance", "Reflection Fallback Distance", &Settings::ReflectionFallbackDistance, settings::Range{ 0.0f, 100000.0f } }.Help("Distance at which IBL is fully transitioned to the sky reflection cubemap-only contribution."),
 			settings::Field{ "FogAmount", "Fog Mix", &Settings::FogAmount, settings::Range{ 0.0f, 1.0f } }.Help("Blends the fog color toward the IBL ambient color. 0 = vanilla fog, 1 = fog fully tinted by IBL."),
 			settings::Field{ "PreserveFogLuminance", "Preserve Fog Luminance", &Settings::PreserveFogLuminance }.Help("When Fog Mix is active, rescales the IBL-tinted fog to keep the original fog brightness. Prevents fog from becoming too bright or too dark."),
 			settings::Field{ "DisableInLoadingScreen", "Disable in loading screens", &Settings::DisableInLoadingScreen }.Help("Disables IBL during loading screens and the main menu.") }

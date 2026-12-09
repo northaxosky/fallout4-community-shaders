@@ -303,15 +303,15 @@ namespace
 			ABI(FO4SharedDataCB, VanillaPBRBaseF0Multiplier), ABI(FO4SharedDataCB, VanillaPBRMinF0),
 			ABI(FO4SharedDataCB, VanillaPBRSplitScreen), ABI(FO4SharedDataCB, VanillaPBRSplitPosition),
 			ABI(FO4SharedDataCB, VanillaPBREnableEyeSpecialHandling), ABI(FO4SharedDataCB, VanillaPBRSplitMode),
-			ABI(FO4SharedDataCB, VanillaPBRLiveEnvironment), ABI(FO4SharedDataCB, EnabledTruePBR),
+			ABI(FO4SharedDataCB, VanillaPBRLiveEnvironment), ABI(FO4SharedDataCB, ShaderFixesFlags),
+			ABI(FO4SharedDataCB, EnabledTruePBR), ABI(FO4SharedDataCB, pad3),
 			ABI(FO4SharedDataCB, EnabledDynamicCubemaps), ABI(FO4SharedDataCB, EnabledWaterEffects),
 			ABI(FO4SharedDataCB, EnabledTerrainVariation), ABI(FO4SharedDataCB, EnabledSkylighting),
 			ABI(FO4SharedDataCB, EnabledScreenSpaceGI), ABI(FO4SharedDataCB, EnabledUnifiedWater),
 			ABI(FO4SharedDataCB, EnabledScreenSpaceShadows), ABI(FO4SharedDataCB, EnabledVolumetricShadows),
 			ABI(FO4SharedDataCB, DirectionalAmbient), ABI(FO4SharedDataCB, EnabledLODBlending),
 			ABI(FO4SharedDataCB, EnabledLightLimitFix), ABI(FO4SharedDataCB, EnabledMotionVectorFixes),
-			ABI(FO4SharedDataCB, WaterNormalMipBias), ABI(FO4SharedDataCB, SunDiscDirection),
-			ABI(FO4SharedDataCB, SunGlareColor)
+			ABI(FO4SharedDataCB, WaterNormalMipBias), ABI(FO4SharedDataCB, SunGlareColor)
 		};
 		const ConstantBufferABI buffers[]{
 			{ "PerFrame", 4, sizeof(FrameDataCB), frame }, { "SharedData", 5, sizeof(SharedDataCB), shared },
@@ -626,14 +626,14 @@ namespace
 		const auto composite = Reflect(a_root, "DFComposite.hlsl", { { "FO4CS_SUBSTRATE", "1" }, { "BSDFCOMPOSITE_PS_AMBIENT_IBL_CB47_FAMILY", "1" }, { "VANILLA_PBR", "1" }, { "DYNAMIC_CUBEMAPS", "1" } }, "ps_5_0", error);
 		if (!composite)
 			return error;
-		if (BindPoint(composite.Get(), "VanillaPBR::LiveLODTexture") != cs::render::kVanillaPbrLiveLODSlot ||
+		if (BindPoint(composite.Get(), "VanillaPBR::EnvmapTableTexture") != cs::render::kVanillaPbrEnvmapTableSlot ||
 			BindPoint(composite.Get(), "g_tIblProbeCube") != cs::render::kVanillaPbrAuthoredCubeSlot)
 			return "DFComposite: ABI slot mismatch";
 		// Direct light reads the table and the envmap slot the host binds.
 		const auto tiled = Reflect(a_root, "DFTiledLighting.hlsl", { { "FO4CS_SUBSTRATE", "1" }, { "DFTILEDLIGHTING_VARIANT", "1" }, { "VANILLA_PBR", "1" }, { "CSHADER", "1" } }, "cs_5_0", error);
 		if (!tiled)
 			return error;
-		if (BindPoint(tiled.Get(), "VanillaPBR::LiveLODTexture") != cs::render::kVanillaPbrLiveLODSlot ||
+		if (BindPoint(tiled.Get(), "VanillaPBR::EnvmapTableTexture") != cs::render::kVanillaPbrEnvmapTableSlot ||
 			BindPoint(tiled.Get(), "VanillaPBR::EnvironmentGBufferTexture") != cs::render::kVanillaPbrEnvironmentSlot)
 			return "DFTiledLighting: ABI slot mismatch";
 		const auto detail = Reflect(a_root, "FO4/VanillaPBR/BlurDetailCS.hlsl", vpbr::kBlurMatchShaderDefines, "cs_5_0", error);

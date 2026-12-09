@@ -53,15 +53,8 @@ namespace cs::features
 		return _live.Configure(a_config, a_error) && _weather.Configure(a_config.get("weather"), a_error);
 	}
 
-	void ImageBasedLighting::PublishSettings()
-	{
-		const std::lock_guard lock(_settingsMutex);
-		_published = _settings;
-	}
-
 	void ImageBasedLighting::Load()
 	{
-		PublishSettings();
 		// FO4: Effect and DistantTree are not DC targets; require DC at load.
 		if (!DynamicCubemaps::GetSingleton()->IsLoaded()) {
 			FailLoad("Image Based Lighting requires Dynamic Cubemaps to be loaded.");
@@ -145,12 +138,7 @@ namespace cs::features
 		const auto frame = graphics ? graphics->frameCount : UINT32_MAX;
 		if (frame != UINT32_MAX && frame == _frame.frame)
 			return _frame;
-		Settings published;
-		{
-			const std::lock_guard lock(_settingsMutex);
-			published = _published;
-		}
-		_frame.settings = _weather.EvaluateCurrentWeather(published);
+		_frame.settings = _weather.EvaluateCurrentWeather(_settings);
 		_frame.sceneDisabled = IsSceneDisabled(_frame.settings);
 		_frame.active = IsEnabled() && _frame.settings.EnableIBL && !_frame.sceneDisabled;
 		_frame.frame = frame;
@@ -175,7 +163,10 @@ namespace cs::features
 			.EnvIBLSaturation = settings.EnvIBLSaturation,
 			.SkyIBLSaturation = settings.SkyIBLSaturation,
 			.FogAmount = settings.FogAmount,
-			.DALCMode = settings.DALCMode
+			.DALCMode = settings.DALCMode,
+			// FO4: without a host cube the sky SH is zero; the fade would go black.
+			.EnableReflectionFallback = (settings.EnableReflectionFallback && engine::GetSkyReflectionCubeSRV()) ? 1u : 0u,
+			.ReflectionFallbackDistance = settings.ReflectionFallbackDistance
 		};
 	}
 
@@ -205,23 +196,10 @@ namespace cs::features
 		a_context->Dispatch(1, 1, 1);
 	}
 
-	void ImageBasedLighting::OnEnabledChanged(bool a_enabled) noexcept
-	{
-		if (!a_enabled)
-			_clearPending.store(true, std::memory_order_release);
-	}
-
 	void ImageBasedLighting::Prepass()
 	{
-		if (!IsEnabled()) {
-			if (_clearPending.exchange(false, std::memory_order_acq_rel) && _resourcesReady.load(std::memory_order_acquire)) {
-				if (auto* context = engine::GetImmediateContext()) {
-					Project(context, nullptr, *_envSH, kEnvironmentPass);
-					Project(context, nullptr, *_skySH, kSkyPass);
-				}
-			}
+		if (!IsEnabled())
 			return;
-		}
 		const auto& frame = EvaluateFrame();
 		if (!_resourcesReady.load(std::memory_order_acquire) || !_injectionsOperational.load(std::memory_order_acquire))
 			return;
@@ -294,6 +272,10 @@ namespace cs::features
 				dmui::ChoiceOption<std::uint32_t>{ 3, "DALC + Sky (Directional)", "dalc-sky-directional" }
 			};
 			field.Choice(&ibl::Settings::DALCMode, modes);
+		}
+		if (const ui::Section section{ "ibl-fallback", "Reflection Fallback" }; section) {
+			field(&ibl::Settings::EnableReflectionFallback);
+			field(&ibl::Settings::ReflectionFallbackDistance, { .format = "%.0f" });
 		}
 		if (const ui::Section section{ "ibl-fog", "Fog" }; section) {
 			field(&ibl::Settings::FogAmount, { .format = "%.2f" });

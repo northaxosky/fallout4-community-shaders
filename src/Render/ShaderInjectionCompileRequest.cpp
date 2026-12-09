@@ -70,8 +70,6 @@ namespace cs::engine
 			.profile = a_family.profile,
 			.defines = std::move(*defines)
 		};
-		if (!MergeDefines(request.defines, { { "FRAMEBUFFER_REGISTER", "b4" } }, a_error))
-			return std::nullopt;
 		if (substrateActive && !MergeDefines(
 								   request.defines,
 								   { { shader_injection_defines::kSubstrate, "1" } },

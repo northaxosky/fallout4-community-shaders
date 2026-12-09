@@ -6,6 +6,7 @@
 
 #if defined(PSHADER)
 #	include "FO4/FO4ShaderData.hlsli"
+#	include "FO4/Upscaling/UpscalingData.hlsli"
 
 typedef VS_OUTPUT PS_INPUT;
 
@@ -21,12 +22,6 @@ SamplerState LinearSampler : register(s0);
 Texture2D<float4> RefractionNormals : register(t0);
 Texture2D<float> DepthTex : register(t1);
 
-cbuffer JitterCB : register(b0)
-{
-	float2 jitter;
-	float2 TrueSamplingDim;
-};
-
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
@@ -40,7 +35,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float2 originalUV = clamp(input.TexCoord * sourceScale, 0.0f, maxSourceUv);
 
-	float2 uv = originalUV - (jitter * SharedData::BufferDim.zw);
+	float2 uv = originalUV - (Jitter * SharedData::BufferDim.zw);
 
 	uv = clamp(uv, 0.0f, maxSourceUv);
 

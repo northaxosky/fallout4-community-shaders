@@ -2,6 +2,7 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "Render/FrameState.h"
 #include "Render/Occlusion/PrecipitationOcclusion.h"
 #include "Render/ShadowCascades.h"
 #include "Render/SharedFeatureData.h"
@@ -47,6 +48,12 @@ namespace cs::features
 		void OnRuntimeQuarantined(std::string_view a_phase, std::string_view a_reason) noexcept override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void Prepass() override;
+		// A disabled stretch leaves stale history to reset.
+		void OnEnabledChanged(bool a_enabled) noexcept override
+		{
+			if (a_enabled)
+				QueueReset(kResetEnable);
+		}
 		void DrawSettings() override;
 		bool HasDebugUI() const override { return true; }
 		void DrawDebug() override;
@@ -83,15 +90,10 @@ namespace cs::features
 		FeatureDebugTexture GetOcclusionDebugTexture() const;
 		void LogCaptureSummary(CaptureState a_state, spdlog::level::level_enum a_level = spdlog::level::info);
 
-		// Reasons accumulate until render-thread reset handling consumes them.
-		enum ResetReason : std::uint8_t
-		{
-			kResetLoad = 1,
-			kResetRebuild = 2,
-			kResetEnable = 4,
-			kResetTeleport = 8
-		};
-		void QueueReset(ResetReason a_reason) noexcept { _queuedReset.fetch_or(a_reason, std::memory_order_acq_rel); }
+		// Host reset bits accumulate with feature-local reasons above them.
+		static constexpr cs::render::ResetMask kResetRebuild = 1 << 6;
+		static constexpr cs::render::ResetMask kResetEnable = 1 << 7;
+		void QueueReset(cs::render::ResetMask a_reasons) noexcept { _queuedReset.fetch_or(a_reasons, std::memory_order_acq_rel); }
 
 		// Full rate until each quadrant settles, then every Nth frame in one cell.
 		class CaptureCadence
@@ -194,10 +196,8 @@ namespace cs::features
 		std::array<winrt::com_ptr<ID3D11ComputeShader>, 2> _debugCompute;
 		bool _debugFrameReady = false;
 
-		std::atomic<std::uint8_t> _queuedReset{ 0 };
+		std::atomic<cs::render::ResetMask> _queuedReset{ 0 };
 		bool _summaryPending = false;
-		// Render thread only; a disabled stretch leaves stale history to reset.
-		bool _wasEnabled = true;
 
 		// misc parameters
 		float occlusionDistance = 10000.f;

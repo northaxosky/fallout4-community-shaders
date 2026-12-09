@@ -11,9 +11,11 @@
 #include "Utils/PerfUtils.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <numeric>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 
@@ -38,6 +40,40 @@ namespace cs::features::performance_overlay
 				}
 			}
 			return count ? std::optional{ sum / count } : std::nullopt;
+		}
+
+		// ABBA from B: drift cancels within each pair of windows.
+		constexpr bool WindowIsB(int a_window) noexcept
+		{
+			return a_window % 4 == 0 || a_window % 4 == 3;
+		}
+
+		double Median(std::vector<double> a_values)
+		{
+			const auto middle = a_values.begin() + static_cast<std::ptrdiff_t>(a_values.size() / 2);
+			std::ranges::nth_element(a_values, middle);
+			if (a_values.size() % 2)
+				return *middle;
+			return (*middle + *std::ranges::max_element(a_values.begin(), middle)) / 2.0;
+		}
+
+		// Least-squares slope of y over x; none below two distinct x.
+		std::optional<double> Slope(std::span<const std::pair<double, double>> a_points)
+		{
+			if (a_points.size() < 2)
+				return std::nullopt;
+			const auto n = static_cast<double>(a_points.size());
+			double meanX = 0.0, meanY = 0.0;
+			for (const auto& [x, y] : a_points) {
+				meanX += x / n;
+				meanY += y / n;
+			}
+			double covariance = 0.0, variance = 0.0;
+			for (const auto& [x, y] : a_points) {
+				covariance += (x - meanX) * (y - meanY);
+				variance += (x - meanX) * (x - meanX);
+			}
+			return variance > 0.0 ? std::optional{ covariance / variance } : std::nullopt;
 		}
 
 		nlohmann::json SnapshotJson(const std::map<Feature*, toml::table>& a_snapshot)
@@ -82,53 +118,59 @@ namespace cs::features::performance_overlay
 		Summary summary;
 		summary.frames = _aggregator.GetTotalFrameCount();
 		summary.duration = _aggregator.GetTotalTestDuration();
-		bool hasSamplesA = false;
-		bool hasSamplesB = false;
+		const auto& intervals = _aggregator.GetIntervals();
 		std::vector<double> deltas;
-		std::optional<double> pendingB;
-		for (const auto& interval : _aggregator.GetIntervals()) {
+		std::vector<std::pair<double, double>> currentWindows;
+		for (std::size_t index = 0; index < intervals.size(); ++index) {
+			const auto& interval = intervals[index];
 			const auto mean = WindowMean(interval);
-			if (interval.variant == ABVariant::B) {
-				pendingB = mean;
-			} else {
-				if (pendingB && mean)
-					deltas.push_back(*pendingB - *mean);
-				pendingB.reset();
+			if (interval.variant == ABVariant::B && mean) {
+				const std::chrono::duration<double, std::ratio<60>> elapsed = interval.startTime - intervals.front().startTime;
+				currentWindows.emplace_back(elapsed.count(), *mean);
+			}
+			// Windows pair in order, (B, A) then (A, B).
+			if (index % 2) {
+				const auto& first = intervals[index - 1];
+				const auto firstMean = WindowMean(first);
+				if (mean && firstMean && first.variant != interval.variant)
+					deltas.push_back(interval.variant == ABVariant::B ? *mean - *firstMean : *firstMean - *mean);
 			}
 			++summary.windows;
 			summary.excluded += interval.excludedFrames;
-			hasSamplesA = hasSamplesA || (interval.variant == ABVariant::A && !interval.frameRows.empty());
-			hasSamplesB = hasSamplesB || (interval.variant == ABVariant::B && !interval.frameRows.empty());
 		}
-		const bool hasBothVariants = hasSamplesA && hasSamplesB;
 		summary.pairs = static_cast<int>(deltas.size());
-		if (deltas.size() >= 2) {
+		summary.comparable = !deltas.empty();
+		if (summary.comparable) {
 			const auto n = static_cast<double>(deltas.size());
 			const double average = std::accumulate(deltas.begin(), deltas.end(), 0.0) / n;
-			double squares = 0.0;
-			for (const auto delta : deltas)
-				squares += (delta - average) * (delta - average);
-			summary.deltaStdErr = static_cast<float>(std::sqrt(squares / (n - 1.0) / n));
+			summary.delta = static_cast<float>(average);
+			summary.deltaMedian = static_cast<float>(Median(deltas));
+			if (deltas.size() >= 2) {
+				double squares = 0.0;
+				for (const auto delta : deltas)
+					squares += (delta - average) * (delta - average);
+				summary.deltaStdErr = static_cast<float>(std::sqrt(squares / (n - 1.0) / n));
+			}
 		}
-		summary.comparable = hasBothVariants;
+		if (const auto slope = Slope(currentWindows))
+			summary.driftPerMinute = static_cast<float>(*slope);
 		for (const auto& row : _aggregator.GetAggregatedResults()) {
-			if (row.shaderType != -1 || !hasBothVariants)
+			if (row.shaderType != -1 || !summary.comparable)
 				continue;
 			summary.meanA = row.meanA;
 			summary.meanB = row.meanB;
 			summary.medianA = row.medianA;
 			summary.medianB = row.medianB;
-			summary.delta = row.delta;
 			summary.fpsA = Util::CalcFPS(row.meanA);
 			summary.fpsB = Util::CalcFPS(row.meanB);
 		}
 		summary.validPercent = summary.frames + summary.excluded > 0 ? 100.0f * static_cast<float>(summary.frames) / static_cast<float>(summary.frames + summary.excluded) : 0.0f;
 		const bool capped = _cappedFrames * 2 > _measuredFrames;
-		summary.validity = hasBothVariants && summary.frames >= kMinimumSamplesForValidity && summary.duration >= kMinimumTestDuration &&
+		summary.validity = summary.comparable && summary.frames >= kMinimumSamplesForValidity && summary.duration >= kMinimumTestDuration &&
 		                           summary.validPercent >= kMinimumValidFramesPercent ?
 		                       (capped ? Validity::kCapped : Validity::kValid) :
-		                   hasBothVariants && summary.frames >= kMinimumSamplesForMarginal && summary.duration >= kMinimumDurationForMarginal ? (capped ? Validity::kCapped : Validity::kMarginal) :
-		                                                                                                                                        Validity::kInsufficient;
+		                   summary.comparable && summary.frames >= kMinimumSamplesForMarginal && summary.duration >= kMinimumDurationForMarginal ? (capped ? Validity::kCapped : Validity::kMarginal) :
+		                                                                                                                                           Validity::kInsufficient;
 		return summary;
 	}
 
@@ -349,8 +391,10 @@ namespace cs::features::performance_overlay
 				SetInterval(0);
 				return;
 			}
-			Apply(_variantB ? _a : _b);
-			_variantB = !_variantB;
+			if (const bool variantB = WindowIsB(_windowsDone); variantB != _variantB) {
+				Apply(variantB ? _b : _a);
+				_variantB = variantB;
+			}
 			_aggregator.OnABSwitch(_variantB ? ABVariant::B : ABVariant::A);
 			_lastSwitch = a_now;
 			_framesSinceSwitch = 0;
@@ -366,10 +410,19 @@ namespace cs::features::performance_overlay
 			L->info("{} vs {}: not measured, {} windows, {}", _labelB, _labelA, summary.windows, ValidityName(summary.validity));
 			return;
 		}
-		L->info("{} vs {}: {} {:.2f} ms ({:.1f} FPS), {} {:.2f} ms ({:.1f} FPS), delta {:+.2f}{} ms, {} windows, {}",
-			_labelB, _labelA, _labelB, summary.meanB, summary.fpsB, _labelA, summary.meanA, summary.fpsA, summary.delta,
-			summary.deltaStdErr ? std::format(" \u00b1 {:.2f}", *summary.deltaStdErr) : std::string{},
+		L->info("{} vs {}: {} {:.2f} ms ({:.1f} FPS), {} {:.2f} ms ({:.1f} FPS), {}, {} windows, {}",
+			_labelB, _labelA, _labelB, summary.meanB, summary.fpsB, _labelA, summary.meanA, summary.fpsA, DescribeDelta(summary),
 			summary.windows, ValidityName(summary.validity));
+	}
+
+	std::string ABComparison::DescribeDelta(const Summary& a_summary)
+	{
+		auto text = std::format("delta {:+.2f}{} ms (median {:+.2f}, {} pairs)", a_summary.delta,
+			a_summary.deltaStdErr ? std::format(" \u00b1 {:.2f}", *a_summary.deltaStdErr) : std::string{},
+			a_summary.deltaMedian, a_summary.pairs);
+		if (a_summary.driftPerMinute)
+			text += std::format(", drift {:+.2f} ms/min", *a_summary.driftPerMinute);
+		return text;
 	}
 
 	std::string ABComparison::CostHelp() const
@@ -483,9 +536,8 @@ namespace cs::features::performance_overlay
 		if (!summary)
 			return;
 		if (_scripted && summary->comparable) {
-			const auto margin = summary->deltaStdErr ? std::format(" \u00b1 {:.2f}", *summary->deltaStdErr) : std::string{};
-			dmui::ui::Text("%s minus %s: %+.2f ms%s per frame (%.2f ms / %.1f FPS %s, %.2f ms / %.1f FPS %s)",
-				_labelB.c_str(), _labelA.c_str(), summary->delta, margin.c_str(),
+			dmui::ui::Text("%s minus %s per frame: %s (%.2f ms / %.1f FPS %s, %.2f ms / %.1f FPS %s)",
+				_labelB.c_str(), _labelA.c_str(), DescribeDelta(*summary).c_str(),
 				summary->meanB, summary->fpsB, _labelB.c_str(), summary->meanA, summary->fpsA, _labelA.c_str());
 		}
 		dmui::ui::Text("%s: %d frames, %.1f seconds, %d excluded, %.1f%% valid", ValidityName(summary->validity).data(),

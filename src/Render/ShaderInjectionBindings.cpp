@@ -42,6 +42,12 @@ namespace cs::engine
 			return t_bindings ? t_bindings->GetStage() : ShaderStage::kPixel;
 		}
 
+		void RecordShaderInjectionD3DBinds(std::uint32_t a_count = 1) noexcept
+		{
+			if (t_bindings && ActiveBindingStage() == ShaderStage::kPixel)
+				Tally(t_drawMetrics.d3dBinds, a_count);
+		}
+
 		// Engine-facts: PS shadow state owns t0-t15/s0-s15 and b0-b2/b12/b13 only.
 		constexpr bool EngineOwnsPixelSlot(ShaderResourceType a_type, UINT a_slot) noexcept
 		{
@@ -127,6 +133,7 @@ namespace cs::engine
 
 		// Last binding SetShaders resolved on this thread; null when unknown.
 		thread_local const ResolvedBinding* t_bound = nullptr;
+		thread_local const ScopedShaderDefine* t_scopedDefine = nullptr;
 
 		// The engine draw flush whose injection dispatch is running.
 		struct EngineDrawFlushState
@@ -201,12 +208,17 @@ namespace cs::engine
 	void BindInjectionConstantBuffers(ID3D11DeviceContext* a_context, UINT a_start, UINT a_count, ID3D11Buffer* const* a_values) noexcept
 	{
 		if (UsesDrawBindingCache(ShaderResourceType::kConstantBuffer, a_start, a_count)) {
-			RecordShaderInjectionD3DBinds(BindDrawConstantBuffers(a_context, ShaderStage::kPixel, a_start, a_count, a_values));
+			BindHostConstantBuffers(a_context, ShaderStage::kPixel, a_start, a_count, a_values);
 			return;
 		}
 		CaptureBindings(a_context, ShaderResourceType::kConstantBuffer, a_start, a_count);
 		SetStageBindings(a_context, ActiveBindingStage(), a_start, a_count, a_values);
 		RecordShaderInjectionD3DBinds();
+	}
+
+	void BindHostConstantBuffers(ID3D11DeviceContext* a_context, ShaderStage a_stage, UINT a_start, UINT a_count, ID3D11Buffer* const* a_values) noexcept
+	{
+		RecordShaderInjectionD3DBinds(BindDrawConstantBuffers(a_context, a_stage, a_start, a_count, a_values));
 	}
 
 	bool CaptureShaderInjectionBlendState(ID3D11DeviceContext* a_context) noexcept
@@ -259,12 +271,6 @@ namespace cs::engine
 		ReleaseSamplerOverrides(GetEngineShadowState());
 		t_committedOutputs.reset();
 		t_drawFrameStarted = true;
-	}
-
-	void RecordShaderInjectionD3DBinds(std::uint32_t a_count) noexcept
-	{
-		if (t_bindings && ActiveBindingStage() == ShaderStage::kPixel)
-			Tally(t_drawMetrics.d3dBinds, a_count);
 	}
 
 	ScopedShaderInjectionBindings::ScopedShaderInjectionBindings(ShaderStage a_stage) noexcept :
@@ -428,6 +434,7 @@ namespace cs::engine
 			const void* pixel = nullptr;
 			std::uint32_t vertexId = 0;
 			std::uint32_t pixelId = 0;
+			const ScopedShaderDefine* scoped = nullptr;
 
 			bool operator==(const BindingKey&) const = default;
 		};
@@ -439,7 +446,8 @@ namespace cs::engine
 				auto value = std::hash<const void*>{}(a_key.vertex);
 				value = value * 131U + std::hash<const void*>{}(a_key.pixel);
 				value = value * 131U + a_key.vertexId;
-				return value * 131U + a_key.pixelId;
+				value = value * 131U + a_key.pixelId;
+				return value * 131U + std::hash<const void*>{}(a_key.scoped);
 			}
 		};
 
@@ -452,6 +460,7 @@ namespace cs::engine
 			ShaderInjectionTarget target = ShaderInjectionTarget::kCount;
 			std::uint32_t vertexId = 0;
 			std::uint32_t pixelId = 0;
+			const ScopedShaderDefine* scoped = nullptr;
 			std::uint8_t matches = 0;
 			bool resolved = false;
 			const PublishedTarget* published = nullptr;
@@ -466,6 +475,13 @@ namespace cs::engine
 				});
 			}
 		};
+
+		NativeVariantKey MakeVariantKey(const ResolvedBinding& a_entry, NativeVariantKey a_key)
+		{
+			if (a_entry.scoped && ScopedDefineReaches(*a_entry.scoped, a_key))
+				a_key.scoped = a_entry.scoped;
+			return a_key;
+		}
 
 		void ResolveBinding(const PublishedPlan* a_plan, ResolvedBinding& a_entry) noexcept
 		{
@@ -498,7 +514,7 @@ namespace cs::engine
 					if (auto* replacement =
 							AcquireNativeReplacementWrapper<RE::BSGraphics::VertexShader, ID3D11VertexShader>(
 								*a_plan, *target,
-								NativeVariantKey{ family, ShaderStage::kVertex, a_entry.vertexId },
+								MakeVariantKey(a_entry, { family, ShaderStage::kVertex, a_entry.vertexId }),
 								native.vertex, &outcome)) {
 						a_entry.replaced.vertex = replacement;
 					}
@@ -509,8 +525,8 @@ namespace cs::engine
 					if (auto* replacement =
 							AcquireNativeReplacementWrapper<RE::BSGraphics::PixelShader, ID3D11PixelShader>(
 								*a_plan, *target,
-								NativeVariantKey{ family, ShaderStage::kPixel, a_entry.pixelId,
-									NativePixelForcesEarlyDepthStencil(native.pixel) },
+								MakeVariantKey(a_entry, { family, ShaderStage::kPixel, a_entry.pixelId,
+															NativePixelForcesEarlyDepthStencil(native.pixel) }),
 								native.pixel, &pixel)) {
 						a_entry.replaced.pixel = replacement;
 					}
@@ -571,13 +587,13 @@ namespace cs::engine
 			cache.epoch = epoch;
 		}
 		Tally(t_drawMetrics.bindResolves);
-		const BindingKey key{ a_nativeVertex, a_nativePixel, a_vertexShaderId, a_pixelShaderId };
+		const BindingKey key{ a_nativeVertex, a_nativePixel, a_vertexShaderId, a_pixelShaderId, t_scopedDefine };
 		bool miss = false;
 		auto found = cache.entries.find(key);
 		if (found == cache.entries.end()) {
 			miss = true;
 			try {
-				ResolvedBinding fresh{ .native = native, .replaced = native, .family = FindShaderFamily(a_shader), .vertexId = a_vertexShaderId, .pixelId = a_pixelShaderId };
+				ResolvedBinding fresh{ .native = native, .replaced = native, .family = FindShaderFamily(a_shader), .vertexId = a_vertexShaderId, .pixelId = a_pixelShaderId, .scoped = t_scopedDefine };
 				if (fresh.family)
 					fresh.target = fresh.family->target;
 				found = cache.entries.emplace(key, std::move(fresh)).first;
@@ -624,6 +640,11 @@ namespace cs::engine
 				return nullptr;
 			return bound;
 		}
+	}
+
+	util::ScopedValue<const ScopedShaderDefine*> ScopeShaderVariantDefine(const ScopedShaderDefine& a_define) noexcept
+	{
+		return { t_scopedDefine, &a_define };
 	}
 
 	ScopedEngineDrawFlush::ScopedEngineDrawFlush(bool a_outputStateOnly, bool a_compute, bool a_dispatches) noexcept :

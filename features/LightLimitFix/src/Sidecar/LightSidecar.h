@@ -37,6 +37,7 @@ namespace cs::features::light_limit_fix
 			std::optional<bool> a_shadowCaster = {});
 		bool UpdateCullRadius(const RE::NiLight& a_light);
 		void RestoreNativeRadii();
+		void RestoreNativeRadius(const RE::NiLight& a_light);
 		void RemoveReference(RE::TESFormID a_reference);
 		bool Remove(const RE::NiLight& a_light);
 		const RuntimeLightData& CaptureAuthoredLight(RE::NiLight& a_light,
@@ -49,6 +50,7 @@ namespace cs::features::light_limit_fix
 		{
 			RE::NiPointer<RE::NiLight> owner;
 			RuntimeLightData data;
+			void RestoreNativeRadius();
 		};
 		std::unordered_map<const RE::NiLight*, Entry> _lights;
 	};

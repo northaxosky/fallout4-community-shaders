@@ -116,3 +116,4 @@ without a connected host, they are logged instead.
 Performance hotkeys are registered disabled unless their owning feature is healthy and enabled.
 RenderDoc capture hotkeys additionally require a loaded capture API. IDs use the
 `dearmodding.cs.*` namespace, and host overrides remain authoritative after registration.
+A rejected configured chord registers its hotkey unbound; a failed hotkey never disables the menu.

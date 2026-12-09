@@ -13,7 +13,7 @@ namespace cs::render
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = a_width;
 		desc.Height = a_height;
-		desc.MipLevels = a_mips;
+		desc.MipLevels = MipChainLength(a_width, a_height, a_mips);
 		desc.ArraySize = 1;
 		desc.Format = a_format;
 		desc.SampleDesc.Count = 1;
@@ -22,9 +22,9 @@ namespace cs::render
 		D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
 		srv.Format = a_format;
 		srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-		srv.Texture2D.MipLevels = a_mips;
+		srv.Texture2D.MipLevels = desc.MipLevels;
 		result->CreateSRV(srv);
-		if (a_mips == 1) {
+		if (desc.MipLevels == 1) {
 			D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
 			uav.Format = a_format;
 			uav.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;

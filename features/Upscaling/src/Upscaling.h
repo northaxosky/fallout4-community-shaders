@@ -53,7 +53,7 @@ namespace cs::features
 
 	private:
 		// Swaps whole, so the derived enabled flag travels with the method.
-		settings::LiveSettings<render::temporal::kSchema> _live{ { .normalize = [](Settings& a_settings) { a_settings.enabled = a_settings.upscaleMethod != static_cast<std::uint32_t>(render::temporal::UpscaleMethod::kNone); },
+		settings::LiveSettings<render::temporal::kSchema> _live{ { .normalize = [](Settings& a_settings) { a_settings.enabled = a_settings.upscaleMethod != static_cast<std::uint32_t>(render::temporal::SuperResolutionMethod::kNone); },
 			.finalize = [this](const Settings&) { SubmitConfiguration(); } } };
 
 	public:

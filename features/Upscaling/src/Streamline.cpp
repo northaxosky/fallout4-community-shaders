@@ -158,13 +158,6 @@ namespace cs::features
 			options.mvecBufferFormat = DXGI_FORMAT_R16G16_FLOAT;
 			options.depthBufferFormat = DXGI_FORMAT_R32_FLOAT;
 			options.hudLessBufferFormat = a_color.resourceFormat;
-			// Container frames carry a premultiplied fp16 UI layer for DLSS-G to recompose.
-			if (render::temporal::IsContainerPostTonemap(a_color)) {
-				options.uiBufferFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
-				options.enableUserInterfaceRecomposition = sl::Boolean::eTrue;
-			} else {
-				options.enableUserInterfaceRecomposition = sl::Boolean::eFalse;
-			}
 			if (a_retainResources) {
 				options.flags |= sl::DLSSGFlags::eRetainResourcesWhenOff;
 			}
@@ -392,10 +385,10 @@ namespace cs::features
 		if (a_loadDlssG) {
 			featuresToLoad[featureCount++] = sl::kFeatureDLSS_G;
 		}
-		featuresToLoad[featureCount++] = sl::kFeaturePCL;
-		// D3D11 sessions pace through NVAPI on the presenting device instead.
+		// PCL only feeds sl.reflex; D3D11 sessions pace through NVAPI instead.
 		if (a_loadReflex) {
 			featuresToLoad[featureCount++] = sl::kFeatureReflex;
+			featuresToLoad[featureCount++] = sl::kFeaturePCL;
 		}
 		if (a_loadFsrG) {
 			featuresToLoad[featureCount++] = sl::kFeatureFSR_G;
@@ -613,9 +606,9 @@ namespace cs::features
 		if (_fsrFeatureRequested) {
 			checkFeatureAvailability(sl::kFeatureFSR, "FSR", featureFSR);
 		}
-		checkFeatureAvailability(sl::kFeaturePCL, "PCL", featurePCL);
 		if (_reflexFeatureRequested) {
 			checkFeatureAvailability(sl::kFeatureReflex, "Reflex", featureReflex);
+			checkFeatureAvailability(sl::kFeaturePCL, "PCL", featurePCL);
 		}
 		if (_dlssGFeatureRequested) {
 			checkFeatureAvailability(sl::kFeatureDLSS_G, "DLSS-G", featureDLSSG);
@@ -733,7 +726,6 @@ namespace cs::features
 				"slFSRGQuiesce",
 				(void*&)slFSRGQuiesce);
 		}
-		// Missing in older sl.common builds; the host then skips both calls.
 		slGetFeatureFunction(
 			sl::kFeatureCommon,
 			"slCommonFrameEnd",
@@ -742,6 +734,9 @@ namespace cs::features
 			sl::kFeatureCommon,
 			"slCommonResize",
 			(void*&)slCommonResize);
+		// Only a sl.common older than extern\Streamline lacks them; presents then leak.
+		if (!slCommonFrameEnd || !slCommonResize)
+			L->error("sl.common lacks slCommonFrameEnd/slCommonResize; its runtime does not match extern\\Streamline, run scripts\\fetch-sdks.ps1");
 		if (featurePCL) {
 			slGetFeatureFunction(
 				sl::kFeaturePCL,
@@ -1419,17 +1414,10 @@ namespace cs::features
 			a_request.frameTimeMilliseconds;
 		options.viewSpaceToMetersFactor = 0.01428222656f;
 		options.onlyPresentGenerated = sl::Boolean::eFalse;
-		if (render::temporal::IsContainerPostTonemap(a_request.color)) {
-			// FFX recomposes the premultiplied interface over each frame.
-			options.uiPremultipliedAlpha = sl::Boolean::eTrue;
-			options.uiDoubleBuffering = sl::Boolean::eTrue;
-			if (render::temporal::IsHdr10PostTonemap(a_request.color)) {
-				options.colorSpace = sl::FSRColorSpace::ePQ;
-				options.minLuminance = 0.0f;
-				options.maxLuminance = a_request.peakLuminanceNits;
-			} else {
-				options.colorSpace = sl::FSRColorSpace::eGamma22;
-			}
+		if (render::temporal::IsHdr10PostTonemap(a_request.color)) {
+			options.colorSpace = sl::FSRColorSpace::ePQ;
+			options.minLuminance = 0.0f;
+			options.maxLuminance = a_request.peakLuminanceNits;
 		} else {
 			options.colorSpace = sl::FSRColorSpace::eGamma22;
 		}
@@ -1480,7 +1468,6 @@ namespace cs::features
 			!EnsureFrameToken(static_cast<std::uint32_t>(a_request.realFrame)) ||
 			!a_request.recording.commandList || !a_request.depth.resource ||
 			!a_request.motionVectors.resource ||
-			!a_request.hudlessColor.resource ||
 			!a_request.camera.valid ||
 			!a_request.outputWidth || !a_request.outputHeight) {
 			return false;
@@ -1520,25 +1507,20 @@ namespace cs::features
 		const sl::Extent outputExtent{
 			0, 0, a_request.outputWidth, a_request.outputHeight
 		};
-		sl::Resource ui(
-			sl::ResourceType::eTex2d,
-			a_request.uiColorAndAlpha.resource,
-			nullptr,
-			nullptr,
-			a_request.uiColorAndAlpha.state);
-		const bool tagUi = a_request.uiMode == render::temporal::UiCompositionMode::kHudlessAndPremultipliedLayer &&
-		                   a_request.uiColorAndAlpha.resource;
+		// Untagged, the provider interpolates the final image, interface included.
+		const bool tagHudless = a_request.hudlessColor.resource != nullptr;
 		const sl::ResourceTag tags[]{
 			{ &depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, &renderExtent },
 			{ &motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, &renderExtent },
-			{ &hudless, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &outputExtent },
-			{ &ui, sl::kBufferTypeUIColorAndAlpha, sl::ResourceLifecycle::eValidUntilPresent, &outputExtent }
+			{ &hudless, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, &outputExtent }
 		};
+		// Tags are ordered so each mode sends a prefix of the array.
+		const std::uint32_t tagCount = 2u + tagHudless;
 		if (SL_FAILED(result, slSetTagForFrame(
 								  *frameToken,
 								  viewport,
 								  tags,
-								  tagUi ? _countof(tags) : _countof(tags) - 1,
+								  tagCount,
 								  reinterpret_cast<sl::CommandBuffer*>(
 									  a_request.recording.commandList)))) {
 			L->error(
@@ -1588,8 +1570,7 @@ namespace cs::features
 		const sl::ResourceTag tags[]{
 			{ nullptr, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent, nullptr },
 			{ nullptr, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilPresent, nullptr },
-			{ nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, nullptr },
-			{ nullptr, sl::kBufferTypeUIColorAndAlpha, sl::ResourceLifecycle::eValidUntilPresent, nullptr }
+			{ nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eValidUntilPresent, nullptr }
 		};
 		const auto result = slSetTagForFrame(
 			*frameToken,

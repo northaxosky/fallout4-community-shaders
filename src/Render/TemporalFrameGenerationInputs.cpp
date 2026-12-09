@@ -196,7 +196,10 @@ namespace cs::render
 
 	void TemporalRenderer::BeginFrameGenerationCaptureState() noexcept
 	{
-		_frameGenerationInputsCaptured = false;
+		{
+			std::scoped_lock lock(_frameGenerationMutex);
+			CurrentFrameGenerationFrame().inputsCaptured = false;
+		}
 		_hudlessCapturePending = false;
 		render::TemporalPipeline::Get()
 			.ResetFrameGenerationCaptureDiagnostics();
@@ -260,6 +263,7 @@ namespace cs::render
 				.frameTimeMilliseconds =
 					(timer ? timer->realTimeDelta : 0.0f) * 1000.0f,
 				.resetHistory = resetHistory,
+				.interpolateUi = capture.interpolateUi,
 				.color = temporal::kFo4PostTonemapSdrContract,
 				.camera = temporal::BuildFrameGenerationCamera(frameBuffer, capture.width, capture.height) });
 
@@ -275,6 +279,8 @@ namespace cs::render
 		if (!context || !motion || !motionSRV || !depth || !depthSRV ||
 			!sharedMotion.resource || !sharedMotion.uav ||
 			!sharedDepth.resource || !sharedDepth.uav) {
+			render::TemporalPipeline::Get().FailFrameGenerationFrame(
+				"frame-generation depth or motion resources are unavailable");
 			return;
 		}
 		D3D11_TEXTURE2D_DESC sourceMotionDesc{};
@@ -353,28 +359,25 @@ namespace cs::render
 			alphaConditioned);
 		CaptureFrameGenerationDebugSnapshot({ FrameGenerationDebugResource::kDepth, FrameGenerationDebugResource::kMotion });
 
-		_frameGenerationInputsCaptured = true;
+		{
+			std::scoped_lock lock(_frameGenerationMutex);
+			CurrentFrameGenerationFrame().inputsCaptured = true;
+		}
 		_hudlessCapturePending = true;
+		_hudlessColorRequired = !capture.interpolateUi;
 	}
 
 	bool TemporalRenderer::CopyHUDLessColor(
 		const render::TemporalPipeline::FrameGenerationCaptureResources& capture)
 	{
+		auto& pipeline = render::TemporalPipeline::Get();
 		auto* context = cs::engine::GetImmediateContext();
-		auto* frameBufferRTV =
-			cs::engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kFrameBuffer);
+		auto* frameBuffer =
+			cs::engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
 		const auto& hudless = capture.hudlessColor;
-		if (!context || !frameBufferRTV || !hudless.resource) {
+		if (!context || !frameBuffer || !hudless.resource) {
 			SetFrameGenerationInputsReady(false);
-			return false;
-		}
-
-		winrt::com_ptr<ID3D11Resource> frameBufferResource;
-		frameBufferRTV->GetResource(frameBufferResource.put());
-		winrt::com_ptr<ID3D11Texture2D> frameBuffer;
-		if (!frameBufferResource ||
-			FAILED(frameBufferResource->QueryInterface(IID_PPV_ARGS(frameBuffer.put())))) {
-			SetFrameGenerationInputsReady(false);
+			pipeline.FailFrameGenerationFrame("the pre-UI frame buffer or HUDLessColor is unavailable");
 			return false;
 		}
 
@@ -382,26 +385,30 @@ namespace cs::render
 		D3D11_TEXTURE2D_DESC targetDesc{};
 		frameBuffer->GetDesc(&sourceDesc);
 		hudless.resource->GetDesc(&targetDesc);
-		if (sourceDesc.Width != targetDesc.Width || sourceDesc.Height != targetDesc.Height ||
-			sourceDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
-			targetDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) {
-			render::TemporalPipeline::Get().FailFrameGenerationFrame(
-				"pre-UI RT0 is incompatible with SDR HUDLessColor");
+		// The HDR container's fp16 frame is encoded like the final frame instead.
+		const bool compatible = capture.hdrContainer ? hudless.uav != nullptr :
+		                                               sourceDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM &&
+		                                                   targetDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
+		if (sourceDesc.Width != targetDesc.Width || sourceDesc.Height != targetDesc.Height || !compatible) {
+			pipeline.FailFrameGenerationFrame("pre-UI RT0 is incompatible with HUDLessColor");
 			return false;
 		}
+		bool written = true;
 		if (!temporal::WriteFrameGenerationInput(
-				[]() {
-					return render::TemporalPipeline::Get()
-			            .AcquireFrameGenerationInputWrite();
-				},
+				[&]() { return pipeline.AcquireFrameGenerationInputWrite(); },
 				[&]() {
 					cs::render::annotation::ScopedEvent annotationScope(
 						"FrameGeneration::CaptureHUDLess_RT0_PostImagespace");
-					cs::engine::CopyResourcePreservingOM(
-						context,
-						hudless.resource,
-						frameBuffer.get());
+					if (capture.hdrContainer) {
+						written = pipeline.EncodeHudless(*hudless.uav, targetDesc.Width, targetDesc.Height);
+					} else {
+						cs::engine::CopyResourcePreservingOM(context, hudless.resource, frameBuffer);
+					}
 				})) {
+			return false;
+		}
+		if (!written) {
+			pipeline.FailFrameGenerationFrame("the HDR HUDLessColor could not be encoded");
 			return false;
 		}
 		CaptureFrameGenerationDebugSnapshot({ FrameGenerationDebugResource::kHudless });
@@ -413,15 +420,13 @@ namespace cs::render
 		const auto capture =
 			render::TemporalPipeline::Get()
 				.GetFrameGenerationCaptureResources();
-		if (!_hudlessCapturePending || !_frameGenerationInputsCaptured ||
-			!capture.ready) {
+		if (!_hudlessCapturePending || !capture.ready) {
 			return;
 		}
 		_hudlessCapturePending = false;
 		render::TemporalPipeline::Get().SetHudlessCapturePending(false);
 
-		// The HDR scene is fp16 gamma; the presenter encodes its own HUD-less.
-		if (!capture.hdrContainer && !CopyHUDLessColor(capture)) {
+		if (_hudlessColorRequired && !CopyHUDLessColor(capture)) {
 			return;
 		}
 		SetFrameGenerationInputsReady(true);
@@ -447,10 +452,9 @@ namespace cs::render
 			return;
 		}
 		auto* context = cs::engine::GetImmediateContext();
-		winrt::com_ptr<ID3D11Texture2D> frameBuffer;
-		D3D11_TEXTURE2D_DESC frameBufferDesc{};
+		auto* frameBuffer = cs::engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
 		const auto camera = cs::engine::GetCapturedWorldCameraRecord(GetEngineFrame());
-		if (!context || !TryGetFrameBufferTexture(frameBuffer, frameBufferDesc) || !camera) {
+		if (!context || !frameBuffer || !camera) {
 			return;
 		}
 		pipeline.RenderReShadeEffects(
@@ -470,7 +474,6 @@ namespace cs::render
 
 	void TemporalRenderer::ClearFrameGenerationCaptureState() noexcept
 	{
-		_frameGenerationInputsCaptured = false;
 		_hudlessCapturePending = false;
 		render::TemporalPipeline::Get()
 			.ResetFrameGenerationCaptureDiagnostics();

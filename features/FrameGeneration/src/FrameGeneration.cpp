@@ -152,8 +152,8 @@ namespace cs::features
 			render::temporal::FrameGenerationMethod a_method)
 		{
 			using render::temporal::FrameGenerationMethod;
-			const std::string_view mode = a_method == FrameGenerationMethod::kDLSSG ? "presenting_queue_order" : a_method == FrameGenerationMethod::kFSR3 || a_method == FrameGenerationMethod::kFSR4 ? "vendor_completion_fence" :
-			                                                                                                                                                                                            "none";
+			const std::string_view mode = a_method == FrameGenerationMethod::kDLSSG ? "presenting_queue_order" : render::temporal::IsFsrFamily(a_method) ? "vendor_completion_fence" :
+			                                                                                                                                               "none";
 			a_sink.Field("input_retirement_mode", mode);
 			for (const auto& field : kRetirementCounterFields) {
 				a_sink.Field(field.name, (a_diagnostics.*field.value).load(std::memory_order_relaxed));
@@ -414,7 +414,7 @@ namespace cs::features
 			methodOption(3, "fsr-4")
 		};
 		if (const ui::Section section{ "frame-generation-method", "Frame Generation" }; section) {
-			dmui::ui::TextDisabled("Requires borderless windowed mode.");
+			dmui::ui::TextDisabled("Requires windowed or borderless mode; exclusive fullscreen turns it off.");
 			field.Choice(&Settings::frameGenerationMethod, methods, { .label = "Method" });
 
 			if (_live.Draft().frameGenerationMethod ==
@@ -428,7 +428,7 @@ namespace cs::features
 					dlssCapabilities.availability ==
 						render::temporal::CapabilityAvailability::kSupported &&
 					dlssCapabilities.IsCurrent();
-				// Outside a frame-generation session nothing is probed; the launch validates.
+				// Outside a DLSS-G session nothing is probed; the launch validates.
 				constexpr std::uint32_t kUnprobedMaxGenerated = 3;
 				const bool capabilitiesUnprobed =
 					status.session.activeFg != render::temporal::FrameGenerationMethod::kDLSSG &&
@@ -564,6 +564,7 @@ namespace cs::features
 			}
 
 			field(&Settings::frameGenerationAllowInMenus, { .label = "Allow in menus" });
+			field(&Settings::frameGenerationInterpolateUi, { .label = "Interpolate UI" });
 
 			if (status.pending.required) {
 				dmui::ui::TextWrapped("%s", status.pending.reason.c_str());

@@ -23,6 +23,7 @@
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBindings.h"
 #include "Render/FrameProfiler.h"
+#include "Render/FrameState.h"
 #include "Render/FullscreenPass.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
@@ -97,6 +98,12 @@ namespace cs::features
 		{
 			const auto slot = a_pass ? FindLayerSlot(a_pass->geometry) : std::nullopt;
 			return slot ? PaletteColor(*slot) : std::array<float, 3>{ 0.5f, 0.5f, 0.5f };
+		}
+
+		// FO4: the host cube renders on world frames, so menus do not age captures.
+		std::uint32_t WorldFrame() noexcept
+		{
+			return static_cast<std::uint32_t>(cs::render::GetFrameState().worldFrame);
 		}
 
 		// Clouds.nif's FogRing layer is opaque fill below the horizon, not cloud.
@@ -346,6 +353,8 @@ namespace cs::features
 		const auto layerColor = a_skirt ? kSkirtColor : LayerColor(cs::engine::GetCurrentSkyPass());
 		const float blendFactor[4]{ layerColor[0], layerColor[1], layerColor[2], 1.0f };
 		a_context->OMSetBlendState(layers ? _layerBlend.get() : _blend.get(), blendFactor, 0xFFFFFFFFu);
+		if (!a_skirt)
+			_captureWindow.Record(WorldFrame());
 		_counters.cloudDraws.fetch_add(1, std::memory_order_relaxed);
 		return true;
 	}
@@ -384,9 +393,12 @@ namespace cs::features
 		if (IsEnabled() && _injectionsOperational.load(std::memory_order_acquire) && EnsureCube(context))
 			ClearWithoutClouds(context);
 		// Disabled, the opacity is zero and the lookup multiplies by one.
-		ID3D11ShaderResourceView* const cube = _cubeSRV.get();
+		// FO4: world frames stall through loads, so also need a valid host cube.
+		const bool current = cs::engine::GetSkyReflectionCubeSRV() && _captureWindow.IsCurrent(WorldFrame());
+		ID3D11ShaderResourceView* const cube = current ? _cubeSRV.get() : nullptr;
 		cs::engine::BindFrameShaderResources(context, cs::engine::ShaderStage::kPixel, cs::render::kCloudShadowsSlot, 1, &cube);
-		_counters.framesBound.fetch_add(1, std::memory_order_relaxed);
+		if (cube)
+			_counters.framesBound.fetch_add(1, std::memory_order_relaxed);
 		RenderDebugPreview(context);
 	}
 
@@ -575,10 +587,8 @@ namespace cs::features
 		}
 		// The output depth matches the final image; the scene depth is render-sized.
 		auto* depth = cs::render::UpdateOutputCanonicalDepth(context, *camera);
-		winrt::com_ptr<ID3D11Resource> resource;
-		frameBuffer->GetResource(resource.put());
-		winrt::com_ptr<ID3D11Texture2D> texture;
-		if (!depth || !resource || FAILED(resource->QueryInterface(IID_PPV_ARGS(texture.put())))) {
+		auto* texture = cs::engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
+		if (!depth || !texture) {
 			_counters.overlaySkipped.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}

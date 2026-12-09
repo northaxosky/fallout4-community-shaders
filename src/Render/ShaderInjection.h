@@ -5,6 +5,7 @@
 #include "Render/ShaderDefineProvider.h"
 #include "Render/ShaderInjectionTargets.h"
 #include "Render/SharedData.h"
+#include "Utils/CSUtil.h"
 #include "Utils/ShaderSamplerBindings.h"
 
 #include <chrono>
@@ -79,11 +80,12 @@ namespace cs::engine
 
 	// Render thread: publish the completed frame, including forward draws after composite.
 	void BeginShaderInjectionFrame(std::uint32_t a_frame) noexcept;
-	void RecordShaderInjectionD3DBinds(std::uint32_t a_count = 1) noexcept;
 	// Bind to the active scope's stage (pixel without a scope); capture overwritten engine slots.
 	void BindInjectionShaderResources(ID3D11DeviceContext*, UINT, UINT, ID3D11ShaderResourceView* const*) noexcept;
 	void BindInjectionSamplers(ID3D11DeviceContext*, UINT, UINT, ID3D11SamplerState* const*) noexcept;
 	void BindInjectionConstantBuffers(ID3D11DeviceContext*, UINT, UINT, ID3D11Buffer* const*) noexcept;
+	// Engine-unbound slots persist; any stage binds them via the change cache.
+	void BindHostConstantBuffers(ID3D11DeviceContext*, ShaderStage, UINT, UINT, ID3D11Buffer* const*) noexcept;
 	// The active draw scope restores the blend state; false outside a draw scope.
 	bool CaptureShaderInjectionBlendState(ID3D11DeviceContext*) noexcept;
 	// The active draw scope restores the render targets and depth view.
@@ -110,6 +112,9 @@ namespace cs::engine
 		std::uint16_t _released = 0;
 		bool _active = false;
 	};
+
+	// Render thread: replacements bound meanwhile compile with a_define too.
+	[[nodiscard]] util::ScopedValue<const ScopedShaderDefine*> ScopeShaderVariantDefine(const ScopedShaderDefine& a_define) noexcept;
 
 	class ScopedShaderInjectionBindings
 	{
@@ -157,7 +162,6 @@ namespace cs::engine
 		ID3D11DepthStencilView* _depth = nullptr;
 		bool _targetsCaptured = false;
 	};
-	using ScopedPixelShaderInjectionBindings = ScopedShaderInjectionBindings;
 
 	using ShaderInjectionDefines = std::map<std::string, std::string, std::less<>>;
 	using ShaderInjectionBindCallback = std::function<void(ID3D11DeviceContext*)>;
@@ -191,7 +195,6 @@ namespace cs::engine
 		std::size_t contributors = 0;
 		std::size_t observedComputeShaders = 0;
 		std::uint64_t computeBindCalls = 0;
-		ShaderInjectionDefines defines;
 		std::string publicationError;
 		std::uint64_t matches = 0;
 		std::uint64_t substitutions = 0;

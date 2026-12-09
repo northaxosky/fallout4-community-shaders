@@ -81,15 +81,9 @@ namespace cs::engine
 	bool ShaderCompileBlocksPlay()
 	{
 		// The setting is file-only, so one read serves the session.
-		static const bool blocks = [] {
-			std::string error;
-			const bool background = settings::ParseCoreSection(
-				settings::core::kShaderCache, feature_config::GetRoot(), "shader_cache", error)
-			                            .backgroundCompilation;
-			if (!error.empty())
-				L->warn("{}; using the default", error);
-			return !background;
-		}();
+		static const bool blocks = !settings::ParseCoreSection(
+			settings::core::kShaderCache, feature_config::GetRoot(), "shader_cache")
+		                                .backgroundCompilation;
 		return blocks;
 	}
 

@@ -78,6 +78,8 @@ namespace cs
 		// Framework-owned live switch; opt-outs are always switched on.
 		virtual bool SupportsEnableToggle() const { return true; }
 		virtual bool DefaultEnabled() const { return true; }
+		// The `load` value when the TOML has none; existing users get it too.
+		virtual bool DefaultLoaded() const { return false; }
 		// Effective state: the switch, unless shader ownership suspends the feature.
 		bool IsEnabled() const noexcept
 		{
@@ -400,6 +402,8 @@ namespace cs
 			std::string_view a_phase,
 			std::string& a_error,
 			const settings::ComparisonKey* a_key = nullptr);
+		// Drops override values the feature cannot read; one warning each.
+		static void SanitizeOverrides(const Feature& a_feature, toml::table& a_overrides, std::vector<std::string>& a_warnings);
 		// Absent keys mean the default; `enabled` composes in.
 		std::optional<settings::PreparedLiveSettings> PrepareLiveSettingsFromOverrides(
 			Feature& a_feature,
@@ -463,7 +467,7 @@ namespace cs
 		std::string _ownershipSummary;
 	};
 
-	// A static instance registers T; registration order is lifecycle order.
+	// A static instance registers T; kAllFeatureKeys order is lifecycle order.
 	template <class T>
 	struct AutoRegister
 	{

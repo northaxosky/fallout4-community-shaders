@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <exception>
+#include <format>
+#include <string>
 #include <utility>
 
 #include <REX/TScopeExit.h>
@@ -10,7 +12,6 @@
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/D3D11FlipPresenter.h"
-#include "Render/InterfaceLayer.h"
 #include "Render/TemporalPipeline.h"
 
 namespace cs::render
@@ -18,6 +19,24 @@ namespace cs::render
 	namespace
 	{
 		auto* L = cs::log::Get("cs.render.presentationhost");
+
+		constexpr UINT kInheritedFlags =
+			DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+
+		[[nodiscard]] bool SupportsTearing(IDXGIAdapter& a_adapter) noexcept
+		{
+			winrt::com_ptr<IDXGIFactory5> factory;
+			BOOL tearing = FALSE;
+			return SUCCEEDED(a_adapter.GetParent(IID_PPV_ARGS(factory.put()))) &&
+			       SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))) &&
+			       tearing;
+		}
+
+		[[nodiscard]] temporal::ProviderResult HostFailure(std::string a_message, HRESULT a_result)
+		{
+			return temporal::ProviderResult::FailHresult(
+				std::move(a_message), temporal::FailureDomain::kTransport, a_result);
+		}
 	}  // namespace
 
 	PresentationHost::~PresentationHost()
@@ -25,7 +44,7 @@ namespace cs::render
 		(void)Rollback();
 	}
 
-	HRESULT PresentationHost::Initialize(InteropBridge& a_bridge,
+	temporal::ProviderResult PresentationHost::Initialize(InteropBridge& a_bridge,
 		ID3D11Device* a_device, ID3D11DeviceContext* a_context,
 		const DXGI_SWAP_CHAIN_DESC& a_desc, temporal::IFrameGenerationProvider* a_provider,
 		TemporalPresentationCallbacks a_callbacks)
@@ -33,11 +52,11 @@ namespace cs::render
 		if (_published || !a_device || !a_context || !a_desc.OutputWindow ||
 			(a_desc.BufferDesc.Format != DXGI_FORMAT_UNKNOWN &&
 				a_desc.BufferDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM)) {
-			return E_INVALIDARG;
+			return HostFailure("The game's swap chain description is unsupported.", E_INVALIDARG);
 		}
 		const HRESULT rollbackResult = Rollback();
 		if (FAILED(rollbackResult)) {
-			return rollbackResult;
+			return HostFailure("The previous presenter could not be released.", rollbackResult);
 		}
 		_bridge = &a_bridge;
 		features::ReShadeRuntime::Arm();
@@ -47,6 +66,8 @@ namespace cs::render
 		_presenterFallback.reset();
 		_proxyDesc = a_desc;
 
+		std::string_view step = "The game device could not be queried";
+		std::string exception;
 		HRESULT result = S_OK;
 		try {
 			DX::ThrowIfFailed(a_device->QueryInterface(IID_PPV_ARGS(_device11.put())));
@@ -59,6 +80,7 @@ namespace cs::render
 			DXGI_ADAPTER_DESC adapterDesc{};
 			_adapterVendorId = SUCCEEDED(adapter->GetDesc(&adapterDesc)) ? adapterDesc.VendorId : 0;
 
+			step = "The swap chain request could not be prepared";
 			// Chosen before the format: an R10 chain nothing fills presents nothing.
 			if (_hdrContainer && !_hdrCompose.Initialize(*_device11)) {
 				L->error("HDR compose is unavailable; presenting SDR");
@@ -72,7 +94,7 @@ namespace cs::render
 				.width = a_desc.BufferDesc.Width,
 				.height = a_desc.BufferDesc.Height,
 				.format = _hdrContainer ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM,
-				.flags = a_desc.Flags
+				.flags = (a_desc.Flags & kInheritedFlags) | (SupportsTearing(*adapter) ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0)
 			};
 			if (!request.width || !request.height) {
 				RECT client{};
@@ -95,6 +117,7 @@ namespace cs::render
 				}
 			}
 			if (!_presenter) {
+				step = "The D3D11 flip presenter could not be created";
 				// Beneath ReShade's proxy: the adopt path alone attaches its runtime.
 				const auto chainDevice = features::ReShadeRuntime::NativeDevice(*a_device);
 				// ReShade's copy follows the chain format: fp16 scRGB for HDR.
@@ -108,6 +131,7 @@ namespace cs::render
 				}
 			}
 			if (SUCCEEDED(result)) {
+				step = "The proxy surfaces could not be created";
 				_proxyDesc = swap_chain_facade::BuildDescription(a_desc, _presenter->Desc());
 				Surfaces surfaces;
 				result = CreateSurfaces(_presenter->Desc().Width, _presenter->Desc().Height, surfaces);
@@ -115,19 +139,17 @@ namespace cs::render
 					_proxyBuffer = std::move(surfaces.proxy);
 					_hdrOutput = std::move(surfaces.hdrOutput);
 					_scRgbOutput = std::move(surfaces.scRgbOutput);
-					_hdrScene = std::move(surfaces.hdrScene);
 				}
 			}
 		} catch (const std::exception& e) {
-			L->error("Presentation host creation failed: {}", e.what());
-			result = E_FAIL;
+			exception = e.what();
 		} catch (...) {
-			L->error("Presentation host creation raised a non-standard exception");
-			result = E_FAIL;
+			exception = "non-standard exception";
 		}
-		if (FAILED(result)) {
+		if (FAILED(result) || !exception.empty()) {
 			const HRESULT cleanupResult = Rollback();
-			return FAILED(cleanupResult) ? cleanupResult : result;
+			return HostFailure(exception.empty() ? std::format("{}.", step) : std::format("{}: {}.", step, exception),
+				FAILED(cleanupResult) ? cleanupResult : result);
 		}
 		if (_hdrContainer && _callbacks.queryHdrOutput) {
 			_presenter->ApplyHdrColorSpace(_callbacks.queryHdrOutput());
@@ -136,9 +158,8 @@ namespace cs::render
 		_proxy.attach(new DXGISwapChainProxy(*this, *_presenter->Chain()));
 		_published = true;
 		features::ReShadeRuntime::GuardWindow(a_desc.OutputWindow);
-		if (_frameGeneration && _bridge->GetCaptureDevice() && _callbacks.bindD3D12CaptureTarget) {
-			_captureDevice12.copy_from(_bridge->GetCaptureDevice());
-			_callbacks.bindD3D12CaptureTarget(_captureDevice12.get(), a_desc.OutputWindow);
+		if (_frameGeneration && _bridge->NativeDevice() && _callbacks.bindD3D12CaptureTarget) {
+			_callbacks.bindD3D12CaptureTarget(_bridge->NativeDevice(), a_desc.OutputWindow);
 			_captureBound = true;
 		}
 		_presentationBound = true;
@@ -146,19 +167,19 @@ namespace cs::render
 		ClearSurfaces();
 		_presenter->ClearInputs(*_context11);
 		const auto& chain = _presenter->Desc();
-		L->info("Published the D3D11-facing facade at {}x{}, format {}, HDR container {}, on the {} presenter",
+		L->info("Published the D3D11-facing facade at {}x{}, format {}, HDR container {}, tearing {}, on the {} presenter",
 			chain.Width, chain.Height, static_cast<unsigned>(chain.Format), _hdrContainer,
+			(chain.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0,
 			_frameGeneration ? "D3D12 frame-generation" : "D3D11 flip");
-		return S_OK;
+		return temporal::ProviderResult::Ok();
 	}
 
 	HRESULT PresentationHost::Rollback() noexcept
 	{
 		if (_captureBound && _callbacks.unbindD3D12CaptureTarget) {
-			_callbacks.unbindD3D12CaptureTarget(_captureDevice12.get());
+			_callbacks.unbindD3D12CaptureTarget(_bridge->NativeDevice());
 		}
 		_captureBound = false;
-		_captureDevice12 = nullptr;
 		if (_callbacks.clearCapture) {
 			_callbacks.clearCapture();
 		}
@@ -174,13 +195,11 @@ namespace cs::render
 			// The GPU may still read these; the presenter retains its own.
 			InteropBridge::Retain(_proxyBuffer);
 			InteropBridge::Retain(_hdrOutput);
-			InteropBridge::Retain(_hdrScene);
 		}
 		_frameGeneration = nullptr;
 		_presenter.reset();
 		_proxyBuffer.reset();
 		_hdrOutput.reset();
-		_hdrScene.reset();
 		_scRgbOutput.reset();
 		if (std::exchange(_presentationBound, false) && _callbacks.unbindPresentation) {
 			_callbacks.unbindPresentation();
@@ -214,8 +233,6 @@ namespace cs::render
 		surfaces.proxy = SharedD3D11D3D12Texture::Create(
 			_device11.get(), device12, desc, "Upscaling/FrameGenerationProxy");
 		if (_hdrContainer) {
-			surfaces.hdrScene = SharedD3D11D3D12Texture::Create(
-				_device11.get(), device12, desc, "HDRDisplay/Scene");
 			desc.Format = _presenter->Desc().Format;
 			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 			surfaces.hdrOutput = SharedD3D11D3D12Texture::Create(
@@ -241,9 +258,6 @@ namespace cs::render
 		if (_proxyBuffer && _proxyBuffer->rtv11) {
 			_context11->ClearRenderTargetView(_proxyBuffer->rtv11.get(), clear);
 		}
-		if (_hdrScene && _hdrScene->rtv11) {
-			_context11->ClearRenderTargetView(_hdrScene->rtv11.get(), clear);
-		}
 	}
 
 	IDXGISwapChain* PresentationHost::GetProxy() const noexcept
@@ -268,7 +282,7 @@ namespace cs::render
 	bool PresentationHost::IsReady() const noexcept
 	{
 		return _published && _presenter && _presenter->IsReady() && _context11 &&
-		       _proxyBuffer && (!_hdrContainer || (_hdrOutput && _hdrScene)) && (!IsScRgbChain() || _scRgbOutput);
+		       _proxyBuffer && (!_hdrContainer || _hdrOutput) && (!IsScRgbChain() || _scRgbOutput);
 	}
 
 	bool PresentationHost::IsFrameGenerationReady() const noexcept
@@ -337,7 +351,7 @@ namespace cs::render
 	{
 		if (_presentationBound && _presenter && _callbacks.bindPresentation) {
 			const bool d3d12 = _frameGeneration != nullptr;
-			_callbacks.bindPresentation({ .device = d3d12 ? static_cast<IUnknown*>(_captureDevice12.get()) : _chainDevice11.get(),
+			_callbacks.bindPresentation({ .device = d3d12 ? static_cast<IUnknown*>(_bridge->NativeDevice()) : _chainDevice11.get(),
 				.api = d3d12 ? temporal::DeviceApi::kD3D12 : temporal::DeviceApi::kD3D11,
 				.adapterVendorId = _adapterVendorId,
 				.swapChain = _presenter->Chain(),
@@ -353,19 +367,12 @@ namespace cs::render
 		return features::ScRgbProxy{ .srv = a_color->srv11.get(), .rtv = a_color->rtv11.get(), .whiteNits = a_whiteNits };
 	}
 
-	hdr::SceneTarget PresentationHost::GetHdrSceneTarget() const noexcept
-	{
-		if (!_hdrContainer || !_hdrScene)
-			return {};
-		return { _hdrScene->texture11.get(), _hdrScene->srv11.get(), _hdrScene->rtv11.get() };
-	}
-
-	bool PresentationHost::ComposeToTarget(ID3D11ShaderResourceView& a_scene, ID3D11ShaderResourceView* a_interface,
-		ID3D11UnorderedAccessView& a_output, UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept
+	bool PresentationHost::ComposeToTarget(ID3D11ShaderResourceView& a_frame, ID3D11UnorderedAccessView& a_output,
+		UINT a_width, UINT a_height, const hdr::OutputSettings& a_settings) noexcept
 	{
 		if (!_hdrContainer || !_hdrCompose.IsReady() || !_context11)
 			return false;
-		_hdrCompose.Dispatch(*_context11, a_scene, a_interface, a_output, a_width, a_height, a_settings);
+		_hdrCompose.Dispatch(*_context11, a_frame, a_output, a_width, a_height, a_settings);
 		return true;
 	}
 
@@ -399,14 +406,9 @@ namespace cs::render
 	void PresentationHost::RenderReShadeEffects(ID3D11DeviceContext& a_context,
 		ID3D11Resource& a_color, ID3D11ShaderResourceView* a_depth, float a_hdrWhiteNits) noexcept
 	{
-		// Only the proxy, or the scene standing in for it, is what the game presents.
-		const SharedD3D11D3D12Texture* color = nullptr;
-		if (_proxyBuffer && &a_color == static_cast<ID3D11Resource*>(_proxyBuffer->texture11.get()))
-			color = _proxyBuffer.get();
-		else if (_hdrScene && &a_color == static_cast<ID3D11Resource*>(_hdrScene->texture11.get()))
-			color = _hdrScene.get();
-		if (color && PrepareReShade()) {
-			const auto scRgb = ScRgbFor(color, a_hdrWhiteNits, a_hdrWhiteNits > 0.0f);
+		// Only the proxy is what the game presents.
+		if (_proxyBuffer && &a_color == static_cast<ID3D11Resource*>(_proxyBuffer->texture11.get()) && PrepareReShade()) {
+			const auto scRgb = ScRgbFor(_proxyBuffer.get(), a_hdrWhiteNits, a_hdrWhiteNits > 0.0f);
 			_reshade.RenderEffects(a_context, a_color, a_depth, scRgb ? &*scRgb : nullptr);
 		}
 	}
@@ -429,21 +431,16 @@ namespace cs::render
 			.context = _context11.get(),
 			.compose = &_hdrCompose,
 			.proxy = _proxyBuffer.get(),
-			.scene = _hdrScene.get(),
 			.output = _hdrOutput.get(),
 			.scRgbOutput = _scRgbOutput.get(),
 			.width = _presenter->Desc().Width,
 			.height = _presenter->Desc().Height,
 			.hdr = _hdrContainer && _callbacks.queryHdrOutput ? _callbacks.queryHdrOutput() : hdr::OutputSettings{},
-			.hdrContainer = _hdrContainer,
-			// Consumed once per present; the scene texture holds this frame's scene.
-			.separated = _hdrContainer && InterfaceLayer::Get().ConsumeSeparated() && _hdrScene
+			.hdrContainer = _hdrContainer
 		};
 		if (PrepareReShade()) {
-			// A separated frame's proxy holds only the interface, composed after.
-			const auto* color = frame.separated ? frame.scene : frame.proxy;
-			const auto scRgb = ScRgbFor(color, frame.hdr.paperWhite, frame.hdr.enabled);
-			_reshade.Present(*_context11, *color->texture11, scRgb ? &*scRgb : nullptr);
+			const auto scRgb = ScRgbFor(frame.proxy, frame.hdr.FrameWhite(), frame.hdr.enabled);
+			_reshade.Present(*_context11, *frame.proxy->texture11, scRgb ? &*scRgb : nullptr);
 		}
 		return frame;
 	}
@@ -534,27 +531,20 @@ namespace cs::render
 		if (!Inner()) {
 			return DXGI_ERROR_INVALID_CALL;
 		}
-		// Exclusive is unsupported; Renderer::Begin retries until it reads it back.
-		_proxyDesc.Windowed = !a_fullscreen;
-		return S_OK;
+		// Exclusive fullscreen keeps native presentation; the facade is windowed.
+		return a_fullscreen ? DXGI_ERROR_NOT_CURRENTLY_AVAILABLE : S_OK;
 	}
 
 	HRESULT PresentationHost::GetFullscreenState(BOOL* a_fullscreen,
 		IDXGIOutput** a_target) noexcept
 	{
-		if (!a_fullscreen) {
-			if (a_target) {
-				*a_target = nullptr;
-			}
-			return E_POINTER;
-		}
-		*a_fullscreen = !_proxyDesc.Windowed;
 		if (a_target) {
 			*a_target = nullptr;
-			if (*a_fullscreen && FAILED(GetContainingOutput(a_target))) {
-				*a_target = nullptr;
-			}
 		}
+		if (!a_fullscreen) {
+			return E_POINTER;
+		}
+		*a_fullscreen = FALSE;
 		return S_OK;
 	}
 
@@ -742,7 +732,6 @@ namespace cs::render
 			_proxyBuffer = std::move(pending.proxy);
 			_hdrOutput = std::move(pending.hdrOutput);
 			_scRgbOutput = std::move(pending.scRgbOutput);
-			_hdrScene = std::move(pending.hdrScene);
 		}
 		_proxyDesc.BufferDesc.Width = resized.Width;
 		_proxyDesc.BufferDesc.Height = resized.Height;
@@ -753,10 +742,5 @@ namespace cs::render
 		_presenter->ClearInputs(*_context11);
 		render::TemporalPipeline::Get().OnDisplayResized(resized.Width, resized.Height);
 		return outcome.result;
-	}
-
-	HRESULT PresentationHost::GetContainingOutput(IDXGIOutput** a_output) noexcept
-	{
-		return Inner() ? Inner()->GetContainingOutput(a_output) : E_FAIL;
 	}
 }  // namespace cs::render

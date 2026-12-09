@@ -2,6 +2,7 @@
 #define FO4_SHARED_DATA_HLSLI
 
 #include "FO4/DebugViewOwners.h"
+#include "FO4/ShaderFixesFlags.h"
 
 namespace FO4SharedData
 {
@@ -25,7 +26,6 @@ namespace FO4SharedData
 		uint EnabledLightLimitFix;
 		uint EnabledMotionVectorFixes;
 		float WaterNormalMipBias;
-		float4 SunDiscDirection;
 		float4 SunGlareColor;
 		uint VanillaPBREnable;
 		uint VanillaPBREnableGGX;
@@ -38,7 +38,9 @@ namespace FO4SharedData
 		uint VanillaPBREnableEyeSpecialHandling;
 		uint VanillaPBRSplitMode;
 		uint VanillaPBRLiveEnvironment;
+		uint ShaderFixesFlags;
 		uint EnabledTruePBR;
+		uint3 pad3;
 	};
 #if defined(FO4CS_SUBSTRATE) && (defined(TERRAIN_SHADOWS_FULLSCREEN_DEBUG) || defined(WATER_EFFECTS_FULLSCREEN_DEBUG) || defined(SKYLIGHTING_FULLSCREEN_DEBUG))
 	Texture2D<float4> DebugTexture : register(t61);

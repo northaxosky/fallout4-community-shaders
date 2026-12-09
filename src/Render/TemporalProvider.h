@@ -72,6 +72,14 @@ namespace cs::render::temporal
 				.failureDomain = a_domain };
 		}
 
+		[[nodiscard]] static ProviderResult FailHresult(
+			std::string a_message, FailureDomain a_domain, HRESULT a_result)
+		{
+			auto failure = Fail(std::move(a_message), a_domain);
+			failure.hresult = a_result;
+			return failure;
+		}
+
 		[[nodiscard]] bool Succeeded() const noexcept
 		{
 			return code == ProviderResultCode::kSuccess;
@@ -408,13 +416,6 @@ namespace cs::render::temporal
 		[[nodiscard]] virtual ProviderResult DestroyAfterDrain() noexcept = 0;
 	};
 
-	enum class UiCompositionMode : std::uint8_t
-	{
-		kFinalColorOnly,
-		kHudlessAndFinal,
-		kHudlessAndPremultipliedLayer
-	};
-
 	enum class LatencyMarker : std::uint8_t
 	{
 		kInputSample,
@@ -647,9 +648,8 @@ namespace cs::render::temporal
 		D3D12RecordingContext recording;
 		D3D12GpuView depth;
 		D3D12GpuView motionVectors;
+		// Null when the interface is interpolated with the scene.
 		D3D12GpuView hudlessColor;
-		D3D12GpuView finalColor;
-		D3D12GpuView uiColorAndAlpha;
 		std::uint64_t realFrame = 0;
 		std::uint32_t renderWidth = 0;
 		std::uint32_t renderHeight = 0;
@@ -662,7 +662,8 @@ namespace cs::render::temporal
 		float peakLuminanceNits = 0.0f;
 		bool enabled = false;
 		bool resetHistory = false;
-		UiCompositionMode uiMode = UiCompositionMode::kFinalColorOnly;
+		// Fixed at capture; tells the presenter to pass no HUD-less frame.
+		bool interpolateUi = false;
 		FrameGenerationConfiguration configuration;
 		ColorContract color;
 		FrameGenerationCamera camera;
@@ -720,11 +721,6 @@ namespace cs::render::temporal
 			const FrameGenerationConfiguration&) const
 		{
 			return { .code = ProviderResultCode::kSuccess };
-		}
-		// The provider composites the interface itself; the back buffer is scene only.
-		[[nodiscard]] virtual bool PresentsSceneOnlyBackBuffer() const noexcept
-		{
-			return false;
 		}
 		[[nodiscard]] virtual bool IsAvailable() const noexcept
 		{

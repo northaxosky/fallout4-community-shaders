@@ -459,14 +459,9 @@ namespace cs::features
 		else
 			cs::engine::ClearOccluderScene();
 		if (readiness == CaptureState::kDisabled) {
-			if (!IsEnabled())
-				_wasEnabled = false;
 			_counters.skippedDisabled.fetch_add(1, std::memory_order_relaxed);
 			return CaptureState::kDisabled;
 		}
-		// Re-enabling must not show history from before the disabled stretch.
-		if (!std::exchange(_wasEnabled, true))
-			QueueReset(kResetEnable);
 		if (readiness == CaptureState::kInterior) {
 			_counters.skippedInterior.fetch_add(1, std::memory_order_relaxed);
 			return CaptureState::kInterior;
@@ -804,13 +799,14 @@ namespace cs::features
 		if (const auto reasons = _queuedReset.exchange(0, std::memory_order_acq_rel)) {
 			ResetSkylighting(cs::engine::GetImmediateContext());
 			_probeCounters.resets.fetch_add(1, std::memory_order_relaxed);
-			if (reasons & kResetLoad)
+			using cs::render::ResetReason;
+			if (reasons & static_cast<cs::render::ResetMask>(ResetReason::kLoad))
 				_probeCounters.resetsLoad.fetch_add(1, std::memory_order_relaxed);
 			if (reasons & kResetRebuild)
 				_probeCounters.resetsRebuild.fetch_add(1, std::memory_order_relaxed);
 			if (reasons & kResetEnable)
 				_probeCounters.resetsEnable.fetch_add(1, std::memory_order_relaxed);
-			if (reasons & kResetTeleport)
+			if (reasons & static_cast<cs::render::ResetMask>(ResetReason::kTeleport))
 				_probeCounters.resetsTeleport.fetch_add(1, std::memory_order_relaxed);
 			// FO4: capture can fail at load; the update waits for a fresh matrix.
 			_hasOcclusion = false;
@@ -823,7 +819,7 @@ namespace cs::features
 	{
 		// FO4 captures occlusion before the world-frame reset commits at the prepass.
 		if (const auto resets = cs::render::GetFrameState().resets & cs::render::kWorldAnchoredResets) {
-			QueueReset(resets & static_cast<cs::render::ResetMask>(cs::render::ResetReason::kLoad) ? kResetLoad : kResetTeleport);
+			QueueReset(static_cast<cs::render::ResetMask>(resets));
 			// A world jump re-walks the attached cells to prove the event-kept scene.
 			cs::engine::RequestOccluderSceneRebuild();
 			if (CaptureReadiness() == CaptureState::kCaptured)

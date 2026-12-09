@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# A superseded main push finishing last would prune the newer dev release.
+concurrency:
+  group: ${{ github.event_name == 'push' && format('{0}-{1}', github.workflow, github.ref) || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     name: Lint
@@ -127,19 +132,28 @@ jobs:
         run: xmake -y FO4CommunityShaders
 
       - name: Run unit tests
-        run: xmake test -g unit
+        run: xmake test -g unit --output-on-failure
 
       # Entries are keyed on recipe and compiler, and revalidated on every hit.
       - name: Restore shader compile cache
-        uses: actions/cache@v6
+        id: shader-cache
+        uses: actions/cache/restore@v6
         with:
           path: .shader-test-cache
           key: ${{ runner.os }}-shader-tests-${{ github.sha }}
           restore-keys: ${{ runner.os }}-shader-tests-
 
-      # Each suite already compiles on every core; cap concurrent suites at two.
+      # Each suite uses every core; overlap only pushes both toward the timeout.
       - name: Compile stock and feature shaders
-        run: xmake test -g shaders -j 2
+        run: xmake test -g shaders -j 1 --output-on-failure
+
+      # Save after failures too, so a timed-out cold run still warms the next.
+      - name: Save shader compile cache
+        if: always() && steps.shader-cache.outcome == 'success' && steps.shader-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .shader-test-cache
+          key: ${{ steps.shader-cache.outputs.cache-primary-key }}
 
       - name: Assemble package
         if: steps.release-info.outputs.publish == 'true'

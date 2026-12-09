@@ -166,6 +166,18 @@ namespace
 		return declaration ? declaration->GetShaderDefineOptions(a_target, true) : cs::engine::ShaderDefineOptions{};
 	}
 
+	// A draw scope compiles these on top of the contributions.
+	std::vector<const cs::engine::ScopedShaderDefine*> ScopedDefines(const cs::engine::ShaderFamilyDescriptor& a_family)
+	{
+		std::vector<const cs::engine::ScopedShaderDefine*> result;
+		for (const auto* define : cs::engine::GetScopedShaderDefineRegistry()) {
+			if (define->target == a_family.target && define->stage == a_family.stage &&
+				define->source == cs::engine::ResolveShaderSourceName(a_family))
+				result.push_back(define);
+		}
+		return result;
+	}
+
 	auto ReflectSignature(const auto& a_bytecode, bool a_input)
 	{
 		winrt::com_ptr<ID3D11ShaderReflection> reflection;
@@ -276,6 +288,8 @@ namespace
 				if (const auto options = FullscreenDebugOptions(contribution, family.target); !options.empty())
 					CompileStage(family, a_shaderRoot, AllContributions(true), a_runtime, options);
 			}
+			for (const auto* define : ScopedDefines(family))
+				CompileStage(family, a_shaderRoot, AllContributions(true), a_runtime, { { define->name, "1" } });
 			if (family.stage != cs::engine::ShaderStage::kCompute &&
 				std::ranges::any_of(cs::shader_test::GetFeatureShaderContributions(), [&](const auto& contribution) {
 					return contribution.targetId == family.target && contribution.requiresGraphicsPair;
@@ -310,6 +324,10 @@ namespace
 				CompileStage(family, a_shaderRoot, Contributions(&contribution, 1), a_runtime);
 				if (const auto options = FullscreenDebugOptions(contribution, family.target); !options.empty())
 					CompileStage(family, a_shaderRoot, Contributions(&contribution, 1), a_runtime, options);
+				for (const auto* define : ScopedDefines(family)) {
+					if (define->owner == contribution.feature->GetShaderDefineDeclaration())
+						CompileStage(family, a_shaderRoot, Contributions(&contribution, 1), a_runtime, { { define->name, "1" } });
+				}
 			} catch (const std::exception& error) {
 				return contribution.contributor + ": " + FirstErrorLine(error.what());
 			}
