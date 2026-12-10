@@ -1802,11 +1802,10 @@ struct PS_OUTPUT
 			surface.baseColor = TruePBRPrepass::WetDarkening(surface.baseColor, surface.metallic, wetDarkening);
 
 #		if BLEND
-			// FO4: upstream's stochasticBlend (Lighting.hlsl:3414); class travels with gloss.
-			const float stochasticBlend = screenNoise * screenNoise < output.albedo.w ? 1.0 : 0.0;
-			output.albedo.xyz = surface.baseColor;
-			output.normalOct.w = stochasticBlend;
-			output.auxA = float4(1.0 - surface.roughness, 0.0, 0.0, stochasticBlend);
+			const TruePBRPrepass::Blended blended = TruePBRPrepass::Blend(surface, output.albedo.w, screenNoise);
+			output.albedo = blended.albedo;
+			output.normalOct.w = blended.normalAlpha;
+			output.auxA = blended.gloss;
 #		else
 			output.albedo = float4(surface.baseColor, 0.0);
 			output.auxA = float4(1.0 - surface.roughness, 0.0, 0.0, TruePBRRecord::ClassTag / 255.0);

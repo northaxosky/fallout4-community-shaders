@@ -1,12 +1,17 @@
 #include "DecalHooks.h"
 
-#include "MaterialRegistry.h"
+#include "../Shaders/FO4/TruePBR/Record.h"
+#include "Log.h"
 #include "MaterialTags.h"
 #include "RecordTextures.h"
+#include "Render/Engine.h"
 #include "Render/HookRegistry.h"
+#include "Render/PrepassExtraTargets.h"
 #include "ShaderDataSwap.h"
 #include "TextureSetHooks.h"
 
+#include "RE/B/BSDFCompositeShader.h"
+#include "RE/B/BSDeferredDecal.h"
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSLightingShaderMaterialBase.h"
 #include "RE/B/BSLightingShaderProperty.h"
@@ -15,15 +20,30 @@
 #include "RE/B/BSTriShape.h"
 #include "RE/D/DECAL_CREATION_DATA.h"
 #include "RE/N/NiAlphaProperty.h"
+#include "RE/N/NiTexture.h"
 
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 
 namespace cs::features::true_pbr
 {
 	namespace
 	{
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+		using RE::BSDeferredDecal::BSDFDecal;
+
+		auto* L = cs::log::Get("cs.feature.truepbr");
+
+		// The engine never fills handle 5; the RMAOS there joins the group key.
+		constexpr std::size_t kRmaosHandle = 5;
+		constexpr std::uint32_t kRmaosSlot = 12;
+
+		DecalShadingEnabled g_shadingEnabled = nullptr;
+		// Render thread only.
+		RecordId g_groupRecord = 0;
+		std::atomic_flag g_keyMismatchWarned;
 
 		// The ctor runs on job threads; projection runs later from the queue.
 		class PendingDecals
@@ -94,6 +114,70 @@ namespace cs::features::true_pbr
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		// Slot 7's request arguments, as InitializeNonSkinnedDecal passes them.
+		void AttachRmaos(BSDFDecal& a_decal, const MaterialRecord& a_record)
+		{
+			const auto& path = a_record.material.Texture(PbrTexture::kRmaos);
+			RE::BSTextureDB::RHandleType handle{};
+			if (RE::BSTextureDB::Request(path.c_str(), handle, true, false, 0, 0, false, false, true) == 1 || !handle.entry)
+				return;
+			const auto expected = TextureRequestID(path.c_str());
+			if (expected && handle.entry->name != *expected && !g_keyMismatchWarned.test_and_set())
+				L->warn("TruePBR decal RMAOS '{}' resolved to a different texture entry; its decals stay vanilla.", path);
+			a_decal.textureHandles[kRmaosHandle].entry = std::exchange(handle.entry, nullptr);
+		}
+
+		// The texture set exists only at construction; handle 5 carries it on.
+		struct BSDFDecal_Ctor
+		{
+			static BSDFDecal* thunk(BSDFDecal* a_this, const RE::NiPoint3& a_origin, const RE::NiMatrix3& a_projection, RE::DECAL_CREATION_DATA& a_data, RE::BSTextureDB::RHandleType* a_handles, std::uint16_t a_stencilRef)
+			{
+				auto* decal = func(a_this, a_origin, a_projection, a_data, a_handles, a_stencilRef);
+				if (const auto* record = a_data.texSet ? FindTextureSetRecord(*a_data.texSet) : nullptr)
+					AttachRmaos(*decal, *record);
+				return decal;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// Restored decals carry only their handles, so the key is their IDs.
+		const MaterialRecord* FindGroupRecord(const BSDFDecal& a_first)
+		{
+			const auto* base = a_first.textureHandles[0].entry;
+			const auto* normal = a_first.textureHandles[1].entry;
+			const auto* rmaos = a_first.textureHandles[kRmaosHandle].entry;
+			return base && normal && rmaos ? FindDecalRecord({ base->name, normal->name, rmaos->name }) : nullptr;
+		}
+
+		// Mirrors the engine's handle 7 write to t12 with the RMAOS.
+		bool BindRmaos(BSDFDecal& a_first)
+		{
+			RE::NiPointer<RE::NiTexture> texture;
+			RE::BSTextureDB::GetTextureFromHandle(texture, a_first.textureHandles[kRmaosHandle]);
+			if (!texture || !texture->rendererTexture)
+				return false;
+			engine::SetPixelShaderTexture(kRmaosSlot, *texture->rendererTexture, RE::BSGraphics::TextureAddressMode::kClamp_S_Clamp_T, RE::BSGraphics::TextureFilterMode::kAniso);
+			return true;
+		}
+
+		// One call per group; every member shares the first decal's handles.
+		struct BSDFCompositeShader_SetupDecalGeometry
+		{
+			static bool thunk(RE::BSDFCompositeShader* a_this, BSDFDecal* a_first, std::uint32_t a_startIndex, bool a_decalProjNormal)
+			{
+				const bool began = func(a_this, a_first, a_startIndex, a_decalProjNormal);
+				const auto* record = began && a_first && g_shadingEnabled() ? FindGroupRecord(*a_first) : nullptr;
+				const bool pbr = record && BindRmaos(*a_first);
+				// A PBR base color blends by alpha, as 5C forces for skinned decals.
+				if (pbr && a_first->multiplicative)
+					engine::SetAlphaBlendMode(RE::BSGraphics::AlphaBlendMode::kAlpha);
+				g_groupRecord = pbr ? record->id : RecordId{ 0 };
+				engine::SetPrepassBlendedClass(pbr ? static_cast<std::uint8_t>(TruePBRRecord::ClassTag) : 0);
+				return began;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		// The decal geometry exists only after the engine projects it.
 		struct BSTempEffectGeometryDecal_DecalProjection
 		{
@@ -107,11 +191,21 @@ namespace cs::features::true_pbr
 		};
 	}
 
-	bool InstallDecalHooks()
+	bool InstallDecalHooks(DecalShadingEnabled a_enabled)
 	{
 		static bool ctor = false;
 		static bool projection = false;
+		static bool deferredCtor = false;
+		static bool setup = false;
+		g_shadingEnabled = a_enabled;
 		return engine::EnsureDetourInstalled<BSTempEffectGeometryDecal_Ctor>(ctor, RE::ID::BSTempEffectGeometryDecal::Ctor, "BSTempEffectGeometryDecal::BSTempEffectGeometryDecal") &&
-		       engine::EnsureDetourInstalled<BSTempEffectGeometryDecal_DecalProjection>(projection, RE::ID::BSTempEffectGeometryDecal::DecalProjection, "BSTempEffectGeometryDecal::DecalProjection");
+		       engine::EnsureDetourInstalled<BSTempEffectGeometryDecal_DecalProjection>(projection, RE::ID::BSTempEffectGeometryDecal::DecalProjection, "BSTempEffectGeometryDecal::DecalProjection") &&
+		       engine::EnsureDetourInstalled<BSDFDecal_Ctor>(deferredCtor, RE::ID::BSDeferredDecal::BSDFDecal::Ctor, "BSDeferredDecal::BSDFDecal::BSDFDecal") &&
+		       engine::EnsureDetourInstalled<BSDFCompositeShader_SetupDecalGeometry>(setup, RE::ID::BSDFCompositeShader::SetupDecalGeometry, "BSDFCompositeShader::SetupDecalGeometry");
+	}
+
+	RecordId DecalGroupRecord() noexcept
+	{
+		return g_groupRecord;
 	}
 }

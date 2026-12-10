@@ -4,9 +4,12 @@
 #include "FO4/FO4ShaderData.hlsli"
 #include "FO4/TruePBR/Record.h"
 
+// FO4: a composite includer has PBRMath in the TruePBR adapter's namespace.
+#ifndef __PBR_MATH_HLSL__
 // FO4: PBRMath reads this in thin-surface code the prepass never calls.
 static const uint PBRFlags = 0;
-#include "Common/PBRMath.hlsli"
+#	include "Common/PBRMath.hlsli"
+#endif
 
 namespace TruePBRPrepass
 {
@@ -48,6 +51,25 @@ namespace TruePBRPrepass
 		surface.f0 = lerp(rmaos.www, base, surface.metallic.xxx);
 		surface.baseColor = Color::LinearToPBRMaterial(base) * (1.0 - surface.metallic);
 		return surface;
+	}
+
+	// Outputs a blended draw writes; F0 and AO blend by coverage beside them.
+	struct Blended
+	{
+		float4 albedo;      // MRT0, by coverage
+		float normalAlpha;  // MRT1 alpha
+		float4 gloss;       // MRT3: gloss and the class
+	};
+
+	// FO4: upstream's stochasticBlend (Lighting.hlsl:3414); class travels with gloss.
+	Blended Blend(Surface a_surface, float a_coverage, float a_noise)
+	{
+		const float stochasticBlend = a_noise * a_noise < a_coverage ? 1.0 : 0.0;
+		Blended blended;
+		blended.albedo = float4(a_surface.baseColor, a_coverage);
+		blended.normalAlpha = stochasticBlend;
+		blended.gloss = float4(1.0 - a_surface.roughness, 0.0, 0.0, stochasticBlend);
+		return blended;
 	}
 
 	// Lighting.hlsl:2823-2843; FO4: inverts pow(color * scale, 2.2).

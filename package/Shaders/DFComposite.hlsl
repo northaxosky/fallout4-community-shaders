@@ -27,6 +27,9 @@
 #include "FO4/TruePBRConsumer.hlsli"
 #ifdef FO4_TRUE_PBR
 #	include "FO4/TruePBR/Composite.hlsli"
+#	if defined(BSDFCOMPOSITE_PS_SSS_MRT_RECORD_NORMAL) || defined(BSDFCOMPOSITE_PS_SSS_MRT_SURFACE_CONTACT)
+#		include "FO4/TruePBR/Decal.hlsli"
+#	endif
 #endif
 
 float3 AuthoredEnvironment(TextureCubeArray<float4> probe, SamplerState probeSampler, float3 direction, float lod,
@@ -3252,11 +3255,20 @@ struct PS_OUTPUT
 	float4 normal: SV_Target1;
 	float4 material: SV_Target2;
 	float4 auxiliary: SV_Target3;
+#	if defined(FO4_TRUE_PBR)
+	float4 aux: SV_Target6;
+	float4 f0: SV_Target7;
+#	endif
 };
 
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT output;
+#	if defined(FO4_TRUE_PBR)
+	// Debug returns write zero coverage, keeping the material beneath.
+	output.aux = 0.0;
+	output.f0 = 0.0;
+#	endif
 	float4 projectionRow0 = g_decalRecords[input.decalIndex].projectionRow0;
 	float4 projectionRow1 = g_decalRecords[input.decalIndex].projectionRow1;
 	float4 projectionRow2 = g_decalRecords[input.decalIndex].projectionRow2;
@@ -3447,6 +3459,18 @@ PS_OUTPUT main(PS_INPUT input)
 	output.material.x = 0.0;
 	output.material.y = cb2[3].y / 255.0;
 	output.auxiliary = float4(auxiliary, 0.0, alpha);
+#	if defined(FO4_TRUE_PBR)
+#		if WAVE5B_RECORD_NORMAL_HAS_MATERIAL_FADE
+	// FO4: the prepass wetness rule; the native fade marks a wet technique.
+	const float pbrWetness = disableMaterialFade ? 0.0 : saturate(WorldWetnessAndRainTransition.x);
+#		else
+	const float pbrWetness = 0.0;
+#		endif
+	// FO4: a PBR group's t12 holds the record's RMAOS.
+	const float4 pbrRmaos = g_tDecalAux.SampleLevel(g_sDecalAux, projectedPosition.xy, decalLod);
+	TruePBRDecal::Shade(input.position.xy, decalColor.xyz, pbrRmaos, alpha, pbrWetness, 1.0,
+		output.color, output.normal, output.material, output.auxiliary, output.aux, output.f0);
+#	endif
 	return output;
 }
 #endif
@@ -3568,11 +3592,20 @@ struct PS_OUTPUT
 	float4 normal: SV_Target1;
 	float4 material: SV_Target2;
 	float4 auxiliary: SV_Target3;
+#	if defined(FO4_TRUE_PBR)
+	float4 aux: SV_Target6;
+	float4 f0: SV_Target7;
+#	endif
 };
 
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT output;
+#	if defined(FO4_TRUE_PBR)
+	// Debug returns write zero coverage, keeping the material beneath.
+	output.aux = 0.0;
+	output.f0 = 0.0;
+#	endif
 	float4 projectionRow0 = g_decalRecords[input.decalIndex].projectionRow0;
 	float4 projectionRow1 = g_decalRecords[input.decalIndex].projectionRow1;
 	float4 projectionRow2 = g_decalRecords[input.decalIndex].projectionRow2;
@@ -3799,6 +3832,23 @@ PS_OUTPUT main(PS_INPUT input)
 	output.material.x = 0.0;
 	output.material.y = cb2[3].y / 255.0;
 	output.auxiliary = float4(auxiliary, 0.0, alpha);
+#	if defined(FO4_TRUE_PBR)
+#		if WAVE5B_SURFACE_CONTACT_HAS_MATERIAL_FADE
+	// FO4: the prepass wetness rule; the native fade marks a wet technique.
+	const float pbrWetness = disableMaterialFade ? 0.0 : saturate(WorldWetnessAndRainTransition.x);
+#		else
+	const float pbrWetness = 0.0;
+#		endif
+#		if WAVE5B_SURFACE_CONTACT_HAS_T2
+	const float pbrShade = contactShadow;
+#		else
+	const float pbrShade = 1.0;
+#		endif
+	// FO4: a PBR group's t12 holds the record's RMAOS.
+	const float4 pbrRmaos = g_tDecalAux.SampleLevel(g_sDecalAux, projectedPosition.xy, decalLod);
+	TruePBRDecal::Shade(input.position.xy, decalColor.xyz, pbrRmaos, alpha, pbrWetness, pbrShade,
+		output.color, output.normal, output.material, output.auxiliary, output.aux, output.f0);
+#	endif
 	return output;
 }
 #endif

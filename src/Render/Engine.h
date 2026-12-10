@@ -520,6 +520,19 @@ namespace cs::engine
 		}
 	}
 
+	// Mirrors the engine's alpha blend mode write and its dirty bit.
+	inline void SetAlphaBlendMode(RE::BSGraphics::AlphaBlendMode a_mode) noexcept
+	{
+		auto* context = GetActiveContext();
+		if (!context)
+			return;
+		auto& state = context->shadowState;
+		if (state.alphaBlendMode == a_mode)
+			return;
+		state.alphaBlendMode = a_mode;
+		state.stateUpdateFlags |= std::to_underlying(RE::BSGraphics::ShaderFlags::DIRTY_BLEND_STATE);
+	}
+
 	[[nodiscard]] inline ID3D11Texture2D* GetRenderTargetTexture(RE::BSGraphics::RenderTargetID a_renderTarget)
 	{
 		auto* target = ResolveRenderTarget(a_renderTarget);

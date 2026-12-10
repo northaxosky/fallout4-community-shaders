@@ -113,6 +113,9 @@ namespace cs::render
 	inline constexpr SlotBlock kTerrainBlendingReplaySlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TerrainBlendingDraw" } };
 	inline constexpr SlotBlock kTruePBRRecordTableSlot{ SlotKind::kTexture, kSlotPixel, true, 68, { "Records" } };
+	// Per decal group; disjoint from the prepass's b8 replay buffer.
+	inline constexpr SlotBlock kTruePBRDecalDrawSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
+		{ "TruePBRDecalDraw" } };
 	// Stock DFComposite's probe cube.
 	inline constexpr SlotBlock kVanillaPbrAuthoredCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 8, { "g_tIblProbeCube" } };
 	inline constexpr SlotBlock kVolumetricShadowsMapSlot{ SlotKind::kTexture, kSlotPixel, true, 18, { "SharedShadowMap" } };
@@ -167,7 +170,7 @@ namespace cs::render
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kTruePBRF0Slot,
-		&kTruePBRRecordTableSlot, &kGBufferViewSlot, &kIblSHSlot, &kSsgiConsumerSlot, &kSkylightingProbeSlot,
+		&kTruePBRRecordTableSlot, &kTruePBRDecalDrawSlot, &kGBufferViewSlot, &kIblSHSlot, &kSsgiConsumerSlot, &kSkylightingProbeSlot,
 		&kSkylightingCoverageSlot, &kSkylightingShadowVisibilitySlot, &kTerrainShadowsHeightSlot,
 		&kVanillaPbrEnvironmentSlot, &kLlfTiledSlot
 	};

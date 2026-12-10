@@ -40,6 +40,12 @@ namespace cs::features
 
 	namespace
 	{
+		// HLSL TruePBRDecalDraw in FO4/TruePBR/Decal.hlsli.
+		struct DecalLaneCB
+		{
+			std::uint32_t lane[4];
+		};
+
 		// RGB only: the F0 target has no alpha; the emissive alpha is kept.
 		constexpr std::uint8_t kRgbMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
 
@@ -57,6 +63,8 @@ namespace cs::features
 	void TruePBR::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
 		_records.Create();
+		_decalLane = std::make_unique<buffer::ConstantBuffer>(buffer::ConstantBufferDesc<DecalLaneCB>());
+		_decalLane->SetName("TruePBR/DecalLane");
 		BuildEmissiveClamp(a_device);
 	}
 
@@ -133,6 +141,21 @@ namespace cs::features
 			engine::BindInjectionShaderResources(a_context, render::kTruePBRRecordTableSlot.first, 1, &table);
 	}
 
+	// Decal roots render into MRT0-3, so they get the record and no G-buffer view.
+	void TruePBR::BindDecalGroup(ID3D11DeviceContext* a_context)
+	{
+		BindRecordTable(a_context);
+		if (!_decalLane)
+			return;
+		const std::uint32_t lane = true_pbr::DecalGroupRecord();
+		if (lane != _uploadedDecalLane) {
+			_decalLane->Update(DecalLaneCB{ { lane, 0, 0, 0 } });
+			_uploadedDecalLane = lane;
+		}
+		auto* buffer = _decalLane->CB();
+		engine::BindInjectionConstantBuffers(a_context, render::kTruePBRDecalDrawSlot, 1, &buffer);
+	}
+
 	bool TruePBR::RegisterMaterialTargets()
 	{
 		const auto active = [this] { return IsEnabled() && IsInjectionOperational(); };
@@ -155,6 +178,13 @@ namespace cs::features
 			// The prepass binds the record table, lighting the G-buffer.
 			if (a_registration.targetId == engine::ShaderInjectionTarget::kDeferredPrepass)
 				a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindRecordTable(a_context); };
+			else if (a_registration.targetId == engine::ShaderInjectionTarget::kBsdfComposite)
+				a_registration.bind = [this](ID3D11DeviceContext* a_context) {
+					if (engine::ActiveShaderInjectionVariantBinds(engine::ShaderInjectionTarget::kBsdfComposite, render::kTruePBRRecordTableSlot))
+						BindDecalGroup(a_context);
+					else
+						engine::BindGBufferViews(a_context);
+				};
 			else
 				a_registration.bind = [](ID3D11DeviceContext* a_context) { engine::BindGBufferViews(a_context); };
 		});
@@ -165,7 +195,7 @@ namespace cs::features
 		// Editor IDs are recorded as forms load, so the cache must precede game data.
 		engine::InstallEditorIDCache();
 		// Tag hooks first and the parse last, so a partial install tags nothing.
-		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallTextureSetHooks() || !true_pbr::InstallDecalHooks() || !true_pbr::InstallMaterialLoadHooks()) {
+		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallTextureSetHooks() || !true_pbr::InstallDecalHooks([]() noexcept { return GetSingleton()->EnabledThisFrame(); }) || !true_pbr::InstallMaterialLoadHooks()) {
 			FailLoad("True PBR material hooks failed to install.");
 			return;
 		}
@@ -184,7 +214,7 @@ namespace cs::features
 	void TruePBR::OnDataLoaded()
 	{
 		const auto sets = true_pbr::TextureSetStats();
-		Log()->info("Texture sets: {} probed, {} associated, {} cleared.", sets.probed, sets.associated, sets.cleared);
+		Log()->info("Texture sets: {} probed, {} associated, {} cleared, {} decal keys.", sets.probed, sets.associated, sets.cleared, sets.decalKeys);
 	}
 
 	bool TruePBR::ValidateInjectionPrerequisites(std::string& a_error)

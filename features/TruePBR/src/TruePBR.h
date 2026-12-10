@@ -7,6 +7,7 @@
 #include "Render/PrepassExtraTargets.h"
 #include "ShaderDefines.h"
 #include "TruePBRSettings.h"
+#include "Utils/CSBuffer.h"
 
 namespace cs::features
 {
@@ -38,6 +39,7 @@ namespace cs::features
 		bool ValidateInjectionPrerequisites(std::string&) override;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		void BindRecordTable(ID3D11DeviceContext*);
+		void BindDecalGroup(ID3D11DeviceContext*);
 		bool RegisterMaterialTargets();
 		void BuildEmissiveClamp(ID3D11Device*);
 		void ClampFallbackEmission();
@@ -47,6 +49,8 @@ namespace cs::features
 		const Settings& _settings = _live.Get();
 		std::optional<engine::PrepassExtraTargetId> _f0Target;
 		true_pbr::RecordTable _records;
+		std::unique_ptr<buffer::ConstantBuffer> _decalLane;
+		std::uint32_t _uploadedDecalLane = UINT32_MAX;
 		std::uint32_t _latchedFrame = UINT32_MAX;
 		bool _latchedEnabled = false;
 		std::atomic_bool _floatEmissiveRequested{ false };
