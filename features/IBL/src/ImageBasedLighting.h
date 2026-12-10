@@ -79,7 +79,7 @@ namespace cs::features
 		};
 		FrameState _frame;
 
-		// Two 3x1 R16G16B16A16_FLOAT textures: the SH coefficients of R, G and B.
+		// Two 4x1 R16G16B16A16_FLOAT textures: R, G and B SH, then the DALC ratio.
 		std::unique_ptr<buffer::Texture2D> _envSH, _skySH;
 		winrt::com_ptr<ID3D11ComputeShader> _projectCompute;
 		std::atomic_bool _resourcesReady{ false };
