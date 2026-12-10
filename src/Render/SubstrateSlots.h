@@ -79,6 +79,11 @@ namespace cs::render
 	// Per-draw; TerrainBlending reuses b8 in a disjoint PS.
 	inline constexpr SlotBlock kForwardDrawSlot{ SlotKind::kConstantBuffer, kSlotVertex | kSlotPixel, false, 8, { "PerShader" } };
 
+	// Vertex, by owner.
+	inline constexpr SlotBlock kGrassCollisionFieldSlot{ SlotKind::kTexture, kSlotVertex, true, 100, { "Collision" } };
+	// Stock Effect VS binds IndexedTextureData at b11.
+	inline constexpr SlotBlock kGrassCollisionConstantsSlot{ SlotKind::kConstantBuffer, kSlotVertex, false, 11, { "GrassCollisionPerFrame" } };
+
 	// Pixel, host-owned.
 	// Engine owns s0-s15; ShaderInjection binds this per draw, never per frame.
 	inline constexpr SlotBlock kLinearClampSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 13, { "LinearSampler" } };
@@ -157,6 +162,6 @@ namespace cs::render
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kIblSHSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kVanillaPbrEnvironmentSlot,
-		&kLlfTiledSlot
+		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
 	};
 }

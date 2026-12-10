@@ -117,8 +117,9 @@ namespace cs::render
 		std::uint32_t VanillaPBREnableEyeSpecialHandling = 0;
 		std::uint32_t VanillaPBRSplitMode = 0, VanillaPBRLiveEnvironment = 0;
 		std::uint32_t ShaderFixesFlags = 0;
+		std::uint32_t EnabledGrassCollision = 0, pad0[3]{};
 	};
-	static_assert(sizeof(FO4SharedDataCB) == 192);
+	static_assert(sizeof(FO4SharedDataCB) == 208);
 	static_assert(offsetof(FO4SharedDataCB, DebugOwner) == 0);
 	static_assert(offsetof(FO4SharedDataCB, DebugMode) == 4);
 	static_assert(offsetof(FO4SharedDataCB, EnabledSSR) == 8);
@@ -150,6 +151,7 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRSplitMode) == 180);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRLiveEnvironment) == 184);
 	static_assert(offsetof(FO4SharedDataCB, ShaderFixesFlags) == 188);
+	static_assert(offsetof(FO4SharedDataCB, EnabledGrassCollision) == 192);
 
 	[[nodiscard]] inline FrameDataCB PackFrameData(
 		const engine::WorldCameraRecord& a_camera, DirectX::XMFLOAT2 a_ratio,

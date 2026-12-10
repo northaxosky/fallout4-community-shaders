@@ -1748,6 +1748,13 @@ struct PS_OUTPUT
 #		define TREE_PREVIOUS_DISTANCE treeDistance
 #	endif
 
+#	if defined(GRASS_COLLISION) && GRASS && VC
+#		include "FO4/FO4ShaderData.hlsli"
+// FO4: b5 holds the shared substrate, so the field constants bind at b11.
+#		define GRASS_COLLISION_CBUFFER_REGISTER b11
+#		include "GrassCollision/GrassCollision.hlsli"
+#	endif
+
 cbuffer PerFrame_CB12 : register(b12)
 {
 	float4 WorldToView_row0;
@@ -2888,7 +2895,28 @@ VertexOutput main(VertexInput input)
 	output.position1 = world;
 	output.position2 = float4(previous, 1.0);
 #	else
-#		if GRASS && VC
+#		if GRASS && VC && defined(GRASS_COLLISION)
+	float4 projected = world;
+	// FO4: the contact field replaces the engine's four colliders, never both.
+	[branch] if (FO4SharedData::EnabledGrassCollision != 0)
+	{
+		float3 grassRest = TransformRows(World_row0, World_row1, World_row2, grassTranslation,
+			float4(grassPlaced + input.grass_origin.xyz, 1.0));
+		float3 grassCentre = TransformRows(World_row0, World_row1, World_row2, grassTranslation,
+			float4(input.grass_origin.xyz, 1.0));
+		float3 grassDisplacement, grassPreviousDisplacement;
+		GrassCollision::GetDisplacedPosition(grassRest, grassCentre, saturate(VERTEX_COLOR.a * 10.0),
+			smoothstep(2048.0, 0.0, length(grassRest)), false, 1.5, grassDisplacement, grassPreviousDisplacement);
+		// FO4: the bend moves the world and motion lanes, not only clip space.
+		world.xyz += grassDisplacement;
+		previous += grassPreviousDisplacement;
+		projected = world;
+	}
+	else
+	{
+		projected.xyz = CollideGrass(world.xyz, saturate(ceil(VERTEX_COLOR.a)));
+	}
+#		elif GRASS && VC
 	// The colliders only push the blade in clip space, so the world lane keeps its own place.
 	float4 projected =
 		float4(CollideGrass(world.xyz, saturate(ceil(VERTEX_COLOR.a))), world.w);

@@ -62,6 +62,8 @@ namespace
 			{ "HDRDisplay/PqToScRgbCS.hlsl" },
 			{ "HDRDisplay/ScalePS.hlsl", "ps_5_0" },
 
+			{ "GrassCollision/CollisionUpdateCS.hlsl" },
+
 			{ "IBL/DiffuseIBLCS.hlsl" },
 
 			{ "LightLimitFix/ClusterBuildingCS.hlsl" },
