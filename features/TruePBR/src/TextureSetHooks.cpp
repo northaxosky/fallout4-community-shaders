@@ -110,6 +110,12 @@ namespace cs::features::true_pbr
 		return engine::EnsureDetourInstalled<BGSTextureSet_GetTexturesFromMaterial>(installed, RE::ID::BGSTextureSet::GetTexturesFromMaterial, "BGSTextureSet::GetTexturesFromMaterial");
 	}
 
+	const MaterialRecord* FindTextureSetRecord(const RE::BGSTextureSet& a_set)
+	{
+		const char* path = a_set.materialData.materialPath.c_str();
+		return path && *path ? Records().Find(path) : nullptr;
+	}
+
 	TextureSetCounts TextureSetStats() noexcept
 	{
 		return { g_probed.load(std::memory_order_relaxed), g_associated.load(std::memory_order_relaxed), g_cleared.load(std::memory_order_relaxed) };

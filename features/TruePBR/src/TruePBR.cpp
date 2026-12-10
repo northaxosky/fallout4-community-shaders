@@ -1,5 +1,6 @@
 #include "TruePBR.h"
 
+#include "DecalHooks.h"
 #include "LoadNotices.h"
 #include "MaterialLoadHooks.h"
 #include "MaterialRegistry.h"
@@ -164,7 +165,7 @@ namespace cs::features
 		// Editor IDs are recorded as forms load, so the cache must precede game data.
 		engine::InstallEditorIDCache();
 		// Tag hooks first and the parse last, so a partial install tags nothing.
-		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallTextureSetHooks() || !true_pbr::InstallMaterialLoadHooks()) {
+		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallTextureSetHooks() || !true_pbr::InstallDecalHooks() || !true_pbr::InstallMaterialLoadHooks()) {
 			FailLoad("True PBR material hooks failed to install.");
 			return;
 		}
