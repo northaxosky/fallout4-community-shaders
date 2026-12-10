@@ -52,6 +52,9 @@ namespace cs::engine
 
 	CS_DECLARE_RENDER_HOOK(RegisterPostDeferredPrePass);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredPrePass);
+	// Around DrawWorld::DeferredDecals, the projected decal pass into MRT0-3.
+	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredDecals);
+	CS_DECLARE_RENDER_HOOK(RegisterPostDeferredDecals);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredLightsImpl);
 	CS_DECLARE_RENDER_HOOK(RegisterPostDeferredLightsImpl);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredComposite);

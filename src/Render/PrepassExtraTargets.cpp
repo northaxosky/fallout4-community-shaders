@@ -75,6 +75,7 @@ namespace cs::engine
 
 		// Render thread only.
 		PrepassExtraWritePhase g_phase = PrepassExtraWritePhase::kNative;
+		PrepassExtraWritePhase g_phaseBeforeDecals = PrepassExtraWritePhase::kNative;
 		std::uint8_t g_blendedClass = 0;
 		render::DerivedBlendStateCache g_blend{ "PrepassExtraTargets/Blend" };
 		std::atomic<std::uint64_t> g_finalizedDraws{ 0 };
@@ -94,7 +95,7 @@ namespace cs::engine
 			}
 		}
 
-		constexpr std::array<const char*, 4> kPhaseNames{ "native", "terrain-color", "terrain-data", "terrain-opaque" };
+		constexpr std::array<const char*, 5> kPhaseNames{ "native", "terrain-color", "terrain-data", "terrain-opaque", "decal" };
 
 		bool EnsureTexture(Entry& a_entry, const RE::BSGraphics::State& a_graphics)
 		{
@@ -115,6 +116,19 @@ namespace cs::engine
 			return false;
 		}
 
+		// The pass renders into the targets, so no stage may still sample them.
+		void UnpublishTargets(ID3D11DeviceContext* a_context)
+		{
+			ID3D11ShaderResourceView* none = nullptr;
+			for (const auto& entry : g_entries) {
+				if (entry.target.publishSlot) {
+					ForPublishStages(entry.target.publishStages, [&](ShaderStage a_stage) {
+						BindFrameShaderResources(a_context, a_stage, *entry.target.publishSlot, 1, &none);
+					});
+				}
+			}
+		}
+
 		void BeginPrepass()
 		{
 			for (auto& entry : g_entries)
@@ -122,15 +136,7 @@ namespace cs::engine
 			auto* context = GetImmediateContext();
 			if (!context)
 				return;
-			// The prepass renders into the target, so no stage may still sample it.
-			ID3D11ShaderResourceView* none = nullptr;
-			for (const auto& entry : g_entries) {
-				if (entry.target.publishSlot) {
-					ForPublishStages(entry.target.publishStages, [&](ShaderStage a_stage) {
-						BindFrameShaderResources(context, a_stage, *entry.target.publishSlot, 1, &none);
-					});
-				}
-			}
+			UnpublishTargets(context);
 			const auto* graphics = GetGraphicsState();
 			if (!graphics)
 				return;
@@ -233,7 +239,9 @@ namespace cs::engine
 					a_desc.RenderTarget[slot] = a_desc.RenderTarget[0];
 				a_desc.IndependentBlendEnable = TRUE;
 			};
-			if (a_phase == PrepassExtraWritePhase::kNative) {
+			if (a_phase == PrepassExtraWritePhase::kNative || a_phase == PrepassExtraWritePhase::kDecal) {
+				// Decals write material channels only; R and G keep the surface's.
+				const bool decal = a_phase == PrepassExtraWritePhase::kDecal;
 				bool changed = false;
 				const auto source = a_desc;
 				const auto effective = [&source](std::size_t a_slot) -> const TargetBlend& {
@@ -241,13 +249,13 @@ namespace cs::engine
 				};
 				const auto& holder = effective(kMaterialHolderSlot);
 				for (const auto& entry : g_entries) {
-					const auto coupled = entry.target.nativeRCoupled;
+					const auto coupled = decal ? std::uint8_t{ 0 } : entry.target.nativeRCoupled;
 					const auto material = entry.target.materialMask;
-					if (!coupled && !material)
+					if (!coupled && !material && !decal)
 						continue;
 					const auto& base = effective(entry.target.rtvSlot);
 					auto wanted = base;
-					auto mask = static_cast<std::uint8_t>(base.RenderTargetWriteMask);
+					auto mask = decal ? std::uint8_t{ 0 } : static_cast<std::uint8_t>(base.RenderTargetWriteMask);
 					mask = static_cast<std::uint8_t>((mask & kRedMask) ? mask | coupled : mask & ~coupled);
 					if (material) {
 						// A channel pair shares one equation; a coupled write wins.
@@ -302,7 +310,7 @@ namespace cs::engine
 			return a_desc;
 		}
 
-		void BindBlend(ID3D11DeviceContext* a_context, bool a_hair)
+		void BindBlend(ID3D11DeviceContext* a_context, ShaderInjectionTarget a_target, bool a_hair)
 		{
 			ID3D11BlendState* raw = nullptr;
 			FLOAT factor[4]{};
@@ -320,8 +328,8 @@ namespace cs::engine
 			}
 			const auto phase = g_phase;
 			// Only a variant with the PBR branch writes the stochastic coverage.
-			const bool claimed = g_blendedClass != 0 && phase == PrepassExtraWritePhase::kNative &&
-			                     ActiveShaderInjectionVariantBinds(ShaderInjectionTarget::kDeferredPrepass, render::kTruePBRRecordTableSlot);
+			const bool classPhase = phase == PrepassExtraWritePhase::kNative || phase == PrepassExtraWritePhase::kDecal;
+			const bool claimed = g_blendedClass != 0 && classPhase && ActiveShaderInjectionVariantBinds(a_target, render::kTruePBRRecordTableSlot);
 			const auto policy = static_cast<std::uint32_t>(phase) | (a_hair ? kHairPolicy : 0) | (claimed ? kClassPolicy : 0);
 			auto* const target = g_blend.Resolve(bound.get(), policy, [phase, a_hair, claimed](const D3D11_BLEND_DESC& a_desc) {
 				return DeriveBlend(a_desc, phase, a_hair, claimed);
@@ -359,7 +367,35 @@ namespace cs::engine
 			if (targets)
 				BindTargets(a_context);
 			g_finalizedDraws.fetch_add(1, std::memory_order_relaxed);
-			BindBlend(a_context, hair);
+			BindBlend(a_context, ShaderInjectionTarget::kDeferredPrepass, hair);
+		}
+
+		void ReleaseTargets(ID3D11DeviceContext* a_context, std::uint32_t a_count)
+		{
+			RebindReadyTargets(a_context, a_count, [](const Entry& a_entry, ID3D11RenderTargetView*& a_slot) {
+				const bool changed = a_slot == a_entry.texture->rtv.get();
+				if (changed)
+					a_slot = nullptr;
+				return changed;
+			});
+			// Nothing engine-side marks the unbind, so the next bind must not skip.
+			g_bindEpoch = UINT64_MAX;
+		}
+
+		// Only a decal root with the PBR branch declares the extra outputs.
+		void FinalizeDecalTargets(ID3D11DeviceContext* a_context)
+		{
+			const auto count = ReadyRenderTargetCount();
+			if (g_phase != PrepassExtraWritePhase::kDecal || count == 0)
+				return;
+			constexpr auto kTarget = ShaderInjectionTarget::kBsdfComposite;
+			if (!ActiveShaderInjectionVariantBinds(kTarget, render::kTruePBRRecordTableSlot)) {
+				ReleaseTargets(a_context, count);
+				return;
+			}
+			BindTargets(a_context);
+			g_finalizedDraws.fetch_add(1, std::memory_order_relaxed);
+			BindBlend(a_context, kTarget, false);
 		}
 
 		void PublishTargets()
@@ -368,12 +404,7 @@ namespace cs::engine
 			const auto count = ReadyRenderTargetCount();
 			if (!context || count == 0)
 				return;
-			RebindReadyTargets(context, count, [](const Entry& a_entry, ID3D11RenderTargetView*& a_slot) {
-				const bool changed = a_slot == a_entry.texture->rtv.get();
-				if (changed)
-					a_slot = nullptr;
-				return changed;
-			});
+			ReleaseTargets(context, count);
 			for (const auto& entry : g_entries) {
 				if (!entry.ready || !entry.target.publishSlot)
 					continue;
@@ -394,12 +425,30 @@ namespace cs::engine
 			g_blendedClass = 0;
 		}
 
+		void BeginDecals()
+		{
+			if (auto* context = GetImmediateContext())
+				UnpublishTargets(context);
+			g_phaseBeforeDecals = std::exchange(g_phase, PrepassExtraWritePhase::kDecal);
+		}
+
+		// A decal claim lives in its group's draw; the pass end clears it.
+		void EndDecals()
+		{
+			g_blendedClass = 0;
+			g_phase = g_phaseBeforeDecals;
+			PublishTargets();
+		}
+
 		bool EnsureHooked()
 		{
 			if (!g_hooked) {
 				g_hooked = RegisterPreDeferredPrePass(&BeginPrepass, kBeginPriority) &&
 				           RegisterPostDeferredPrePass(&PublishTargets) &&
-				           RegisterShaderInjectionFinalizer(ShaderInjectionTarget::kDeferredPrepass, &FinalizeTargets);
+				           RegisterPreDeferredDecals(&BeginDecals) &&
+				           RegisterPostDeferredDecals(&EndDecals) &&
+				           RegisterShaderInjectionFinalizer(ShaderInjectionTarget::kDeferredPrepass, &FinalizeTargets) &&
+				           RegisterShaderInjectionFinalizer(ShaderInjectionTarget::kBsdfComposite, &FinalizeDecalTargets);
 				if (g_hooked)
 					ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { &KeepBlendedClass, &ClearBlendedClass });
 			}

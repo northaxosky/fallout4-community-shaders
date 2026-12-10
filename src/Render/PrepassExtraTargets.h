@@ -30,7 +30,9 @@ namespace cs::engine
 		kNative,
 		kTerrainColor,
 		kTerrainData,
-		kTerrainOpaque
+		kTerrainOpaque,
+		// Projected decals: material channels and a claimed class only.
+		kDecal
 	};
 	inline constexpr std::size_t kTerrainWritePhases = 3;
 
