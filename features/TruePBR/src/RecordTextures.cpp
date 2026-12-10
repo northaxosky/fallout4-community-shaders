@@ -34,22 +34,26 @@ namespace cs::features::true_pbr
 		}
 	}
 
+	RE::NiPointer<RE::NiTexture> RequestRecordTexture(const MaterialRecord& a_record, PbrTexture a_source, bool a_srgb)
+	{
+		const auto& path = a_record.material.Texture(a_source);
+		if (path.empty())
+			return nullptr;
+		RE::NiPointer<RE::NiTexture> texture;
+		// The engine passes allowDegrade false on its loader threads.
+		RE::BSShaderManager::GetTexture(path.c_str(), true, texture, false, a_srgb, false);
+		if (!texture || engine::IsEngineDefaultTexture(texture.get())) {
+			Warn(a_record, a_source, path);
+			return nullptr;
+		}
+		return texture;
+	}
+
 	RecordTextureSet RequestRecordTextures(const MaterialRecord& a_record)
 	{
 		RecordTextureSet textures;
-		for (const auto& spec : kRecordTextures) {
-			const auto& path = a_record.material.Texture(spec.source);
-			if (path.empty())
-				continue;
-			RE::NiPointer<RE::NiTexture> texture;
-			// The engine passes allowDegrade false on its loader threads.
-			RE::BSShaderManager::GetTexture(path.c_str(), true, texture, false, spec.srgb, false);
-			if (!texture || engine::IsEngineDefaultTexture(texture.get())) {
-				Warn(a_record, spec.source, path);
-				continue;
-			}
-			textures[static_cast<std::size_t>(spec.target)] = std::move(texture);
-		}
+		for (const auto& spec : kRecordTextures)
+			textures[static_cast<std::size_t>(spec.target)] = RequestRecordTexture(a_record, spec.source, spec.srgb);
 		return textures;
 	}
 }

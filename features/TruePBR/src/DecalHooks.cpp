@@ -133,7 +133,9 @@ namespace cs::features::true_pbr
 			static BSDFDecal* thunk(BSDFDecal* a_this, const RE::NiPoint3& a_origin, const RE::NiMatrix3& a_projection, RE::DECAL_CREATION_DATA& a_data, RE::BSTextureDB::RHandleType* a_handles, std::uint16_t a_stencilRef)
 			{
 				auto* decal = func(a_this, a_origin, a_projection, a_data, a_handles, a_stencilRef);
-				if (const auto* record = a_data.texSet ? FindTextureSetRecord(*a_data.texSet) : nullptr)
+				// A queued request for a missing file never loads and hides the decal.
+				const auto* record = a_data.texSet ? FindTextureSetRecord(*a_data.texSet) : nullptr;
+				if (record && RequestRecordTexture(*record, PbrTexture::kRmaos, false))
 					AttachRmaos(*decal, *record);
 				return decal;
 			}

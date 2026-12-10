@@ -14,5 +14,6 @@ namespace cs::features::true_pbr
 	using RecordTextureSet = std::array<RE::NiPointer<RE::NiTexture>, static_cast<std::size_t>(engine::PrepassRecordTexture::kCount)>;
 
 	// Null where the file is missing or failed; warns once per record.
+	[[nodiscard]] RE::NiPointer<RE::NiTexture> RequestRecordTexture(const MaterialRecord& a_record, PbrTexture a_source, bool a_srgb);
 	[[nodiscard]] RecordTextureSet RequestRecordTextures(const MaterialRecord& a_record);
 }
