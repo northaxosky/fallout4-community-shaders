@@ -96,13 +96,14 @@ namespace cs::engine::water
 	{
 		// Vanilla CRC omits normal texture names, so forms could share normals.
 		thread_local std::uint32_t t_textureHash = 0;
-		thread_local bool t_hasTextureHash = false;
+		// Unique registrations skip the CRC, so only this material may consume it.
+		thread_local const RE::BSWaterShaderMaterial* t_hashMaterial = nullptr;
 
 		struct AddWaterUpdateMaterial
 		{
 			static void thunk(RE::TESWaterForm* a_form, RE::BSWaterShaderMaterial* a_material)
 			{
-				t_hasTextureHash = false;
+				t_hashMaterial = nullptr;
 				func(a_form, a_material);
 				std::uint32_t hash = 2166136261u;
 				// FO4: WATR carries three noise textures, Skyrim four.
@@ -113,7 +114,7 @@ namespace cs::engine::water
 					}
 				}
 				t_textureHash = hash;
-				t_hasTextureHash = true;
+				t_hashMaterial = a_material;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -122,9 +123,9 @@ namespace cs::engine::water
 		{
 			static std::uint32_t thunk(RE::BSWaterShaderMaterial* a_this, std::uint32_t a_srcHash, bool a_arg)
 			{
-				if (t_hasTextureHash) {
+				if (t_hashMaterial == a_this) {
 					a_srcHash ^= t_textureHash + (a_srcHash << 6) + (a_srcHash >> 2);
-					t_hasTextureHash = false;
+					t_hashMaterial = nullptr;
 				}
 				return func(a_this, a_srcHash, a_arg);
 			}
