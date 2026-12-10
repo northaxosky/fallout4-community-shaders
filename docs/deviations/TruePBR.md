@@ -16,7 +16,8 @@
 | Divergence | Texture sets take parameters from `PBRTextureSets\<EditorID>.json` and textures from their own slots | `Materials\PBRTextureSets\<EditorID>.bgsm`: a JSON BGSM whose `TruePBR` object names its textures; absent base color, normal and emissive come from the texture set | One loader for meshes and texture sets; replacers need no plugin |
 | Divergence | Texture sets name no material | A texture set whose MNAM names a PBR BGSM takes that record; an editor-ID file for the same set wins | FO4 texture sets can name a BGSM |
 | Divergence | Texture-set parameters are edited in the menu | Fixed for the session | Records are immutable |
-| Pending | Decals and landscape shade PBR texture sets | Texture-set records load; decals and landscape draw the set's base color and normal, with its smooth/spec slot empty | Not ported yet |
+| Pending | Projected decals and landscape shade PBR texture sets | Texture-set records load; projected decals and landscape draw the set's base color and normal, with its smooth/spec slot empty | Not ported yet |
+| Pending | Emissive skinned decals | Skinned PBR decals render without emission | The default lighting material binds no glow map |
 | Pending | Vertex color interpolates encoded | Decoded per pixel from the linear value the vertex shader outputs | The vertex shader gamma-decodes before interpolation |
 | Pending | Parallax on model-space-normal variants | PBR materials there render flat | Those variants compile without the marcher |
 | Pending | Skin, face and hair materials | A material whose vanilla keys set skin tint, facegen or hair renders vanilla | Actor tint pipelines are separate |
