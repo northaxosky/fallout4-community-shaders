@@ -11,3 +11,4 @@
 | N/A | Default disabled worldspaces: Blackreach, Alftand, Sovngarde, Soul Cairn, Boneyard, Apocrypha | Empty list | No FO4 worldspace keeps one light around the clock |
 | N/A | `LinearLighting` sunlight color path | Omitted | Upstream never assigns its colors; FO4 sunlight is already linear |
 | Pending | Celestial direction and moon-light caster queries, moon night weights | Not exposed | Their consumers (Effects11 grading, shared lighting moon colors) are not ported |
+| Pending | `OverrideSkyNorth` and `SkyNorthAngle` set the sky north; Scene Manager's location scope sets them per cell | The cell's authored north rotation | The per-cell scope needs Scene Manager |

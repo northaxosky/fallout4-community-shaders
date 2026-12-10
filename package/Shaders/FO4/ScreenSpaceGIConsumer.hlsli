@@ -73,7 +73,7 @@ namespace ScreenSpaceGI
 		float ao = saturate((1.0 - OcclusionTexture.Load(texel)) / max(1.0 - vertexAOStore, EPSILON_DIVISION));
 		ao = SpecularOcclusion(saturate(dot(normalWS, viewWS)), roughness * roughness, ao);
 		float3 il;
-		// FO4: a consumer flag selects HQ specular; upstream nulls the SH SRVs.
+		// FO4: a consumer flag selects HQ specular; upstream uses SSGI_SPECULAR.
 		[branch] if (Specular)
 		{
 			float4 hq = SpecularTexture.Load(texel);
