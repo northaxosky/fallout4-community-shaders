@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Grass Collision: new feature. Grass bends under the player and nearby actors and springs back after they pass.
 - Sky Sync: with Fade Volumetric Lighting off, godrays no longer dip when the light passes between the sun and the moon.
 - Menu: checking Wumbo on the Home page now throws a rainbow party with confetti and a WUMBO! stamp.
 - Vanilla PBR: nearby lights no longer make glossy surfaces flash or blow out; highlights stop at vanilla's brightness limit.

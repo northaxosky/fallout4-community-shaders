@@ -20,7 +20,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Forced | Single perspective depth | One R32_FLOAT canonical world-projection depth at t17 | Native depth combines first-person and world projections |
 | Forced | Ambient SH projects sRGB-decoded DALC axis colors | Axis colors decode with power 2.2; vanilla ambient replays from b7 DALC rows | Native lighting evaluates DALC with power 2.2 |
 | Forced | Linear Lighting is optional | Shaders always compile with `ENABLE_LL`; b6 publishes identity diffuse decode and no pi on sun radiance | FO4 deferred HDR and sun inputs are already linear |
-| Divergence | b7 LLF block; zero `cubemapCreatorSettings` semantics | One FO4-only 192-byte b7 holds debug-view state, `DeltaTime`, per-feature enable flags, DALC rows, the sun glare color and Vanilla PBR settings; b6 `cubemapCreatorSettings` stays zero | Single-substrate ABI |
+| Divergence | b7 LLF block; zero `cubemapCreatorSettings` semantics | One FO4-only 208-byte b7 holds debug-view state, `DeltaTime`, per-feature enable flags, DALC rows, the sun glare color and Vanilla PBR settings; b6 `cubemapCreatorSettings` stays zero | Single-substrate ABI |
 | Forced | `Util::IsInterior()`: interior cell, or `kNoSky`/`kFixedDimensions` worldspace | `engine::IsInterior()`: interior cell, `kNoSky`, or `Sky::mode != kFull`; shared by Skylighting, Dynamic Cubemaps | FO4 sets `kFixedDimensions` on open-sky worldspaces such as Diamond City |
 | Pending | FrameParams (except y), celestial/HDR/map/shadow fields | Zero or absent; FrameParams.y is 1 | No FO4 source is consumed yet; y selects the clustered grid's screen UV |
 | Forced | Effect lighting reads `input.WorldPosition` and `ExtraFlags` | Position rebuilt from `SV_POSITION` and depth; `InWorld` is published per draw in a b8 descriptor | FO4 `BSEffect` PS has no world position or per-draw flags |
@@ -44,6 +44,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [LOD Blending](LODBlending.md)
 - [Terrain Variation](TerrainVariation.md)
 - [Terrain Blending](TerrainBlending.md)
+- [Grass Collision](GrassCollision.md)
 - [Extended Materials](ExtendedMaterials.md)
 - [Dynamic Cubemaps](DynamicCubemaps.md)
 - [Image Based Lighting](IBL.md)

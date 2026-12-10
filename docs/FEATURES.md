@@ -44,7 +44,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Exponential Height Fog | Superseded | — | Superseded: Physical Sky's shared volume stops its standalone renderer and takes its fog layers. N/A: standalone analytic fog (FO4's native height fog) and volumetric sun (GFSDK godrays) | — | L | — | High |
 | [Extended Materials](deviations/ExtendedMaterials.md) | Mixed | Object POM + contact refinement, warping fix, terrain POM/height blend (height from `_s` alpha) | Ext: complex envmask material; sun parallax soft shadows (done). N/A: point-light parallax shadows | Pt | H | M | Med |
 | Extended Translucency | N/A | — | N/A: FO4 never forward-renders lit alpha-blended world geometry; vanilla has no translucent lit fabric | — | L | — | High |
-| Grass Collision | Port | Contact field, blade deformation/motion, optimized-grass consumer (with Grass Optimizations) | — | NS | M | M | Med |
+| [Grass Collision](deviations/GrassCollision.md) | Port | Contact field, blade deformation/motion, optimized-grass consumer (with Grass Optimizations) | — | Pt | M | M | Med |
 | Grass Lighting | N/A | — | N/A: FO4 grass is a deferred prepass material relit by DFLight | — | L | — | High |
 | Grass Optimizations | Mixed | Culling policy, HiZ, complex detection (no standalone payoff) | Ext: instance/bucket renderer + indirect submission, mesh LOD | NS | H | L | Med |
 | Hair Specular | Mixed | Marschner R/TT/TRT replacing the class-1 lobes in `DFLight` and the tiled CS, color controls, depth self-shadow | Ext: blended hair. N/A: Kajiya-Kay mode (FO4's native dual-shift lobes) | NS | M | M | High |
@@ -120,8 +120,7 @@ features' pending slices are in rows and deviation records.
 1. TruePBR (M): `feat/true-pbr`.
 2. Interior Sun (S/M): in-game look first.
 3. Wetness Effects delta (M): rain and radstorm payoff; carries Vanilla PBR's rain wetness.
-4. Grass Collision (M): persistent trample field.
-5. Hair Specular (M): standalone.
+4. Hair Specular (M): standalone.
 
 **Conditional**
 - Grass Optimizations (L): only if a capture shows grass cost.

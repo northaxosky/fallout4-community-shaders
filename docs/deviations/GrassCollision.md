@@ -1,0 +1,7 @@
+# Grass Collision
+
+| Kind | Upstream | FO4 | Why |
+|---|---|---|---|
+| Forced | Feature off leaves grass unbent | Feature or setting off restores the engine's four-collider push | Skyrim grass has no stock collision; FO4 prepass grass pushes from four engine colliders, so the field replaces them instead of stacking |
+| Forced | Collision spheres from hkp rigid-body shapes | Spheres from hknp shapes: radius from the local AABB (sphere half-width, otherwise the largest half-extent), centre from the body's center of mass; compound and mesh shapes skipped | FO4 uses Havok hknp, which has no box or cylinder shape type |
+| Pending | Wind settings (`WindFollowShared`, `WindStormBoost`) and the optimized-grass consumer | Not ported | Both apply only to grass drawn by Grass Optimizations |
