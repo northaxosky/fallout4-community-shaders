@@ -262,11 +262,11 @@ namespace cs::features
 
 	void SkySync::OnGodraySettings(RE::Sky* a_sky, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_postprocess)
 	{
-		if (!IsEnabled() || !_active || !a_sky)
+		if (!IsEnabled() || !_active || !a_sky || !_settings.DimVolumetricLighting)
 			return;
 
 		// FO4: godray medium and intensity stand in for volumetric lighting.
-		if (_settings.DimVolumetricLighting && CanRebuildNightColors(*a_sky)) {
+		if (CanRebuildNightColors(*a_sky)) {
 			const float currentWeight = a_sky->currentWeatherPct;
 			const float lastWeight = 1.0f - currentWeight;
 			a_medium = {};
@@ -277,7 +277,7 @@ namespace cs::features
 			AccumulateGodrays(a_sky->lastWeather ? a_sky->lastWeather->godRays[night] : nullptr, lastWeight, a_medium, a_postprocess);
 		}
 
-		a_postprocess.intensity *= GetLightFactor(_settings.DimVolumetricLighting);
+		a_postprocess.intensity *= GetLightFactor(true);
 	}
 
 	float SkySync::GetDirectionalFlash(const RE::Sky& a_sky) const
