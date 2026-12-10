@@ -2,6 +2,7 @@
 
 #include "RE/B/BSShaderData.h"
 #include "RE/B/BSShaderProperty.h"
+#include "RE/B/BSShaderTextureSet.h"
 
 #include <array>
 
@@ -17,6 +18,16 @@ namespace cs::features::true_pbr
 			Slot::kSmoothSpec, Slot::kMultilayer, Slot::kWrinkles
 		};
 		static_assert(kEngineSlots.size() == kTextureSlots.size());
+	}
+
+	void WriteTextureNames(RE::BSShaderTextureSet& a_set, const PbrMaterial& a_material)
+	{
+		// Clearing every slot first empties greyscale (3), envmap (4) and the unused 9.
+		auto& names = a_set.textureNames;
+		for (auto& name : names)
+			name = "";
+		for (std::size_t slot = 0; slot < kTextureSlots.size(); ++slot)
+			names[static_cast<std::size_t>(kEngineSlots[slot])] = a_material.textures[slot].c_str();
 	}
 
 	void ShaderDataSwap(RE::BSShaderData& a_data, const MaterialRecord& a_record)
@@ -45,12 +56,7 @@ namespace cs::features::true_pbr
 		// The engine never tests emitEnabled; vanilla files encode off as black.
 		a_data.emittanceColor = m.emitEnabled ? RE::NiColor{ m.emittanceColor[0], m.emittanceColor[1], m.emittanceColor[2] } : RE::NiColor{ 0.0f, 0.0f, 0.0f };
 
-		// Clearing every slot first empties greyscale (3), envmap (4) and the unused 9.
-		auto& names = a_data.textureSet->textureNames;
-		for (auto& name : names)
-			name = "";
-		for (std::size_t slot = 0; slot < kTextureSlots.size(); ++slot)
-			names[static_cast<std::size_t>(kEngineSlots[slot])] = m.textures[slot].c_str();
+		WriteTextureNames(*a_data.textureSet, m);
 
 		// Glow is bound only for the glowmap class, so it follows the emissive texture.
 		a_data.glowmap = !m.Texture(PbrTexture::kEmissive).empty();
