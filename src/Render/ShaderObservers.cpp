@@ -45,7 +45,8 @@ namespace cs::engine
 			{
 				const auto& observers = g_geometryObservers[static_cast<std::size_t>(Target)];
 				for (std::size_t i = 0; i < observers.count; ++i)
-					observers.list[i].setup(a_self, a_pass);
+					if (observers.list[i].setup)
+						observers.list[i].setup(a_self, a_pass);
 				func(a_self, a_pass);
 			}
 
@@ -62,7 +63,8 @@ namespace cs::engine
 				func(a_self, a_pass);
 				const auto& observers = g_geometryObservers[static_cast<std::size_t>(Target)];
 				for (std::size_t i = observers.count; i-- > 0;)
-					observers.list[i].restore(a_self, a_pass);
+					if (observers.list[i].restore)
+						observers.list[i].restore(a_self, a_pass);
 			}
 
 			static inline REL::Relocation<decltype(thunk)> func;

@@ -12,7 +12,7 @@ namespace RE
 
 namespace cs::engine
 {
-	// Engine order per pass: SetupGeometry, draw flush, RestoreGeometry.
+	// Per pass: SetupGeometry, draw flush, RestoreGeometry; null skips one.
 	struct GeometryObserver
 	{
 		void (*setup)(RE::BSShader*, RE::BSRenderPass*) noexcept;    // before SetupGeometry

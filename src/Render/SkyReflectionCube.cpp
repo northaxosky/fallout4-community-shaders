@@ -759,15 +759,8 @@ namespace cs::engine
 	{
 		if (!g_capture)
 			return;
-		auto* context = GetActiveContext();
-		if (!context)
-			return;
 		// Mirrored face views need the selector ClickCubeMap writes inline.
-		auto& state = context->shadowState;
-		if (state.rasterStateCullMode.get() == RE::BSGraphics::RasterStateCullMode::kFront)
-			return;
-		state.rasterStateCullMode = RE::BSGraphics::RasterStateCullMode::kFront;
-		state.stateUpdateFlags |= static_cast<std::uint32_t>(RE::BSGraphics::ShaderFlags::DIRTY_RASTERIZER_STATE);
+		SetRasterStateCullMode(RE::BSGraphics::RasterStateCullMode::kFront);
 	}
 
 	ID3D11Texture2D* GetSkyReflectionCubeTexture() noexcept

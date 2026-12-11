@@ -307,6 +307,33 @@ namespace cs::engine
 		DirectX::XMFLOAT2 _jitter{};
 	};
 
+	// Dirties the rasterizer so the next draw rebinds it from the state table.
+	inline void MarkRasterStateDirty() noexcept
+	{
+		if (auto* context = GetActiveContext())
+			context->shadowState.stateUpdateFlags |= static_cast<std::uint32_t>(RE::BSGraphics::ShaderFlags::DIRTY_RASTERIZER_STATE);
+	}
+
+	template <auto Field, class Mode>
+	void SetRasterState(Mode a_mode) noexcept
+	{
+		auto* context = GetActiveContext();
+		if (!context || (context->shadowState.*Field).get() == a_mode)
+			return;
+		context->shadowState.*Field = a_mode;
+		MarkRasterStateDirty();
+	}
+
+	inline void SetRasterStateCullMode(RE::BSGraphics::RasterStateCullMode a_mode) noexcept
+	{
+		SetRasterState<&RE::BSGraphics::RendererShadowState::rasterStateCullMode>(a_mode);
+	}
+
+	inline void SetRasterStateDepthBiasMode(RE::BSGraphics::RasterStateDepthBiasMode a_mode) noexcept
+	{
+		SetRasterState<&RE::BSGraphics::RendererShadowState::rasterStateDepthBiasMode>(a_mode);
+	}
+
 	// OG/NG/AE prepass 2850CB0/2096710/21F38B0 writes the transposed near inverse at shadow +0x8A0.
 	[[nodiscard]] inline std::optional<DirectX::XMFLOAT4X4> GetPrepassFirstPersonProjectionInverse() noexcept
 	{
