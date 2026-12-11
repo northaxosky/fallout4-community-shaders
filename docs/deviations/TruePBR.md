@@ -19,7 +19,9 @@
 | Divergence | Simple decals from a PBR texture set render with a PBR lighting material | Projected decals from a PBR texture set shade PBR in the deferred decal pass: color, F0 and occlusion blend by coverage; normal, roughness and class stochastically; multiplicative sets blend by alpha | FO4 projects world and impact decals into the G-buffer |
 | Divergence | A decal over a PBR surface shades with its own material | A vanilla projected decal fades the surface's F0 and occlusion toward a dielectric by coverage | The vanilla decal writes no F0 |
 | Pending | Emissive projected decals | Projected PBR decals render without emission | The decal pass writes no emission target |
-| Pending | Landscape shades PBR texture sets | Landscape draws the set's base color and normal, with its smooth/spec slot empty | Not ported yet |
+| Divergence | One PBR layer puts all 4 quads of a cell on the PBR shader, with 6 tiles per quad | A quad shades PBR when one of its 4 bound layers is PBR; the other quads of the cell stay vanilla; layers past 4 are dropped as in vanilla | FO4's landscape setter binds 4 layers per quad |
+| Divergence | A non-PBR tile in a PBR cell takes roughness from its normal alpha | A vanilla layer in a PBR quad takes roughness from its `_s` green, with metallic 0, occlusion 1 and F0 0 | FO4 stores landscape gloss in `_s` green |
+| Pending | PBR landscape tiles march their displacement and height-blend | PBR quads render flat; vanilla quads keep Extended Materials terrain parallax | Needs per-layer displacement slots |
 | Pending | Emissive skinned decals | Skinned PBR decals render without emission | The default lighting material binds no glow map |
 | Pending | Vertex color interpolates encoded | Decoded per pixel from the linear value the vertex shader outputs | The vertex shader gamma-decodes before interpolation |
 | Pending | Parallax on model-space-normal variants | PBR materials there render flat | Those variants compile without the marcher |
