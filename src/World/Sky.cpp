@@ -135,7 +135,7 @@ namespace cs::engine
 
 	bool InteriorRendersSunShadows(const RE::TESObjectCELL& a_cell) noexcept
 	{
-		return a_cell.cellFlags.all(RE::TESObjectCELL::Flag::kInteriorSunShadowsA, RE::TESObjectCELL::Flag::kInteriorSunShadowsB);
+		return a_cell.cellFlags.all(RE::TESObjectCELL::Flag::kUseSkyLighting, RE::TESObjectCELL::Flag::kSunlightShadows);
 	}
 
 	bool HasSunShadows() noexcept
