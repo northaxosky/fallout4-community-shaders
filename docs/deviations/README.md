@@ -59,6 +59,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Screen Space Shadows](ScreenSpaceShadows.md)
 - [Skylighting](Skylighting.md)
 - [Subsurface Scattering](SubsurfaceScattering.md)
+- [Hair Specular](HairSpecular.md)
 - [Sky Sync](SkySync.md)
 - [Volumetric Shadows](VolumetricShadows.md)
 - [Cloud Shadows](CloudShadows.md)
