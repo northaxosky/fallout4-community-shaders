@@ -34,6 +34,7 @@ namespace cs::features
 		constexpr float MIN_COLLISION_RADIUS_DISTANCE_SCALE = 0.001f;
 		constexpr std::uint32_t kTextureSize = 512;
 		constexpr float kWorldSize = 4096.0f;
+		constexpr float kPressTime = 0.04f;
 
 		struct GrassCollisionActorCandidate
 		{
@@ -359,6 +360,7 @@ namespace cs::features
 			perFrameData.TimeDelta = (timer ? timer->delta : 0.0f) * !render::GetFrameState().paused;
 
 			perFrameData.CameraHeightDelta = *_prevEyeZ - eyePosNI.z;
+			perFrameData.PressTime = kPressTime;
 
 			perFrameData.BoundingBoxCount = std::min((std::uint32_t)_upload.boundingBoxes.size(), MAX_BOUNDING_BOXES);
 
