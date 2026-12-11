@@ -6,6 +6,7 @@
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/FeatureShaderBindings.h"
+#include "Render/GBufferViews.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 
@@ -19,7 +20,12 @@ namespace cs::features
 
 	void HairSpecular::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this))
+		if (!cs::engine::RegisterFeatureShaderBindings(*this, [](cs::engine::ShaderReplacementRegistration& a_registration) {
+				using Target = cs::engine::ShaderInjectionTarget;
+				// The light passes read hair albedo through the host G-buffer views.
+				if (a_registration.targetId == Target::kBsdfLight || a_registration.targetId == Target::kDfTiledLighting)
+					a_registration.bind = &cs::engine::BindGBufferViews;
+			}))
 			FailLoad("Hair Specular shader contribution registration failed.");
 	}
 

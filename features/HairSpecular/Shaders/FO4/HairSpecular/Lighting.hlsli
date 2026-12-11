@@ -1,0 +1,64 @@
+#ifndef FO4_HAIR_SPECULAR_LIGHTING_HLSLI
+#define FO4_HAIR_SPECULAR_LIGHTING_HLSLI
+
+// FO4: the substrate binds FrameBuffer and SharedData for the hair code.
+#include "Common/Random.hlsli"
+#include "FO4/FO4ShaderData.hlsli"
+#include "FO4/GBufferViews.hlsli"
+#include "FO4/ShaderFixes.hlsli"
+#include "Hair/HairShading.hlsli"
+
+namespace FO4Hair
+{
+	// The Marschner inputs of one pixel; T is the strand in view space.
+	struct Surface
+	{
+		bool active;
+		float3 tangent;
+		float3 baseColor;
+		float3 albedo;
+		float strand;
+	};
+
+	bool IsPixel(float a_class)
+	{
+		return SharedData::hairSpecularSettings.Enabled != 0 && abs(a_class * 255.0 - 1.0) < 0.25;
+	}
+
+	// a_material is MRT3 as stored: xyz the strand, w the class.
+	Surface Decode(float2 a_pixelPosition, float4 a_material, float3 a_normalView)
+	{
+		Surface surface = (Surface)0;
+		surface.active = IsPixel(a_material.w);
+		[branch] if (surface.active)
+		{
+			surface.tangent = Hair::ReorientTangent(normalize(ShaderFixes::HairDirection(a_material)), a_normalView);
+			const float4 albedo = FO4GBufferViews::Albedo.Load(int3(int2(a_pixelPosition), 0));
+			// FO4: MRT0 already carries the hair tint from the gradient remap.
+			surface.albedo = albedo.xyz;
+			// FO4: MRT0 alpha is the strand texel the primary hair lobe clamps by.
+			surface.strand = albedo.w;
+			surface.baseColor = Hair::GetHairBaseColor(surface.albedo);
+		}
+		return surface;
+	}
+
+	// FO4: lights work in view space; the shared march takes world space.
+	float SelfShadow(float2 a_pixelPosition, float3 a_viewPosition, float3 a_lightDirection)
+	{
+		const float noise = Random::InterleavedGradientNoise(a_pixelPosition, SharedData::FrameCount);
+		return Hair::HairSelfShadow(FrameBuffer::ViewToWorld(a_viewPosition), FrameBuffer::ViewToWorld(a_lightDirection, false), noise);
+	}
+
+	// FO4: a light without the native specular lobe keeps only diffuse.
+	float3 Direct(Surface a_surface, float2 a_pixelPosition, float3 a_viewPosition, float3 a_lightDirection, float3 a_lightColor,
+		bool a_specular, float2 a_disk)
+	{
+		float3 specular;
+		float3 diffuse;
+		Hair::GetHairMarschnerDirect(a_surface.tangent, a_lightDirection, normalize(-a_viewPosition), SharedData::hairSpecularSettings.HairGlossiness,
+			a_surface.baseColor, a_lightColor, SelfShadow(a_pixelPosition, a_viewPosition, a_lightDirection), a_disk, specular, diffuse);
+		return (a_specular ? specular + diffuse : diffuse) * a_surface.strand;
+	}
+}
+#endif
