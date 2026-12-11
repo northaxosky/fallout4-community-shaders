@@ -9,6 +9,6 @@
 | Forced | Base color multiplied by the hair tint color | No tint multiply | FO4's G-buffer albedo is already tinted by the gradient remap |
 | Divergence | Marschner light ignores the hair texture beyond the base color | Direct and ambient Marschner light scale by MRT0 alpha; hair without a gradient stores 1 there | Gradient-remapped hair keeps its grayscale texel there and FO4's primary hair lobe clamps by it; unmasked, the uncolored R lobe lit each hair card as one sheet |
 | Divergence | Every light evaluates the full Marschner lobes | Lights without FO4's specular flag keep only the scattered diffuse term | FO4 authors which lights cast specular |
-| Pending | Blended hair shaded with Marschner | Blended hair keeps the native lobes | How BLEND hair writes MRT0 and MRT3 is uncaptured, and the lobes read both |
+| Divergence | Blended hair shaded with Marschner | Blended hair (soft hairlines, stubble, beards) keeps FO4's non-hair lighting | Its draws alpha-blend MRT3, which holds the hair class and strand direction; the main hair is opaque |
 | Pending | SSGI reads the hair facing normal | SSGI reads the G-buffer normal | MRT1 also feeds shadow normal offsets |
 | Pending | Every light on hair shades with the Marschner base color | FO4's character light keeps its native lobes on the raw albedo | Its three fixed view-space lobes give Marschner no light direction; no mapping exists yet |

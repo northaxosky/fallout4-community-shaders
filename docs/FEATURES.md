@@ -47,7 +47,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [Grass Collision](deviations/GrassCollision.md) | Port | Contact field, blade deformation/motion, optimized-grass consumer (with Grass Optimizations) | — | Pt | M | M | Med |
 | Grass Lighting | N/A | — | N/A: FO4 grass is a deferred prepass material relit by DFLight | — | L | — | High |
 | Grass Optimizations | Mixed | Culling policy, HiZ, complex detection (no standalone payoff) | Ext: instance/bucket renderer + indirect submission, mesh LOD | NS | H | L | Med |
-| [Hair Specular](deviations/HairSpecular.md) | Mixed | Marschner R/TT/TRT in `DFLight` and the tiled CS, color controls, depth self-shadow, indirect lobe, tangent shift | Ext: blended hair (pending). N/A: Kajiya-Kay mode (FO4's native dual-shift lobes) | Pt | M | M | High |
+| [Hair Specular](deviations/HairSpecular.md) | Mixed | Marschner R/TT/TRT in `DFLight` and the tiled CS, color controls, depth self-shadow, indirect lobe, tangent shift | Ext: blended hair (not planned). N/A: Kajiya-Kay mode (FO4's native dual-shift lobes) | Pt | M | M | High |
 | [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, sun gain, DLSS-G and FSR-G transport | AutoHDR ports with Effects11 or Post Processing color grading | Pt | H | L | Med |
 | HorizonFix | N/A | — | Integration with a Skyrim-only companion DLL | — | L | — | High |
 | [IBL](deviations/IBL.md) | Port | Environment SH, sky SH*, ambient/fog/effect consumers, occlusion integration, specular IBL | N/A: static IBL, world-map toggle, ENB | Pt | H | L | Med |
@@ -135,5 +135,5 @@ features' pending slices are in rows and deviation records.
 
 Planned: geometric specular AA at `DFPrepass`'s gloss write (lands any time). Not planned: DC authored
 reflectance/material workflow; LLF vanilla glow-card particle lights; Extended Materials complex materials
-(TruePBR covers it). Candidates: Grass Optimizations renderer; Cloud Shadows particle sun term; Skin RFAOS; blended
-hair.
+(TruePBR covers it); blended hair. Candidates: Grass Optimizations renderer; Cloud Shadows particle sun term; Skin
+RFAOS.
