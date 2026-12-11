@@ -50,7 +50,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Features
 
-> Features except Shader Fixes ship **inactive** and are not all fully validated. See
+> Features except Shader Fixes and Interior Sun ship **inactive** and are not all fully validated. See
 > [activation](#feature-activation).
 
 | Feature | Purpose |
@@ -58,6 +58,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Screen Space Shadows** | Contact shadows and finer shadow detail. |
 | **Terrain Shadows** | Long-range shadows from terrain. |
 | **Sky Sync** | Sun, moon and godray lighting follow the bodies in the sky, with an optional alternate sun path. |
+| **Interior Sun** | Interiors flagged for sunlight shadows get two-sided sun shadow casters, their own shadow distance, and sunlight that reaches the player in enemy detection. |
 | **Cloud Shadows** | Shadows from clouds that move across the landscape and water. |
 | **Volumetric Shadows** | Blurred sun shadow maps that soften the sun's soft, rim, and back lighting and shadow the sun on water and effects. |
 | **Terrain Variation** | Stochastic terrain texture sampling to reduce tiling, including LOD terrain and landscape-textured meshes. |
@@ -89,7 +90,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Feature activation
 
-Every feature except Shader Fixes starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
+Every feature except Shader Fixes and Interior Sun starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
 
 ```toml
 [features.ScreenSpaceShadows]
