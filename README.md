@@ -62,6 +62,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Volumetric Shadows** | Blurred sun shadow maps that soften the sun's soft, rim, and back lighting and shadow the sun on water and effects. |
 | **Terrain Variation** | Stochastic terrain texture sampling to reduce tiling, including LOD terrain and landscape-textured meshes. |
 | **Terrain Blending** | Terrain blends into objects that sink into it, removing the hard seam. |
+| **Grass Collision** | Grass bends under the player and nearby actors. |
 | **Extended Materials** | Parallax on objects and terrain, with sun parallax shadows; object parallax needs a height map in the specular texture's alpha. |
 | **LOD Blending** | LOD terrain and object brightness and gamma matching, optional terrain vertex-color removal. |
 | **Screen Space GI** | Ambient occlusion and indirect lighting. |
