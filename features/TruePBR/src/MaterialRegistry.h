@@ -19,6 +19,9 @@ namespace cs::features::true_pbr
 	// 0 is not PBR; ids are never reused in a session.
 	using RecordId = std::uint16_t;
 
+	// True while the PBR prepass shades this frame; render thread only.
+	using ShadingEnabled = bool (*)() noexcept;
+
 	// Anchors on the first materials\ component; nullopt without one.
 	[[nodiscard]] std::optional<std::string> CanonicalName(std::string_view a_path);
 

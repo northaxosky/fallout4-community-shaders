@@ -4,7 +4,9 @@
 #include "MaterialTags.h"
 #include "RecordTextures.h"
 #include "Render/HookRegistry.h"
+#include "TextureSetHooks.h"
 
+#include "RE/B/BGSTextureSet.h"
 #include "RE/B/BSLightingShaderMaterialBase.h"
 #include "RE/B/BSLightingShaderProperty.h"
 #include "RE/B/BSShaderData.h"
@@ -55,6 +57,27 @@ namespace cs::features::true_pbr
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		// CreateGeometry passes each merged layer's TXST; layers past 3 are dropped.
+		struct BSLightingShaderProperty_SetLandscapeTextureSet
+		{
+			static void thunk(RE::BSLightingShaderProperty* a_property, std::uint32_t a_layer, RE::BSTextureSet* a_set, RE::BSShaderData& a_data)
+			{
+				func(a_property, a_layer, a_set, a_data);
+				if (!a_property || !a_property->material || a_layer >= engine::kPrepassRecordLayers)
+					return;
+				const auto* record = a_set ? FindTextureSetRecord(*static_cast<RE::BGSTextureSet*>(a_set)) : nullptr;
+				if (!record && Tags().Count() == 0)
+					return;
+				// A layer whose RMAOS fails to load stays vanilla.
+				RecordTextureSet textures;
+				auto& rmaos = textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kRmaos)];
+				if (record)
+					rmaos = RequestRecordTexture(*record, PbrTexture::kRmaos, false);
+				Tags().AssignLayer(a_property->material, a_layer, rmaos ? record->id : RecordId{ 0 }, std::move(textures));
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 	}
 
 	bool InstallMaterialTagHooks()
@@ -62,8 +85,10 @@ namespace cs::features::true_pbr
 		static bool dtor = false;
 		static bool copy = false;
 		static bool setup = false;
+		static bool landscape = false;
 		return engine::EnsureDetourInstalled<BSLightingShaderMaterialBase_Dtor>(dtor, RE::ID::BSLightingShaderMaterialBase::Dtor, "BSLightingShaderMaterialBase::~BSLightingShaderMaterialBase") &&
 		       engine::EnsureDetourInstalled<BSLightingShaderMaterialBase_CopyMembers>(copy, RE::ID::BSLightingShaderMaterialBase::CopyMembers, "BSLightingShaderMaterialBase::CopyMembers") &&
-		       engine::EnsureDetourInstalled<BSShaderData_SetupDataLightingShader>(setup, RE::ID::BSShaderData::SetupDataLightingShader, "BSShaderData::SetupDataLightingShader");
+		       engine::EnsureDetourInstalled<BSShaderData_SetupDataLightingShader>(setup, RE::ID::BSShaderData::SetupDataLightingShader, "BSShaderData::SetupDataLightingShader") &&
+		       engine::EnsureDetourInstalled<BSLightingShaderProperty_SetLandscapeTextureSet>(landscape, RE::ID::BSLightingShaderProperty::SetLandscapeTextureSet, "BSLightingShaderProperty::SetLandscapeTextureSet");
 	}
 }

@@ -40,7 +40,7 @@ namespace cs::features::true_pbr
 		constexpr std::size_t kRmaosHandle = 5;
 		constexpr std::uint32_t kRmaosSlot = 12;
 
-		DecalShadingEnabled g_shadingEnabled = nullptr;
+		ShadingEnabled g_shadingEnabled = nullptr;
 		// Render thread only.
 		RecordId g_groupRecord = 0;
 		std::atomic_flag g_keyMismatchWarned;
@@ -193,7 +193,7 @@ namespace cs::features::true_pbr
 		};
 	}
 
-	bool InstallDecalHooks(DecalShadingEnabled a_enabled)
+	bool InstallDecalHooks(ShadingEnabled a_enabled)
 	{
 		static bool ctor = false;
 		static bool projection = false;

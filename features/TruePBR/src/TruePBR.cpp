@@ -188,14 +188,15 @@ namespace cs::features
 			else
 				a_registration.bind = [](ID3D11DeviceContext* a_context) { engine::BindGBufferViews(a_context); };
 		});
-		if (!registered || !true_pbr::RegisterPrepassClassifier(*this) || !RegisterMaterialTargets()) {
+		const true_pbr::ShadingEnabled shading = []() noexcept { return GetSingleton()->EnabledThisFrame(); };
+		if (!registered || !true_pbr::RegisterPrepassClassifier(*this, shading) || !RegisterMaterialTargets()) {
 			FailLoad("True PBR prepass registration failed.");
 			return;
 		}
 		// Editor IDs are recorded as forms load, so the cache must precede game data.
 		engine::InstallEditorIDCache();
 		// Tag hooks first and the parse last, so a partial install tags nothing.
-		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallTextureSetHooks() || !true_pbr::InstallDecalHooks([]() noexcept { return GetSingleton()->EnabledThisFrame(); }) || !true_pbr::InstallMaterialLoadHooks()) {
+		if (!true_pbr::InstallMaterialTagHooks() || !true_pbr::InstallTextureSetHooks() || !true_pbr::InstallDecalHooks(shading) || !true_pbr::InstallMaterialLoadHooks()) {
 			FailLoad("True PBR material hooks failed to install.");
 			return;
 		}
