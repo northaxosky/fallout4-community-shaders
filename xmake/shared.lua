@@ -16,6 +16,10 @@ function main(target)
             "package/Shaders/Common/SharedData.hlsli",
             "package/Shaders/Common/BRDF.hlsli",
             "package/Shaders/Common/GBuffer.hlsli",
+            "package/Shaders/Common/LightDisk.hlsli",
+            "package/Shaders/Common/LightingCommon.hlsli",
+            "package/Shaders/Common/PBR.hlsli",
+            "package/Shaders/Common/PBRMath.hlsli",
             "package/Shaders/Common/PreExposure.hlsli",
             "package/Shaders/Common/Random.hlsli",
             "package/Shaders/Common/Shading.hlsli",
@@ -130,9 +134,6 @@ function main(target)
         if target then
             target:add("includedirs", directory)
         end
-    end
-    if target then
-        target:add("sysincludedirs", path.join(os.projectdir(), "extern/Streamline/external/json/include"))
     end
     return shared
 end

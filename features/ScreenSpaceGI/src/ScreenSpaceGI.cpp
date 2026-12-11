@@ -20,7 +20,7 @@
 #include "Render/ComputePasses.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameState.h"
-#include "Render/PrepassVertexAO.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
@@ -57,7 +57,7 @@ namespace cs::features
 
 	void ScreenSpaceGI::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this, cs::engine::AttachPrepassVertexAO)) {
+		if (!cs::engine::RegisterFeatureShaderBindings(*this) || !cs::engine::RegisterPrepassVertexAO()) {
 			FailLoad("SSGI shader contribution registration failed.");
 			return;
 		}

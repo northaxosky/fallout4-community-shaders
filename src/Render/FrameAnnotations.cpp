@@ -313,6 +313,7 @@ namespace cs::render::frame_annotations
 		{
 			using namespace engine;
 			BracketPass(&RegisterPreDeferredPrePass, &RegisterPostDeferredPrePass, "Deferred Prepass");
+			BracketPass(&RegisterPreDeferredDecals, &RegisterPostDeferredDecals, "Deferred Decals");
 			BracketPass(&RegisterPreDeferredLightsImpl, &RegisterPostDeferredLightsImpl, "Deferred Lights");
 			BracketPass(&RegisterPrePrecipitationOcclusion, &RegisterPostPrecipitationOcclusion, "Precipitation Occlusion");
 			BracketPass(&RegisterPreWaterUpdate, &RegisterPostWaterUpdate, "Water Effects");

@@ -2,7 +2,7 @@
 
 #include "Utils/ShaderCache/DependencyTrace.h"
 #include "Utils/ShaderCache/ShaderRecipe.h"
-#include "Utils/ShaderSamplerBindings.h"
+#include "Utils/ShaderResourceUse.h"
 
 #include <cstdint>
 #include <optional>
@@ -15,7 +15,7 @@ namespace cs::shader_cache
 	{
 		bool succeeded = false;
 		std::vector<std::uint8_t> bytecode;
-		std::optional<util::ShaderSamplerUse> samplers;
+		std::optional<util::ShaderResourceUse> samplers;
 		DependencyManifest manifest;
 		std::string error;
 	};

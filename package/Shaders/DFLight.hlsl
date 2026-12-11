@@ -15,6 +15,7 @@
 #include "FO4/ShaderFixes.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
 #include "FO4/SphereMapNormal.hlsli"
+#include "FO4/TruePBRConsumer.hlsli"
 
 #include "FO4/LightLimitFixRaster.hlsli"
 #if defined(VANILLA_PBR)
@@ -570,6 +571,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
 	float3 normalView = DecodeOctahedralNormal(normalEnc);
+	FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample);
 
 	float roughness01 = 1.0 - matSample.x;
 #	endif
@@ -1084,6 +1086,9 @@ diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm + diffuseAc
 
 	float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz);
 	float3 brdfSpecular = float3(0, 0, 0);
+#	endif
+#	ifndef ATTENUATION_ONLY
+		FO4_TRUE_PBR_DIRECT(pbr, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_TRUE_PBR_SPECULAR, diffuseAccum, brdfSpecular);
 #	endif
 
 #	ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
@@ -1650,6 +1655,7 @@ float2 goboUV = float2(omniUV.x,
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
 		float3 normalView = DecodeOctahedralNormal(normalEnc);
+		FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample);
 
 		float roughness01 = 1.0 - matSample.x;
 		float posViewLenSq = dot(-posView, -posView);
@@ -1661,6 +1667,7 @@ float2 goboUV = float2(omniUV.x,
 #	ifdef AMBIENT
 		FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
 		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
+		FO4_TRUE_PBR_AMBIENT(pbr, albedoSample.xyz, normalView, normalize(-posView), ambientDiffuse);
 		float3 ambientSpecular = 0.0;
 		float NdotV_view = saturate(dot(normalView, viewDirNeg));
 		float ambientFresLog = log2(1.0 - NdotV_view);
@@ -1843,6 +1850,8 @@ float2 goboUV = float2(omniUV.x,
 
 		float fresEdge = saturate(dot(viewDirNeg, -LightVector.xyz));
 		float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
+		// FO4: a TruePBR pixel has no native rim term.
+		FO4_TRUE_PBR_OVERRIDE(pbr, ambientTerm, 0.0);
 
 		float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
 		finalDiffuse += LightColor_row0.xyz * ambientTerm;
@@ -1860,12 +1869,14 @@ float2 goboUV = float2(omniUV.x,
 		forwardBlend *= transmissionContactShadow;
 #	endif
 		finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
+		FO4_TRUE_PBR_DIRECT(pbr, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, true, finalDiffuse, brdfSpecular);
 
 #	ifdef WATER_EFFECTS
 		finalDiffuse *= causticsMult;
 		brdfSpecular *= causticsMult;
 #	endif
 		float specMix = mad(schlickFres, -0.5, 1.0);
+		FO4_TRUE_PBR_OVERRIDE(pbr, specMix, 1.0);
 #	ifdef AMBIENT
 		float3 scaledSpecular = brdfSpecular * specMix;
 		output.specular = float4(0.0, 0.0, 0.0, 1.0);
@@ -2327,6 +2338,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
 		float3 normalView = DecodeOctahedralNormal(normalEnc);
+		FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample);
 
 #	ifndef IGNOREROUGHNESS
 		float roughness01 = 1.0 - matSample.x;
@@ -2340,6 +2352,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	ifdef AMBIENT
 		FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
 		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
+		FO4_TRUE_PBR_AMBIENT(pbr, albedoSample.xyz, normalView, normalize(-posView), ambientDiffuse);
 		float3 ambientSpecular = 0.0;
 #	endif
 
@@ -2724,6 +2737,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		else
 	float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
 #		endif
+	// FO4: a TruePBR pixel has no native rim term.
+	FO4_TRUE_PBR_OVERRIDE(pbr, ambientTerm, 0.0);
 
 #		ifdef FO4_DS2_REASSOC_ORDER
 	float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
@@ -2756,6 +2771,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			forwardBlend *= transmissionContactShadow;
 #	endif
 			finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
+			FO4_TRUE_PBR_DIRECT(pbr, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, true, finalDiffuse, brdfSpecular);
 
 #	ifdef WATER_EFFECTS
 			finalDiffuse *= causticsMult;
@@ -2766,6 +2782,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	else
 	float specMix = 1.0 - schlickFres * 0.5;
 #	endif
+			FO4_TRUE_PBR_OVERRIDE(pbr, specMix, 1.0);
 #	ifdef AMBIENT
 #		if defined(FO4_DS2_TIGHT_AMBIENT_IGNORE) || defined(FO4_DS2_TARGET_ORDER)
 			float3 scaledSpecular = brdfSpecular * specMix;
@@ -3457,6 +3474,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
+			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample);
 
 #	ifndef IGNOREROUGHNESS
 			float roughness01 = 1.0 - matSample.x;
@@ -3470,6 +3488,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	ifdef AMBIENT
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
+			FO4_TRUE_PBR_AMBIENT(pbr, albedoSample.xyz, normalView, normalize(-posView), ambientDiffuse);
 			float3 ambientSpecular = 0.0;
 #	endif
 
@@ -3741,6 +3760,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		else
 		float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
 #		endif
+			// FO4: a TruePBR pixel has no native rim term.
+			FO4_TRUE_PBR_OVERRIDE(pbr, ambientTerm, 0.0);
 
 #		ifdef FO4_DS3_LATE_DIFFUSE
 			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
@@ -3772,6 +3793,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			forwardBlend *= transmissionContactShadow;
 #	endif
 			finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
+			FO4_TRUE_PBR_DIRECT(pbr, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, true, finalDiffuse, brdfSpecular);
 
 #	ifdef WATER_EFFECTS
 			finalDiffuse *= causticsMult;
@@ -3782,6 +3804,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	else
 	float specMix = 1.0 - schlickFres * 0.5;
 #	endif
+			FO4_TRUE_PBR_OVERRIDE(pbr, specMix, 1.0);
 
 #	ifdef FO4_DS3_TIGHT_NONAMBIENT
 			output.specular.xyz = (brdfSpecular * specMix) * shadow;
@@ -4043,6 +4066,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
+			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample);
 #	ifndef IGNOREROUGHNESS
 			float roughness01 = 1.0 - matSample.x;
 #	endif
@@ -4229,6 +4253,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 			float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
 			diffuseAccum += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
+			FO4_TRUE_PBR_DIRECT(pbr, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_TRUE_PBR_SPECULAR, diffuseAccum, brdfSpecular);
 
 			float4 posViewHomog = float4(posView, 1.0);
 			float4 lsDir;
@@ -5171,6 +5196,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
+			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample);
 
 #	ifdef FO4_UNSHADOWED_AMBIENT_ROUGHNESS
 			float roughness01 = 1.0 - matSample.x;
@@ -5186,6 +5212,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	ifdef AMBIENT
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, posView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
+			FO4_TRUE_PBR_AMBIENT(pbr, albedoSample.xyz, normalView, normalize(-posView), ambientDiffuse);
 			float3 ambientSpecular = 0.0;
 #	endif
 
@@ -5526,6 +5553,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 			float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
+			// FO4: early, so the contact shadow scales the PBR lobes.
+			FO4_TRUE_PBR_DIRECT(pbr, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_TRUE_PBR_SPECULAR, finalDiffuse, brdfSpecular);
 			FO4_SOFT_LOBES_DECLARE(softDiffuse);
 
 #	if !defined(IGNOREROUGHNESS) && !defined(IGNORERIM)
@@ -5543,6 +5572,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #		else
 		float ambientTerm = fresEdge * ambientFres * NdotL_clamped * roughness01;
 #		endif
+			// FO4: a TruePBR pixel has no native rim term.
+			FO4_TRUE_PBR_OVERRIDE(pbr, ambientTerm, 0.0);
 
 			FO4_SOFT_LOBE(finalDiffuse, softDiffuse) += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
 #	endif
@@ -5605,11 +5636,13 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #		ifdef FO4_UNSHADOWED_USES_GLOSS_FRESNEL
 #			if defined(FO4_UNSHADOWED_AMBIENT_IGNORE_ROUGHNESS) || defined(FO4_UNSHADOWED_AMBIENT_ROUGHNESS)
 			float specularFresnelScale = mad(schlickFres, -0.5, 1.0);
+			FO4_TRUE_PBR_OVERRIDE(pbr, specularFresnelScale, 1.0);
 			output.specular = float4(0.0, 0.0, 0.0, 1.0);
 			output.specular += float4(
 				mad(brdfSpecular, specularFresnelScale, ambientSpecular), 0.0);
 #			else
 		float specularFresnelScale = mad(schlickFres, -0.5, 1.0);
+		FO4_TRUE_PBR_OVERRIDE(pbr, specularFresnelScale, 1.0);
 		output.specular.xyz = brdfSpecular * specularFresnelScale;
 #			endif
 #		else
@@ -5750,9 +5783,11 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				encodedNormal * sqrt(1.0 - encodedLengthSquared * 0.25),
 				-(1.0 - encodedLengthSquared * 0.5));
 			float3 viewDirection = normalize(-positionView);
+			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, float4(material.x, material.y, 0.0, material.z));
 
 			FO4_AMBIENT_SKYLIGHTING_SET(input.position.xy, positionView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
+			FO4_TRUE_PBR_AMBIENT(pbr, FO4GBufferViews::Albedo.Load(int3(int2(input.position.xy), 0)).xyz, normalView, viewDirection, ambientDiffuse);
 			float ndotv = dot(normalView, viewDirection);
 			float3 reflectionDirection = 2.0 * ndotv * normalView - viewDirection;
 			float oneMinusNdotV = 1.0 - saturate(ndotv);

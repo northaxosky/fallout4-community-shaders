@@ -41,9 +41,9 @@ namespace cs::engine
 				return _error;
 			}
 
-			util::ShaderSamplerUse GetSamplerUse() const noexcept override
+			util::ShaderResourceUse GetSamplerUse() const noexcept override
 			{
-				return GetState() == ShaderVariantCompilationState::kReady ? _samplers : util::ShaderSamplerUse{};
+				return GetState() == ShaderVariantCompilationState::kReady ? _samplers : util::ShaderResourceUse{};
 			}
 
 			void Complete(ShaderVariantCompilationOutput a_output)
@@ -88,7 +88,7 @@ namespace cs::engine
 			mutable std::mutex _mutex;
 			winrt::com_ptr<ID3D11DeviceChild> _shader;
 			std::string _error;
-			util::ShaderSamplerUse _samplers;
+			util::ShaderResourceUse _samplers;
 		};
 
 		class BatchTracker

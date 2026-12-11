@@ -44,6 +44,9 @@ test-results/
 .DS_Store
 Thumbs.db
 
+# TruePBR fixture generator output
+tests/data/truepbr/generator/obj/
+
 # Agent docs and skills that ship with the repository
 !AGENTS.md
 !.claude/
