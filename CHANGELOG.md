@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Sky Sync: in a cell with a north rotation, such as a sky-lit interior, light and shadows come from the sun again.
-- Grass Collision: new feature. Grass bends under the player and nearby actors and springs back after they pass.
+- Grass Collision: new feature. Grass bends under the player and nearby actors and eases back after they pass.
 - Hair Specular: new feature. Opaque hair gets Marschner highlights, light passing through strands, screen-space self-shadowing and a matching ambient term.
 - Sky Sync: with Fade Volumetric Lighting off, godrays no longer dip when the light passes between the sun and the moon.
 - Menu: checking Wumbo on the Home page now throws a rainbow party with confetti and a WUMBO! stamp.

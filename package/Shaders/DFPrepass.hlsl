@@ -2910,8 +2910,9 @@ VertexOutput main(VertexInput input)
 		// FO4: instances are 90-unit patches; bend about each vertex's ground.
 		grassCenter.xy = grassRest.xy;
 		float3 grassDisplacement, grassPreviousDisplacement;
+		// FO4: the spring recovery threw blades past upright toward the actor.
 		GrassCollision::GetDisplacedPosition(grassRest, grassCenter, saturate(VERTEX_COLOR.a * 10.0),
-			smoothstep(2048.0, 0.0, length(grassRest)), false, 1.5, grassDisplacement, grassPreviousDisplacement);
+			smoothstep(2048.0, 0.0, length(grassRest)), true, 0.75, grassDisplacement, grassPreviousDisplacement);
 		// FO4: the bend moves the world and motion lanes, not only clip space.
 		world.xyz += grassDisplacement;
 		previous += grassPreviousDisplacement;
