@@ -7,6 +7,7 @@
 #include "HDRDisplaySettings.h"
 #include "HairSpecularSettings.h"
 #include "ImageBasedLightingSettings.h"
+#include "InteriorSunSettings.h"
 #include "LODBlendingSettings.h"
 #include "LightLimitFixSettings.h"
 #include "PerformanceOverlaySettings.h"
@@ -59,6 +60,7 @@ namespace
 			std::pair{ "ScreenSpaceShadows", MakeSchemaView(sss_settings::kSchema) },
 			std::pair{ "TerrainShadows", SchemaView{} },
 			std::pair{ "SkySync", MakeSchemaView(sky_sync::kSchema) },
+			std::pair{ "InteriorSun", MakeSchemaView(interior_sun::kSchema) },
 			std::pair{ "VolumetricShadows", SchemaView{} },
 			std::pair{ "CloudShadows", MakeSchemaView(cloud_shadows::kSchema) },
 			std::pair{ "LODBlending", MakeSchemaView(lod_blending::kSchema) },
@@ -89,7 +91,7 @@ namespace
 		const cs::weather::VariableRegistry iblWeather{ image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables };
 		for (const auto& [key, schema] : features) {
 			AddFeatureSections(
-				registry, key, schema, std::string_view(key) == "ShaderFixes",
+				registry, key, schema, std::string_view(key) == "ShaderFixes" || std::string_view(key) == "InteriorSun",
 				std::string_view(key) == "ImageBasedLighting" ? iblWeather.Entry() : SchemaView{},
 				enabledDefault(key));
 		}

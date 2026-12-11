@@ -51,7 +51,6 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, sun gain, DLSS-G and FSR-G transport | AutoHDR ports with Effects11 or Post Processing color grading | Pt | H | L | Med |
 | HorizonFix | N/A | — | Integration with a Skyrim-only companion DLL | — | L | — | High |
 | [IBL](deviations/IBL.md) | Port | Environment SH, sky SH*, ambient/fog/effect consumers, occlusion integration, specular IBL | N/A: static IBL, world-map toggle, ENB | Pt | H | L | Med |
-| Interior Sun | Port | Two-sided shadow casters, interior shadow distance, AI light raycasts | N/A: sun shadow forcing (FO4 renders `0x900` interiors natively), portal caster culling (previs covers it) | Pt | L | M/L | High |
 | [Light Limit Fix](deviations/LightLimitFix.md) | Mixed | Forward cluster grid, strict lights, ISL attenuation, radius/lifetime, gameplay luminance, effect and water consumers, clustered light count visualization, local shadows for shadow-casting lights, TOML authoring (relocated LIGH fields), editor, diagnostics | Ext: derivation of unauthored lights from native falloff. N/A: surface clustered shading (native tiled) and its Light Limit and Strict Lights Count views, particle lights (no FO4 content), local shadow scheduler (no FO4 shadow-caster cap), Shadow Mask view (no FO4 shadow mask) | Pt | H | M | High |
 | Linear Lighting | N/A | — | N/A: linearization (FO4 is linear), ENB; shared-color compatibility lives in the substrate | Substrate | L | — | High |
 | [LOD Blending](deviations/LODBlending.md) | Port | Terrain/object LOD brightness-gamma, terrain/grass vertex-color removal | N/A: snow-LOD | Pt | H | S | High |
@@ -88,7 +87,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 are FO4-only rule-4 port features. Two upstream features are covered without a row: Developer Tools (mechanical)
 by [RenderDoc](deviations/RenderDoc.md) and [Remote Control](deviations/RemoteControl.md), and Terrain Shadows -
 Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five FO4 worldspace heightmaps.
-[Volumetric Shadows](deviations/VolumetricShadows.md) is finished.
+[Volumetric Shadows](deviations/VolumetricShadows.md) and [Interior Sun](deviations/InteriorSun.md) are finished.
 
 ## Slice notes
 
@@ -128,7 +127,7 @@ features' pending slices are in rows and deviation records.
 - Skin delta (M): upstream beta.
 - Physical Sky with the shared Atmosphere and Fog volume and Exponential Height Fog's layers (L): upstream beta.
 - Real Rain (M): after upstream PR #3420 merges; Rain Refraction instead if it closes.
-- Interior Sun (M/L): `feat/interior-sun`; lands with window shadows after upstream PR #3417 merges.
+- Interior Sun window shadows (M/L): after upstream PR #3417 merges.
 - Effects11 and Post Processing (L): churning upstream; alternative modes sharing the HDR-to-LDR tonemap.
 
 ## Extension slices

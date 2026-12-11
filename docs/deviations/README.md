@@ -48,6 +48,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Extended Materials](ExtendedMaterials.md)
 - [Dynamic Cubemaps](DynamicCubemaps.md)
 - [Image Based Lighting](IBL.md)
+- [Interior Sun](InteriorSun.md)
 - [RenderDoc](RenderDoc.md)
 - [Remote Control](RemoteControl.md)
 - [Screenshot](Screenshot.md)

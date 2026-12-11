@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Interior Sun: new default-loaded feature. Interiors flagged for sunlight shadows render sun shadow casters two-sided, use their own shadow distance, and count sunlight that reaches the player for enemy detection.
 - Sky Sync: in a cell with a north rotation, such as a sky-lit interior, light and shadows come from the sun again.
 - Grass Collision: new feature. Grass bends under the player and nearby actors and springs back after they pass.
 - Hair Specular: new feature. Opaque hair gets Marschner highlights, light passing through strands, screen-space self-shadowing and a matching ambient term.

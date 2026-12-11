@@ -104,8 +104,8 @@ feature.
 - `Configure()` has no side effects. Register hooks in `Load()` or `OnPostPostLoad()`. A
   render-thread callback never registers a hook.
 - Create GPU resources and compile shaders in `OnD3D11Ready()`.
-- A feature loads only when its TOML says `load = true`. `DefaultLoaded()` returns false, and only
-  ShaderFixes overrides it.
+- A feature loads only when its TOML says `load = true`. `DefaultLoaded()` returns false. ShaderFixes
+  and InteriorSun override it; `tests\FeatureConfigTests.cpp` lists the same keys.
 - A feature that adds defines to stock shaders declares them in
   `features\<Name>\src\ShaderDefines.h`. The build collects those headers for the shader tests.
 
