@@ -74,7 +74,7 @@ namespace cs::features
 		// Binds the contact field at t100 and its constants at b11 for one stage.
 		void BindContactField(ID3D11DeviceContext* a_context, engine::ShaderStage a_stage) const;
 
-		// Main thread: gathers nearby actor collision spheres for the next field update.
+		// Main thread: gathers nearby actor spheres for the next field update.
 		void QueueCollisions();
 
 	private:
@@ -102,7 +102,7 @@ namespace cs::features
 		winrt::com_ptr<ID3D11ComputeShader> _collisionUpdateCS;
 		std::atomic_bool _resourcesReady{ false };
 
-		// Main thread writes, render thread takes; world-absolute centres.
+		// Main thread writes, render thread takes; world-absolute centers.
 		std::mutex _queueMutex;
 		CollisionQueue _queued;
 		// Render thread only.

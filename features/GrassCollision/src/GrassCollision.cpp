@@ -9,6 +9,7 @@
 
 #include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
+#include "Render/ComputePasses.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
 #include "Render/FeatureShaderBindings.h"
@@ -93,7 +94,7 @@ namespace cs::features
 
 			if (GetBodyCenterOfMass(*a_object, a_center))
 				return true;
-			// FO4: a body outside the world places the local AABB centre by its node.
+			// FO4: a body outside the world places the local AABB center by its node.
 			const auto* node = a_object->sceneObject;
 			if (!node)
 				return false;
@@ -152,30 +153,7 @@ namespace cs::features
 		_perFrame = std::make_unique<buffer::ConstantBuffer>(buffer::ConstantBufferDesc<PerFrame>());
 		_perFrame->SetName("GrassCollision::PerFrame");
 
-		const D3D11_TEXTURE2D_DESC texDesc{
-			.Width = kTextureSize,
-			.Height = kTextureSize,
-			.MipLevels = 1,
-			.ArraySize = 1,
-			.Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
-			.SampleDesc = { .Count = 1 },
-			.Usage = D3D11_USAGE_DEFAULT,
-			.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS
-		};
-		const D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{
-			.Format = texDesc.Format,
-			.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
-			.Texture2D = { .MostDetailedMip = 0, .MipLevels = 1 }
-		};
-		const D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{
-			.Format = texDesc.Format,
-			.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
-			.Texture2D = { .MipSlice = 0 }
-		};
-		_collisionTexture = std::make_unique<buffer::Texture2D>(texDesc);
-		_collisionTexture->CreateSRV(srvDesc);
-		_collisionTexture->CreateUAV(uavDesc);
-		_collisionTexture->SetName("GrassCollision::Collision", "GrassCollision::Collision.SRV", "GrassCollision::Collision.UAV");
+		_collisionTexture = render::CreateComputeTexture(kTextureSize, kTextureSize, DXGI_FORMAT_R16G16B16A16_FLOAT, "GrassCollision::Collision");
 
 		_collisionBoundingBoxes = std::make_unique<buffer::StructuredBuffer>(
 			buffer::StructuredBufferDesc<BoundingBoxPacked>(MAX_BOUNDING_BOXES, false, true), MAX_BOUNDING_BOXES);
@@ -226,6 +204,7 @@ namespace cs::features
 			}
 		};
 
+		// Actor query from po3's PapyrusExtenderSSE, MIT.
 		if (const auto processLists = RE::ProcessLists::GetSingleton(); processLists) {
 			for (auto& actorHandle : processLists->highActorHandles) {
 				addActorCandidate(actorHandle.get());
@@ -321,6 +300,7 @@ namespace cs::features
 		_queued = std::move(queue);
 	}
 
+	// FO4: updates before the prepass; upstream updates at the first grass draw.
 	void GrassCollision::Prepass()
 	{
 		if (!IsEnabled() || !_resourcesReady.load(std::memory_order_acquire) || !_injectionsOperational.load(std::memory_order_acquire))
@@ -376,7 +356,7 @@ namespace cs::features
 
 			perFrameData.BoundingBoxCount = std::min((std::uint32_t)_upload.boundingBoxes.size(), MAX_BOUNDING_BOXES);
 
-			// FO4: the gather ran a frame earlier; centres become camera-relative here.
+			// FO4: the gather ran a frame earlier; centers become camera-relative here.
 			for (auto& collision : _upload.collisions) {
 				collision.x -= eyePosNI.x;
 				collision.y -= eyePosNI.y;

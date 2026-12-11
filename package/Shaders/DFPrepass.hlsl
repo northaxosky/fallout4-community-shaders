@@ -2902,10 +2902,10 @@ VertexOutput main(VertexInput input)
 	{
 		float3 grassRest = TransformRows(World_row0, World_row1, World_row2, grassTranslation,
 			float4(grassPlaced + input.grass_origin.xyz, 1.0));
-		float3 grassCentre = TransformRows(World_row0, World_row1, World_row2, grassTranslation,
+		float3 grassCenter = TransformRows(World_row0, World_row1, World_row2, grassTranslation,
 			float4(input.grass_origin.xyz, 1.0));
 		float3 grassDisplacement, grassPreviousDisplacement;
-		GrassCollision::GetDisplacedPosition(grassRest, grassCentre, saturate(VERTEX_COLOR.a * 10.0),
+		GrassCollision::GetDisplacedPosition(grassRest, grassCenter, saturate(VERTEX_COLOR.a * 10.0),
 			smoothstep(2048.0, 0.0, length(grassRest)), false, 1.5, grassDisplacement, grassPreviousDisplacement);
 		// FO4: the bend moves the world and motion lanes, not only clip space.
 		world.xyz += grassDisplacement;
