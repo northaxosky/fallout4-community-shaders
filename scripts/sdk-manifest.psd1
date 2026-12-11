@@ -5,7 +5,7 @@
 		@{
 			Name        = 'Streamline'
 			# Every main push releases; its SHA256SUMS.txt binds the archive.
-			Repository  = 'Gistix/Streamline'
+			Repository  = 'northaxosky/Streamline'
 			Submodule   = 'extern/Streamline'
 			Asset       = 'streamline-sdk.zip'
 			Destination = 'features/Upscaling/Shaders/Upscaling/Streamline'
