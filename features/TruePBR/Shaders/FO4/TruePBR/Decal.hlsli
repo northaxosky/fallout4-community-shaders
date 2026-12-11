@@ -31,7 +31,7 @@ namespace TruePBRDecal
 		if ((row.flags & TruePBRRecord::Valid) == 0)
 			return;
 		// Decals carry no vertex color and no gloss anchor, so roughness stays dry.
-		FO4TruePBR::TruePBRPrepass::Surface surface = FO4TruePBR::TruePBRPrepass::Decode(a_baseSample, a_rmaosSample, row, 1.0);
+		FO4TruePBR::TruePBRPrepass::Surface surface = FO4TruePBR::TruePBRPrepass::Decode(a_baseSample, FO4TruePBR::TruePBRPrepass::ScaleRmaos(a_rmaosSample, row), 1.0);
 		surface.baseColor = FO4TruePBR::TruePBRPrepass::WetDarkening(surface.baseColor, surface.metallic, a_wetness);
 		const float noise = Random::InterleavedGradientNoise(a_pixel, SharedData::FrameCount);
 		const FO4TruePBR::TruePBRPrepass::Blended blended = FO4TruePBR::TruePBRPrepass::Blend(surface, a_coverage, noise);

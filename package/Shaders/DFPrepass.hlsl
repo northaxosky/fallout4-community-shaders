@@ -151,12 +151,20 @@
 #			if BLEND
 #				include "Common/Random.hlsli"
 #			endif
+#		elif LANDSCAPE && !INSTANCED && !COMBINED
+#			define FO4_TRUE_PBR_LANDSCAPE
+#			include "FO4/TruePBR/Prepass.hlsli"
 #		endif
 #	endif
 #	if defined(FO4_TRUE_PBR_BRANCH)
 #		define FO4_PBR_PIXEL pbrPixel
 #	else
 #		define FO4_PBR_PIXEL false
+#	endif
+#	if defined(FO4_TRUE_PBR_LANDSCAPE)
+#		define FO4_PBR_LAND pbrPixel
+#	else
+#		define FO4_PBR_LAND false
 #	endif
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
@@ -664,6 +672,19 @@ struct PS_OUTPUT
 		// FO4: the host binds t4 only for draws that have a displacement texture.
 		const bool pbrParallax = pbrPixel && (PrepassFeatureLane.w & PrepassLaneTexture::Displacement) != 0 && (pbrRow.flags & TruePBRRecord::InterlayerParallax) == 0;
 #		endif
+#	elif defined(FO4_TRUE_PBR_LANDSCAPE)
+	// FO4: one PBR layer shades the whole quad PBR, as upstream's cell.
+	const uint2 pbrLandLane = asuint(SpecularParam2_row0.zw);
+	TruePBRRecord::Row pbrLandRows[PrepassLandscapeLane::LayerCount];
+	bool pbrPixel = false;
+	[unroll] for (uint pbrLayer = 0; pbrLayer < PrepassLandscapeLane::LayerCount; ++pbrLayer)
+	{
+		const uint pbrLayerId = FO4SharedData::EnabledTruePBR != 0 ? TruePBRPrepass::LandscapeLayerId(pbrLandLane, pbrLayer) : 0;
+		pbrLandRows[pbrLayer] = (TruePBRRecord::Row)0;
+		[branch] if (pbrLayerId != 0)
+			pbrLandRows[pbrLayer] = TruePBRPrepass::Records[pbrLayerId];
+		pbrPixel = pbrPixel || (pbrLandRows[pbrLayer].flags & TruePBRRecord::Valid) != 0;
+	}
 #	endif
 #	if defined(EMAT_OBJECT) && defined(FO4_TRUE_PBR_BRANCH)
 #		define FO4_PBR_PARALLAX pbrParallax
@@ -877,7 +898,8 @@ struct PS_OUTPUT
 		EMLandscapeInput landInput;
 		landInput.LandBlendWeights1 = landWeightSum > 0.0 ? input.layerWeights / landWeightSum : input.layerWeights;
 		landInput.LandBlendWeights2 = 0.0;
-		[branch] if (SharedData::extendedMaterialSettings.EnableTerrainParallax)
+		// FO4: PBR layers carry no height yet, so PBR quads skip the march.
+		[branch] if (SharedData::extendedMaterialSettings.EnableTerrainParallax && !FO4_PBR_LAND)
 		{
 			float mipLevels[6];
 			float terrainMaxTexDim = 0.0;
@@ -937,6 +959,16 @@ struct PS_OUTPUT
 #		else
 #			define SampleTerrain(TEX, SAMP, UV, OFFSET) SAMPLE_MATERIAL(TEX, SAMP, UV)
 #		endif
+#		if defined(FO4_TRUE_PBR_LANDSCAPE)
+		float4 pbrLandRmaos = 0.0;
+		// LightingLandscape.hlsli:35: normalized weights, faint tiles skipped.
+		[branch] if (pbrPixel)
+		{
+			const float pbrWeightSum = dot(input.layerWeights, 1.0);
+			input.layerWeights = pbrWeightSum > 0.0 ? input.layerWeights / pbrWeightSum : input.layerWeights;
+			input.layerWeights = input.layerWeights > 0.01 ? input.layerWeights : 0.0;
+		}
+#		endif
 		bool4 landActive = (input.layerWeights > 0.0);
 		float3 landAlbedo = 0.0;
 		float2 landMaterial = 0.0;
@@ -967,9 +999,18 @@ struct PS_OUTPUT
 #		else
 				landMaterial += landWeight * SampleTerrain(g_tLandMaterial[landLayer], g_sLandMaterial[landLayer], uv, sharedOffset).xy;
 #		endif
+#		if defined(FO4_TRUE_PBR_LANDSCAPE)
+				// The lane rebinds a PBR layer's t8 + i with its RMAOS.
+				[branch] if (pbrPixel)
+					pbrLandRmaos += landWeight * TruePBRPrepass::LandscapeLayerRmaos(SampleTerrain(g_tLandMaterial[landLayer], g_sLandMaterial[landLayer], uv, sharedOffset), pbrLandRows[landLayer]);
+#		endif
 			}
 		}
 #		undef SampleTerrain
+#		if defined(FO4_TRUE_PBR_LANDSCAPE)
+		// Before the LOD blend and vertex color; the PBR path applies its own.
+		const float3 pbrLandBase = landAlbedo;
+#		endif
 #		if LAND_LOD_BLEND && INSTANCED
 		float3 landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, float3(input.lodAlbedoUV, g_bLandInstances[input.instanceIndex].lodSlice))
 	                               .xyz;
@@ -1785,7 +1826,7 @@ struct PS_OUTPUT
 #	if defined(FO4_TRUE_PBR)
 		output.f0 = float4(0.04, 0.04, 0.04, auxCoverage);
 #	endif
-#	if defined(FO4_TRUE_PBR_BRANCH)
+#	if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
 		[branch] if (pbrPixel)
 		{
 			const float3 encodedVertexColor =
@@ -1794,12 +1835,29 @@ struct PS_OUTPUT
 #		else
 				1.0;
 #		endif
-			TruePBRPrepass::Surface surface = TruePBRPrepass::Decode(pbrBaseSample, materialSample, pbrRow, encodedVertexColor);
+#		if LANDSCAPE
+			TruePBRPrepass::Surface surface = TruePBRPrepass::Decode(pbrLandBase, pbrLandRmaos, encodedVertexColor);
+			const float wetGloss = landSval.x;
+			const float wetDarkening = landFadeApplies ? saturate(WorldWetnessAndRainTransition.x) : 0.0;
+#		else
+			TruePBRPrepass::Surface surface = TruePBRPrepass::Decode(pbrBaseSample, TruePBRPrepass::ScaleRmaos(materialSample, pbrRow), encodedVertexColor);
+			const float wetGloss = sval.x;
+			const float wetDarkening = WetnessControl_Spec.w == -1.0 ? 0.0 : saturate(WorldWetnessAndRainTransition.x);
+#		endif
 			// Wetness: relative gloss, and upstream's porosity darkening.
 			const float dryGloss = svScrolls.x ? anchor.x * anchor.x : anchor.x;
-			surface.roughness = TruePBRPrepass::WetRoughness(surface.roughness, sval.x, dryGloss);
-			const float wetDarkening = WetnessControl_Spec.w == -1.0 ? 0.0 : saturate(WorldWetnessAndRainTransition.x);
+			surface.roughness = TruePBRPrepass::WetRoughness(surface.roughness, wetGloss, dryGloss);
 			surface.baseColor = TruePBRPrepass::WetDarkening(surface.baseColor, surface.metallic, wetDarkening);
+#		if LANDSCAPE && LAND_LOD_BLEND
+			// Lighting.hlsl:3087-3097: toward the LOD color, rough and without specular.
+			float3 pbrLodColor = landLodAlbedo * landColorNoise;
+#			if VC
+			pbrLodColor *= input.vertexColor.xyz;
+#			endif
+			surface.baseColor = lerp(surface.baseColor, pbrLodColor, input.lodBlend.z);
+			surface.roughness = lerp(surface.roughness, 1.0, input.lodBlend.z);
+			surface.f0 = lerp(surface.f0, 0.0, input.lodBlend.z);
+#		endif
 
 #		if BLEND
 			const TruePBRPrepass::Blended blended = TruePBRPrepass::Blend(surface, output.albedo.w, screenNoise);
@@ -1812,7 +1870,7 @@ struct PS_OUTPUT
 #		endif
 			output.material = 0.0;
 			float3 emission = 0.0;
-#		if GLOWMAP
+#		if GLOWMAP && defined(FO4_TRUE_PBR_BRANCH)
 			[branch] if ((pbrRow.flags & TruePBRRecord::HasEmissive) != 0)
 				emission = TruePBRPrepass::Emission(glowMapSample.xyz, EmissiveColor_row0.xyz, asfloat(PrepassFeatureLane.z), encodedVertexColor);
 #		endif
@@ -1843,7 +1901,7 @@ struct PS_OUTPUT
 #		endif
 #	endif
 #	if defined(FO4_TRUE_PBR) && !LANDSCAPE
-		// FO4: landscape draws carry no lane.
+		// FO4: a landscape lane holds layer ids, not one record.
 		[branch] if (TruePBRDebug::IsRecordView() && PrepassFeatureLane.y != 0)
 			TruePBRDebug::Apply(PrepassFeatureLane.y, output.albedo.xyz, output.specTint.xyz);
 #	endif

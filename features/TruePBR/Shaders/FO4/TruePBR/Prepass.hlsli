@@ -39,16 +39,33 @@ namespace TruePBRPrepass
 		return Color::LinearSRGBToWorking(color);
 	}
 
-	// Lighting.hlsl:1533,2043-2082; FO4: the sRGB view decodes the base color.
-	Surface Decode(float3 a_baseSample, float4 a_rmaosSample, TruePBRRecord::Row a_row, float3 a_encodedVertexColor)
+	// Lighting.hlsl:1533; landscape scales each layer before the blend.
+	float4 ScaleRmaos(float4 a_rmaosSample, TruePBRRecord::Row a_row)
 	{
-		const float4 rmaos = a_rmaosSample * float4(a_row.roughnessScale, 1, 1, a_row.specularLevel);
+		return a_rmaosSample * float4(a_row.roughnessScale, 1, 1, a_row.specularLevel);
+	}
+
+	// FO4: the landscape lane packs layer 2i into the low half of component i.
+	uint LandscapeLayerId(uint2 a_lane, uint a_layer)
+	{
+		return (a_lane[a_layer >> 1] >> ((a_layer & 1) * 16)) & 0xFFFF;
+	}
+
+	// LightingLandscape.hlsli:49-60; FO4: a vanilla layer's gloss is _s.g.
+	float4 LandscapeLayerRmaos(float4 a_sample, TruePBRRecord::Row a_row)
+	{
+		return (a_row.flags & TruePBRRecord::Valid) != 0 ? ScaleRmaos(a_sample, a_row) : float4(1.0 - a_sample.g, 0.0, 1.0, 0.0);
+	}
+
+	// Lighting.hlsl:2043-2082; FO4: the sRGB view decodes the base color.
+	Surface Decode(float3 a_baseSample, float4 a_rmaos, float3 a_encodedVertexColor)
+	{
 		Surface surface;
-		surface.roughness = clamp(rmaos.x, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness);
-		surface.metallic = saturate(rmaos.y);
-		surface.ao = rmaos.z;
+		surface.roughness = clamp(a_rmaos.x, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness);
+		surface.metallic = saturate(a_rmaos.y);
+		surface.ao = a_rmaos.z;
 		const float3 base = Color::PBRMaterialToLinear(a_baseSample) * VertexColorWeight(a_encodedVertexColor, 0.001);
-		surface.f0 = lerp(rmaos.www, base, surface.metallic.xxx);
+		surface.f0 = lerp(a_rmaos.www, base, surface.metallic.xxx);
 		surface.baseColor = Color::LinearToPBRMaterial(base) * (1.0 - surface.metallic);
 		return surface;
 	}
