@@ -152,7 +152,7 @@ namespace cs::features
 		_perFrame = std::make_unique<buffer::ConstantBuffer>(buffer::ConstantBufferDesc<PerFrame>());
 		_perFrame->SetName("GrassCollision::PerFrame");
 
-		_collisionTexture = render::CreateComputeTexture(kTextureSize, kTextureSize, DXGI_FORMAT_R16G16B16A16_FLOAT, "GrassCollision::Collision");
+		_collisionTexture = render::CreateComputeTexture(kTextureSize, kTextureSize, DXGI_FORMAT_R32G32B32A32_FLOAT, "GrassCollision::Collision");
 
 		_collisionBoundingBoxes = std::make_unique<buffer::StructuredBuffer>(
 			buffer::StructuredBufferDesc<BoundingBoxPacked>(MAX_BOUNDING_BOXES, false, true), MAX_BOUNDING_BOXES);
