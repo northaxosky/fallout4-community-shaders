@@ -32,4 +32,17 @@ namespace PrepassLaneFlag
 		// Set by the lane: the draw's blend writes its class into MRT3 alpha.
 		BlendedClass = 16;
 }
+
+// Landscape lane, SpecularParam2.zw: 16-bit layer record ids, layer 2i low in .z.
+namespace PrepassLandscapeLane
+{
+#ifdef __cplusplus
+	inline constexpr std::uint32_t
+#else
+	static const uint
+#endif
+		LayerCount = 4,
+		// The engine's _s slot of layer 0; a tagged layer's RMAOS replaces it.
+		FirstMaterialSlot = 8;
+}
 #endif

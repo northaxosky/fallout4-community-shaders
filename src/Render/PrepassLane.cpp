@@ -11,11 +11,13 @@
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
 #include <cstring>
 #include <format>
+#include <span>
 
 #include "RE/B/BSDFPrePassShader.h"
 #include "RE/B/BSGeometry.h"
@@ -70,13 +72,16 @@ namespace cs::engine
 
 		// Stock never reads the cb2 pad before material flags.
 		constexpr std::size_t kPrepassMaterialFlagsSlot = 0x60 - 0x58;
+		// Landscape's pad is live, so its lane is the never-written SpecularParam2.zw.
+		constexpr std::size_t kPrepassSpecularParam2Slot = 0x5F - 0x58;
+		constexpr std::int32_t kLandscapeLaneComponent = 2;
+		// Instanced terrain is dead; combined aliases SpecularParam2.
+		constexpr std::uint32_t kLandscapeLaneExcluded = prepass_technique::kInstanced | prepass_technique::kCombined;
 		constexpr std::uint64_t kLaneDiagnosticLimit = 16;
-		// Landscape reuses the slot as WetnessControl_Reflect, which stock reads.
-		constexpr std::uint32_t kPrepassLandscapeBit = prepass_technique::kLandscape;
 		constexpr std::uint32_t kPerGeometryConstantLevel = 2;
-		constexpr std::size_t kLaneDwords = sizeof(PrepassLanePayload) / sizeof(float);
 
-		constexpr std::size_t kRecordTextureCount = static_cast<std::size_t>(PrepassRecordTexture::kCount);
+		// Object record textures bind from FirstSlot; RMAOS is landscape only.
+		constexpr std::size_t kObjectRecordTextureCount = static_cast<std::size_t>(PrepassRecordTexture::kRmaos);
 
 		struct PrepassLaneRequest
 		{
@@ -84,12 +89,17 @@ namespace cs::engine
 			std::uint32_t descriptor;
 			PrepassLanePayload payload;
 			std::int32_t offset;  // -1 when unresolved
+			bool landscape = false;
 			// Baked draws cannot carry plugin textures, so they stay immediate.
 			bool keepImmediate = false;
 			std::uint8_t blendedClass = 0;
 			RE::BSGraphics::TextureAddressMode addressMode = RE::BSGraphics::TextureAddressMode::kWrap_S_Wrap_T;
-			std::array<const RE::BSGraphics::Texture*, kRecordTextureCount> textures{};
+			std::array<const RE::BSGraphics::Texture*, kObjectRecordTextureCount> textures{};
+			// The landscape lane and the RMAOS that replace each layer's _s.
+			std::array<std::uint16_t, kPrepassRecordLayers> layerIds{};
+			std::array<const RE::BSGraphics::Texture*, kPrepassRecordLayers> layerRmaos{};
 		};
+		static_assert(sizeof(PrepassLaneRequest::layerIds) == 2 * sizeof(float));
 
 		thread_local PrepassLaneRequest* t_prepassLane = nullptr;
 
@@ -98,11 +108,25 @@ namespace cs::engine
 			return static_cast<std::size_t>(std::countr_zero(static_cast<std::uint32_t>(a_flag)));
 		}
 
-		[[nodiscard]] std::int32_t PrepassLaneOffset(const RE::BSGraphics::PixelShader* a_pixel) noexcept
+		[[nodiscard]] bool IsLandscape(std::uint32_t a_descriptor) noexcept
+		{
+			return (a_descriptor & prepass_technique::kLandscape) != 0;
+		}
+
+		[[nodiscard]] bool HasPrepassLane(std::uint32_t a_descriptor) noexcept
+		{
+			return !IsLandscape(a_descriptor) || (g_recordClassifier.classify && (a_descriptor & kLandscapeLaneExcluded) == 0);
+		}
+
+		[[nodiscard]] std::int32_t PrepassLaneOffset(const RE::BSGraphics::PixelShader* a_pixel, bool a_landscape) noexcept
 		{
 			if (!a_pixel)
 				return -1;
 			// 0xFF marks a constant this variant lacks.
+			if (a_landscape) {
+				const auto row = static_cast<std::uint8_t>(a_pixel->constantTable[kPrepassSpecularParam2Slot]);
+				return row != 0xFF ? row + kLandscapeLaneComponent : -1;
+			}
 			const auto flags = static_cast<std::uint8_t>(a_pixel->constantTable[kPrepassMaterialFlagsSlot]);
 			return flags != 0xFF && flags >= 4 ? flags - 4 : -1;
 		}
@@ -117,9 +141,15 @@ namespace cs::engine
 				L->warn("Prepass lane unavailable: descriptor=0x{:08X} offset={}", a_descriptor, a_offset);
 		}
 
-		void WriteLanePayload(float* a_destination, const PrepassLanePayload& a_payload) noexcept
+		[[nodiscard]] std::span<const std::byte> LaneBytes(const PrepassLaneRequest& a_request) noexcept
 		{
-			std::memcpy(a_destination, &a_payload, sizeof(a_payload));
+			return a_request.landscape ? std::as_bytes(std::span(a_request.layerIds)) : std::as_bytes(std::span(&a_request.payload, 1));
+		}
+
+		void WriteLane(float* a_destination, const PrepassLaneRequest& a_request) noexcept
+		{
+			const auto bytes = LaneBytes(a_request);
+			std::memcpy(a_destination, bytes.data(), bytes.size());
 		}
 
 		[[nodiscard]] const RE::BSGraphics::PixelShader* FindPrepassPixelShader(
@@ -141,16 +171,17 @@ namespace cs::engine
 		}
 
 		// Decided with the slot writes, so the lane never claims an unbound slot.
-		void ResolveRecordTextures(const PrepassRecord& a_record, PrepassDrawContext& a_draw, PrepassLaneRequest& a_request) noexcept
+		void ResolveRecordTextures(const PrepassRecordLayer& a_layer, PrepassDrawContext& a_draw, PrepassLaneRequest& a_request) noexcept
 		{
-			if (!a_record.HasTextures())
+			const auto objectTextures = std::span(a_layer.textures).first<kObjectRecordTextureCount>();
+			if (std::ranges::none_of(objectTextures, [](const auto* a_texture) { return a_texture != nullptr; }))
 				return;
 			if (a_request.path == PrepassBakePath::kCommandBuffer) {
 				a_request.keepImmediate = true;
 				return;
 			}
-			for (std::size_t index = 0; index < kRecordTextureCount; ++index) {
-				const auto* texture = a_record.textures[index];
+			for (std::size_t index = 0; index < kObjectRecordTextureCount; ++index) {
+				const auto* texture = objectTextures[index];
 				const auto* renderer = texture ? texture->rendererTexture : nullptr;
 				if (!renderer)
 					continue;
@@ -159,6 +190,20 @@ namespace cs::engine
 			}
 			if (const auto* property = a_draw.LightingProperty(); property && property->material)
 				a_request.addressMode = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->textureClampMode;
+		}
+
+		// An id without a bindable RMAOS stays 0, so the shader never reads _s as one.
+		void ResolveLandscapeLayers(const PrepassRecord& a_record, PrepassLaneRequest& a_request) noexcept
+		{
+			for (std::size_t layer = 0; layer < kPrepassRecordLayers; ++layer) {
+				const auto& source = a_record.layers[layer];
+				const auto* texture = source.Texture(PrepassRecordTexture::kRmaos);
+				const auto* renderer = texture ? texture->rendererTexture : nullptr;
+				if (source.id == 0 || !renderer)
+					continue;
+				a_request.layerIds[layer] = source.id;
+				a_request.layerRmaos[layer] = renderer;
+			}
 		}
 
 		// A baked record binds its own blend state, so the claim needs the draw immediate.
@@ -174,11 +219,29 @@ namespace cs::engine
 			a_request.payload.flags |= PrepassLaneFlag::BlendedClass;
 		}
 
+		// The next SetupMaterial rebinds the _s of every layer that quad uses.
+		[[nodiscard]] bool BindLandscapeLayers(const PrepassLaneRequest& a_request) noexcept
+		{
+			bool bound = false;
+			for (std::size_t layer = 0; layer < kPrepassRecordLayers; ++layer) {
+				if (const auto* texture = a_request.layerRmaos[layer]) {
+					SetPixelShaderTexture(PrepassLandscapeLane::FirstMaterialSlot + static_cast<std::uint32_t>(layer), *texture);
+					bound = true;
+				}
+			}
+			return bound;
+		}
+
 		void BindRecordTextures(const PrepassLaneRequest& a_request) noexcept
 		{
+			if (a_request.landscape) {
+				if (BindLandscapeLayers(a_request))
+					g_laneTextured.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
 			if (a_request.payload.texturesBound == 0)
 				return;
-			for (std::size_t index = 0; index < kRecordTextureCount; ++index) {
+			for (std::size_t index = 0; index < kObjectRecordTextureCount; ++index) {
 				if (const auto* texture = a_request.textures[index])
 					SetPixelShaderTexture(PrepassLaneTexture::FirstSlot + static_cast<std::uint32_t>(index), *texture, a_request.addressMode, RE::BSGraphics::TextureFilterMode::kAniso);
 			}
@@ -191,13 +254,20 @@ namespace cs::engine
 			RE::BSRenderPass* a_pass,
 			PrepassBakePath a_path) noexcept
 		{
+			const bool landscape = IsLandscape(a_pass->passEnum);
 			PrepassLaneRequest request{
 				.path = a_path,
 				.descriptor = a_pass->passEnum,
 				.payload = {},
-				.offset = PrepassLaneOffset(FindPrepassPixelShader(a_shader, a_pass->passEnum))
+				.offset = PrepassLaneOffset(FindPrepassPixelShader(a_shader, a_pass->passEnum), landscape),
+				.landscape = landscape
 			};
 			PrepassDrawContext draw(a_pass, a_path);
+			// Landscape has no flag slot; its lane carries only the layer ids.
+			if (landscape) {
+				ResolveLandscapeLayers(g_recordClassifier.classify(draw), request);
+				return request;
+			}
 			for (auto pending = g_activeFlags; pending; pending &= pending - 1) {
 				const auto slot = static_cast<std::size_t>(std::countr_zero(pending));
 				const auto& registration = g_flagClassifiers[slot];
@@ -215,9 +285,9 @@ namespace cs::engine
 			// A record describes the material, so it is reported even while disabled.
 			if (g_recordClassifier.classify) {
 				const auto record = g_recordClassifier.classify(draw);
-				request.payload.recordId = record.id;
-				if (record.id != 0)
-					ResolveRecordTextures(record, draw, request);
+				request.payload.recordId = record.Object().id;
+				if (record.Object().id != 0)
+					ResolveRecordTextures(record.Object(), draw, request);
 				if (record.blendedClass != 0 && (request.descriptor & prepass_technique::kBlend) != 0)
 					ResolveBlendedClass(record, request);
 			}
@@ -237,7 +307,7 @@ namespace cs::engine
 				RE::BSShader* a_self,
 				RE::BSRenderPass* a_pass)
 			{
-				if (!g_prepassLaneActive || !a_pass || (a_pass->passEnum & kPrepassLandscapeBit) != 0) {
+				if (!g_prepassLaneActive || !a_pass || !HasPrepassLane(a_pass->passEnum)) {
 					SetPrepassBlendedClass(0);
 					func(a_self, a_pass);
 					return;
@@ -263,7 +333,7 @@ namespace cs::engine
 				return;
 			const bool fits = request->offset >= 0 && a_group && a_group->data;
 			if (fits)
-				WriteLanePayload(a_group->data + request->offset, request->payload);
+				WriteLane(a_group->data + request->offset, *request);
 			CountLane(fits, request->descriptor, request->offset);
 		}
 
@@ -305,7 +375,8 @@ namespace cs::engine
 				RE::BSShader* a_self,
 				RE::BSRenderPass* a_pass)
 			{
-				if (!g_prepassLaneActive || !a_pass || (a_pass->passEnum & kPrepassLandscapeBit) != 0)
+				// The engine never bakes landscape.
+				if (!g_prepassLaneActive || !a_pass || IsLandscape(a_pass->passEnum))
 					return func(a_self, a_pass);
 				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer);
 				if (request.keepImmediate) {
@@ -327,10 +398,11 @@ namespace cs::engine
 				RE::BSShader::BuildCommandBufferParam& a_param)
 			{
 				if (const auto* request = t_prepassLane; request && request->path == PrepassBakePath::kCommandBuffer) {
+					const auto dwords = LaneBytes(*request).size() / sizeof(float);
 					const bool fits = request->offset >= 0 && a_param.pixelConstants &&
-					                  static_cast<std::uint32_t>(request->offset) + kLaneDwords <= a_param.pixelRegisters * 4;
+					                  static_cast<std::uint32_t>(request->offset) + dwords <= a_param.pixelRegisters * 4;
 					if (fits)
-						WriteLanePayload(a_param.pixelConstants + request->offset, request->payload);
+						WriteLane(a_param.pixelConstants + request->offset, *request);
 					CountLane(fits, request->descriptor, request->offset);
 				}
 				return func(a_self, a_param);

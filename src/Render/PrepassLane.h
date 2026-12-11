@@ -85,25 +85,29 @@ namespace cs::engine
 		kDisplacement,
 		kFeatures0,
 		kFeatures1,
+		// Landscape only: replaces the engine's _s at t8 + layer.
+		kRmaos,
 		kCount
 	};
 
-	// Record textures keep a draw immediate; null entries are not bound.
-	struct PrepassRecord
+	inline constexpr std::size_t kPrepassRecordLayers = PrepassLandscapeLane::LayerCount;
+
+	struct PrepassRecordLayer
 	{
 		std::uint16_t id = 0;  // 0 is none
-		// MRT3 class a blended draw writes while the owner is enabled; 0 is none.
-		std::uint8_t blendedClass = 0;
 		std::array<RE::NiTexture*, static_cast<std::size_t>(PrepassRecordTexture::kCount)> textures{};
 
-		[[nodiscard]] bool HasTextures() const noexcept
-		{
-			for (const auto* texture : textures) {
-				if (texture)
-					return true;
-			}
-			return false;
-		}
+		[[nodiscard]] RE::NiTexture* Texture(PrepassRecordTexture a_texture) const noexcept { return textures[static_cast<std::size_t>(a_texture)]; }
+	};
+
+	// Objects use layer 0; landscape quads use all four. Textures keep a draw immediate.
+	struct PrepassRecord
+	{
+		std::array<PrepassRecordLayer, kPrepassRecordLayers> layers{};
+		// MRT3 class a blended draw writes while the owner is enabled; 0 is none.
+		std::uint8_t blendedClass = 0;
+
+		[[nodiscard]] const PrepassRecordLayer& Object() const noexcept { return layers[0]; }
 	};
 
 	using PrepassDrawClassifier = bool (*)(PrepassDrawContext& a_draw) noexcept;
@@ -112,7 +116,7 @@ namespace cs::engine
 	struct PrepassLaneStats
 	{
 		std::uint64_t baked = 0;          // draws whose lane was written
-		std::uint64_t unavailable = 0;    // landscape excluded
+		std::uint64_t unavailable = 0;    // the variant has no lane constant
 		std::uint64_t textured = 0;       // immediate draws that bound a record texture
 		std::uint64_t keptImmediate = 0;  // bakes skipped for record textures or a blended class
 		std::uint64_t blendedClaims = 0;  // immediate draws that claimed a blended class

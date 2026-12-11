@@ -16,7 +16,7 @@ namespace cs::features::true_pbr
 				return {};
 			const auto* property = a_draw.LightingProperty();
 			auto record = property && property->material ? Tags().Lookup(property->material) : engine::PrepassRecord{};
-			if (record.id != 0)
+			if (record.Object().id != 0)
 				record.blendedClass = static_cast<std::uint8_t>(TruePBRRecord::ClassTag);
 			return record;
 		}

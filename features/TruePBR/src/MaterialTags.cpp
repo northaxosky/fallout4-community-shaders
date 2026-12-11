@@ -13,8 +13,10 @@ namespace cs::features::true_pbr
 		const auto found = _tags.find(a_material);
 		if (found == _tags.end())
 			return {};
-		engine::PrepassRecord record{ .id = found->second.id };
-		std::ranges::transform(found->second.textures, record.textures.begin(), [](const auto& a_texture) { return a_texture.get(); });
+		engine::PrepassRecord record;
+		auto& layer = record.layers[0];
+		layer.id = found->second.id;
+		std::ranges::transform(found->second.textures, layer.textures.begin(), [](const auto& a_texture) { return a_texture.get(); });
 		return record;
 	}
 

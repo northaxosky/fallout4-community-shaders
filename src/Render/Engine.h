@@ -520,6 +520,16 @@ namespace cs::engine
 		}
 	}
 
+	// Swaps the view only; the sampler stays as the engine set it.
+	inline void SetPixelShaderTexture(std::uint32_t a_slot, const RE::BSGraphics::Texture& a_texture) noexcept
+	{
+		const auto* context = GetActiveContext();
+		if (!context || a_slot >= std::size(context->shadowState.psTexture))
+			return;
+		const auto& state = context->shadowState;
+		SetPixelShaderTexture(a_slot, a_texture, *state.psTextureAddressMode[a_slot], *state.psTextureFilterMode[a_slot]);
+	}
+
 	// Mirrors the engine's alpha blend mode write and its dirty bit.
 	inline void SetAlphaBlendMode(RE::BSGraphics::AlphaBlendMode a_mode) noexcept
 	{
