@@ -30,6 +30,7 @@
 #include "Render/FrameBuffer.h"
 #include "Render/FrameProfiler.h"
 #include "Render/FrameState.h"
+#include "Render/GBufferViews.h"
 #include "Render/Occlusion/OccluderBatch.h"
 #include "Render/Occlusion/OccluderScene.h"
 #include "Render/Occlusion/PrecipitationOcclusion.h"
@@ -198,15 +199,13 @@ namespace cs::features
 		                      (a_consumer == Consumer::kComposite && cs::engine::ActiveCompositeHasLiveEnvironment());
 		// Only the raster sun reads shadow visibility; tiled has no directional lobes.
 		const bool shadowVisibility = a_consumer == Consumer::kLight;
-		const std::array<ID3D11ShaderResourceView*, 4> views{
-			probes,
-			lighting ? cs::engine::GetRenderTargetSRV(RE::BSGraphics::RenderTargetID::kGBufferAlbedoSpecular) : nullptr,
-			lighting ? cs::engine::GetRenderTargetSRV(RE::BSGraphics::RenderTargetID::kGBufferEmissive) : nullptr,
-			shadowVisibility ? _texShadowVisibility->srv.get() : nullptr
-		};
-		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingProbeSlot.first, shadowVisibility ? 4 : lighting ? 3 :
-																																	   1,
-			views.data());
+		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingProbeSlot.first, 1, &probes);
+		if (lighting)
+			cs::engine::BindGBufferViews(a_context);
+		if (shadowVisibility) {
+			auto* visibility = _texShadowVisibility->srv.get();
+			cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingShadowVisibilitySlot.first, 1, &visibility);
+		}
 		const std::array<ID3D11ShaderResourceView*, 2> coverage{ _texProbeCoverage->srv.get(), _zenithMap.Target().depthSRV };
 		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingCoverageSlot.first, static_cast<UINT>(coverage.size()), coverage.data());
 		if (shadowVisibility && ActiveLightReadsShadowVisibility())

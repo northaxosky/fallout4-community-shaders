@@ -2,6 +2,7 @@
 #define FO4_SKYLIGHTING_CONSUMER
 
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/GBufferViews.hlsli"
 #include "FO4/SunShadowFamilies.hlsli"
 
 #ifdef SKYLIGHTING
@@ -11,9 +12,9 @@
 #	endif
 // FO4: pixel and compute lighting read the probe array at the same slot.
 #	define SKYLIGHTING_PROBE_REGISTER t50
-// FO4: t51/t52 hold albedo and vertex AO, so probe coverage moves to t56/t57.
-#	define SKYLIGHTING_COVERAGE_REGISTER t56
-#	define SKYLIGHTING_ZENITH_REGISTER t57
+// FO4: compute lighting reads coverage too; upstream names only PS slots.
+#	define SKYLIGHTING_COVERAGE_REGISTER t51
+#	define SKYLIGHTING_ZENITH_REGISTER t52
 #	include "Common/Color.hlsli"
 #	include "Skylighting/Skylighting.hlsli"
 #endif
@@ -21,10 +22,6 @@
 namespace Skylighting
 {
 #ifdef SKYLIGHTING
-	Texture2D<float4> AlbedoTexture : register(t51);
-	// FO4: MRT4 alpha stores 1 - vertexAO, upstream's Masks2.x.
-	Texture2D<float4> VertexAOTexture : register(t52);
-
 	// FO4: shadow visibility of the last SampleShadowVisibility; lobes share it.
 	static float ShadowVisibility = 1.0;
 
@@ -72,7 +69,8 @@ namespace Skylighting
 	{
 		[branch] if (FO4SharedData::EnabledSkylighting == 0) return 1.0;
 		int3 texel = int3(int2(pixelPosition), 0);
-		return GetAmbientScale(viewPosition, normalView, AlbedoTexture.Load(texel).xyz, 1.0 - VertexAOTexture.Load(texel).w);
+		// FO4: MRT4 alpha stores 1 - vertexAO, upstream's Masks2.x.
+		return GetAmbientScale(viewPosition, normalView, FO4GBufferViews::Albedo.Load(texel).xyz, 1.0 - FO4GBufferViews::Emissive.Load(texel).w);
 	}
 
 	// FO4: lighting evaluates the ambient gradient at several directions per pixel.
