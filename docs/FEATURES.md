@@ -119,7 +119,6 @@ features' pending slices are in rows and deviation records.
 **Do**
 1. TruePBR (M): `feat/true-pbr`.
 2. Wetness Effects delta (M): rain and radstorm payoff; carries Vanilla PBR's rain wetness.
-3. Hair Specular (M): standalone.
 
 **Conditional**
 - Grass Optimizations (L): only if a capture shows grass cost.
