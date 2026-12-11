@@ -7,7 +7,6 @@
 #include <cfloat>
 #include <cmath>
 
-#include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
 #include "Render/ComputePasses.h"
 #include "Render/Engine.h"
@@ -180,13 +179,13 @@ namespace cs::features
 
 	void GrassCollision::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
 	{
-		if (_injectionsOperational.load(std::memory_order_acquire) && _settings.EnableGrassCollision)
+		if (_injectionsOperational.load(std::memory_order_acquire))
 			a_fo4.EnabledGrassCollision = 1u;
 	}
 
 	void GrassCollision::QueueCollisions()
 	{
-		if (!_settings.EnableGrassCollision || !IsEnabled() || !_injectionsOperational.load(std::memory_order_acquire))
+		if (!IsEnabled() || !_injectionsOperational.load(std::memory_order_acquire))
 			return;
 
 		const auto* camera = RE::Main::WorldRootCamera();
@@ -319,6 +318,13 @@ namespace cs::features
 				_queued.boundingBoxes.clear();
 				_queued.collisions.clear();
 			}
+			if (_queuedReset.exchange(false, std::memory_order_acquire)) {
+				_upload = {};
+				_prevEyeZ.reset();
+				float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+				render::annotation::ScopedEvent event("GrassCollision::Clear");
+				context->ClearUnorderedAccessViewFloat(_collisionTexture->uav.get(), clearColor);
+			}
 
 			PerFrame perFrameData{};
 
@@ -389,13 +395,6 @@ namespace cs::features
 
 	void GrassCollision::UpdateCollisionTexture(ID3D11DeviceContext* a_context)
 	{
-		if (!_settings.EnableGrassCollision) {
-			float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-			render::annotation::ScopedEvent event("GrassCollision::Clear");
-			a_context->ClearUnorderedAccessViewFloat(_collisionTexture->uav.get(), clearColor);
-			return;
-		}
-
 		engine::ComputeOMScope scope(a_context, 2, 0, 1, 1);
 		ID3D11Buffer* buffers[1] = { _perFrame->CB() };
 		a_context->CSSetConstantBuffers(0, 1, buffers);
@@ -458,13 +457,6 @@ namespace cs::features
 			.Field("spheres", static_cast<std::int64_t>(_spheres.load(std::memory_order_relaxed)))
 			.Field("updates", _updates.load(std::memory_order_relaxed));
 		render::profiling::CollectPassTimings(a_sink, *this);
-	}
-
-	void GrassCollision::DrawSettings()
-	{
-		settings::SettingsEdit edit{ *this };
-		const auto field = edit.Bind(_live);
-		field(&Settings::EnableGrassCollision);
 	}
 
 	namespace

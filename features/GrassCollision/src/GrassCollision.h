@@ -2,7 +2,6 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
-#include "GrassCollisionSettings.h"
 #include "Render/ShaderInjectionTargets.h"
 #include "ShaderDefines.h"
 #include "Utils/CSBuffer.h"
@@ -25,8 +24,6 @@ namespace cs::features
 	class GrassCollision : public ShaderFeature<grass_collision_shader::kShaderDefines>
 	{
 	public:
-		using Settings = grass_collision::Settings;
-
 		struct alignas(16) BoundingBoxPacked
 		{
 			float2 MinExtent = { 0, 0 };
@@ -64,7 +61,12 @@ namespace cs::features
 		void Load() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void Prepass() override;
-		void DrawSettings() override;
+		// A disabled stretch leaves a stale field, camera height and queue.
+		void OnEnabledChanged(bool a_enabled) noexcept override
+		{
+			if (a_enabled)
+				_queuedReset.store(true, std::memory_order_release);
+		}
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
 
 		bool ProducesTelemetry() const override { return true; }
@@ -81,8 +83,6 @@ namespace cs::features
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		GrassCollision() = default;
 
-		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
-
 		void UpdateCollisionTexture(ID3D11DeviceContext* a_context);
 		FeatureDebugTexture GetFieldDebugTexture() const;
 
@@ -92,15 +92,13 @@ namespace cs::features
 			std::vector<float4> collisions;
 		};
 
-		settings::LiveSettings<grass_collision::kSchema> _live;
-		const Settings& _settings = _live.Get();
-
 		std::unique_ptr<buffer::ConstantBuffer> _perFrame;
 		std::unique_ptr<buffer::StructuredBuffer> _collisionBoundingBoxes;
 		std::unique_ptr<buffer::StructuredBuffer> _collisionInstances;
 		std::unique_ptr<buffer::Texture2D> _collisionTexture;
 		winrt::com_ptr<ID3D11ComputeShader> _collisionUpdateCS;
 		std::atomic_bool _resourcesReady{ false };
+		std::atomic_bool _queuedReset{ false };
 
 		// Main thread writes, render thread takes; world-absolute centers.
 		std::mutex _queueMutex;
