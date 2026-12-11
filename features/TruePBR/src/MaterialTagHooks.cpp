@@ -71,10 +71,14 @@ namespace cs::features::true_pbr
 					return;
 				// A layer whose RMAOS fails to load stays vanilla.
 				RecordTextureSet textures;
-				auto& rmaos = textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kRmaos)];
-				if (record)
-					rmaos = RequestRecordTexture(*record, PbrTexture::kRmaos, false);
-				Tags().AssignLayer(a_property->material, a_layer, rmaos ? record->id : RecordId{ 0 }, std::move(textures));
+				RecordId id = 0;
+				if (record) {
+					if (auto rmaos = RequestRecordTexture(*record, PbrTexture::kRmaos, false)) {
+						textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kRmaos)] = std::move(rmaos);
+						id = record->id;
+					}
+				}
+				Tags().AssignLayer(a_property->material, a_layer, id, std::move(textures));
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
