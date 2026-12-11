@@ -62,7 +62,7 @@ namespace DynamicCubemaps
 					result.environment *= skylighting.visibility;
 #	endif
 			} else {
-				float3 ratio = ImageBasedLighting::GetIBLRatio();
+				float3 ratio = ImageBasedLighting::GetCachedIBLRatio();
 				result.environment = ColorManagement::SceneToLinear(envSample * ratio) *
 				                     SharedData::iblSettings.EnvIBLScale;
 			}
