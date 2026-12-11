@@ -5,6 +5,7 @@
 #include "FrameGenerationSettings.h"
 #include "GrassCollisionSettings.h"
 #include "HDRDisplaySettings.h"
+#include "HairSpecularSettings.h"
 #include "ImageBasedLightingSettings.h"
 #include "LODBlendingSettings.h"
 #include "LightLimitFixSettings.h"
@@ -47,6 +48,7 @@ namespace
 		const std::array features{
 			std::pair{ "ScreenSpaceGI", MakeSchemaView(ssgi_settings::kSchema) },
 			std::pair{ "SubsurfaceScattering", MakeSchemaView(subsurface_scattering::kSchema) },
+			std::pair{ "HairSpecular", MakeSchemaView(hair_specular::kSchema) },
 			std::pair{ "Skylighting", MakeSchemaView(skylighting::kSchema) },
 			std::pair{ "LightLimitFix", MakeSchemaView(light_limit_fix::kSchema) },
 			std::pair{ "VanillaPBR", MakeSchemaView(vanilla_pbr::kSchema) },
