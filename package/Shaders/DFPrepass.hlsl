@@ -2907,6 +2907,8 @@ VertexOutput main(VertexInput input)
 			float4(grassPlaced + input.grass_origin.xyz, 1.0));
 		float3 grassCenter = TransformRows(World_row0, World_row1, World_row2, grassTranslation,
 			float4(input.grass_origin.xyz, 1.0));
+		// FO4: instances are 90-unit patches; bend about each vertex's ground.
+		grassCenter.xy = grassRest.xy;
 		float3 grassDisplacement, grassPreviousDisplacement;
 		GrassCollision::GetDisplacedPosition(grassRest, grassCenter, saturate(VERTEX_COLOR.a * 10.0),
 			smoothstep(2048.0, 0.0, length(grassRest)), false, 1.5, grassDisplacement, grassPreviousDisplacement);
