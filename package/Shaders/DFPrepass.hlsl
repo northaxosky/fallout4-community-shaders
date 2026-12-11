@@ -136,6 +136,7 @@
 
 #	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/ShaderFixes.hlsli"
+#	include "FO4/HairSpecularConsumer.hlsli"
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || DISMEMBERMENT_MEATCUFF)
@@ -1454,6 +1455,7 @@ struct PS_OUTPUT
 	                                1.0;
 		float3 hairVector = normalize(hairMaterialVector);
 		float3 hairDirection = float3(dot(tNorm, hairVector), dot(bNorm, hairVector), dot(nGeom, hairVector));
+		FO4_HAIR_ORIENT_STRAND(hairDirection, nWorldFromTBN, uv, g_sAlbedo);
 		output.auxA.xyz = ShaderFixes::EncodeHairDirection(hairDirection);
 #	endif
 
@@ -1532,6 +1534,7 @@ struct PS_OUTPUT
 	output.albedo.w = albedoSample.y;
 #			else
 	output.albedo.w = 0.0;
+	FO4_HAIR_UNMASKED_STRAND(output.albedo.w);
 #			endif
 #		elif INSTANCED && !LANDSCAPE
 	output.albedo.w = instanceRecord.rows[7].z;

@@ -143,12 +143,13 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	float3 viewDirection = viewData.yzw;
 	float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 	float4 material = ShaderFixes::VanillaMaterial(materialStored);
-	FO4_HAIR_DECODE(hair, float2(pixel), materialStored, normalView);
+	FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
 	FO4_AMBIENT_SKYLIGHTING_SET(float2(pixel), positionView, normalView);
 	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
+	FO4_HAIR_AMBIENT(hair, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
 
 	float normalDotView = dot(normalView, viewDirection);
 	float3 reflectionDirection =
@@ -211,7 +212,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 			-positionView * positionViewInverseLength;
 		float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 		float4 material = ShaderFixes::VanillaMaterial(materialStored);
-		FO4_HAIR_DECODE(hair, float2(pixel), materialStored, normalView);
+		FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 #	endif
 
 		float roughness = 1.0 - material.x;

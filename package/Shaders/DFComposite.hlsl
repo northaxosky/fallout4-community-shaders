@@ -13,6 +13,7 @@
 #	include "FO4/VanillaPBR.hlsli"
 #endif
 #include "FO4/Fog.hlsli"
+#include "FO4/HairSpecularConsumer.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 #ifdef SUBSURFACE_SCATTERING
 #	include "FO4/SubsurfaceScattering/Consumer.hlsli"
@@ -392,6 +393,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float matSliceFloat = matRaw.y;
 	float matGlossOrSpec = matRaw.z;
 	float glossSquaredScaled = matGlossOrSpec * matGlossOrSpec * 50.0;
+	FO4_HAIR_NO_REFLECTION(shadingData.z, glossSquaredScaled);
 	bool hasIBL = (matSliceFloat > 0.5 / 255.0);
 	float3 iblColor = float3(0, 0, 0);
 	if (hasIBL) {
@@ -857,6 +859,7 @@ PS_OUTPUT main(PS_INPUT input)
 			shadingData.y * 3.0 *
 			min(1.0, 1.0 / rsqrt(saturate(shadingData.x - 0.3)));
 		float glossSquaredScaled = material.z * material.z * 50.0;
+		FO4_HAIR_NO_REFLECTION(shadingData.z, glossSquaredScaled);
 #	if !defined(OG)
 		float2 litSceneUv = min(uv, SunColor_row3.xy);
 		float4 litScene = g_tLitScene.Sample(g_sLitScene, litSceneUv);
@@ -1160,6 +1163,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 	float2 material = materialTexture.SampleLevel(materialSampler, coordinate, 0.0).yz;
 #	if !FOGSTACK
 	float gloss = material.y * material.y * 50.0;
+	FO4_HAIR_NO_REFLECTION(surface.z, gloss);
 #	endif
 
 	float3 environment = 0.0;
@@ -1248,6 +1252,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		float roughFactor = min(1.0 / rsqrt(saturate(surface.x - 0.3)), 1.0);
 		glossFactor *= roughFactor;
 		float gloss = material.y * material.y * 50.0;
+		FO4_HAIR_NO_REFLECTION(surface.z, gloss);
 		float3 color = composeAmbient(coordinate, directLighting, glossFactor, gloss, environment, centerColor
 #		if OUTPUTMASK && defined(OG)
 			// OG passes the output mask sampled before exclusion.
@@ -1443,6 +1448,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 		float s = min(1.0 / rsqrt(saturate(surf.x - 0.3)), 1.0);
 		k = k * s;
 		float g2 = (prm.y * prm.y) * 50.0;
+		FO4_HAIR_NO_REFLECTION(surf.z, g2);
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
 		// FO4: the live reflection joins after the mask, with its own weight.
 		float3 liveReflection = VanillaPBR::LiveEnvironmentUsed ? cube * k * g2 : 0.0;
@@ -2472,6 +2478,7 @@ float4 main(PSInput input) : SV_Target0
 			1.0 / rsqrt(saturate(typeData.x - 0.3)));
 		gloss *= roughFactor;
 		float specularScale = material.y * material.y * 50.0;
+		FO4_HAIR_NO_REFLECTION(typeData.z, specularScale);
 #	else
 	float gloss = typeData.y * 3.0;
 	float roughFactor = min(
@@ -2480,6 +2487,7 @@ float4 main(PSInput input) : SV_Target0
 	gloss *= roughFactor;
 	material = materialTexture.SampleLevel(materialSampler, uv, 0.0).yz;
 	float specularScale = material.y * material.y * 50.0;
+	FO4_HAIR_NO_REFLECTION(typeData.z, specularScale);
 	if (material.x > (0.5 / 255.0)) {
 		float2 encodedNormal =
 			FO4GBuffer::UnpackSphereMapXY(normalTexture.SampleLevel(normalSampler, uv, 0.0).xy);

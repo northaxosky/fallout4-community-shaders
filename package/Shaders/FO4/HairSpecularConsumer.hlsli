@@ -4,6 +4,7 @@
 // Lighting call sites stay declarative and compile away without the feature.
 #ifdef CS_HAIR
 #	include "FO4/HairSpecular/Lighting.hlsli"
+#	include "FO4/HairSpecular/Prepass.hlsli"
 
 #	ifdef SPECULAR
 #		define FO4_HAIR_SPECULAR true
@@ -48,8 +49,8 @@
 #		define FO4_HAIR_UNSHADOWED_SCALE attenuation
 #	endif
 
-#	define FO4_HAIR_DECODE(hair, pixelPosition, material, normalView) \
-		FO4Hair::Surface hair = FO4Hair::Decode(pixelPosition, material, normalView)
+#	define FO4_HAIR_DECODE(hair, pixelPosition, material) \
+		FO4Hair::Surface hair = FO4Hair::Decode(pixelPosition, material)
 // A local light's lobes, before its native attenuation and cookie.
 #	define FO4_HAIR_LIGHT(hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular) \
 		[branch] if (hair.active)                                                                                         \
@@ -65,8 +66,26 @@
 			output.specular.xyz = FO4Hair::Direct(hair, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular, FO4_HAIR_DISK) * \
 			                      ((scale) * FO4_HAIR_SUN_TRANSMISSION * FO4_HAIR_SUN_CAUSTICS);                                               \
 		}
+// Upstream takes ambient at the facing normal, weighted by the lobes.
+#	define FO4_HAIR_AMBIENT(hair, ambient, pixelPosition, viewPosition, gradient)                        \
+		[branch] if (hair.active)                                                                         \
+		{                                                                                                 \
+			const float3 hairAmbientNormal = FO4Hair::AmbientNormal(hair, viewPosition);                  \
+			FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, hairAmbientNormal);                  \
+			ambient = FO4Ambient::Diffuse(gradient(hairAmbientNormal), hairAmbientNormal, viewPosition) * \
+			          FO4Hair::IndirectThroughput(hair, viewPosition);                                    \
+		}
+// Upstream gives Marschner hair no indirect specular.
+#	define FO4_HAIR_NO_REFLECTION(materialClass, reflectionScale) \
+		[branch] if (FO4Hair::IsPixel(materialClass)) reflectionScale = 0.0
+#	define FO4_HAIR_ORIENT_STRAND(direction, normal, uv, sampler) direction = FO4Hair::OrientStrand(direction, normal, uv, sampler)
+#	define FO4_HAIR_UNMASKED_STRAND(mask) mask = FO4Hair::StrandMask(mask)
 #else
-#	define FO4_HAIR_DECODE(hair, pixelPosition, material, normalView)
+#	define FO4_HAIR_AMBIENT(hair, ambient, pixelPosition, viewPosition, gradient)
+#	define FO4_HAIR_NO_REFLECTION(materialClass, reflectionScale)
+#	define FO4_HAIR_ORIENT_STRAND(direction, normal, uv, sampler)
+#	define FO4_HAIR_UNMASKED_STRAND(mask)
+#	define FO4_HAIR_DECODE(hair, pixelPosition, material)
 #	define FO4_HAIR_LIGHT(hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)
 #	define FO4_HAIR_OUTPUT(hair, output, scale, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)
 #endif

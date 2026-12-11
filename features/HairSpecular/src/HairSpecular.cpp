@@ -2,16 +2,27 @@
 #include "Render/SharedDataLayout.h"
 
 #include <DearModdingUI/Client.h>
+#include <DirectXTex.h>
+
+#include <exception>
 
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Render/Annotation.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/GBufferViews.h"
+#include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
+#include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 
 namespace cs::features
 {
+	namespace
+	{
+		constexpr const wchar_t* kTangentShiftPath = L"Data\\Shaders\\Hair\\TangentShift.dds";
+	}
+
 	HairSpecular* HairSpecular::GetSingleton()
 	{
 		static HairSpecular instance;
@@ -20,13 +31,40 @@ namespace cs::features
 
 	void HairSpecular::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this, [](cs::engine::ShaderReplacementRegistration& a_registration) {
+		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& a_registration) {
 				using Target = cs::engine::ShaderInjectionTarget;
 				// The light passes read hair albedo through the host G-buffer views.
 				if (a_registration.targetId == Target::kBsdfLight || a_registration.targetId == Target::kDfTiledLighting)
 					a_registration.bind = &cs::engine::BindGBufferViews;
+				else if (a_registration.targetId == Target::kDeferredPrepass)
+					a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindTangentShift(a_context); };
 			}))
 			FailLoad("Hair Specular shader contribution registration failed.");
+	}
+
+	void HairSpecular::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
+	{
+		try {
+			DirectX::ScratchImage image;
+			DX::ThrowIfFailed(DirectX::LoadFromDDSFile(kTangentShiftPath, DirectX::DDS_FLAGS_NONE, nullptr, image));
+			DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(), image.GetImageCount(),
+				image.GetMetadata(), _tangentShift.put()));
+			cs::render::annotation::SetName(_tangentShift.get(), "HairSpecular/TangentShift.SRV");
+		} catch (const std::exception& e) {
+			_tangentShift = nullptr;
+			Log()->error("Hair tangent shift texture unavailable: {}", e.what());
+		}
+	}
+
+	void HairSpecular::BindTangentShift(ID3D11DeviceContext* a_context) const
+	{
+		constexpr auto kTarget = cs::engine::ShaderInjectionTarget::kDeferredPrepass;
+		// Only opaque hair stores a strand direction.
+		if (!cs::engine::ActiveShaderInjectionVariantHasDefine(kTarget, "HAIR") ||
+			cs::engine::ActiveShaderInjectionVariantHasDefine(kTarget, "BLEND"))
+			return;
+		auto* view = _tangentShift.get();
+		cs::engine::BindInjectionShaderResources(a_context, cs::render::kHairTangentShiftSlot.first, 1, &view);
 	}
 
 	void HairSpecular::CollectTelemetry(cs::telemetry::Sink& a_sink) const
@@ -36,6 +74,10 @@ namespace cs::features
 
 	bool HairSpecular::ValidateInjectionPrerequisites(std::string& a_error)
 	{
+		if (!_tangentShift) {
+			a_error = "the tangent shift texture is unavailable";
+			return false;
+		}
 		return RequireSharedData(a_error, "b6 carries no hair settings");
 	}
 

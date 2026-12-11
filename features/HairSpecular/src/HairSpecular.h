@@ -7,6 +7,13 @@
 
 #include <string>
 
+#include <winrt/base.h>
+
+struct ID3D11Device;
+struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
+struct IDXGIAdapter;
+
 namespace cs::features
 {
 	class HairSpecular : public ShaderFeature<hair_specular_shader::kShaderDefines>
@@ -24,6 +31,7 @@ namespace cs::features
 
 		void Load() override;
 		void DrawSettings() override;
+		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 
@@ -35,9 +43,13 @@ namespace cs::features
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		HairSpecular() = default;
 
+		void BindTangentShift(ID3D11DeviceContext* a_context) const;
+
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
 		settings::LiveSettings<hair_specular::kSchema> _live;
 		const Settings& _settings = _live.Get();
+
+		winrt::com_ptr<ID3D11ShaderResourceView> _tangentShift;
 	};
 }
