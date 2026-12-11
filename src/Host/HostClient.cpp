@@ -461,7 +461,7 @@ namespace cs::host
 				return false;
 			CS_FEATURE_ZONE(&a_feature, "DrawSettings");
 			const bool comparing = isComparing();
-			constexpr auto failed = "Feature settings callback failed";
+			static constexpr auto failed = "Feature settings callback failed";
 			DrawEditing(a_feature, [&] {
 				const dmui::DisabledScope disabled{ comparing };
 				guard("DearModdingUI::DrawSettings", failed, [&] {

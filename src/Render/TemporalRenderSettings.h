@@ -66,6 +66,7 @@ namespace cs::render::temporal
 		bool sharpnessEnabledDLSS = false;
 		float sharpnessDLSS = 0.0f;
 		std::uint32_t presetDLSS = 2;        // 0=NVIDIA default, 1=J, 2=K, 3=L, 4=M
+		std::uint32_t presetDLSSRR = 0;      // 0=NVIDIA default, 1=D, 2=E, 3=F
 		std::uint32_t latencyReduction = 1;  // 0=Off, 1=On, 2=On + Boost
 		bool latencyFpsLimitEnabled = false;
 		float latencyFpsLimit = 60.0f;
@@ -78,6 +79,7 @@ namespace cs::render::temporal
 			settings::Field{ "quality_mode", "Quality: 0 Native AA, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance.", &UpscalingSettings::qualityMode, settings::Range{ 0u, 4u } }.Help("Render resolution relative to the output; lower quality renders fewer pixels."),
 			settings::Field{ "streamline_log_level", "Streamline logging: 0 Off, 1 Default, 2 Verbose.", &UpscalingSettings::streamlineLogLevel, settings::Range{ 0u, 2u }, settings::ApplyTiming::kNextLaunch }.Help("Streamline log verbosity."),
 			settings::Field{ "preset_dlss", "DLSS preset: 0 NVIDIA default, 1 J, 2 K, 3 L, 4 M.", &UpscalingSettings::presetDLSS, settings::Range{ 0u, 4u } }.Help("DLSS model preset; NVIDIA default uses NVIDIA's own choice per quality mode."),
+			settings::Field{ "preset_dlss_rr", "DLSS Ray Reconstruction preset: 0 NVIDIA default, 1 D, 2 E, 3 F.", &UpscalingSettings::presetDLSSRR, settings::Range{ 0u, 3u } }.Help("Ray Reconstruction model preset; used when DLSS runs with path tracing's DLSS RR denoiser."),
 			settings::Field{ "sharpness_fsr", "FSR sharpening strength.", &UpscalingSettings::sharpnessFSR, settings::Range{ 0.0f, 1.0f } },
 			settings::Field{ "sharpness_enabled_dlss", "Enable DLSS sharpening.", &UpscalingSettings::sharpnessEnabledDLSS },
 			settings::Field{ "sharpness_dlss", "DLSS sharpening strength.", &UpscalingSettings::sharpnessDLSS, settings::Range{ 0.0f, 1.0f } },

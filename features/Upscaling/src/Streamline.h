@@ -13,6 +13,7 @@
 #include <sl_common.h>
 #include <sl_consts.h>
 #include <sl_dlss.h>
+#include <sl_dlss_d.h>
 #include <sl_dlss_g.h>
 #include <sl_fsr.h>
 #include <sl_fsr_g.h>
@@ -36,6 +37,7 @@ namespace cs::features
 		bool initialized = false;
 		bool triedInitialization = false;
 		bool featureDLSS = false;
+		bool featureDLSSRR = false;
 		bool featureDLSSG = false;
 		bool featureFSR = false;
 		bool featureFSRG = false;
@@ -69,6 +71,7 @@ namespace cs::features
 
 		PFun_slDLSSSetOptions* slDLSSSetOptions{};
 		PFun_slDLSSGetOptimalSettings* slDLSSGetOptimalSettings{};
+		PFun_slDLSSDSetOptions* slDLSSDSetOptions{};
 		PFun_slDLSSGSetOptions* slDLSSGSetOptions{};
 		PFun_slDLSSGGetState* slDLSSGGetState{};
 		PFun_slFSRSetOptions* slFSRSetOptions{};
@@ -112,6 +115,11 @@ namespace cs::features
 		bool SetDLSSOptions(
 			sl::ViewportHandle p_viewport,
 			const render::temporal::SuperResolutionRequest& a_request);
+		bool SetDLSSDOptions(
+			sl::ViewportHandle p_viewport,
+			const render::temporal::SuperResolutionRequest& a_request);
+		// Frees whichever of DLSS SR and DLSS RR is not about to evaluate.
+		void SwitchDLSSFeature(bool a_rayReconstruction) noexcept;
 		[[nodiscard]] render::temporal::SuperResolutionSizeResult
 		QueryDLSSRenderSize(
 			const render::temporal::SuperResolutionSizeRequest& a_request);
@@ -291,6 +299,7 @@ namespace cs::features
 		std::uint32_t _dlssGDisplayWidth = 0;
 		std::uint32_t _dlssGDisplayHeight = 0;
 		bool _dlssResourcesConfigured = false;
+		bool _dlssdResourcesConfigured = false;
 		bool _dlssGResourcesConfigured = false;
 		bool _fsrResourcesConfigured = false;
 		bool _fsrFeatureRequested = false;

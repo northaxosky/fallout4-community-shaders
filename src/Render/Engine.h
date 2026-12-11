@@ -113,6 +113,13 @@ namespace cs::engine
 		return scene && scene == GetWorldShadowSceneNode();
 	}
 
+	// DeferredLightsImpl skips the NVGodrays accumulation and DrawWorld::End's apply while this is set.
+	inline void DisableGodraysThisFrame() noexcept
+	{
+		if (auto* state = RE::BSShaderManager::State::GetSingleton())
+			state->GetForceDisableGodrays() = true;
+	}
+
 	[[nodiscard]] inline RE::BSGraphics::State* GetGraphicsState()
 	{
 		return RE::BSGraphics::State::GetSingleton();

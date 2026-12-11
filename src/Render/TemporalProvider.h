@@ -367,6 +367,20 @@ namespace cs::render::temporal
 		bool _valid = false;
 	};
 
+	// DLSS Ray Reconstruction guides, on the bridge's native D3D12 device. All null: plain DLSS.
+	struct RayReconstructionInputs
+	{
+		ID3D12Resource* diffuseAlbedo = nullptr;
+		ID3D12Resource* specularAlbedo = nullptr;
+		ID3D12Resource* normalRoughness = nullptr;  // roughness packed in w
+		ID3D12Resource* specularHitDistance = nullptr;
+
+		[[nodiscard]] bool Valid() const noexcept
+		{
+			return diffuseAlbedo && specularAlbedo && normalRoughness && specularHitDistance;
+		}
+	};
+
 	struct SuperResolutionRequest
 	{
 		RecordingContext recording;
@@ -394,6 +408,8 @@ namespace cs::render::temporal
 		bool postProcessSharpening = false;
 		ColorContract color;
 		FrameGenerationCamera camera;
+		RayReconstructionInputs rayReconstruction;
+		std::uint32_t rayReconstructionPreset = 0;
 	};
 
 	[[nodiscard]] inline const D3D12GpuView*

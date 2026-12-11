@@ -1677,6 +1677,12 @@ namespace cs::render
 		return _impl->topology.Effective();
 	}
 
+	ID3D12Device* TemporalPipeline::GetSharedD3D12Device() const noexcept
+	{
+		const auto& bridge = _impl->bridge;
+		return bridge.IsReady() && !bridge.IsQuarantined() ? bridge.NativeDevice() : nullptr;
+	}
+
 	bool TemporalPipeline::IsFrameGenerationProxyActive() const noexcept
 	{
 		return _impl->creationState.load(std::memory_order_acquire) ==
