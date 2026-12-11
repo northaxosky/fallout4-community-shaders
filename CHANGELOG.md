@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Sky Sync: with Fade Volumetric Lighting off, godrays no longer dip when the light passes between the sun and the moon.
 - Menu: checking Wumbo on the Home page now throws a rainbow party with confetti and a WUMBO! stamp.
 - Vanilla PBR: nearby lights no longer make glossy surfaces flash or blow out; highlights stop at vanilla's brightness limit.
 - Light Limit Fix: lamp reflections on water are no longer three times brighter than vanilla, and lights set to skip water no longer reflect on it.

@@ -1217,6 +1217,14 @@ namespace cs::features
 			};
 		}
 
+		// Minimize shrinks the engine targets to 8x8, which NGX rejects.
+		if (!fsr && (std::min)({ a_request.renderWidth, a_request.renderHeight, a_request.outputWidth, a_request.outputHeight }) < 16) {
+			return {
+				.code = render::temporal::ProviderResultCode::kSkipped,
+				.message = "DLSS skips extents under 16 pixels."
+			};
+		}
+
 		const auto constants = CheckFrameConstants(
 			viewport,
 			static_cast<std::uint32_t>(a_request.realFrame),

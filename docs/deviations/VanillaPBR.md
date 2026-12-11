@@ -18,5 +18,5 @@
 | Forced | Eye material identity and response | A spare prepass class tags eyes for upstream fixed F0/roughness in direct light; eyes keep their authored envmap reflection | FO4's stock G-buffer had no deferred eye identity |
 | Forced | Water material classes | Water remains subject to the class stamped by the final composite, and can fall through the ordinary indirect path | Deferred lighting cannot see the later water class stamp |
 | Forced | Ordinary material gloss and intensity | Hair keeps native lobes | Hair G-buffer RGB stores a direction instead |
-| Pending | Grass special handling | Not implemented | FO4's G-buffer has no reliable deferred grass identity |
+| N/A | Grass special handling | | PR #2332's grass path lives in forward Grass Lighting and `RunGrass`; FO4 grass is a deferred prepass material |
 | N/A | Complex-material F0 | | FO4 has no complex-material input |
