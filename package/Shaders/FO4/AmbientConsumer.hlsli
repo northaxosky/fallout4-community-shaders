@@ -2,6 +2,7 @@
 #define FO4_AMBIENT_CONSUMER
 
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/GlobalIlluminationConsumer.hlsli"
 #include "FO4/ImageBasedLightingConsumer.hlsli"
 #include "FO4/SkylightingConsumer.hlsli"
 
@@ -16,13 +17,13 @@ namespace FO4Ambient
 {
 	float3 Diffuse(float3 vanillaAmbient, float3 normalView, float3 viewPosition)
 	{
-		return FO4_AMBIENT_SKYLIGHTING(FO4_AMBIENT_VANILLA_DIFFUSE(vanillaAmbient, normalView, viewPosition));
+		return FO4_VANILLA_INDIRECT(FO4_AMBIENT_SKYLIGHTING(FO4_AMBIENT_VANILLA_DIFFUSE(vanillaAmbient, normalView, viewPosition)));
 	}
 
 	// Reflection-direction ambient keeps only the Skylighting scale.
 	float3 Specular(float3 vanillaAmbient)
 	{
-		return FO4_AMBIENT_SKYLIGHTING(vanillaAmbient);
+		return FO4_VANILLA_INDIRECT(FO4_AMBIENT_SKYLIGHTING(vanillaAmbient));
 	}
 
 #ifdef FO4CS_SUBSTRATE

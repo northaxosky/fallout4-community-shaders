@@ -6,6 +6,7 @@
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 #include "FO4/AmbientConsumer.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/GlobalIlluminationConsumer.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
 
 namespace ScreenSpaceGI
@@ -16,10 +17,20 @@ namespace ScreenSpaceGI
 	Texture2D<float4> NormalTexture : register(t29);
 	Texture2D<float4> SpecularTexture : register(t38);
 
+	bool IsApplied()
+	{
+#ifdef RTGI
+		// Upstream compiles SSGI out of the composite under RTGI.
+		return Enabled && !GlobalIllumination::IsTraced();
+#else
+		return Enabled;
+#endif
+	}
+
 	// FO4: the unoccluded fraction alone, without the vertex AO division.
 	float Visibility(float2 screenPosition)
 	{
-		[branch] if (!Enabled) return 1.0;
+		[branch] if (!IsApplied()) return 1.0;
 		return 1 - OcclusionTexture.Load(int3(int2(screenPosition), 0));
 	}
 
@@ -27,7 +38,7 @@ namespace ScreenSpaceGI
 	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
 		float3 albedo, float3 diffuseColor, float vertexAOStore)
 	{
-		[branch] if (!Enabled) return diffuseColor;
+		[branch] if (!IsApplied()) return diffuseColor;
 		int3 texel = int3(int2(screenPosition), 0);
 		float3 normalVS = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
 		float3 normalWS = normalize(mul(viewToWorld, normalVS));
@@ -63,7 +74,7 @@ namespace ScreenSpaceGI
 	float3 ComposeSpecular(float2 screenPosition, float3x3 viewToWorld,
 		float3 viewVS, float3 irradiance, float glossiness, float vertexAOStore)
 	{
-		[branch] if (!Enabled) return irradiance;
+		[branch] if (!IsApplied()) return irradiance;
 		int3 texel = int3(int2(screenPosition), 0);
 		float3 normalVS = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
 		float3 normalWS = normalize(mul(viewToWorld, normalVS));

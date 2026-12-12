@@ -13,6 +13,7 @@
 #	include "FO4/VanillaPBR.hlsli"
 #endif
 #include "FO4/Fog.hlsli"
+#include "FO4/GlobalIlluminationConsumer.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 #ifdef SUBSURFACE_SCATTERING
 #	include "FO4/SubsurfaceScattering/Consumer.hlsli"
@@ -167,10 +168,10 @@ namespace VanillaPBR
 	}
 }
 #	define SAMPLE_MATERIAL_ENVIRONMENT(pixelPosition, materialClass, probe, probeSampler, direction, lod, slice, rain, viewPosition, normalView, gloss) \
-		VanillaPBR::EnvironmentSample(pixelPosition, materialClass, probe, probeSampler, direction, lod, slice, rain, viewPosition, normalView, gloss)
+		FO4_VANILLA_INDIRECT(VanillaPBR::EnvironmentSample(pixelPosition, materialClass, probe, probeSampler, direction, lod, slice, rain, viewPosition, normalView, gloss))
 #else
 #	define SAMPLE_MATERIAL_ENVIRONMENT(pixelPosition, materialClass, probe, probeSampler, direction, lod, slice, rain, viewPosition, normalView, gloss) \
-		AuthoredEnvironment(probe, probeSampler, direction, lod, slice, rain)
+		FO4_VANILLA_INDIRECT(AuthoredEnvironment(probe, probeSampler, direction, lod, slice, rain))
 #endif
 
 // Environment views replace the output; pixels without an envmap stay black.
@@ -437,9 +438,9 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 	float4 litRaw = g_tLitScene.Sample(g_sLitScene, uvClamped);
 	float litAlpha = min(litRaw.w * SSLRParams1.z, 1.0);
-	float3 iblLitBlend = lerp(iblColor,
+	float3 iblLitBlend = FO4_VANILLA_INDIRECT(lerp(iblColor,
 		litRaw.xyz * SSLRParams0.x,
-		litAlpha);
+		litAlpha));
 	bool isSkin = (abs(shadingData.z * 255.0 - 5.0) < 0.25);
 	float3 ambientAccum;
 #	if AMBIENT_SUBSURFACE_BLUR
@@ -505,7 +506,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
 	[branch] if (VanillaPBR::LiveEnvironmentUsed)
 	{
-		float3 reflection = VanillaPBR::LiveReflection(iblColor, litRaw.xyz * SSLRParams0.x, litAlpha, ambientPairSum, aoFactor);
+		float3 reflection = FO4_VANILLA_INDIRECT(VanillaPBR::LiveReflection(iblColor, litRaw.xyz * SSLRParams0.x, litAlpha, ambientPairSum, aoFactor));
 		output.color.xyz = ambientAccum * aoFactor + glossFactor * glossSquaredScaled * reflection;
 	}
 #	endif
@@ -862,8 +863,8 @@ PS_OUTPUT main(PS_INPUT input)
 		float4 litScene = g_tLitScene.Sample(g_sLitScene, litSceneUv);
 #	endif
 		float litAlpha = min(litScene.w * SSLRParams1.z, 1.0);
-		float3 iblLitBlend = lerp(
-			iblColor, litScene.xyz * SSLRParams0.x, litAlpha);
+		float3 iblLitBlend = FO4_VANILLA_INDIRECT(lerp(
+			iblColor, litScene.xyz * SSLRParams0.x, litAlpha));
 #	if defined(OG)
 		// OG keeps the leading factors in one register, preserving operand order.
 		float3 modulated =
@@ -883,7 +884,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
 		[branch] if (VanillaPBR::LiveEnvironmentUsed)
 		{
-			float3 reflection = VanillaPBR::LiveReflection(iblColor, litScene.xyz * SSLRParams0.x, litAlpha, ambientPair, ao);
+			float3 reflection = FO4_VANILLA_INDIRECT(VanillaPBR::LiveReflection(iblColor, litScene.xyz * SSLRParams0.x, litAlpha, ambientPair, ao));
 			aoColor = ambientAccum * ao + glossFactor * glossSquaredScaled * reflection;
 		}
 #	endif

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Global Illumination: new feature that replaces the ambient light and reflections of the world with raytraced ones. It needs the Creation Engine Raytracing runtime and a DXR 1.1 GPU.
 - Vanilla PBR: nearby lights no longer make glossy surfaces flash or blow out; highlights stop at vanilla's brightness limit.
 - Light Limit Fix: lamp reflections on water are no longer three times brighter than vanilla, and lights set to skip water no longer reflect on it.
 - Upscaling: with DLSS or FSR at the waterline, the view above the water now fills the screen instead of a top-left rectangle.

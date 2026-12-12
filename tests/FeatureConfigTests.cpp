@@ -3,6 +3,7 @@
 #include "DynamicCubemapsSettings.h"
 #include "ExtendedMaterialsSettings.h"
 #include "FrameGenerationSettings.h"
+#include "GlobalIlluminationSettings.h"
 #include "HDRDisplaySettings.h"
 #include "ImageBasedLightingSettings.h"
 #include "LODBlendingSettings.h"
@@ -66,6 +67,7 @@ namespace
 			std::pair{ "ShaderFixes", SchemaView{} },
 			std::pair{ "MotionVectorFixes", SchemaView{} },
 			std::pair{ "PathTracing", MakeSchemaView(path_tracing::kSchema) },
+			std::pair{ "GlobalIllumination", MakeSchemaView(global_illumination::kSchema) },
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
 			std::pair{ "HDRDisplay", MakeSchemaView(hdr_display::kSchema) },
