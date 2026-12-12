@@ -225,8 +225,10 @@ float FO4WaterSunShadow(float3 worldPosition, float2 screenPosition)
 #			define WATER
 #		endif
 #		ifdef SKYLIGHTING
-// FO4: Dynamic Cubemaps includes Skylighting; set its register first.
+// FO4: Dynamic Cubemaps includes Skylighting; set its registers first.
 #			define SKYLIGHTING_PROBE_REGISTER t50
+#			define SKYLIGHTING_COVERAGE_REGISTER t51
+#			define SKYLIGHTING_ZENITH_REGISTER t52
 #		endif
 #		include "FO4/DynamicCubemaps/DynamicCubemaps.hlsli"
 SamplerState sampler3 : register(s3);

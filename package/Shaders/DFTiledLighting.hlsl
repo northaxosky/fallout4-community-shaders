@@ -18,6 +18,7 @@
 #	endif
 #	include "FO4/ShaderFixes.hlsli"
 #	include "FO4/SphereMapNormal.hlsli"
+#	include "FO4/HairSpecularConsumer.hlsli"
 #	ifdef LIGHT_LIMIT_FIX
 #		include "FO4/LightLimitFixConsumer.hlsli"
 StructuredBuffer<LightLimitFix::Light> LightLimitFixLights : register(t8);
@@ -144,12 +145,14 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 	float4 material = ShaderFixes::VanillaMaterial(materialStored);
 	FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material);
+	FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
 	FO4_AMBIENT_SKYLIGHTING_SET(float2(pixel), positionView, normalView);
 	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
 	FO4_TRUE_PBR_AMBIENT(pbr, GBufferAlbedo.Load(uint3(pixel, 0)).xyz, normalView, viewDirection, diffuseAccum);
+	FO4_HAIR_AMBIENT(hair, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
 
 	float normalDotView = dot(normalView, viewDirection);
 	float3 reflectionDirection =
@@ -213,6 +216,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 		float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 		float4 material = ShaderFixes::VanillaMaterial(materialStored);
 		FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material);
+		FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 #	endif
 
 		float roughness = 1.0 - material.x;
@@ -474,6 +478,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 					rim *= roughness;
 					diffuse += light.Color * rim;
 				}
+				FO4_HAIR_LIGHT(hair, diffuse, specular, float2(pixel), positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
 			} else {
 				specular = 0.0;
 			}

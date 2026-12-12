@@ -79,6 +79,11 @@ namespace cs::render
 	// Per-draw; TerrainBlending reuses b8 in a disjoint PS.
 	inline constexpr SlotBlock kForwardDrawSlot{ SlotKind::kConstantBuffer, kSlotVertex | kSlotPixel, false, 8, { "PerShader" } };
 
+	// Vertex, by owner.
+	inline constexpr SlotBlock kGrassCollisionFieldSlot{ SlotKind::kTexture, kSlotVertex, true, 100, { "Collision" } };
+	// Stock Effect VS binds IndexedTextureData at b11.
+	inline constexpr SlotBlock kGrassCollisionConstantsSlot{ SlotKind::kConstantBuffer, kSlotVertex, false, 11, { "GrassCollisionPerFrame" } };
+
 	// Pixel, host-owned.
 	// Engine owns s0-s15; ShaderInjection binds this per draw, never per frame.
 	inline constexpr SlotBlock kLinearClampSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 13, { "LinearSampler" } };
@@ -88,6 +93,7 @@ namespace cs::render
 	// Pixel, by owner.
 	inline constexpr SlotBlock kCloudShadowsSlot{ SlotKind::kTexture, kSlotPixel, true, 25, { "CloudShadowsTexture" } };
 	inline constexpr SlotBlock kCloudLayerCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 26, { "CloudLayerTexture" } };
+	inline constexpr SlotBlock kHairTangentShiftSlot{ SlotKind::kTexture, kSlotPixel, true, 73, { "TexTangentShift" } };
 	inline constexpr SlotBlock kCloudOverlayConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8, { "Overlay" } };
 	// Reflections, environment, then the cube water and SSLR name themselves.
 	inline constexpr SlotBlock kDynamicCubemapsSlot{ SlotKind::kTexture, kSlotPixel, true, 30,
@@ -135,7 +141,6 @@ namespace cs::render
 	inline constexpr SlotBlock kIblSHSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 76,
 		{ "EnvIBLTexture", "SkyIBLTexture" } };
 	inline constexpr SlotBlock kSsgiConsumerSlot{ SlotKind::kConstantBuffer, kSlotPixel | kSlotCompute, true, 10, { "Consumer" } };
-	// Upstream's registers; albedo and vertex AO come from the G-buffer views.
 	inline constexpr SlotBlock kSkylightingProbeSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 50,
 		{ "SkylightingProbeArray" } };
 	inline constexpr SlotBlock kSkylightingCoverageSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 51,
@@ -164,15 +169,15 @@ namespace cs::render
 	inline constexpr std::array kSlotTable{
 		&kSubstrateBuffers, &kCanonicalDepthSlot, &kFullscreenDebugTextureSlot, &kForwardDrawSlot,
 		&kLinearClampSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
-		&kCloudOverlayConstantsSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
+		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kTruePBRF0Slot,
-		&kTruePBRRecordTableSlot, &kTruePBRDecalDrawSlot, &kGBufferViewSlot, &kIblSHSlot, &kSsgiConsumerSlot, &kSkylightingProbeSlot,
-		&kSkylightingCoverageSlot, &kSkylightingShadowVisibilitySlot, &kTerrainShadowsHeightSlot,
-		&kVanillaPbrEnvironmentSlot, &kLlfTiledSlot
+		&kTruePBRRecordTableSlot, &kTruePBRDecalDrawSlot, &kGBufferViewSlot, &kIblSHSlot, &kSsgiConsumerSlot,
+		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot,
+		&kVanillaPbrEnvironmentSlot, &kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
 	};
 
 	// Position in kSlotTable; kSlotTable.size() for an unlisted block.

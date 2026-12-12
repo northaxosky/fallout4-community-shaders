@@ -1,9 +1,9 @@
 #include "Render/Occlusion/OccluderPasses.h"
 
+#include "Render/Engine.h"
 #include "Render/Occlusion/OccluderBatch.h"
 #include "Render/Occlusion/OccluderClassify.h"
 #include "Render/Occlusion/OccluderWalk.h"
-#include "Render/RendererContext.h"
 #include "Telemetry/Telemetry.h"
 
 #include <cstdint>
@@ -135,15 +135,8 @@ namespace cs::engine
 			static bool thunk(RE::BSUtilityShader* a_shader, std::uint32_t a_currentPass)
 			{
 				const bool result = func(a_shader, a_currentPass);
-				if (result && GetActiveCaptureOnWalkThread()) {
-					if (auto* context = GetActiveContext()) {
-						auto& state = context->shadowState;
-						if (state.rasterStateDepthBiasMode.get() != RE::BSGraphics::RasterStateDepthBiasMode::kNone) {
-							state.rasterStateDepthBiasMode = RE::BSGraphics::RasterStateDepthBiasMode::kNone;
-							state.stateUpdateFlags |= static_cast<std::uint32_t>(RE::BSGraphics::ShaderFlags::DIRTY_RASTERIZER_STATE);
-						}
-					}
-				}
+				if (result && GetActiveCaptureOnWalkThread())
+					SetRasterStateDepthBiasMode(RE::BSGraphics::RasterStateDepthBiasMode::kNone);
 				return result;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

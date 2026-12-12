@@ -13,6 +13,9 @@
 #	endif
 // FO4: pixel and compute lighting read the probe array at the same slot.
 #	define SKYLIGHTING_PROBE_REGISTER t50
+// FO4: compute lighting reads coverage too; upstream names only PS slots.
+#	define SKYLIGHTING_COVERAGE_REGISTER t51
+#	define SKYLIGHTING_ZENITH_REGISTER t52
 #	include "Common/Color.hlsli"
 #	include "Skylighting/Skylighting.hlsli"
 #endif

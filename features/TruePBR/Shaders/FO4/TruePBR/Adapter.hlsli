@@ -3,6 +3,7 @@
 
 #include "Common/BRDF.hlsli"
 #include "Common/ColorManagement.hlsli"
+#include "Common/LightDisk.hlsli"
 #include "Common/Shading.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
 
