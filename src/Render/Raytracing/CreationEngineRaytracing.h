@@ -12,7 +12,7 @@
 
 // Mirrors the Creation Engine Raytracing (CERT) runtime's exported API (src/API.h and src/Types/*).
 // Layouts must stay in sync with CreationEngineRaytracing.dll; field names and defaults follow it.
-namespace cs::features::cert
+namespace cs::render::cert
 {
 	struct Float2
 	{

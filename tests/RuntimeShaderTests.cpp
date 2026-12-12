@@ -63,7 +63,8 @@ namespace
 			{ "HDRDisplay/ScalePS.hlsl", "ps_5_0" },
 
 			{ "IBL/DiffuseIBLCS.hlsl" },
-			{ "FO4/PathTracing/CubeToHemiCS.hlsl", "cs_5_0", { { "RESOLUTION", "512" } } },
+			{ "FO4/Raytracing/CubeToHemiCS.hlsl", "cs_5_0", { { "RESOLUTION", "512" } } },
+			{ "FO4/Raytracing/ConvertGBufferCS.hlsl" },
 			{ "FO4/PathTracing/CompositeCS.hlsl" },
 			{ "FO4/PathTracing/CopyDepthMotionVectorsPS.hlsl", "ps_5_0" },
 
