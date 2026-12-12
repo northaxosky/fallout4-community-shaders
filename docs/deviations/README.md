@@ -62,6 +62,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [HDR Display](HDRDisplay.md)
 - [MotionVectorFixes](MotionVectorFixes.md)
 - [Screen Space GI](ScreenSpaceGI.md)
+- [Global Illumination](GlobalIllumination.md)
 - [Screen Space Shadows](ScreenSpaceShadows.md)
 - [Skylighting](Skylighting.md)
 - [Subsurface Scattering](SubsurfaceScattering.md)

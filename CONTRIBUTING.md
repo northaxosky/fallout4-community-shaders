@@ -139,6 +139,6 @@ To deploy, set one destination before running `xmake install`:
 xmake install
 ```
 
-For development, `pwsh scripts\deploy-dev.ps1 -Mod <folder> [-Toml <file> | -Preset taa-all|dlss-all] [-NoRenderDoc] [-PathTracing] [-WhatIf]` builds, mirrors the isolated install into an MO2 mod folder, overwrites its settings TOML with RemoteControl and CSEditor loaded and RenderDoc loaded unless `-NoRenderDoc` and Path Tracing off unless `-PathTracing`, raises the shader cache cap to 16 GiB unless the TOML sets `max_size_mb`, and verifies the DLL and PDB hashes.
+For development, `pwsh scripts\deploy-dev.ps1 -Mod <folder> [-Toml <file> | -Preset taa-all|dlss-all] [-NoRenderDoc] [-PathTracing] [-GlobalIllumination] [-WhatIf]` builds, mirrors the isolated install into an MO2 mod folder, overwrites its settings TOML with RemoteControl and CSEditor loaded and RenderDoc loaded unless `-NoRenderDoc` and Path Tracing and Global Illumination off unless `-PathTracing` or `-GlobalIllumination`, raises the shader cache cap to 16 GiB unless the TOML sets `max_size_mb`, and verifies the DLL and PDB hashes.
 
 Launch through MO2/F4SE. Enable only the features being tested in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch.

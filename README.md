@@ -69,6 +69,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **LOD Blending** | LOD terrain and object brightness and gamma matching, optional terrain vertex-color removal. |
 | **Screen Space GI** | Ambient occlusion and indirect lighting. |
 | **Path Tracing** | Hardware path tracing with optional DLSS Ray Reconstruction. Requires a DXR 1.1 GPU and the [Fallout 4 build of Creation Engine Raytracing 0.1](https://github.com/Gistix/CreationEngineRaytracing/releases). |
+| **Global Illumination** | Raytraced ambient light and reflections over the regular scene. Requires a DXR 1.1 GPU and the [Fallout 4 build of Creation Engine Raytracing 0.1](https://github.com/Gistix/CreationEngineRaytracing/releases). |
 | **Subsurface Scattering** | Separable or Burley scattering for skin, replacing the vanilla skin blur. |
 | **Skylighting** | Scales ambient light and reflections by how much sky a surface can see. |
 | **Light Limit Fix** | Smoke, fire, glow, rain and water receive every nearby light, with portal-strict lights bound to rooms and a clustered light count debug view; physically based inverse-square falloff for lights authored in [light TOML files](features/LightLimitFix/README.md), with converting unauthored lights opt-in. |
@@ -133,7 +134,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, building, testing, and deploym
 - Native HDR mods (RenoDX, Special K HDR) are unsupported with Upscaling or Frame Generation and untested otherwise.
 - Linux/Proton needs a Windows 10 `d3dcompiler_47.dll` in the prefix's `system32` or next to `Fallout4.exe`; Proton's built-in compiler cannot build the shaders.
 - Upscaling requires a DX12-capable GPU. DLSS requires compatible NVIDIA RTX hardware.
-- For Ray Reconstruction, select DLSS in Upscaling and **DLSS Ray Reconstruction** as the Path Tracing denoiser. If unavailable, Path Tracing uses NRD Reblur.
+- For Ray Reconstruction, select DLSS in Upscaling and **DLSS Ray Reconstruction** as the Path Tracing or Global Illumination denoiser. If unavailable, they use NRD Reblur.
 - FSR 4 requires compatible AMD Radeon hardware.
 - Upscaling (except TAA), frame generation and HDR output require windowed or borderless mode, not exclusive fullscreen (`bFull Screen=1`).
 - ReShade (standard `dxgi.dll` install) works with Upscaling and Frame Generation: effects apply before the UI, appear in generated frames, and get non-reversed depth (`RESHADE_DEPTH_INPUT_IS_REVERSED=0`).
