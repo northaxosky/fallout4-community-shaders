@@ -19,10 +19,11 @@ namespace cs::engine
 
 	// Call during Load or OnPostPostLoad; false keeps the consumer's fallback.
 	// a_wantsLod (optional) asks for LOD on the side and down faces.
+	// a_skyOnly keeps LOD out for every consumer while this one wants the cube.
 	[[nodiscard]] bool RegisterSkyReflectionCubeConsumer(
 		std::string_view a_name,
 		std::function<bool()> a_wantsCube,
-		std::function<bool()> a_wantsLod = {});
+		bool a_skyOnly = false);
 	[[nodiscard]] bool RegisterSkyReflectionCubeConsumer(
 		Feature& a_owner,
 		std::string_view a_name,

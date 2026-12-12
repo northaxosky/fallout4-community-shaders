@@ -75,7 +75,7 @@ namespace cs::render::raytracing
 		}
 
 		// The sky hemisphere CERT samples on ray misses comes from the engine reflection cube.
-		if (!cs::engine::RegisterSkyReflectionCubeConsumer("Raytracing", [this] { return _resourcesReady && SelectClient(); }))
+		if (!cs::engine::RegisterSkyReflectionCubeConsumer("Raytracing", [this] { return _resourcesReady && SelectClient(); }, true))
 			L->warn("Sky reflection cube unavailable; the raytraced sky stays black.");
 
 		temporal::ray_reconstruction::SetSource([this] { return RayReconstructionInputs(); });
