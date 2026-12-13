@@ -6,6 +6,7 @@
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 #include "FO4/AmbientConsumer.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/HairSpecularConsumer.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
 
 namespace ScreenSpaceGI
@@ -25,9 +26,10 @@ namespace ScreenSpaceGI
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:46-56,123-180.
 	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
-		float3 albedo, float3 diffuseColor, float vertexAOStore)
+		float3 albedo, float3 diffuseColor, float3 specularColor, float vertexAOStore)
 	{
-		[branch] if (!Enabled) return diffuseColor;
+		[branch] if (!Enabled) return diffuseColor + specularColor;
+		FO4_HAIR_COMPOSE_DIFFUSE(screenPosition, viewPosition, albedo, diffuseColor, specularColor);
 		int3 texel = int3(int2(screenPosition), 0);
 		float3 normalVS = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
 		float3 normalWS = normalize(mul(viewToWorld, normalVS));
@@ -48,7 +50,8 @@ namespace ScreenSpaceGI
 		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, albedo, vertexAO);
 		diffuseColor = FO4Ambient::SplitOcclusion(diffuseColor, directionalAmbientColor, multiBounceSSGIAo, sqrt(multiBounceSSGIAo));
 		diffuseColor += ssgiIl * linAlbedo;
-		return diffuseColor;
+		// Specular stays outside SSGI, as upstream.
+		return diffuseColor + specularColor;
 	}
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:58-76,273-289.

@@ -310,12 +310,13 @@ namespace cs::features
 		auto* emissive = cs::engine::GetRenderTargetSRV(RT::kGBufferEmissive);
 		auto* diffuse = cs::engine::GetRenderTargetSRV(RT::kDiffuseLight);
 		auto* diffuseB = cs::engine::GetRenderTargetSRV(RT::kDiffuseLightTiled);
+		auto* specular = cs::engine::GetRenderTargetSRV(RT::kDiffuseSpecular);
+		auto* specularB = cs::engine::GetRenderTargetSRV(RT::kDiffuseSpecularTiled);
 		auto* motion = cs::engine::GetRenderTargetSRV(RT::kGBufferMotionVectors);
 		_motionAvailable = motion != nullptr;
 		_tiledAvailable = diffuseB != nullptr;
-		if (!camera || !depth || !normals || !motion ||
-			(_settings.enableExperimentalSpecularGI && !material) ||
-			(_settings.enableGI && (!albedo || !emissive || !diffuse || (tiled && !diffuseB))) ||
+		if (!camera || !depth || !normals || !material || !motion ||
+			(_settings.enableGI && (!albedo || !emissive || !diffuse || !specular || (tiled && (!diffuseB || !specularB)))) ||
 			!cs::render::IsSharedDataReady()) {
 			QueueReset("missing_inputs");
 			return;
@@ -366,7 +367,7 @@ namespace cs::features
 			const auto specularSRV = [&](UINT a_index) { return t.specular[a_index] ? t.specular[a_index]->srv.get() : nullptr; };
 			const auto specularUAV = [&](UINT a_index) { return t.specular[a_index] ? t.specular[a_index]->uav.get() : nullptr; };
 			// FO4: prepare native normals and current shaded diffuse before unchanged upstream kernels.
-			pass.Run(_prepare.get(), { normals, material, albedo, diffuse, tiled ? diffuseB : nullptr, emissive },
+			pass.Run(_prepare.get(), { normals, material, albedo, diffuse, tiled ? diffuseB : nullptr, emissive, specular, tiled ? specularB : nullptr },
 				{ t.normalGloss->uav.get(), t.diffuse ? t.diffuse->uav.get() : nullptr }, width, height, 8, "ScreenSpaceGI::Prepare");
 			const auto prefilter = [&](UINT a_shader, ID3D11ShaderResourceView* a_input, MipTexture& a_output, UINT a_width, UINT a_height, const char* a_name) {
 				pass.Run(_shaders[a_shader].get(), { a_input }, { a_output.uavs[0].get(), a_output.uavs[1].get(), a_output.uavs[2].get(), a_output.uavs[3].get(), a_output.uavs[4].get() }, a_width, a_height, 16, a_name);

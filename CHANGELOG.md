@@ -4,7 +4,7 @@
 
 - Sky Sync: in a cell with a north rotation, such as a sky-lit interior, light and shadows come from the sun again.
 - Grass Collision: new feature. Grass bends under the player and nearby actors and eases back after they pass.
-- Hair Specular: new feature. Opaque hair gets Marschner highlights, light passing through strands, screen-space self-shadowing and a matching ambient term.
+- Hair Specular: new feature. Opaque hair gets Marschner highlights, light passing through strands, screen-space self-shadowing, and ambient and Screen Space GI bounce light that follow the strands.
 - Sky Sync: with Fade Volumetric Lighting off, godrays no longer dip when the light passes between the sun and the moon.
 - Menu: checking Wumbo on the Home page now throws a rainbow party with confetti and a WUMBO! stamp.
 - Vanilla PBR: nearby lights no longer make glossy surfaces flash or blow out; highlights stop at vanilla's brightness limit.
