@@ -51,6 +51,9 @@ namespace cs::engine
 					a_descriptor |= kNormals | kBinormalTangent;
 				if (tessellatedVertex)
 					a_descriptor &= ~kTreeAnim;
+				// Every meat-cuff vertex cell is skinned; its pixel cells may omit the bit.
+				if ((a_descriptor & kDismembermentMeatCuff) != 0)
+					a_descriptor |= kSkinned;
 			}
 			DefineBit(a_defines, a_descriptor, kVertexColor, "VC");
 			Define(
