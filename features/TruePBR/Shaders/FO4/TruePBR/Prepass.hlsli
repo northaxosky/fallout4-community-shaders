@@ -47,9 +47,9 @@ namespace TruePBRPrepass
 	}
 
 	// FO4: the landscape lane packs layer 2i into the low half of component i.
-	uint LandscapeLayerId(uint2 a_lane, uint a_layer)
+	uint LandscapeLayerLane(uint2 a_lane, uint a_layer)
 	{
-		return (a_lane[a_layer >> 1] >> ((a_layer & 1) * 16)) & PrepassLandscapeLane::IdMask;
+		return (a_lane[a_layer >> 1] >> ((a_layer & 1) * 16)) & 0xFFFF;
 	}
 
 	// LightingLandscape.hlsli:49-60; FO4: a vanilla layer's gloss is _s.g.

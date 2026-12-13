@@ -162,11 +162,6 @@
 #	else
 #		define FO4_PBR_PIXEL false
 #	endif
-#	if defined(FO4_TRUE_PBR_LANDSCAPE)
-#		define FO4_PBR_LAND pbrPixel
-#	else
-#		define FO4_PBR_LAND false
-#	endif
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || DISMEMBERMENT_MEATCUFF)
@@ -494,10 +489,21 @@ struct EMLandscapeInput
 	float4 LandBlendWeights1;
 	float4 LandBlendWeights2;
 };
-// FO4: no Terrain Helper displacement layers.
+#		if defined(FO4_TRUE_PBR_LANDSCAPE)
+// FO4: the prepass lane binds each PBR layer's displacement here.
+Texture2D<float4> g_tLandDisplacement[4] : register(t78);
+#			define FO4_LAND_DISPLACEMENT g_tLandDisplacement
+#		else
+#			define FO4_LAND_DISPLACEMENT g_tLandMaterial
+#		endif
+// FO4: no Terrain Helper; main sets the bits of PBR displacement layers.
 namespace Permutation
 {
+#		if defined(FO4_TRUE_PBR_LANDSCAPE)
+	static uint ExtraFeatureDescriptor = 0;
+#		else
 	static const uint ExtraFeatureDescriptor = 0;
+#		endif
 	namespace ExtraFeatureFlags
 	{
 		static const int THLand0HasDisplacement = (1 << 0);
@@ -516,12 +522,12 @@ namespace Permutation
 #		define TexLandColor4Sampler g_tLandMaterial[3]
 #		define TexLandColor5Sampler g_tLandMaterial[3]
 #		define TexLandColor6Sampler g_tLandMaterial[3]
-#		define TexLandTHDisp0Sampler g_tLandMaterial[0]
-#		define TexLandTHDisp1Sampler g_tLandMaterial[1]
-#		define TexLandTHDisp2Sampler g_tLandMaterial[2]
-#		define TexLandTHDisp3Sampler g_tLandMaterial[3]
-#		define TexLandTHDisp4Sampler g_tLandMaterial[3]
-#		define TexLandTHDisp5Sampler g_tLandMaterial[3]
+#		define TexLandTHDisp0Sampler FO4_LAND_DISPLACEMENT[0]
+#		define TexLandTHDisp1Sampler FO4_LAND_DISPLACEMENT[1]
+#		define TexLandTHDisp2Sampler FO4_LAND_DISPLACEMENT[2]
+#		define TexLandTHDisp3Sampler FO4_LAND_DISPLACEMENT[3]
+#		define TexLandTHDisp4Sampler FO4_LAND_DISPLACEMENT[3]
+#		define TexLandTHDisp5Sampler FO4_LAND_DISPLACEMENT[3]
 #		define SampTerrainParallaxSampler g_sLandMaterial[0]
 #		include "ExtendedMaterials/ExtendedMaterials.hlsli"
 #		undef PS_INPUT
@@ -537,7 +543,15 @@ namespace Permutation
 #		undef TexLandTHDisp3Sampler
 #		undef TexLandTHDisp4Sampler
 #		undef TexLandTHDisp5Sampler
+#		undef FO4_LAND_DISPLACEMENT
 #		undef SampTerrainParallaxSampler
+// Lighting.hlsl:1115-1117.
+#		define LANDSCAPE_PARALLAX_ENABLED                                 \
+			(SharedData::extendedMaterialSettings.EnableTerrainParallax || \
+				(SharedData::extendedMaterialSettings.EnableParallax && ((Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::THLandHasDisplacement) != 0)))
+#		if defined(FO4_TRUE_PBR_LANDSCAPE)
+#			include "FO4/TruePBR/Parallax.hlsli"
+#		endif
 #	endif
 
 struct PS_INPUT
@@ -680,11 +694,16 @@ struct PS_OUTPUT
 	bool pbrPixel = false;
 	[unroll] for (uint pbrLayer = 0; pbrLayer < PrepassLandscapeLane::LayerCount; ++pbrLayer)
 	{
-		const uint pbrLayerId = FO4SharedData::EnabledTruePBR != 0 ? TruePBRPrepass::LandscapeLayerId(pbrLandLane, pbrLayer) : 0;
+		const uint pbrLayerLane = FO4SharedData::EnabledTruePBR != 0 ? TruePBRPrepass::LandscapeLayerLane(pbrLandLane, pbrLayer) : 0;
+		const uint pbrLayerId = pbrLayerLane & PrepassLandscapeLane::IdMask;
 		pbrLandRows[pbrLayer] = (TruePBRRecord::Row)0;
 		[branch] if (pbrLayerId != 0)
 			pbrLandRows[pbrLayer] = TruePBRPrepass::Records[pbrLayerId];
 		pbrPixel = pbrPixel || (pbrLandRows[pbrLayer].flags & TruePBRRecord::Valid) != 0;
+#		if defined(EMAT_LANDSCAPE)
+		if (SharedData::extendedMaterialSettings.EnableParallax && (pbrLayerLane & PrepassLandscapeLane::DisplacementBit) != 0)
+			Permutation::ExtraFeatureDescriptor |= (Permutation::ExtraFeatureFlags::THLand0HasDisplacement << pbrLayer) | Permutation::ExtraFeatureFlags::THLandHasDisplacement;
+#		endif
 	}
 #	endif
 #	if defined(EMAT_OBJECT) && defined(FO4_TRUE_PBR_BRANCH)
@@ -810,7 +829,7 @@ struct PS_OUTPUT
 		float3 vertexNormal = tbnTr[2];
 		if (SharedData::extendedMaterialSettings.EnableParallaxWarpingFix
 #		if defined(EMAT_LANDSCAPE)
-			&& SharedData::extendedMaterialSettings.EnableTerrainParallax
+			&& LANDSCAPE_PARALLAX_ENABLED
 #		else
 			// FO4: only the marcher below reads this; upstream runs it on all EMAT draws.
 			&& SharedData::extendedMaterialSettings.EnableParallax && ((PrepassFeatureLane.x & PrepassLaneFlag::ExtendedMaterials) != 0 || FO4_PBR_PARALLAX)
@@ -899,8 +918,7 @@ struct PS_OUTPUT
 		EMLandscapeInput landInput;
 		landInput.LandBlendWeights1 = landWeightSum > 0.0 ? input.layerWeights / landWeightSum : input.layerWeights;
 		landInput.LandBlendWeights2 = 0.0;
-		// FO4: PBR layers carry no height yet, so PBR quads skip the march.
-		[branch] if (SharedData::extendedMaterialSettings.EnableTerrainParallax && !FO4_PBR_LAND)
+		[branch] if (LANDSCAPE_PARALLAX_ENABLED)
 		{
 			float mipLevels[6];
 			float terrainMaxTexDim = 0.0;
@@ -912,8 +930,25 @@ struct PS_OUTPUT
 			displacementParams[4] = displacementParams[0];
 			displacementParams[5] = displacementParams[0];
 			[unroll] for (uint heightLayer = 0; heightLayer < 4; ++heightLayer)
-				displacementParams[heightLayer]
-					.HeightScale *= HeightScaleOf(g_tLandMaterial[heightLayer], g_sLandMaterial[heightLayer]);
+			{
+				float layerHeightScale = 0.0;
+#			if defined(FO4_TRUE_PBR_LANDSCAPE)
+				// A PBR layer's t8 + i holds RMAOS, whose alpha is not height.
+				[branch] if ((pbrLandRows[heightLayer].flags & TruePBRRecord::Valid) != 0)
+				{
+					[branch] if ((Permutation::ExtraFeatureDescriptor & (Permutation::ExtraFeatureFlags::THLand0HasDisplacement << heightLayer)) != 0)
+					{
+						// FO4: the legacy kernel clips heights scaled above 1.
+						layerHeightScale = min(FO4DepthScale * pbrLandRows[heightLayer].displacementScale, 1.0);
+						mipLevels[heightLayer] = TruePBRParallax::MipLevel(uv, g_tLandDisplacement[heightLayer]);
+					}
+				}
+				else
+#			endif
+					[branch] if (SharedData::extendedMaterialSettings.EnableTerrainParallax)
+						layerHeightScale = HeightScaleOf(g_tLandMaterial[heightLayer], g_sLandMaterial[heightLayer]);
+				displacementParams[heightLayer].HeightScale *= layerHeightScale;
+			}
 
 			float weights[6];
 			weights[0] = weights[1] = weights[2] = weights[3] = weights[4] = weights[5] = 0.0;
