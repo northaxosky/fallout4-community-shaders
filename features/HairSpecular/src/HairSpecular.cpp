@@ -33,10 +33,10 @@ namespace cs::features
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& a_registration) {
 				using Target = cs::engine::ShaderInjectionTarget;
-				// The light passes read hair albedo through the host G-buffer views.
-				if (a_registration.targetId == Target::kBsdfLight || a_registration.targetId == Target::kDfTiledLighting)
+				// Light and composite passes read hair through the host G-buffer views.
+				if (a_registration.targetId != Target::kDeferredPrepass)
 					a_registration.bind = &cs::engine::BindGBufferViews;
-				else if (a_registration.targetId == Target::kDeferredPrepass)
+				else
 					a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindTangentShift(a_context); };
 			}))
 			FailLoad("Hair Specular shader contribution registration failed.");

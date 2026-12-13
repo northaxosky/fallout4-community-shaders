@@ -3,7 +3,7 @@
 | Kind | Upstream | FO4 | Why |
 |---|---|---|---|
 | Forced | Compose in `DeferredCompositeCS` | Diffuse is composed in the native 2D accumulator, 2D fog and cube IBL families; cube specular samples the same SH/HQ data before native material weighting | FO4 composes separate diffuse/specular accumulators and the cube equation applies `gloss * material.z^2 * 50` |
-| Forced | Current shaded diffuse radiance from the main color target | Rebuilt as `3 * albedo * (diffuse A + diffuse B) + emissive` | Native targets hold unshaded linear lighting |
+| Forced | Current shaded diffuse radiance from the main color target | Rebuilt as `3 * albedo * (diffuse A + diffuse B) + emissive`; hair adds its specular targets, which hold its direct light | Native targets hold unshaded linear lighting |
 | Forced | Octahedral G-buffer normal and glossiness | Native spherical view normal re-encoded; glossiness feeds Z only with `GI_SPECULAR` | `DFPrepass` uses spherical encoding |
 | Forced | `Color::Ambient(GetAmbient(N))` with `Masks.z` | Powered DALC times albedo, clamped to native diffuse; scaled by Skylighting when present; carries the [IBL](IBL.md) replacement when enabled | FO4 folds the 2.2-power DALC into diffuse and has no `Masks.z` |
 | Forced | Skyrim SSAO generation toggle | Native SAO_CS active/applied bits are controlled per frame | Native DrawModel and the console rewrite them |

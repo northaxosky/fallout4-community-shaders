@@ -5913,6 +5913,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
 			float3 color = lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear);
+			FO4_HAIR_CHARACTER_LIGHT(input.position.xy, color);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
 
 			PS_OUTPUT output;
@@ -6043,6 +6044,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
 			float3 color = lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear);
+			FO4_HAIR_CHARACTER_LIGHT(input.position.xy, color);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
 
 			PS_OUTPUT output;

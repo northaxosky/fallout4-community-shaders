@@ -1589,7 +1589,6 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	endif
 	{
 #	ifdef SSGI
-		// Specular stays outside SSGI, as upstream.
 #		if defined(OG) && COMPOSITE_MATERIAL_5
 		// OG reuses the secondary color sampled before the material branch.
 		color += secondary;
@@ -1644,8 +1643,8 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 				float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 				ssgiAlbedo,
 				color,
-				secondaryTexture.Sample(secondarySampler, uv).w) +
-	        ssgiSpecular;
+				ssgiSpecular,
+				secondaryTexture.Sample(secondarySampler, uv).w);
 #	endif
 
 #	if COMPOSITE_MODULATION
@@ -1921,8 +1920,8 @@ PS_OUTPUT main(PS_INPUT input)
 						  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 						  baseColor,
 						  mad(litColor, 3.0, ssgiEmissive),
-						  g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w) +
-	                  ssgiSpecular;
+						  ssgiSpecular,
+						  g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
 
@@ -2001,8 +2000,8 @@ PS_OUTPUT main(PS_INPUT input)
 							  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 							  baseColor,
 							  mad(litColor, 3.0, ssgiEmissive),
-							  g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w) +
-		                  ambientLight;
+							  ambientLight,
+							  g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #		if COMPOSITE_MODULATION
 #			if defined(OG)
@@ -2031,6 +2030,7 @@ PS_OUTPUT main(PS_INPUT input)
 			float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 			baseColor,
 			ambientWeighted,
+			0.0,
 			g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
@@ -2461,15 +2461,14 @@ float4 main(PSInput input) : SV_Target0
 #		if COMPOSITE_MATERIAL_EXCLUSION
 		float3 ssgiEmissive = ambientBase;
 #		endif
-		// Specular stays outside SSGI, as upstream.
 		color = ScreenSpaceGI::ComposeDiffuse(
 					input.position.xy,
 					worldPosition,
 					float3x3(ViewToWorld[0].xyz, ViewToWorld[1].xyz, ViewToWorld[2].xyz),
 					base.xyz,
 					mad(diffuse, base.xyz, ssgiEmissive),
-					ambientTexture.Sample(ambientSampler, uv).w) +
-		        light;
+					light,
+					ambientTexture.Sample(ambientSampler, uv).w);
 #	endif
 #	if COMPOSITE_MATERIAL_EXCLUSION
 		float gloss = typeData.y * 3.0;
