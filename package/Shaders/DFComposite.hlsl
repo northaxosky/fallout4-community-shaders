@@ -1638,13 +1638,13 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 	}
 #	ifdef SSGI
 	color = ScreenSpaceGI::ComposeDiffuse(
-				position.xy,
-				FO4Forward::SceneViewPosition(position.xy),
-				float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
-				ssgiAlbedo,
-				color,
-				ssgiSpecular,
-				secondaryTexture.Sample(secondarySampler, uv).w);
+		position.xy,
+		FO4Forward::SceneViewPosition(position.xy),
+		float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
+		ssgiAlbedo,
+		color,
+		ssgiSpecular,
+		secondaryTexture.Sample(secondarySampler, uv).w);
 #	endif
 
 #	if COMPOSITE_MODULATION
@@ -1915,13 +1915,13 @@ PS_OUTPUT main(PS_INPUT input)
 	float4 ssgiViewH = float4(dot(reprojRow0, ssgiPosition), dot(reprojRow1, ssgiPosition),
 		dot(reprojRow2, ssgiPosition), dot(reprojRow3, ssgiPosition));
 	ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
-						  input.position.xy,
-						  ssgiViewH.xyz / ssgiViewH.www,
-						  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
-						  baseColor,
-						  mad(litColor, 3.0, ssgiEmissive),
-						  ssgiSpecular,
-						  g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
+		input.position.xy,
+		ssgiViewH.xyz / ssgiViewH.www,
+		float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
+		baseColor,
+		mad(litColor, 3.0, ssgiEmissive),
+		ssgiSpecular,
+		g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
 
@@ -1995,13 +1995,13 @@ PS_OUTPUT main(PS_INPUT input)
 			mad(litColor, 3.0, secondaryColor);
 #		ifdef SSGI
 		ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
-							  input.position.xy,
-							  posView,
-							  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
-							  baseColor,
-							  mad(litColor, 3.0, ssgiEmissive),
-							  ambientLight,
-							  g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
+			input.position.xy,
+			posView,
+			float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
+			baseColor,
+			mad(litColor, 3.0, ssgiEmissive),
+			ambientLight,
+			g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #		if COMPOSITE_MODULATION
 #			if defined(OG)
@@ -2462,13 +2462,13 @@ float4 main(PSInput input) : SV_Target0
 		float3 ssgiEmissive = ambientBase;
 #		endif
 		color = ScreenSpaceGI::ComposeDiffuse(
-					input.position.xy,
-					worldPosition,
-					float3x3(ViewToWorld[0].xyz, ViewToWorld[1].xyz, ViewToWorld[2].xyz),
-					base.xyz,
-					mad(diffuse, base.xyz, ssgiEmissive),
-					light,
-					ambientTexture.Sample(ambientSampler, uv).w);
+			input.position.xy,
+			worldPosition,
+			float3x3(ViewToWorld[0].xyz, ViewToWorld[1].xyz, ViewToWorld[2].xyz),
+			base.xyz,
+			mad(diffuse, base.xyz, ssgiEmissive),
+			light,
+			ambientTexture.Sample(ambientSampler, uv).w);
 #	endif
 #	if COMPOSITE_MATERIAL_EXCLUSION
 		float gloss = typeData.y * 3.0;

@@ -89,11 +89,11 @@
 				specular = 0.0;                                                              \
 			}                                                                                \
 		}
-#	define FO4_HAIR_CHARACTER_LIGHT(pixelPosition, color)                \
-		{                                                                 \
-			const FO4Hair::Surface hair = FO4Hair::Load(pixelPosition);   \
-			[branch] if (hair.active)                                     \
-				color *= FO4Hair::BaseColorThroughput(hair);              \
+#	define FO4_HAIR_CHARACTER_LIGHT(pixelPosition, color)              \
+		{                                                               \
+			const FO4Hair::Surface hair = FO4Hair::Load(pixelPosition); \
+			[branch] if (hair.active)                                   \
+				color *= FO4Hair::BaseColorThroughput(hair);            \
 		}
 #	define FO4_HAIR_ORIENT_STRAND(direction, normal, uv, sampler) direction = FO4Hair::OrientStrand(direction, normal, uv, sampler)
 #	define FO4_HAIR_UNMASKED_STRAND(mask) mask = FO4Hair::StrandMask(mask)
