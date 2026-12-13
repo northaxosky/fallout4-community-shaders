@@ -933,6 +933,9 @@ struct PS_OUTPUT
 			{
 				float layerHeightScale = 0.0;
 #			if defined(FO4_TRUE_PBR_LANDSCAPE)
+				// FO4: the shared mip follows t8's size, which may be an RMAOS map's.
+				[branch] if (pbrPixel)
+					mipLevels[heightLayer] = ExtendedMaterials::GetMipLevel(uv, g_tLandMaterial[heightLayer]);
 				// A PBR layer's t8 + i holds RMAOS, whose alpha is not height.
 				[branch] if ((pbrLandRows[heightLayer].flags & TruePBRRecord::Valid) != 0)
 				{
