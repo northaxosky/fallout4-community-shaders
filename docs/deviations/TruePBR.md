@@ -12,7 +12,7 @@
 | Divergence | No-specular and attenuation-only lights are separate permutations | Tiled lights map attenuation-only and no-specular flags as the raster families do | One tiled shader serves every light |
 | N/A | Point-light parallax soft shadows on PBR surfaces | Not applied | See Extended Materials |
 | Pending | Interlayer parallax of two-layer materials | Those records render flat | Needs the two-layer lobe |
-| Pending | Terrain Variation heights and stochastic sampling on PBR surfaces | PBR surfaces march the plain height map | PBR pixels skip the mesh variation lane |
+| Pending | Terrain Variation heights and stochastic sampling on PBR meshes | PBR meshes march the plain height map | PBR pixels skip the mesh variation lane |
 | Divergence | Texture sets take parameters from `PBRTextureSets\<EditorID>.json` and textures from their own slots | `Materials\PBRTextureSets\<EditorID>.bgsm`: a JSON BGSM whose `TruePBR` object names its textures; absent base color, normal and emissive come from the texture set | One loader for meshes and texture sets; replacers need no plugin |
 | Divergence | Texture sets name no material | A texture set whose MNAM names a PBR BGSM takes that record; an editor-ID file for the same set wins | FO4 texture sets can name a BGSM |
 | Divergence | Texture-set parameters are edited in the menu | Fixed for the session | Records are immutable |
@@ -21,7 +21,8 @@
 | Pending | Emissive projected decals | Projected PBR decals render without emission | The decal pass writes no emission target |
 | Divergence | One PBR layer puts all 4 quads of a cell on the PBR shader, with 6 tiles per quad | A quad shades PBR when one of its 4 bound layers is PBR; the other quads of the cell stay vanilla; layers past 4 are dropped as in vanilla | FO4's landscape setter binds 4 layers per quad |
 | Divergence | A non-PBR tile in a PBR cell takes roughness from its normal alpha | A vanilla layer in a PBR quad takes roughness from its `_s` green, with metallic 0, occlusion 1 and F0 0 | FO4 stores landscape gloss in `_s` green |
-| Pending | PBR landscape tiles march their displacement and height-blend | PBR quads render flat; vanilla quads keep Extended Materials terrain parallax | Needs per-layer displacement slots |
+| Divergence | A non-PBR tile in a PBR cell has height 0 | A vanilla layer in a PBR quad keeps its Extended Materials height from `_s` alpha | Its `_s` stays bound, so its relief continues across the quad edge |
+| Divergence | Landscape displacement takes `displacementScale` at full depth and normalizes heights scaled above 1 | Half depth, as Extended Materials terrain; the product is limited to 1 | FO4 landscape spans twice Skyrim's world units per UV, and the shared marcher clips heights scaled above 1 |
 | Pending | Emissive skinned decals | Skinned PBR decals render without emission | The default lighting material binds no glow map |
 | Pending | Vertex color interpolates encoded | Decoded per pixel from the linear value the vertex shader outputs | The vertex shader gamma-decodes before interpolation |
 | Pending | Parallax on model-space-normal variants | PBR materials there render flat | Those variants compile without the marcher |
