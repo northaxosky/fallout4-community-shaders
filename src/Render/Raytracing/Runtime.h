@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <winrt/base.h>
@@ -24,6 +25,7 @@ namespace cs::render::raytracing
 	struct Client
 	{
 		cert::Mode mode = cert::Mode::kNone;
+		std::string_view executePass;
 		std::function<bool()> wantsTrace;
 		// The runtime fills in enabled and mode, and replaces an unavailable denoiser.
 		std::function<cert::Settings()> buildSettings;

@@ -59,6 +59,7 @@ namespace cs::features
 
 		runtime.AddClient({
 			.mode = cert::Mode::kPathTracing,
+			.executePass = "PathTracing::Execute",
 			.wantsTrace = [this] { return WantsTrace(); },
 			.buildSettings = [this] { return BuildSettings(); },
 			.buildFeatureData = [this] { return BuildFeatureData(); },
