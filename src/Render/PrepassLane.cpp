@@ -4,10 +4,12 @@
 #include "Log.h"
 #include "PCH.h"
 #include "Render/Engine.h"
+#include "Render/FrameBindings.h"
 #include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassTechnique.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderHookSupport.h"
+#include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
@@ -96,10 +98,12 @@ namespace cs::engine
 			RE::BSGraphics::TextureAddressMode addressMode = RE::BSGraphics::TextureAddressMode::kWrap_S_Wrap_T;
 			std::array<const RE::BSGraphics::Texture*, kObjectRecordTextureCount> textures{};
 			// The landscape lane and the RMAOS that replace each layer's _s.
-			std::array<std::uint16_t, kPrepassRecordLayers> layerIds{};
+			std::array<std::uint16_t, kPrepassRecordLayers> layerLane{};
 			std::array<const RE::BSGraphics::Texture*, kPrepassRecordLayers> layerRmaos{};
+			std::array<ID3D11ShaderResourceView*, kPrepassRecordLayers> layerDisplacement{};
 		};
-		static_assert(sizeof(PrepassLaneRequest::layerIds) == 2 * sizeof(float));
+		static_assert(sizeof(PrepassLaneRequest::layerLane) == 2 * sizeof(float));
+		static_assert(render::kLandscapeDisplacementSlot.count == kPrepassRecordLayers);
 
 		thread_local PrepassLaneRequest* t_prepassLane = nullptr;
 
@@ -143,7 +147,7 @@ namespace cs::engine
 
 		[[nodiscard]] std::span<const std::byte> LaneBytes(const PrepassLaneRequest& a_request) noexcept
 		{
-			return a_request.landscape ? std::as_bytes(std::span(a_request.layerIds)) : std::as_bytes(std::span(&a_request.payload, 1));
+			return a_request.landscape ? std::as_bytes(std::span(a_request.layerLane)) : std::as_bytes(std::span(&a_request.payload, 1));
 		}
 
 		void WriteLane(float* a_destination, const PrepassLaneRequest& a_request) noexcept
@@ -201,8 +205,13 @@ namespace cs::engine
 				const auto* renderer = texture ? texture->rendererTexture : nullptr;
 				if (source.id == 0 || !renderer)
 					continue;
-				a_request.layerIds[layer] = source.id;
+				a_request.layerLane[layer] = source.id;
 				a_request.layerRmaos[layer] = renderer;
+				const auto* displacement = source.Texture(PrepassRecordTexture::kDisplacement);
+				if (const auto* height = displacement ? displacement->rendererTexture : nullptr) {
+					a_request.layerDisplacement[layer] = reinterpret_cast<ID3D11ShaderResourceView*>(height->srView);
+					a_request.layerLane[layer] |= PrepassLandscapeLane::DisplacementBit;
+				}
 			}
 		}
 
@@ -217,6 +226,16 @@ namespace cs::engine
 				return;
 			a_request.blendedClass = a_record.blendedClass;
 			a_request.payload.flags |= PrepassLaneFlag::BlendedClass;
+		}
+
+		// The shadow state stops at t15; landscape draws are always immediate.
+		void BindLandscapeDisplacement(const PrepassLaneRequest& a_request) noexcept
+		{
+			const auto& views = a_request.layerDisplacement;
+			if (std::ranges::none_of(views, [](const auto* a_view) { return a_view != nullptr; }))
+				return;
+			if (auto* context = GetImmediateContext())
+				BindDrawShaderResources(context, ShaderStage::kPixel, render::kLandscapeDisplacementSlot.first, render::kLandscapeDisplacementSlot.count, views.data());
 		}
 
 		// The next SetupMaterial rebinds the _s of every layer that quad uses.
@@ -235,6 +254,7 @@ namespace cs::engine
 		void BindRecordTextures(const PrepassLaneRequest& a_request) noexcept
 		{
 			if (a_request.landscape) {
+				BindLandscapeDisplacement(a_request);
 				if (BindLandscapeLayers(a_request))
 					g_laneTextured.fetch_add(1, std::memory_order_relaxed);
 				return;
@@ -263,7 +283,7 @@ namespace cs::engine
 				.landscape = landscape
 			};
 			PrepassDrawContext draw(a_pass, a_path);
-			// Landscape has no flag slot; its lane carries only the layer ids.
+			// Landscape has no flag slot; its lane carries only the layers.
 			if (landscape) {
 				ResolveLandscapeLayers(g_recordClassifier.classify(draw), request);
 				return request;

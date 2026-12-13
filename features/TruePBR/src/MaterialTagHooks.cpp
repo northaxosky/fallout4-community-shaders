@@ -74,6 +74,7 @@ namespace cs::features::true_pbr
 				RecordId id = 0;
 				if (record) {
 					if (auto rmaos = RequestRecordTexture(*record, PbrTexture::kRmaos, false)) {
+						textures = RequestRecordTextures(*record);
 						textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kRmaos)] = std::move(rmaos);
 						id = record->id;
 					}

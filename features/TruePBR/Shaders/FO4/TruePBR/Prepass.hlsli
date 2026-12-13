@@ -2,6 +2,7 @@
 #define FO4_TRUE_PBR_PREPASS_HLSLI
 
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/PrepassLane.h"
 #include "FO4/TruePBR/Record.h"
 
 // FO4: a composite includer has PBRMath in the TruePBR adapter's namespace.
@@ -48,7 +49,7 @@ namespace TruePBRPrepass
 	// FO4: the landscape lane packs layer 2i into the low half of component i.
 	uint LandscapeLayerId(uint2 a_lane, uint a_layer)
 	{
-		return (a_lane[a_layer >> 1] >> ((a_layer & 1) * 16)) & 0xFFFF;
+		return (a_lane[a_layer >> 1] >> ((a_layer & 1) * 16)) & PrepassLandscapeLane::IdMask;
 	}
 
 	// LightingLandscape.hlsli:49-60; FO4: a vanilla layer's gloss is _s.g.

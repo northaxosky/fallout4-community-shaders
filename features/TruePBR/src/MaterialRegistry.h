@@ -55,7 +55,7 @@ namespace cs::features::true_pbr
 	class MaterialRegistry
 	{
 	public:
-		static constexpr std::size_t kCapacity = 65536;  // ids 1..65535
+		static constexpr std::size_t kCapacity = 32768;  // ids 1..32767
 
 		MaterialRegistry();
 

@@ -12,6 +12,8 @@ namespace cs::features::true_pbr
 {
 	namespace
 	{
+		static_assert(MaterialRegistry::kCapacity - 1 == PrepassLandscapeLane::IdMask);
+
 		ShadingEnabled g_shadingEnabled = nullptr;
 
 		[[nodiscard]] bool HasLayerRmaos(const engine::PrepassRecord& a_record) noexcept
@@ -30,7 +32,7 @@ namespace cs::features::true_pbr
 			// Landscape only; the vanilla shader would read the RMAOS as _s.
 			if (HasLayerRmaos(record) && !g_shadingEnabled()) {
 				for (auto& layer : record.layers)
-					layer.textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kRmaos)] = nullptr;
+					layer.textures = {};
 			}
 			return record;
 		}

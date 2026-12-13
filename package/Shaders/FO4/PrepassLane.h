@@ -33,7 +33,7 @@ namespace PrepassLaneFlag
 		BlendedClass = 16;
 }
 
-// Landscape lane, SpecularParam2.zw: 16-bit layer record ids, layer 2i low in .z.
+// Landscape lane, SpecularParam2.zw: 16 bits per layer, layer 2i low in .z.
 namespace PrepassLandscapeLane
 {
 #ifdef __cplusplus
@@ -43,6 +43,9 @@ namespace PrepassLandscapeLane
 #endif
 		LayerCount = 4,
 		// The engine's _s slot of layer 0; a tagged layer's RMAOS replaces it.
-		FirstMaterialSlot = 8;
+		FirstMaterialSlot = 8,
+		IdMask = 0x7FFF,
+		// The layer's displacement is bound at its landscape displacement slot.
+		DisplacementBit = 0x8000;
 }
 #endif
