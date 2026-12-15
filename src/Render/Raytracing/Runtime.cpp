@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <format>
 #include <stdexcept>
@@ -333,14 +334,14 @@ namespace cs::render::raytracing
 	{
 		const auto* client = SelectClient();
 		const bool rayReconstruction = RayReconstructionAvailable();
-		if (!_settingsDirty.exchange(false, std::memory_order_acq_rel) && client == _served &&
-			rayReconstruction == _rayReconstruction)
-			return;
-		_served = client;
-		_rayReconstruction = rayReconstruction;
-		const auto settings = BuildSettings();
-		_denoiser = settings.general.denoiser;
-		_api.UpdateSettings(settings);
+		if (_settingsDirty.exchange(false, std::memory_order_acq_rel) || client != _served ||
+			rayReconstruction != _rayReconstruction) {
+			_served = client;
+			_rayReconstruction = rayReconstruction;
+			const auto settings = BuildSettings();
+			_denoiser = settings.general.denoiser;
+			_api.UpdateSettings(settings);
+		}
 		PushFeatureData();
 	}
 
@@ -366,7 +367,10 @@ namespace cs::render::raytracing
 		if (!_served || !_api.UpdateFeatureData)
 			return;
 		auto data = _served->buildFeatureData ? _served->buildFeatureData() : cert::FeatureData{};
+		if (_featureData && std::memcmp(&*_featureData, &data, sizeof(data)) == 0)
+			return;
 		_api.UpdateFeatureData(&data, static_cast<std::uint32_t>(sizeof(data)));
+		_featureData = data;
 	}
 
 	bool Runtime::RayReconstructionAvailable() const

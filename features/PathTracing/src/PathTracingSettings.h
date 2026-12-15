@@ -49,9 +49,6 @@ namespace cs::features::path_tracing
 		float TexLODBias = -1.0f;
 
 		cert::HairBSDF HairBSDF = cert::HairBSDF::kFarFieldBCSDF;
-		bool HairMaterialOverride = true;
-		float HairSmoothness = 0.8f;
-		float HairAlbedoMult = 1.0f;
 
 		bool SubsurfaceScattering = false;
 		int SSSSampleCount = 1;
@@ -74,10 +71,7 @@ namespace cs::features::path_tracing
 				settings::ChoiceField{ "DiffuseBRDF", "Diffuse BRDF", &Settings::DiffuseBRDF, kDiffuseBRDFs },
 				settings::Field{ "StablePlanes", "Stable Planes", &Settings::StablePlanes }.Help("Separates delta reflection and transmission layers for the denoiser."),
 				settings::Field{ "TexLODBias", "Texture LOD Bias", &Settings::TexLODBias, settings::Range{ -4.0f, 4.0f } },
-				settings::ChoiceField{ "HairBSDF", "Hair BSDF", &Settings::HairBSDF, kHairBSDFs },
-				settings::Field{ "HairMaterialOverride", "Material Override", &Settings::HairMaterialOverride }.Help("Replaces hair roughness with the smoothness below and scales its albedo."),
-				settings::Field{ "HairSmoothness", "Smoothness", &Settings::HairSmoothness, settings::Range{ 0.0f, 1.0f } }.Help("Hair surface smoothness; roughness is 1 - smoothness."),
-				settings::Field{ "HairAlbedoMult", "Albedo Multiplier", &Settings::HairAlbedoMult, settings::Range{ 0.0f, 10.0f } }.Help("Scales hair albedo, clamped to 1."),
+				settings::ChoiceField{ "HairBSDF", "Hair BSDF", &Settings::HairBSDF, kHairBSDFs }.Help("Hair Specular sets the glossiness and base color while it is on; otherwise hair keeps its own material values."),
 				settings::Field{ "SubsurfaceScattering", "Subsurface Scattering", &Settings::SubsurfaceScattering }.Help("Traced subsurface scattering on skin."),
 				settings::Field{ "SSSSampleCount", "Sample Count", &Settings::SSSSampleCount, settings::Range{ 1, 16 } },
 				settings::Field{ "SSSMaxSampleRadius", "Max Sample Radius", &Settings::SSSMaxSampleRadius, settings::Range{ 0.01f, 64.0f } },

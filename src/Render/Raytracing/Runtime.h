@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,6 +95,7 @@ namespace cs::render::raytracing
 		[[nodiscard]] const Client* SelectClient() const;
 		void ApplySettings();
 		[[nodiscard]] cert::Settings BuildSettings() const;
+		// Other features own part of this data, so it is compared every frame rather than marked dirty.
 		void PushFeatureData();
 		void UpdateJitter();
 		void UpdateSkyHemisphere();
@@ -140,6 +142,7 @@ namespace cs::render::raytracing
 		std::uint32_t _height = 0;
 
 		std::atomic_bool _settingsDirty{ true };
+		std::optional<cert::FeatureData> _featureData;  // as last sent to CERT
 		bool _rendererReady = false;
 		bool _resourcesReady = false;
 		bool _failed = false;

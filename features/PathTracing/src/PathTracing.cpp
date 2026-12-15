@@ -1,9 +1,11 @@
 #include "PathTracing.h"
 
+#include <bit>
 #include <exception>
 #include <format>
 #include <utility>
 
+#include "HairSpecular.h"
 #include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
@@ -137,11 +139,9 @@ namespace cs::features
 	{
 		// Zeroed like CERT's own copy; its Fallout 4 materials read only the hair and skin blocks.
 		cert::FeatureData data{};
-		auto& hair = data.hairSpecular;
 		// CERT: roughness = 1 - saturate(glossiness * 0.01), albedo = saturate(albedo * baseColorMult).
-		hair.enabled = _settings.HairMaterialOverride ? 1u : 0u;
-		hair.hairGlossiness = _settings.HairSmoothness * 100.0f;
-		hair.baseColorMult = _settings.HairAlbedoMult;
+		if (const auto* hair = HairSpecular::GetSingleton(); hair->IsActive() && hair->IsEnabled())
+			data.hairSpecular = std::bit_cast<cert::FeatureData::HairSpecularSettings>(hair->GetSharedSettings());
 		return data;
 	}
 
@@ -266,11 +266,6 @@ namespace cs::features
 		}
 		if (const ui::Section section{ "path-tracing-hair", "Hair" }; section) {
 			field.Choice(&Settings::HairBSDF);
-			field(&Settings::HairMaterialOverride);
-			if (draft.HairMaterialOverride) {
-				field(&Settings::HairSmoothness, { .format = "%.2f" });
-				field(&Settings::HairAlbedoMult, { .format = "%.2f" });
-			}
 		}
 		if (const ui::Section section{ "path-tracing-advanced", "Advanced" }; section) {
 			field(&Settings::StablePlanes);
