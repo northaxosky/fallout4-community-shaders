@@ -13,6 +13,7 @@
 #	include "FO4/VanillaPBR.hlsli"
 #endif
 #include "FO4/Fog.hlsli"
+#include "FO4/HairSpecularConsumer.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 #ifdef SUBSURFACE_SCATTERING
 #	include "FO4/SubsurfaceScattering/Consumer.hlsli"
@@ -392,6 +393,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float matSliceFloat = matRaw.y;
 	float matGlossOrSpec = matRaw.z;
 	float glossSquaredScaled = matGlossOrSpec * matGlossOrSpec * 50.0;
+	FO4_HAIR_NO_REFLECTION(shadingData.z, glossSquaredScaled);
 	bool hasIBL = (matSliceFloat > 0.5 / 255.0);
 	float3 iblColor = float3(0, 0, 0);
 	if (hasIBL) {
@@ -857,6 +859,7 @@ PS_OUTPUT main(PS_INPUT input)
 			shadingData.y * 3.0 *
 			min(1.0, 1.0 / rsqrt(saturate(shadingData.x - 0.3)));
 		float glossSquaredScaled = material.z * material.z * 50.0;
+		FO4_HAIR_NO_REFLECTION(shadingData.z, glossSquaredScaled);
 #	if !defined(OG)
 		float2 litSceneUv = min(uv, SunColor_row3.xy);
 		float4 litScene = g_tLitScene.Sample(g_sLitScene, litSceneUv);
@@ -1160,6 +1163,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 	float2 material = materialTexture.SampleLevel(materialSampler, coordinate, 0.0).yz;
 #	if !FOGSTACK
 	float gloss = material.y * material.y * 50.0;
+	FO4_HAIR_NO_REFLECTION(surface.z, gloss);
 #	endif
 
 	float3 environment = 0.0;
@@ -1248,6 +1252,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		float roughFactor = min(1.0 / rsqrt(saturate(surface.x - 0.3)), 1.0);
 		glossFactor *= roughFactor;
 		float gloss = material.y * material.y * 50.0;
+		FO4_HAIR_NO_REFLECTION(surface.z, gloss);
 		float3 color = composeAmbient(coordinate, directLighting, glossFactor, gloss, environment, centerColor
 #		if OUTPUTMASK && defined(OG)
 			// OG passes the output mask sampled before exclusion.
@@ -1443,6 +1448,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 		float s = min(1.0 / rsqrt(saturate(surf.x - 0.3)), 1.0);
 		k = k * s;
 		float g2 = (prm.y * prm.y) * 50.0;
+		FO4_HAIR_NO_REFLECTION(surf.z, g2);
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
 		// FO4: the live reflection joins after the mask, with its own weight.
 		float3 liveReflection = VanillaPBR::LiveEnvironmentUsed ? cube * k * g2 : 0.0;
@@ -1583,7 +1589,6 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	endif
 	{
 #	ifdef SSGI
-		// Specular stays outside SSGI, as upstream.
 #		if defined(OG) && COMPOSITE_MATERIAL_5
 		// OG reuses the secondary color sampled before the material branch.
 		color += secondary;
@@ -1633,13 +1638,13 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 	}
 #	ifdef SSGI
 	color = ScreenSpaceGI::ComposeDiffuse(
-				position.xy,
-				FO4Forward::SceneViewPosition(position.xy),
-				float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
-				ssgiAlbedo,
-				color,
-				secondaryTexture.Sample(secondarySampler, uv).w) +
-	        ssgiSpecular;
+		position.xy,
+		FO4Forward::SceneViewPosition(position.xy),
+		float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
+		ssgiAlbedo,
+		color,
+		ssgiSpecular,
+		secondaryTexture.Sample(secondarySampler, uv).w);
 #	endif
 
 #	if COMPOSITE_MODULATION
@@ -1910,13 +1915,13 @@ PS_OUTPUT main(PS_INPUT input)
 	float4 ssgiViewH = float4(dot(reprojRow0, ssgiPosition), dot(reprojRow1, ssgiPosition),
 		dot(reprojRow2, ssgiPosition), dot(reprojRow3, ssgiPosition));
 	ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
-						  input.position.xy,
-						  ssgiViewH.xyz / ssgiViewH.www,
-						  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
-						  baseColor,
-						  mad(litColor, 3.0, ssgiEmissive),
-						  g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w) +
-	                  ssgiSpecular;
+		input.position.xy,
+		ssgiViewH.xyz / ssgiViewH.www,
+		float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
+		baseColor,
+		mad(litColor, 3.0, ssgiEmissive),
+		ssgiSpecular,
+		g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
 
@@ -1990,13 +1995,13 @@ PS_OUTPUT main(PS_INPUT input)
 			mad(litColor, 3.0, secondaryColor);
 #		ifdef SSGI
 		ambientWeighted = ScreenSpaceGI::ComposeDiffuse(
-							  input.position.xy,
-							  posView,
-							  float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
-							  baseColor,
-							  mad(litColor, 3.0, ssgiEmissive),
-							  g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w) +
-		                  ambientLight;
+			input.position.xy,
+			posView,
+			float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
+			baseColor,
+			mad(litColor, 3.0, ssgiEmissive),
+			ambientLight,
+			g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #		if COMPOSITE_MODULATION
 #			if defined(OG)
@@ -2025,6 +2030,7 @@ PS_OUTPUT main(PS_INPUT input)
 			float3x3(ViewToWorld_row0.xyz, ViewToWorld_row1.xyz, ViewToWorld_row2.xyz),
 			baseColor,
 			ambientWeighted,
+			0.0,
 			g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
@@ -2455,15 +2461,14 @@ float4 main(PSInput input) : SV_Target0
 #		if COMPOSITE_MATERIAL_EXCLUSION
 		float3 ssgiEmissive = ambientBase;
 #		endif
-		// Specular stays outside SSGI, as upstream.
 		color = ScreenSpaceGI::ComposeDiffuse(
-					input.position.xy,
-					worldPosition,
-					float3x3(ViewToWorld[0].xyz, ViewToWorld[1].xyz, ViewToWorld[2].xyz),
-					base.xyz,
-					mad(diffuse, base.xyz, ssgiEmissive),
-					ambientTexture.Sample(ambientSampler, uv).w) +
-		        light;
+			input.position.xy,
+			worldPosition,
+			float3x3(ViewToWorld[0].xyz, ViewToWorld[1].xyz, ViewToWorld[2].xyz),
+			base.xyz,
+			mad(diffuse, base.xyz, ssgiEmissive),
+			light,
+			ambientTexture.Sample(ambientSampler, uv).w);
 #	endif
 #	if COMPOSITE_MATERIAL_EXCLUSION
 		float gloss = typeData.y * 3.0;
@@ -2472,6 +2477,7 @@ float4 main(PSInput input) : SV_Target0
 			1.0 / rsqrt(saturate(typeData.x - 0.3)));
 		gloss *= roughFactor;
 		float specularScale = material.y * material.y * 50.0;
+		FO4_HAIR_NO_REFLECTION(typeData.z, specularScale);
 #	else
 	float gloss = typeData.y * 3.0;
 	float roughFactor = min(
@@ -2480,6 +2486,7 @@ float4 main(PSInput input) : SV_Target0
 	gloss *= roughFactor;
 	material = materialTexture.SampleLevel(materialSampler, uv, 0.0).yz;
 	float specularScale = material.y * material.y * 50.0;
+	FO4_HAIR_NO_REFLECTION(typeData.z, specularScale);
 	if (material.x > (0.5 / 255.0)) {
 		float2 encodedNormal =
 			FO4GBuffer::UnpackSphereMapXY(normalTexture.SampleLevel(normalSampler, uv, 0.0).xy);

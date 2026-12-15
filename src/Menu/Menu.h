@@ -3,6 +3,7 @@
 #include "LogThrottle.h"
 #include "Menu/DebugViewSelection.h"
 #include "Menu/SettingsLayout.h"
+#include "Menu/Wumbo.h"
 
 #include <DearModdingUI/Client.h>
 
@@ -125,6 +126,7 @@ namespace cs
 		debug_view::SelectionState _debugViews;
 		StartupLoadSnapshot _startupLoads;
 		bool _wumbo{};
+		ui::WumboState _wumboState;
 		std::unordered_map<std::string, DebugImage> _debugImages;
 		std::unordered_map<std::string, log::ChangeLatch<DMUI_Result>> _hostCallFailures;
 		dmui::DialogSession _dialog;

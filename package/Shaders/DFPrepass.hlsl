@@ -136,6 +136,7 @@
 
 #	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/ShaderFixes.hlsli"
+#	include "FO4/HairSpecularConsumer.hlsli"
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || DISMEMBERMENT_MEATCUFF)
@@ -1454,6 +1455,7 @@ struct PS_OUTPUT
 	                                1.0;
 		float3 hairVector = normalize(hairMaterialVector);
 		float3 hairDirection = float3(dot(tNorm, hairVector), dot(bNorm, hairVector), dot(nGeom, hairVector));
+		FO4_HAIR_ORIENT_STRAND(hairDirection, nWorldFromTBN, uv, g_sAlbedo);
 		output.auxA.xyz = ShaderFixes::EncodeHairDirection(hairDirection);
 #	endif
 
@@ -1532,6 +1534,7 @@ struct PS_OUTPUT
 	output.albedo.w = albedoSample.y;
 #			else
 	output.albedo.w = 0.0;
+	FO4_HAIR_UNMASKED_STRAND(output.albedo.w);
 #			endif
 #		elif INSTANCED && !LANDSCAPE
 	output.albedo.w = instanceRecord.rows[7].z;
@@ -1746,6 +1749,13 @@ struct PS_OUTPUT
 #	else
 #		define SPLINE_PREVIOUS_POSITION position
 #		define TREE_PREVIOUS_DISTANCE treeDistance
+#	endif
+
+#	if defined(GRASS_COLLISION) && GRASS && VC
+#		include "FO4/FO4ShaderData.hlsli"
+// FO4: b5 holds the shared substrate, so the field constants bind at b11.
+#		define GRASS_COLLISION_CBUFFER_REGISTER b11
+#		include "GrassCollision/GrassCollision.hlsli"
 #	endif
 
 cbuffer PerFrame_CB12 : register(b12)
@@ -2888,7 +2898,31 @@ VertexOutput main(VertexInput input)
 	output.position1 = world;
 	output.position2 = float4(previous, 1.0);
 #	else
-#		if GRASS && VC
+#		if GRASS && VC && defined(GRASS_COLLISION)
+	float4 projected = world;
+	// FO4: the contact field replaces the engine's four colliders, never both.
+	[branch] if (FO4SharedData::EnabledGrassCollision != 0)
+	{
+		float3 grassRest = TransformRows(World_row0, World_row1, World_row2, grassTranslation,
+			float4(grassPlaced + input.grass_origin.xyz, 1.0));
+		float3 grassCenter = TransformRows(World_row0, World_row1, World_row2, grassTranslation,
+			float4(input.grass_origin.xyz, 1.0));
+		// FO4: instances are 90-unit patches; bend about each vertex's ground.
+		grassCenter.xy = grassRest.xy;
+		float3 grassDisplacement, grassPreviousDisplacement;
+		// FO4: the spring recovery threw blades past upright toward the actor.
+		GrassCollision::GetDisplacedPosition(grassRest, grassCenter, saturate(VERTEX_COLOR.a * 10.0),
+			smoothstep(2048.0, 0.0, length(grassRest)), true, 0.75, grassDisplacement, grassPreviousDisplacement);
+		// FO4: the bend moves the world and motion lanes, not only clip space.
+		world.xyz += grassDisplacement;
+		previous += grassPreviousDisplacement;
+		projected = world;
+	}
+	else
+	{
+		projected.xyz = CollideGrass(world.xyz, saturate(ceil(VERTEX_COLOR.a)));
+	}
+#		elif GRASS && VC
 	// The colliders only push the blade in clip space, so the world lane keeps its own place.
 	float4 projected =
 		float4(CollideGrass(world.xyz, saturate(ceil(VERTEX_COLOR.a))), world.w);

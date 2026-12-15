@@ -1,11 +1,12 @@
 #include "Common/ColorManagement.hlsli"
+#include "FO4/HairSpecular/Lighting.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 #include "ScreenSpaceGI/common.hlsli"
 
 Texture2D<float2> Normal : register(t0);
-#ifdef GI_SPECULAR
 Texture2D<float4> Material : register(t1);
+#ifdef GI_SPECULAR
 RWTexture2D<float4> NormalGloss : register(u0);
 #else
 RWTexture2D<float2> NormalGloss : register(u0);
@@ -15,6 +16,8 @@ Texture2D<float4> Albedo : register(t2);
 Texture2D<float3> Diffuse : register(t3);
 Texture2D<float3> DiffuseTiled : register(t4);
 Texture2D<float4> Emissive : register(t5);
+Texture2D<float3> Specular : register(t6);
+Texture2D<float3> SpecularTiled : register(t7);
 RWTexture2D<float3> ShadedDiffuse : register(u1);
 #endif
 
@@ -22,9 +25,14 @@ RWTexture2D<float3> ShadedDiffuse : register(u1);
 	if (any(pixel >= uint2(FrameDim)))
 		return;
 	float3 normal = FO4GBuffer::DecodeViewNormal(Normal[pixel]);
+	const float4 material = Material[pixel];
+	const bool hair = FO4Hair::IsPixel(material.w);
+	// FO4: native shadow offsets read MRT1, so hair's facing normal lands here.
+	[branch] if (hair)
+		normal = FO4Hair::AmbientNormal(FO4Hair::Tangent(material), ScreenToViewPosition((pixel + 0.5) * RcpFrameDim, 1.0));
 	// FO4: spherical native normals become upstream's negated octahedral normal/gloss input.
 #ifdef GI_SPECULAR
-	NormalGloss[pixel] = float4(GBuffer::EncodeNormal(normal), ShaderFixes::VanillaMaterial(Material[pixel]).x, 0);
+	NormalGloss[pixel] = float4(GBuffer::EncodeNormal(normal), ShaderFixes::VanillaMaterial(material).x, 0);
 #else
 	NormalGloss[pixel] = GBuffer::EncodeNormal(normal);
 #endif
@@ -39,6 +47,14 @@ RWTexture2D<float3> ShadedDiffuse : register(u1);
 	if (ScreenSpaceGI::Tiled)
 		diffuse += DiffuseTiled[pixel];
 	// FO4: encode native linear radiance only at the unchanged RadianceToLinear input boundary.
-	ShadedDiffuse[pixel] = ColorManagement::LinearToScene(max(0, 3.0 * Albedo[pixel].rgb * diffuse + Emissive[pixel].rgb));
+	float3 shaded = 3.0 * Albedo[pixel].rgb * diffuse + Emissive[pixel].rgb;
+	// FO4: hair's direct light is in the specular targets.
+	[branch] if (hair)
+	{
+		shaded += Specular[pixel];
+		if (ScreenSpaceGI::Tiled)
+			shaded += SpecularTiled[pixel];
+	}
+	ShadedDiffuse[pixel] = ColorManagement::LinearToScene(max(0, shaded));
 #endif
 }

@@ -21,15 +21,15 @@ namespace cs::engine
 			return a_object.parent ? a_object.parent->world.rotate : RE::NiMatrix3::IDENTITY;
 		}
 
-		// FO4 maps child vectors as local * parent rotation.
+		// FO4 maps vectors as local * parent; M * v computes v * M.
 		RE::NiPoint3 ToParentFrame(const RE::NiMatrix3& a_rotate, const RE::NiPoint3& a_local)
 		{
-			return a_rotate.Transpose() * a_local;
+			return a_rotate * a_local;
 		}
 
 		RE::NiPoint3 ToChildFrame(const RE::NiMatrix3& a_rotate, const RE::NiPoint3& a_world)
 		{
-			return a_rotate * a_world;
+			return a_rotate.Transpose() * a_world;
 		}
 
 		void StoreGlobal(const REL::VariantID& a_id, float a_value)
@@ -76,7 +76,7 @@ namespace cs::engine
 	void SetSunLightDirection(const RE::Sky& a_sky, const RE::NiPoint3& a_towardsBody)
 	{
 		const auto& sun = *a_sky.sun;
-		// FO4: light row 0 holds the propagation direction; cloud light copies it.
+		// FO4: light row 0 is the propagation direction; cloud light copies it.
 		const auto propagation = -ToParentFrame(a_sky.root->world.rotate, a_towardsBody);
 		const RE::NiMatrix3 target{
 			propagation.x, propagation.y, propagation.z, 0.0f,
@@ -88,8 +88,8 @@ namespace cs::engine
 		for (RE::NiDirectionalLight* light : { sun.light.get(), sun.cloudLight.get() }) {
 			if (!light)
 				continue;
-			// World is local * parent, so undo the parent's rotation for row 0.
-			auto local = target * ParentWorldRotate(*light).Transpose();
+			// World is local * parent, and A * B computes B * A.
+			auto local = ParentWorldRotate(*light).Transpose() * target;
 			for (std::size_t row = 0; row < 3; ++row)
 				local.entry[row][3] = 0.0f;
 			light->local.rotate = local;
