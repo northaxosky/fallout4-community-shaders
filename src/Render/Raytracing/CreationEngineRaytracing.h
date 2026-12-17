@@ -250,6 +250,22 @@ namespace cs::render::cert
 		bool enableFinalMIS = false;
 	};
 
+	// Resampled direct lighting for point and spot lights at primary hits (path tracing only)
+	struct ReSTIRDISettings
+	{
+		bool enabled = false;
+		int maxHistoryLength = 20;
+		bool enablePermutationSampling = true;
+		int spatialNumSamples = 2;
+		int disocclusionNumSamples = 8;
+		float spatialSamplingRadius = 32.0f;
+		float depthThreshold = 0.1f;
+		float normalThreshold = 0.5f;
+		bool enableBoilingFilter = true;
+		float boilingFilterStrength = 0.2f;
+		bool discardInvisibleSamples = false;
+	};
+
 	enum class PTCullMode : std::uint32_t
 	{
 		kDisabled = 0,
@@ -317,6 +333,7 @@ namespace cs::render::cert
 		ReSTIRGISettings restirGI;
 		DebugSettings debug;
 		VolumetricSettings volumetric;
+		ReSTIRDISettings restirDI;
 	};
 
 	// Mirrors CERT's interop/SharedData.hlsli FeatureData, the constant buffer its materials read.

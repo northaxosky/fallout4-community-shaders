@@ -128,6 +128,27 @@ namespace cs::features
 		sss.overrideScatteringColor = { s.SSSScatteringColor[0], s.SSSScatteringColor[1], s.SSSScatteringColor[2] };
 		sss.overrideScale = s.SSSScale;
 		sss.overrideAnisotropy = s.SSSAnisotropy;
+		auto& restirDI = settings.restirDI;
+		restirDI.enabled = s.ReSTIRDI;
+		restirDI.maxHistoryLength = s.ReSTIRDIMaxHistory;
+		restirDI.spatialNumSamples = s.ReSTIRDISpatialSamples;
+		restirDI.spatialSamplingRadius = s.ReSTIRDISpatialRadius;
+		restirDI.enableBoilingFilter = s.ReSTIRDIBoilingFilter;
+		restirDI.boilingFilterStrength = s.ReSTIRDIBoilingFilterStrength;
+		restirDI.discardInvisibleSamples = s.ReSTIRDIDiscardInvisible;
+		auto& restirGI = settings.restirGI;
+		restirGI.enabled = s.ReSTIRGI;
+		restirGI.resamplingMode = s.ReSTIRGIResampling;
+		restirGI.temporalBiasCorrection = s.ReSTIRGIBiasCorrection;
+		restirGI.spatialBiasCorrection = s.ReSTIRGIBiasCorrection;
+		restirGI.maxHistoryLength = s.ReSTIRGIMaxHistory;
+		restirGI.maxReservoirAge = s.ReSTIRGIMaxAge;
+		restirGI.spatialNumSamples = s.ReSTIRGISpatialSamples;
+		restirGI.spatialSamplingRadius = s.ReSTIRGISpatialRadius;
+		restirGI.enableBoilingFilter = s.ReSTIRGIBoilingFilter;
+		restirGI.boilingFilterStrength = s.ReSTIRGIBoilingFilterStrength;
+		restirGI.enableFinalVisibility = s.ReSTIRGIFinalVisibility;
+		restirGI.enableFinalMIS = s.ReSTIRGIFinalMIS;
 		settings.advanced.stablePlanes = s.StablePlanes;
 		settings.advanced.texLODBias = s.TexLODBias;
 		settings.experimental.pathTracingCull = s.PathTracingCull;
@@ -249,6 +270,44 @@ namespace cs::features
 			field.Choice(&Settings::DiffuseBRDF);
 		}
 		const auto& draft = _live.Draft();
+		if (const ui::Section section{ "path-tracing-restir-di", "ReSTIR DI" }; section) {
+			field(&Settings::ReSTIRDI);
+			if (draft.ReSTIRDI) {
+				field(&Settings::ReSTIRDIMaxHistory);
+				field(&Settings::ReSTIRDISpatialSamples);
+				field(&Settings::ReSTIRDISpatialRadius, { .format = "%.0f" });
+				field(&Settings::ReSTIRDIBoilingFilter);
+				if (draft.ReSTIRDIBoilingFilter)
+					field(&Settings::ReSTIRDIBoilingFilterStrength, { .format = "%.2f" });
+				field(&Settings::ReSTIRDIDiscardInvisible);
+			}
+		}
+		if (const ui::Section section{ "path-tracing-restir-gi", "ReSTIR GI" }; section) {
+			field(&Settings::ReSTIRGI);
+			if (draft.ReSTIRGI) {
+				field.Choice(&Settings::ReSTIRGIResampling);
+				const auto mode = draft.ReSTIRGIResampling;
+				const bool fused = mode == cert::ReSTIRGIResamplingMode::kFusedSpatiotemporal;
+				const bool both = fused || mode == cert::ReSTIRGIResamplingMode::kTemporalAndSpatial;
+				const bool temporal = both || mode == cert::ReSTIRGIResamplingMode::kTemporal;
+				const bool spatial = both || mode == cert::ReSTIRGIResamplingMode::kSpatial;
+				if (temporal || spatial)
+					field.Choice(&Settings::ReSTIRGIBiasCorrection);
+				if (temporal) {
+					field(&Settings::ReSTIRGIMaxHistory);
+					field(&Settings::ReSTIRGIMaxAge);
+				}
+				if (spatial) {
+					field(&Settings::ReSTIRGISpatialSamples);
+					field(&Settings::ReSTIRGISpatialRadius, { .format = "%.0f" });
+				}
+				field(&Settings::ReSTIRGIBoilingFilter);
+				if (draft.ReSTIRGIBoilingFilter)
+					field(&Settings::ReSTIRGIBoilingFilterStrength, { .format = "%.2f" });
+				field(&Settings::ReSTIRGIFinalVisibility);
+				field(&Settings::ReSTIRGIFinalMIS);
+			}
+		}
 		if (const ui::Section section{ "path-tracing-sss", "Subsurface Scattering" }; section) {
 			field(&Settings::SubsurfaceScattering);
 			if (draft.SubsurfaceScattering) {
