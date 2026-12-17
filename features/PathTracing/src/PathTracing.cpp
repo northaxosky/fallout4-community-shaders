@@ -118,6 +118,7 @@ namespace cs::features
 		auto settings = raytracing::ToCert(s);
 		settings.advanced.diffuseBRDF = s.DiffuseBRDF;
 		settings.advanced.hairBSDF = s.HairBSDF;
+		settings.advanced.hairAzimuthalRoughness = s.HairAzimuthalRoughness;
 		auto& sss = settings.advanced.sss;
 		sss.enabled = s.SubsurfaceScattering;
 		sss.sampleCount = s.SSSSampleCount;
@@ -325,6 +326,8 @@ namespace cs::features
 		}
 		if (const ui::Section section{ "path-tracing-hair", "Hair" }; section) {
 			field.Choice(&Settings::HairBSDF);
+			if (draft.HairBSDF == cert::HairBSDF::kChiangBSDF)
+				field(&Settings::HairAzimuthalRoughness, { .format = "%.2f" });
 		}
 		if (const ui::Section section{ "path-tracing-advanced", "Advanced" }; section) {
 			field(&Settings::StablePlanes);

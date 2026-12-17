@@ -202,6 +202,7 @@ namespace cs::render::cert
 		bool shaderExecutionReordering = true;
 		RISSettings ris;
 		HairBSDF hairBSDF = HairBSDF::kFarFieldBCSDF;
+		float hairAzimuthalRoughness = 0.5f;
 		DiffuseBRDF diffuseBRDF = DiffuseBRDF::kBurley;
 		SSSSettings sss;
 		bool stablePlanes = false;

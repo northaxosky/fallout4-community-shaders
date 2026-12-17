@@ -83,6 +83,7 @@ namespace cs::features::path_tracing
 		bool ReSTIRGIFinalMIS = false;
 
 		cert::HairBSDF HairBSDF = cert::HairBSDF::kFarFieldBCSDF;
+		float HairAzimuthalRoughness = 0.5f;
 
 		bool SubsurfaceScattering = false;
 		int SSSSampleCount = 1;
@@ -124,6 +125,7 @@ namespace cs::features::path_tracing
 				settings::Field{ "ReSTIRGIFinalVisibility", "Final Visibility", &Settings::ReSTIRGIFinalVisibility }.Help("Traces a ray to the selected sample. Without it, light leaks around corners."),
 				settings::Field{ "ReSTIRGIFinalMIS", "Final MIS", &Settings::ReSTIRGIFinalMIS }.Help("Blends in this frame's own sample on glossy surfaces, for sharper but noisier reflections."),
 				settings::ChoiceField{ "HairBSDF", "Hair BSDF", &Settings::HairBSDF, kHairBSDFs }.Help("Hair Specular sets the glossiness and base color while it is on; otherwise hair keeps its own material values."),
+				settings::Field{ "HairAzimuthalRoughness", "Azimuthal Roughness", &Settings::HairAzimuthalRoughness, settings::Range{ 0.05f, 1.0f } }.Help("Highlight width across the strands. Higher values let more locks catch the light; lower values are sharper."),
 				settings::Field{ "SubsurfaceScattering", "Subsurface Scattering", &Settings::SubsurfaceScattering }.Help("Traced subsurface scattering on skin."),
 				settings::Field{ "SSSSampleCount", "Sample Count", &Settings::SSSSampleCount, settings::Range{ 1, 16 } },
 				settings::Field{ "SSSMaxSampleRadius", "Max Sample Radius", &Settings::SSSMaxSampleRadius, settings::Range{ 0.01f, 64.0f } },
