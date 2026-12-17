@@ -98,20 +98,20 @@ namespace cs::render::cert
 
 	struct NRDRelaxSettings
 	{
-		float diffuseAccumulationSeconds = 0.33f;
-		float specularAccumulationSeconds = 0.25f;
+		float diffuseAccumulationSeconds = 0.8f;
+		float specularAccumulationSeconds = 0.8f;
 		std::uint32_t diffuseMaxAccumulatedFrameNum = 30;
 		std::uint32_t specularMaxAccumulatedFrameNum = 30;
 		std::uint32_t diffuseMaxFastAccumulatedFrameNum = 6;
 		std::uint32_t specularMaxFastAccumulatedFrameNum = 6;
 		float diffusePhiLuminance = 2.0f;
 		float specularPhiLuminance = 1.0f;
-		std::uint32_t atrousIterationNum = 4;
+		std::uint32_t atrousIterationNum = 5;
 		float specularVarianceBoost = 0.0f;
 		float specularLobeAngleSlack = 0.15f;
 		float depthThreshold = 0.003f;
 		bool enableRoughnessEdgeStopping = true;
-		float antilagAccelerationAmount = 0.4f;
+		float antilagAccelerationAmount = 0.3f;
 		float antilagSpatialSigmaScale = 4.5f;
 		float antilagTemporalSigmaScale = 0.5f;
 		float antilagResetAmount = 0.5f;
