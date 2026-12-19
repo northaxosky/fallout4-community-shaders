@@ -111,7 +111,7 @@ namespace cs::features::effects
 		CheckResult(a_device->CreateDeferredContext(0, _commands.put()));
 		for (const auto& file : preset.stages) {
 			auto& stage = stages.emplace_back(a_device, preset.folder / file, a_changes,
-				file == "enbeffect.fx" ? preset.correction : ColorCorrection{});
+				file == "enbeffect.fx" ? preset.correction : ColorCorrection{}, preset.weatherSettings);
 			needsCamera |= !stage.camera.empty();
 			needsSun |= stage.effect->GetVariableByName("LightParameters")->IsValid();
 			stage.LoadWeather(preset);

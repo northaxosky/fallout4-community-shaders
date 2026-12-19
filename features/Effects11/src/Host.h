@@ -104,7 +104,8 @@ namespace cs::features::effects
 
 	struct Stage
 	{
-		Stage(ID3D11Device* a_device, const std::filesystem::path& a_path, const Ini& a_changes = {}, ColorCorrection a_correction = {});
+		Stage(ID3D11Device* a_device, const std::filesystem::path& a_path, const Ini& a_changes = {}, ColorCorrection a_correction = {},
+			const std::map<unsigned, Ini>& a_weather = {});
 		void Resource(const char* a_name, View* a_view) const;
 		void Set(const char* a_name, const Vector& a_value) const;
 		bool Enabled(const Draw& a_draw) const;

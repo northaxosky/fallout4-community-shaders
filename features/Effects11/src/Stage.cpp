@@ -208,7 +208,7 @@ namespace cs::features::effects
 
 		// Compiled effects keep the markers and numeric variables in separate lists.
 		// Match scoped INI keys in marker order, leaving ambiguous labels alone.
-		std::map<std::string, std::string> CompiledGroups(ID3DX11Effect* a_effect, UINT a_count, const Ini& a_ini, const std::string& a_file)
+		std::map<std::string, std::string> CompiledGroups(ID3DX11Effect* a_effect, UINT a_count, const Ini& a_ini, const std::map<unsigned, Ini>& a_weather, const std::string& a_file)
 		{
 			std::vector<std::string> stack, scopes;
 			struct Fields
@@ -245,17 +245,25 @@ namespace cs::features::effects
 
 			std::map<std::string, std::string> groups;
 			for (const auto& [label, fields] : symbols) {
-				std::vector<std::string> matches;
-				for (const auto& scope : scopes) {
-					const auto key = scope + "." + label;
-					if (!a_ini.Get(a_file, key).empty() ||
-						std::ranges::any_of(std::string_view("XYZW", fields.components), [&](char c) { return !a_ini.Get(a_file, key + c).empty(); }))
-						matches.push_back(scope);
+				const auto holds = [&](const Ini& ini, const std::string& key) {
+					return !ini.Get(a_file, key).empty() ||
+					       std::ranges::any_of(std::string_view("XYZW", fields.components), [&](char c) { return !ini.Get(a_file, key + c).empty(); });
+				};
+				// A group can appear only in weather files. Consult them when the stage's own keys leave the label unresolved.
+				for (const bool weather : { false, true }) {
+					std::vector<std::string> matches;
+					for (const auto& scope : scopes) {
+						const auto key = scope + "." + label;
+						if (holds(a_ini, key) ||
+							(weather && std::ranges::any_of(a_weather, [&](const auto& entry) { return holds(entry.second, key); })))
+							matches.push_back(scope);
+					}
+					if (matches.size() != fields.names.size())
+						continue;
+					for (std::size_t i = 0; i < matches.size(); ++i)
+						groups.emplace(fields.names[i], matches[i]);
+					break;
 				}
-				if (matches.size() != fields.names.size())
-					continue;
-				for (std::size_t i = 0; i < matches.size(); ++i)
-					groups.emplace(fields.names[i], matches[i]);
 			}
 			return groups;
 		}
@@ -458,7 +466,8 @@ namespace cs::features::effects
 		}
 	}
 
-	Stage::Stage(ID3D11Device* a_device, const std::filesystem::path& a_path, const Ini& a_changes, ColorCorrection a_correction) :
+	Stage::Stage(ID3D11Device* a_device, const std::filesystem::path& a_path, const Ini& a_changes, ColorCorrection a_correction,
+		const std::map<unsigned, Ini>& a_weather) :
 		file(a_path.filename().string())
 	{
 		Ini ini(a_path.wstring() + L".ini");
@@ -484,7 +493,7 @@ namespace cs::features::effects
 			cache.Store(*source, code);
 		D3DX11_EFFECT_DESC desc{};
 		CheckResult(effect->GetDesc(&desc));
-		const auto groups = source ? SourceGroups(*source, effect.get()) : CompiledGroups(effect.get(), desc.GlobalVariables, ini, file);
+		const auto groups = source ? SourceGroups(*source, effect.get()) : CompiledGroups(effect.get(), desc.GlobalVariables, ini, a_weather, file);
 		for (UINT i = 0; i < desc.GlobalVariables; ++i) {
 			auto* var = effect->GetVariableByIndex(i);
 			const auto binding = Annotation(var, "ExternBinding");
