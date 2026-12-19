@@ -985,18 +985,22 @@ void EffectManager::UpdateCommonData()
 
 			currentWeatherID = weatherManager.GetEffectiveWeatherID(currentID);
 			previousWeatherID = weatherManager.GetEffectiveWeatherID(lastID);
-			float transition = weather.transitionPct;
-			SelectInteriorTemplates(transition);
-			commonData.weather[0] = static_cast<float>(currentWeatherID);
-			commonData.weather[1] = static_cast<float>(previousWeatherID);
-			commonData.weather[2] = transition;
-			commonData.weather[3] = gameHour;
-
-			commonData.enbWeather[0] = static_cast<float>(weatherManager.GetWeatherIndex(currentWeatherID));
-			commonData.enbWeather[1] = static_cast<float>(weatherManager.GetWeatherIndex(previousWeatherID));
-			commonData.enbWeather[2] = commonData.weather[2];
-			commonData.enbWeather[3] = commonData.weather[3];
 		}
+
+		// FO4: a cell can be drawn with no weather set, which Skyrim does not expect; the preset still gets the transition, the hour and
+		// the interior's lighting template, as in the earlier FO4 host.
+		auto& weatherManager = WeatherManager::GetSingleton();
+		float transition = weather.transitionPct;
+		SelectInteriorTemplates(transition);
+		commonData.weather[0] = static_cast<float>(currentWeatherID);
+		commonData.weather[1] = static_cast<float>(previousWeatherID);
+		commonData.weather[2] = transition;
+		commonData.weather[3] = gameHour;
+
+		commonData.enbWeather[0] = static_cast<float>(weatherManager.GetWeatherIndex(currentWeatherID));
+		commonData.enbWeather[1] = static_cast<float>(weatherManager.GetWeatherIndex(previousWeatherID));
+		commonData.enbWeather[2] = commonData.weather[2];
+		commonData.enbWeather[3] = commonData.weather[3];
 	}
 
 	// Update time of day
@@ -1084,12 +1088,11 @@ void EffectManager::UpdateCommonData()
 			if (powDay > FLT_MIN) {
 				const float complement = 1.0f - powDay;
 
-				if (factors[static_cast<int>(TimeOfDayFactorIndex::Sunrise)] > FLT_MIN) {
-					factors[static_cast<int>(TimeOfDayFactorIndex::Sunrise)] = std::clamp(complement, 0.0f, 1.0f);
-				}
-
-				if (factors[static_cast<int>(TimeOfDayFactorIndex::Sunset)] > FLT_MIN) {
-					factors[static_cast<int>(TimeOfDayFactorIndex::Sunset)] = std::clamp(complement, 0.0f, 1.0f);
+				// FO4: a preset's DayTime can sit next to dawn, dusk or night instead of sunrise or sunset; as in the earlier FO4 host the period
+				// blended with day takes the complement, whichever it is, so the weights still add up to one.
+				const int other = currentFactor == static_cast<int>(TimeOfDayFactorIndex::Day) ? nextFactor : currentFactor;
+				if (other != static_cast<int>(TimeOfDayFactorIndex::Day)) {
+					factors[other] = std::clamp(complement, 0.0f, 1.0f);
 				}
 			}
 
@@ -1378,12 +1381,12 @@ void EffectManager::ResetHistory()
 			context->ClearRenderTargetView(texture->rtv.get(), clearColor);
 	}
 
-	if (WillEffectRun(enbAdaptation, ids.useAdaptation)) {
-		static constexpr float neutralExposure[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-		for (const char* name : { "TextureAdaptation", "TextureAdaptationSwap" }) {
-			if (auto* texture = textureManager.GetCommonTexture(name))
-				context->ClearRenderTargetView(texture->rtv.get(), neutralExposure);
-		}
+	// FO4: an exposure history that exists is cleared even while the adaptation stage is switched off, so switching it on later does not show the exposure from before the cut.
+	const bool adaptationRuns = WillEffectRun(enbAdaptation, ids.useAdaptation);
+	static constexpr float neutralExposure[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	for (const char* name : { "TextureAdaptation", "TextureAdaptationSwap" }) {
+		if (auto* texture = adaptationRuns ? textureManager.GetCommonTexture(name) : textureManager.FindCommonTexture(name))
+			context->ClearRenderTargetView(texture->rtv.get(), neutralExposure);
 	}
 
 	enbDepthOfField.ResetHistory();
@@ -1428,6 +1431,24 @@ void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
 
 	if (&effect != &enbDepthOfField)
 		effect.SetShaderResourceVariable("TextureAperture", enbDepthOfField.GetApertureSRV());
+
+	// FO4: the earlier FO4 host gave every stage the bloom, lens and adaptation results that exist when the stage runs, where Skyrim binds
+	// them for enbeffect.fx and the depth of field alone; a Fallout 4 prepass or postpass that samples them read nothing.
+	const auto stages = Stages();
+	const auto position = [&](const Effect* a_stage) {
+		return std::ranges::find(stages, a_stage, [](const auto& a_entry) { return static_cast<const Effect*>(a_entry.first); }) - stages.begin();
+	};
+	const auto result = [&](EffectBase& a_stage, uint32_t a_setting, const char* a_texture, const char* a_earlier) -> ID3D11ShaderResourceView* {
+		const char* name = position(&effect) > position(&a_stage) ? a_texture : a_earlier;
+		auto* texture = name && WillEffectRun(a_stage, a_setting) ? textureManager.FindCommonTexture(name) : nullptr;
+		return texture ? texture->srv.get() : nullptr;
+	};
+	const bool swap = (textureManager.GetTextureSwap() & 1) != 0;
+	const char* adaptationCurrent = swap ? "TextureAdaptation" : "TextureAdaptationSwap";
+	const char* adaptationPrevious = swap ? "TextureAdaptationSwap" : "TextureAdaptation";
+	effect.SetShaderResourceVariable("TextureBloom", textureGameBloom ? textureGameBloom : result(enbBloom, ids.useBloom, "TextureBloom", nullptr));
+	effect.SetShaderResourceVariable("TextureLens", result(enbLens, ids.useLens, "TextureLens", nullptr));
+	effect.SetShaderResourceVariable("TextureAdaptation", textureGameAdaptation ? textureGameAdaptation : result(enbAdaptation, ids.useAdaptation, adaptationCurrent, adaptationPrevious));
 }
 
 void EffectManager::CopyToTarget(ID3D11Texture2D* a_source, ID3D11ShaderResourceView* a_sourceSRV, ID3D11Texture2D* a_dest, ID3D11RenderTargetView* a_destRTV)
