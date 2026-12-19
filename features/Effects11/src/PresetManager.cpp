@@ -141,6 +141,14 @@ bool PresetOverrides::Has(const std::filesystem::path& a_file, std::string_view 
 	return sections.contains(SectionFor(a_file, a_section));
 }
 
+void PresetOverrides::CollectKeys(const std::filesystem::path& a_file, std::string_view a_section, std::unordered_set<std::string>& a_keys) const
+{
+	std::scoped_lock lock(mutex);
+	if (const auto entries = sections.find(SectionFor(a_file, a_section)); entries != sections.end())
+		for (const auto& [key, value] : entries->second)
+			a_keys.insert(key);
+}
+
 bool PresetOverrides::WriteString(const char* a_section, const char* a_key, const char* a_value, const char* a_file)
 {
 	std::scoped_lock lock(mutex);

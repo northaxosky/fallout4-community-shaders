@@ -4,6 +4,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // FO4: a preset's files stay as its author shipped them, so what Skyrim writes into the preset is kept as overrides in one ini
@@ -18,6 +19,7 @@ public:
 	unsigned long ReadString(const char* a_section, const char* a_key, const char* a_default, char* a_buffer, unsigned long a_size, const char* a_file) const;
 	unsigned int ReadInt(const char* a_section, const char* a_key, int a_default, const char* a_file) const;
 	bool Has(const std::filesystem::path& a_file, std::string_view a_section) const;
+	void CollectKeys(const std::filesystem::path& a_file, std::string_view a_section, std::unordered_set<std::string>& a_keys) const;
 
 	bool WriteString(const char* a_section, const char* a_key, const char* a_value, const char* a_file);
 	bool Save();
