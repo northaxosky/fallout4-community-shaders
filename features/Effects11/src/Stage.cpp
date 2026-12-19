@@ -575,7 +575,12 @@ namespace cs::features::effects
 					addChoice(key, tech);
 				if (first.empty())
 					first = key;
-				sequences[key].push_back(PrepareDraw(a_device, tech, data.Passes, sideVariables));
+				const auto& draw = sequences[key].emplace_back(PrepareDraw(a_device, tech, data.Passes, sideVariables));
+				if (!draw.target.empty() && !draw.output) {
+					if (!warning.empty())
+						warning += " ";
+					warning += std::format("{} technique {} names unsupported RenderTarget {}. It draws to the regular output.", file, data.Name, draw.target);
+				}
 			}
 		}
 		if (first.empty())

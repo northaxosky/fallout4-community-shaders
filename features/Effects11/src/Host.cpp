@@ -421,9 +421,8 @@ namespace cs::features::effects
 					CheckResult(variable->SetResource(source && source != side ? source->srv.get() : nullptr));
 				}
 				stage.Resource("TextureColor", input);
-				if (!draw.target.empty()) {
-					if (!side)
-						throw std::runtime_error("Unsupported RenderTarget " + draw.target);
+				// An unsupported RenderTarget name is an ordinary colour pass.
+				if (side) {
 					DrawTechnique(stage, draw, *side);
 					continue;
 				}
