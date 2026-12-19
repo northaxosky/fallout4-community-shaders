@@ -10,10 +10,12 @@
 #include "Menu/SettingsLayout.h"
 #include "Plugin.h"
 #include "Render/FrameDispatcher.h"
+#include "Render/ShaderInjection.h"
 #include "Settings/FeatureConfig.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
+#include "Effects11Settings.h"
 #include "PerformanceOverlay.h"
 #include "RenderDoc.h"
 
@@ -30,6 +32,11 @@ namespace cs::host
 {
 	namespace
 	{
+		bool UsesPresetCursor()
+		{
+			return engine::IsCinematicTonemapEnabled(engine::TonemapMode::kEffects11);
+		}
+
 		constexpr std::uint32_t kBindingPollFrames = 120;
 		constexpr std::uint32_t kStartupNoticeMilliseconds = 10000;
 
@@ -345,6 +352,11 @@ namespace cs::host
 				renderDoc->SuggestedMultiCaptureHotkey());
 		}
 
+		if (_client.AbiMinor() >= 2)
+			RegisterHotkey(_hotkeys[kPresetCursor], "dearmodding.cs.effects11.cursor", "Show Effects11 Cursor", "none", [this](bool pressed) {
+					if (pressed && _registrationComplete.load(std::memory_order_acquire))
+						_requestCursor = true; }, UsesPresetCursor);
+
 		RegisterHotkey(_hotkeys[kDump], "dearmodding.cs.logging.dump", "Dump Community Shaders Log", log::GetDumpHotkey().c_str(), [this](bool pressed) {
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire))
@@ -598,6 +610,10 @@ namespace cs::host
 
 	void HostClient::DrawFeatureStatusOverlayPage()
 	{
+		if (_cursorFocused) {
+			features::effects::SetPointer(dmui::ui::GetPointerState());
+			dmui::ui::Text("%s", "Effects11 cursor. Press Esc to close.");
+		}
 		for (auto* feature : FeatureManager::Get().GetAll()) {
 			if (ShowsStatusOverlay(*feature))
 				DrawFeatureOverlay(*feature);
@@ -741,7 +757,21 @@ namespace cs::host
 
 	void HostClient::SyncFeatureStatusOverlay() noexcept
 	{
-		const bool wanted = std::ranges::any_of(FeatureManager::Get().GetAll(), [](const Feature* a_feature) { return ShowsStatusOverlay(*a_feature); });
+		// DMUI only exposes world clicks to a focused overlay, never to a settings page.
+		if (!_featureStatusOverlay.page)
+			return;
+		const auto page = _featureStatusOverlay.page->handle;
+		if (_cursorFocused) {
+			const auto focus = _client.QueryOverlayFocus(page);
+			if (!focus || !focus->focused || !UsesPresetCursor()) {
+				if ((!focus || focus->focused) && !_client.ReleaseOverlayFocus(page))
+					LogFailure("release Effects11 cursor");
+				_cursorFocused = false;
+				features::effects::SetPointer({});
+			}
+		}
+		const bool request = _requestCursor.exchange(false) && UsesPresetCursor();
+		const bool wanted = request || _cursorFocused || std::ranges::any_of(FeatureManager::Get().GetAll(), [](const Feature* a_feature) { return ShowsStatusOverlay(*a_feature); });
 		// Bottom-right, clear of the top-centered shader compile window.
 		constexpr DMUI_ManagedOverlayOptions kOptions{
 			.anchor = DMUI_OVERLAY_ANCHOR_BOTTOM_RIGHT,
@@ -756,6 +786,11 @@ namespace cs::host
 			.allowArrangement = 0u
 		};
 		SyncOverlay(_featureStatusOverlay, "feature status overlay", wanted, kOptions);
+		if (request && _featureStatusOverlay.demand.Requested()) {
+			_cursorFocused = _client.RequestOverlayFocus(page);
+			if (!_cursorFocused)
+				LogFailure("request Effects11 cursor");
+		}
 	}
 
 	void HostClient::SyncOverlay(

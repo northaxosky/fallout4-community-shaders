@@ -103,6 +103,7 @@ namespace cs::host
 			kMultiCapture,
 			kCapture,
 			kDump,
+			kPresetCursor,
 			kHotkeyCount
 		};
 
@@ -157,10 +158,13 @@ namespace cs::host
 			HotkeyChannel{ "Performance Overlay" },
 			HotkeyChannel{ "RenderDoc multi-frame capture" },
 			HotkeyChannel{ "RenderDoc single-frame capture" },
-			HotkeyChannel{ "telemetry dump" }
+			HotkeyChannel{ "telemetry dump" },
+			HotkeyChannel{ "Effects11 cursor" }
 		};
 		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};
+		std::atomic_bool _requestCursor{};
+		std::atomic_bool _cursorFocused{};
 		std::atomic_bool _overlayVisible{ false };
 		std::atomic_bool _registrationComplete{};
 		std::atomic_bool _readySeen{};
