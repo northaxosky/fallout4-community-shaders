@@ -249,13 +249,18 @@ namespace cs::features::effects
 					return !ini.Get(a_file, key).empty() ||
 					       std::ranges::any_of(std::string_view("XYZW", fields.components), [&](char c) { return !ini.Get(a_file, key + c).empty(); });
 				};
-				// A group can appear only in weather files. Consult them when the stage's own keys leave the label unresolved.
+				const auto anywhere = [&](const std::string& key) {
+					return holds(a_ini, key) || std::ranges::any_of(a_weather, [&](const auto& entry) { return holds(entry.second, key); });
+				};
+				// A group can appear only in weather files. Consult them when the stage's own keys leave the label
+				// unresolved. An ungrouped key in any file keeps the control ungrouped, so its value is still read.
 				for (const bool weather : { false, true }) {
+					if (weather && anywhere(label))
+						break;
 					std::vector<std::string> matches;
 					for (const auto& scope : scopes) {
 						const auto key = scope + "." + label;
-						if (holds(a_ini, key) ||
-							(weather && std::ranges::any_of(a_weather, [&](const auto& entry) { return holds(entry.second, key); })))
+						if (weather ? anywhere(key) : holds(a_ini, key))
 							matches.push_back(scope);
 					}
 					if (matches.size() != fields.names.size())
