@@ -5,6 +5,7 @@
 #include "../TextureManager.h"
 
 #include "RE/I/ImageSpaceManager.h"
+#include "Render/RenderExtents.h"
 
 void ENBEffect::Execute()
 {
@@ -38,11 +39,18 @@ void ENBEffect::Execute()
 void ENBEffect::UpdateEffectVariables()
 {
 	// FO4: Fallout 4 presets read Params01 in the layout of the game's ISHDR constants, as the earlier FO4 host filled it.
-	// Rows 1, 2, 4 and 6 are neutral until image-space data exists. Row 4 is the bloom UV scale, which stays 1 because
-	// the preset's bloom fills its own 1024 target. Row 5 stays zero because the game's shader applies the fade after
-	// the preset, which reads the amount from FO4FadeAmount.
+	// Rows 1, 2, 4 and 6 are neutral until image-space data exists. Row 4 is the bloom UV scale: 1 for the preset's own bloom,
+	// which fills its 1024 target, and the render ratio for the game's bloom under UseOriginalBloom (OG presets read zw, NG
+	// and AE read xy). Row 5 stays zero because the game's shader applies the fade after the preset, which reads the amount
+	// from FO4FadeAmount.
 	float4 rows[7]{ {}, { 1, 1, 1, 0 }, { 1, 0, 1, 1 }, {}, { 1, 1, 1, 1 }, {}, { 1, 1, 1, 1 } };
 	float FO4FadeAmount = 0.0f;
+
+	auto& effectManager = EffectManager::GetSingleton();
+	if (effectManager.textureGameBloom) {
+		const auto resolution = cs::render::GetRenderResolution();
+		rows[4] = { resolution.widthRatio, resolution.heightRatio, resolution.widthRatio, resolution.heightRatio };
+	}
 
 	if (auto imageSpaceManager = RE::ImageSpaceManager::GetSingleton()) {
 		auto& data = imageSpaceManager->currentEOFData;
@@ -103,12 +111,17 @@ void ENBEffect::UpdateEffectVariables()
 		SetShaderResourceVariable(shaderVar, srv);
 	};
 
-	auto& effectManager = EffectManager::GetSingleton();
 	bindTextureIfEnabled(effectManager.enbBloom.IsCompiled() ? idEnableBloom : 0xFFFFFFFF, "TextureBloom", "TextureBloom");
 	bindTextureIfEnabled(effectManager.enbLens.IsCompiled() ? idEnableLens : 0xFFFFFFFF, "TextureLens", "TextureLens");
 
 	const char* adaptationTexName = (textureManager.GetTextureSwap() & 1) ? "TextureAdaptation" : "TextureAdaptationSwap";
 	bindTextureIfEnabled(effectManager.enbAdaptation.IsCompiled() ? idEnableAdaptation : 0xFFFFFFFF, "TextureAdaptation", adaptationTexName);
+
+	// FO4: with UseOriginalBloom or UseOriginalAdaptation the preset reads the game's own bloom and luminance, whatever its Enable keys say.
+	if (effectManager.textureGameBloom)
+		SetShaderResourceVariable("TextureBloom", effectManager.textureGameBloom);
+	if (effectManager.textureGameAdaptation)
+		SetShaderResourceVariable("TextureAdaptation", effectManager.textureGameAdaptation);
 
 	SetShaderResourceVariable("TextureOriginal", effectManager.textureOriginal.srv.get());
 }

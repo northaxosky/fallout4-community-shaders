@@ -33,6 +33,11 @@ public:
 	Texture* GetCommonTexture(const std::string& name);
 	Texture* FindCommonTexture(const std::string& name);
 
+	// FO4: Fallout 4 can render the scene at another resolution than the output, so the chain's full-size textures follow the scene texture;
+	// a change of size recreates the existing ones in place and advances the generation, which tells holders of their sizes to re-read them.
+	void SetSceneSize(uint32_t width, uint32_t height);
+	uint32_t GetSceneSizeGeneration() const { return sceneSizeGeneration; }
+
 	void SwapTextures(const std::string& name1, const std::string& name2);
 
 	// Downsampled texture methods
@@ -50,6 +55,9 @@ private:
 	void DownsampleToFixed(ID3D11ShaderResourceView* source, DownsampleTexture& texture);
 
 	std::unordered_map<std::string, Texture> commonTextureCache;
+	uint32_t sceneWidth = 0;
+	uint32_t sceneHeight = 0;
+	uint32_t sceneSizeGeneration = 0;
 
 	// Downsampling resources
 	winrt::com_ptr<ID3D11VertexShader> downsampleVS;

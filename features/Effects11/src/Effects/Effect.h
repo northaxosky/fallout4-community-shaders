@@ -32,6 +32,8 @@ public:
 	bool IsCompiled() const { return filePresent && errors.empty(); }
 	bool IsFilePresent() const { return filePresent; }
 	const std::vector<std::string>& GetErrors() const { return errors; }
+	// FO4: what the earlier FO4 host reported without failing the load: a missing texture, an unsupported RenderTarget name.
+	const std::vector<std::string>& GetWarnings() const { return warnings; }
 
 	/** @brief Absolute path of this effect's .fx file inside the resolved preset folder. */
 	std::filesystem::path GetFilePath() const;
@@ -214,6 +216,7 @@ public:
 	// Error tracking
 	bool filePresent = false;
 	std::vector<std::string> errors;
+	std::vector<std::string> warnings;
 
 	// Source-parsed group map and declaration order (compiled effect reorders variable types)
 	std::unordered_map<std::string, std::string> sourceGroupMap;
@@ -310,6 +313,8 @@ private:
 	std::unordered_map<std::string, ID3DX11EffectVariable*> variableCache;
 	std::unordered_map<std::string, TextureManager::Texture*> commonTexturePointerCache;
 	std::unordered_map<ID3D11RenderTargetView*, std::pair<uint32_t, uint32_t>> rtvDimensionCache;
+	uint32_t sceneSizeGeneration = 0;
+	std::unordered_map<ID3DX11EffectTechnique*, std::vector<winrt::com_ptr<ID3D11InputLayout>>> positionLayoutCache;
 
 	void EnumerateAllVariables();
 

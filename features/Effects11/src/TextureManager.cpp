@@ -72,12 +72,31 @@ TextureManager::Texture* TextureManager::GetCommonTexture(const std::string& nam
 	for (const auto& spec : CommonTextureSpecs) {
 		if (spec.name != name)
 			continue;
-		// FO4: the graphics state is read through the engine accessor.
-		const uint32_t width = spec.size ? spec.size : cs::engine::GetGraphicsState()->screenWidth;
-		const uint32_t height = spec.size ? spec.size : cs::engine::GetGraphicsState()->screenHeight;
+		// FO4: full-size textures take the scene size from SetSceneSize; before the first frame gives one, the screen size read through the engine accessor stands in.
+		const uint32_t width = spec.size ? spec.size : sceneWidth ? sceneWidth : cs::engine::GetGraphicsState()->screenWidth;
+		const uint32_t height = spec.size ? spec.size : sceneHeight ? sceneHeight : cs::engine::GetGraphicsState()->screenHeight;
 		return &commonTextureCache.emplace(name, CreateTexture(width, height, spec.format, "TextureManager::" + name)).first->second;
 	}
 	return nullptr;
+}
+
+void TextureManager::SetSceneSize(uint32_t width, uint32_t height)
+{
+	if (!width || !height || (width == sceneWidth && height == sceneHeight))
+		return;
+	sceneWidth = width;
+	sceneHeight = height;
+	++sceneSizeGeneration;
+
+	for (const auto& spec : CommonTextureSpecs) {
+		auto* texture = spec.size ? nullptr : FindCommonTexture(std::string(spec.name));
+		if (!texture)
+			continue;
+		D3D11_TEXTURE2D_DESC desc{};
+		texture->texture->GetDesc(&desc);
+		if (desc.Width != width || desc.Height != height)
+			*texture = CreateTexture(width, height, spec.format, "TextureManager::" + std::string(spec.name));
+	}
 }
 
 void TextureManager::SwapTextures(const std::string& name1, const std::string& name2)

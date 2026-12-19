@@ -9,6 +9,7 @@
 #include "../IniSerialization.h"
 #include "../Overlays/PresetOverlays.h"
 #include "../PresetManager.h"
+#include "../SettingManager.h"
 #include "../TextureManager.h"
 #include "SettingsPatches.h"
 #include "ShaderPatches.h"
@@ -16,10 +17,125 @@
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/SharedDataLayout.h"
+#include "Utils/Bitmap.h"
 
 namespace
 {
 	auto* L = cs::log::Get("cs.feature.effects11");
+
+	// FO4: as in the earlier FO4 host, the bytecode of identical preprocessed source is kept for the session, at most 32 entries
+	// and 16 MiB of source plus bytecode, so reloading a preset does not recompile it; the effect object is still created anew.
+	struct EffectCache
+	{
+		struct Entry
+		{
+			std::string source;
+			winrt::com_ptr<ID3DBlob> code;
+
+			std::size_t Size() const { return source.size() + code->GetBufferSize(); }
+		};
+
+		winrt::com_ptr<ID3DBlob> Find(const std::string& a_source)
+		{
+			std::scoped_lock lock(mutex);
+			const auto entry = std::find_if(entries.begin(), entries.end(), [&](const Entry& a_entry) { return a_entry.source == a_source; });
+			if (entry == entries.end())
+				return nullptr;
+			entries.splice(entries.begin(), entries, entry);
+			return entry->code;
+		}
+
+		void Store(const std::string& a_source, const winrt::com_ptr<ID3DBlob>& a_code)
+		{
+			constexpr std::size_t budget = 16 * 1024 * 1024;
+			const auto size = a_source.size() + a_code->GetBufferSize();
+			std::scoped_lock lock(mutex);
+			if (size > budget || std::any_of(entries.begin(), entries.end(), [&](const Entry& a_entry) { return a_entry.source == a_source; }))
+				return;
+			while (!entries.empty() && (used + size > budget || entries.size() >= 32)) {
+				used -= entries.back().Size();
+				entries.pop_back();
+			}
+			entries.push_front({ a_source, a_code });
+			used += size;
+		}
+
+		std::mutex mutex;
+		std::list<Entry> entries;
+		std::size_t used = 0;
+	};
+	EffectCache effectCache;
+
+	bool Ident(char c)
+	{
+		return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+	}
+
+	std::size_t FadeComparison(std::string_view source, std::size_t start)
+	{
+		constexpr auto space = " \t\r\n";
+		auto pos = start;
+		for (std::string_view token : { "Params01", "[", "5", "]", "." }) {
+			pos = source.find_first_not_of(space, pos);
+			if (pos == source.npos || !source.substr(pos).starts_with(token))
+				return 0;
+			pos += token.size();
+		}
+		pos = source.find_first_not_of(space, pos);
+		if (pos == source.npos || (source[pos] != 'w' && source[pos] != 'a'))
+			return 0;
+		++pos;
+		if (pos < source.size() && Ident(source[pos]))
+			return 0;
+		const auto left = start ? source.find_last_not_of(space, start - 1) : source.npos;
+		if (left != source.npos && (source[left] == '.' || (left + 1 == start && Ident(source[left]))))
+			return 0;
+		const auto right = source.find_first_not_of(space, pos);
+		const auto comparison = [](std::string_view op) {
+			return op == "<" || op == ">" || op == "==" || op == "!=" || op == "<=" || op == ">=";
+		};
+		if (left != source.npos && (comparison(source.substr(left, 1)) || (left && comparison(source.substr(left - 1, 2)))))
+			return pos;
+		if (right != source.npos && (comparison(source.substr(right, 1)) || comparison(source.substr(right, 2))))
+			return pos;
+		return 0;
+	}
+
+	// FO4: Fallout 4's enbeffect.fx reads enbpalette.bmp through TexturePalette when [COLORCORRECTION] UsePaletteTexture is on and the
+	// file exists, as ENB and the earlier FO4 host arrange it.
+	bool UsesPalette(const Effect& effect)
+	{
+		return effect.GetName() == "enbeffect.fx" && SettingManager::GetSingleton().GetValue<bool>("UsePaletteTexture", "COLORCORRECTION") &&
+		       std::filesystem::is_regular_file(PresetManager::GetSingleton().GetENBSeriesPath() / "enbpalette.bmp");
+	}
+
+	// FO4: some Fallout 4 presets detect Night Eye by comparing the image-space fade amount in Params01[5].w. The game's ISHDR owns the
+	// actual fade, so that row stays neutral for ordinary lerps and only the comparisons read the amount, from FO4FadeAmount.
+	void ExposeFadeAmount(std::string& source)
+	{
+		if (source.contains("FO4FadeAmount"))
+			return;
+		std::string result;
+		result.reserve(source.size());
+		bool quoted = false;
+		bool fade = false;
+		for (std::size_t i = 0; i < source.size();) {
+			const char c = source[i];
+			if (c == '"' && (i == 0 || source[i - 1] != '\\'))
+				quoted = !quoted;
+			if (!quoted && c == 'P' && std::string_view(source).substr(i).starts_with("Params01")) {
+				if (const auto end = FadeComparison(source, i)) {
+					result += "FO4FadeAmount";
+					fade = true;
+					i = end;
+					continue;
+				}
+			}
+			result += source[i++];
+		}
+		if (fade)
+			source = "float FO4FadeAmount;\n" + result;
+	}
 }
 
 std::filesystem::path Effect::GetFilePath() const
@@ -30,8 +146,10 @@ std::filesystem::path Effect::GetFilePath() const
 bool Effect::Load()
 {
 	std::filesystem::path iniPath = PresetManager::GetSingleton().GetENBSeriesPath() / (GetName() + ".ini");
+	// FO4: the user's overrides are read over the author's ini, and count when the author shipped none.
+	const auto& overrides = PresetManager::GetSingleton().GetOverrides();
 
-	if (!std::filesystem::exists(iniPath)) {
+	if (!std::filesystem::exists(iniPath) && !overrides.Has(iniPath, GetName())) {
 		L->info("[EFFECTS11] Could not find ini file '{}' for effect '{}', using defaults", iniPath.string(), GetName());
 		// Patches force off preset effects that clash with Community Shaders, so they apply without an ini too
 		Util::SettingsPatches::Apply(*this);
@@ -81,7 +199,7 @@ bool Effect::Load()
 				if (!realKey)
 					realKey = &compKey;
 				std::vector<char> valueBuffer(1024);
-				DWORD result = GetPrivateProfileStringA(section.c_str(), realKey->c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
+				DWORD result = overrides.ReadString(section.c_str(), realKey->c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 				if (result > 0) {
 					try {
 						uiVar.vectorValue[i] = std::stof(std::string(valueBuffer.data()));
@@ -95,7 +213,7 @@ bool Effect::Load()
 			if (!realKey)
 				realKey = &iniKey;
 			std::vector<char> valueBuffer(1024);
-			DWORD result = GetPrivateProfileStringA(section.c_str(), realKey->c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
+			DWORD result = overrides.ReadString(section.c_str(), realKey->c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
 			if (result > 0) {
 				std::string value(valueBuffer.data());
 				LoadVariableFromString(uiVar, value);
@@ -104,7 +222,7 @@ bool Effect::Load()
 	}
 
 	if (!uiTechniques.empty()) {
-		uint32_t techniqueFromIni = static_cast<uint32_t>(GetPrivateProfileIntA(section.c_str(), "TECHNIQUE", selectedTechniqueIndex + 1, iniPath.string().c_str()));
+		uint32_t techniqueFromIni = static_cast<uint32_t>(overrides.ReadInt(section.c_str(), "TECHNIQUE", selectedTechniqueIndex + 1, iniPath.string().c_str()));
 		if (techniqueFromIni > 0) {
 			uint32_t maxIndex = static_cast<uint32_t>(uiTechniques.size() - 1);
 			selectedTechniqueIndex = (techniqueFromIni - 1 < maxIndex) ? (techniqueFromIni - 1) : maxIndex;
@@ -248,12 +366,14 @@ bool Effect::Save()
 	std::string section = GetName();
 	std::transform(section.begin(), section.end(), section.begin(), ::toupper);
 
+	// FO4: the author's ini is never written; changed values go to the preset overrides and the flush is their atomic save.
+	auto& overrides = PresetManager::GetSingleton().GetOverrides();
 	bool ok = true;
 	size_t written = 0;
 	for (auto& [key, value] : SerializeValues()) {
 		if (const auto saved = savedValues.find(key); saved != savedValues.end() && saved->second == value)
 			continue;
-		if (!WritePrivateProfileStringA(section.c_str(), key.c_str(), value.c_str(), iniPath.c_str())) {
+		if (!overrides.WriteString(section.c_str(), key.c_str(), value.c_str(), iniPath.c_str())) {
 			L->warn("[EFFECTS11] Failed to write key '{}' to ini file '{}'", key, iniPath);
 			ok = false;
 			continue;
@@ -262,10 +382,9 @@ bool Effect::Save()
 		++written;
 	}
 
-	if (written > 0) {
-		WritePrivateProfileStringA(NULL, NULL, NULL, iniPath.c_str());
+	ok &= overrides.Save();
+	if (written > 0)
 		L->info("[EFFECTS11] Saved {} setting(s) to '{}' for effect '{}'", written, iniPath, GetName());
-	}
 
 	ok &= SaveWeatherOverrides();
 	return ok;
@@ -277,7 +396,8 @@ bool Effect::Apply()
 
 	Unload();
 
-	if (!LoadFXFile()) {
+	// FO4: a texture that exists but cannot be read fails the load, as in the earlier FO4 host.
+	if (!LoadFXFile() || !errors.empty()) {
 		if (!filePresent) {
 			// A missing optional effect is normal, a missing required one means there is no preset
 			if (IsRequired()) {
@@ -331,6 +451,7 @@ void Effect::Unload()
 
 	filePresent = false;
 	errors.clear();
+	warnings.clear();
 
 	L->info("[EFFECTS11] Unloaded effect '{}'", GetName());
 }
@@ -385,6 +506,11 @@ bool Effect::LoadFXFile()
 
 	uiDefines.clear();
 	Util::ShaderPatches::Apply(GetName().c_str(), sourceCode);
+	// FO4: Fallout 4's enbeffect.fx is compiled with these two macros according to [COLORCORRECTION], as ENB and the earlier FO4 host define them.
+	if (UsesPalette(*this))
+		sourceCode.insert(0, "#define E_CC_PALETTE 1\n");
+	if (GetName() == "enbeffect.fx" && SettingManager::GetSingleton().GetValue<bool>("UseProceduralCorrection", "COLORCORRECTION"))
+		sourceCode.insert(0, "#define E_CC_PROCEDURAL 1\n");
 	ENBExtender::ConvertExtenderSyntax(sourceCode, enbseriesPath, uiDefines, iniPathStr, iniSection);
 
 	std::vector<std::string> stringifyMacros;
@@ -393,9 +519,9 @@ bool Effect::LoadFXFile()
 	auto filePathStr = filePath.string();
 
 	auto compile = [&](const std::string& source, ID3DInclude* include) -> bool {
-		winrt::com_ptr<ID3DBlob> compiled, err;
-		HRESULT hr = D3DCompile(source.c_str(), source.size(), filePathStr.c_str(),
-			nullptr, include, nullptr, "fx_5_0", 0, 0, compiled.put(), err.put());
+		winrt::com_ptr<ID3DBlob> compiled = include ? nullptr : effectCache.Find(source), err;
+		const bool cached = compiled != nullptr;
+		HRESULT hr = cached ? S_OK : D3DCompile(source.c_str(), source.size(), filePathStr.c_str(), nullptr, include, nullptr, "fx_5_0", 0, 0, compiled.put(), err.put());
 		if (FAILED(hr)) {
 			if (err) {
 				std::string raw(static_cast<const char*>(err->GetBufferPointer()), err->GetBufferSize());
@@ -410,8 +536,12 @@ bool Effect::LoadFXFile()
 			}
 			return false;
 		}
-		return SUCCEEDED(D3DX11CreateEffectFromMemory(compiled->GetBufferPointer(),
-			compiled->GetBufferSize(), 0, cs::engine::GetDevice(), effect.put()));
+		if (FAILED(D3DX11CreateEffectFromMemory(compiled->GetBufferPointer(),
+				compiled->GetBufferSize(), 0, cs::engine::GetDevice(), effect.put())))
+			return false;
+		if (!include && !cached)
+			effectCache.Store(source, compiled);
+		return true;
 	};
 
 	auto preprocess = [&](const std::string& source, ID3DInclude* include) -> std::string {
@@ -432,6 +562,8 @@ bool Effect::LoadFXFile()
 			ENBExtender::ExpandStringifyMacros(pp, extraStringifyMacros);
 		ENBExtender::ParseSourceGroupScopes(pp, *this);
 		ENBExtender::StripLineDirectives(pp);
+		if (GetName() == "enbeffect.fx")
+			ExposeFadeAmount(pp);
 		return compile(pp, nullptr);
 	};
 
@@ -448,6 +580,8 @@ bool Effect::LoadFXFile()
 				ENBExtender::ExpandStringifyMacros(pp, allMacros);
 			ENBExtender::ParseSourceGroupScopes(pp, *this);
 			ENBExtender::StripLineDirectives(pp);
+			if (GetName() == "enbeffect.fx")
+				ExposeFadeAmount(pp);
 			compiled = compile(pp, nullptr);
 		}
 	}
@@ -599,6 +733,8 @@ void Effect::SetupCustomTextures()
 {
 	for (auto& [varName, effectVar] : variables) {
 		std::string resourceName = GetUIAnnotation(effectVar.get(), "ResourceName");
+		if (resourceName.empty() && varName == "TexturePalette" && UsesPalette(*this))
+			resourceName = "enbpalette.bmp";
 		if (resourceName.empty())
 			continue;
 
@@ -619,20 +755,45 @@ ID3D11ShaderResourceView* Effect::LoadTextureFromFile(const std::string& filenam
 	if (cacheIt != customTextureCache.end())
 		return cacheIt->second.get();
 
-	std::filesystem::path filepath = PresetManager::GetSingleton().GetENBSeriesPath() / filename;
+	// FO4: as in the earlier FO4 host, a texture is read only from inside the preset, a missing one leaves its input unbound and is
+	// reported by path, and one that exists but cannot be read fails the load.
+	const auto relative = std::filesystem::path(filename).lexically_normal();
+	if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") {
+		errors.push_back("ResourceName must be relative to the preset.");
+		return nullptr;
+	}
+	std::filesystem::path filepath = PresetManager::GetSingleton().GetENBSeriesPath() / relative;
+	std::error_code ec;
+	if (!std::filesystem::exists(filepath, ec)) {
+		auto warning = std::format("Missing texture {}. Its shader input is unbound.", relative.generic_string());
+		if (std::find(warnings.begin(), warnings.end(), warning) == warnings.end()) {
+			L->warn("[EFFECTS11] {}: {}", GetName(), warning);
+			warnings.push_back(std::move(warning));
+		}
+		return nullptr;
+	}
 
 	winrt::com_ptr<ID3D11ShaderResourceView> srv;
 
 	DirectX::ScratchImage image;
 	HRESULT hr = DirectX::LoadFromDDSFile(filepath.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image);
-	// PNG color-space metadata must not add hardware sRGB decoding to preset LUT values.
-	if (FAILED(hr))
-		hr = DirectX::LoadFromWICFile(filepath.c_str(), DirectX::WIC_FLAGS_IGNORE_SRGB, nullptr, image);
+	// FO4: the thread that loads effects can be outside a COM apartment in Fallout 4, where DirectXTex's WIC reader fails. The earlier FO4
+	// host's decoder enters one itself and returns the stored numbers as UNORM, with no colour transform and no sRGB format.
+	std::string decodeError;
+	if (FAILED(hr)) {
+		try {
+			image = cs::util::DecodeBitmap(filepath);
+			hr = S_OK;
+		} catch (const std::exception& e) {
+			decodeError = e.what();
+		}
+	}
 	if (SUCCEEDED(hr))
 		hr = DirectX::CreateShaderResourceView(device, image.GetImages(), image.GetImageCount(), image.GetMetadata(), srv.put());
 
 	if (FAILED(hr)) {
 		L->error("[EFFECTS11] Failed to load texture file: {} (HRESULT: 0x{:08X})", filepath.string(), static_cast<uint32_t>(hr));
+		errors.push_back(decodeError.empty() ? std::format("Could not read {} ({:#x})", filepath.string(), static_cast<uint32_t>(hr)) : decodeError);
 		return nullptr;
 	}
 
@@ -692,6 +853,14 @@ void Effect::LoadTechniques()
 			TechniqueInfo info;
 			info.technique.copy_from(technique);
 			info.renderTargetName = GetTechniqueAnnotation(technique, "RenderTarget");
+			// FO4: as in the earlier FO4 host, a technique draws by name only to ENB's RenderTarget* side targets; with another name
+			// (TextureBloom, TextureLens) it is an ordinary colour pass, reported once here.
+			if (!info.renderTargetName.empty() && !(info.renderTargetName.starts_with("RenderTarget") && GetCachedCommonTexture(info.renderTargetName))) {
+				warnings.push_back(std::format("{} technique {} names unsupported RenderTarget {}. It draws to the regular output.",
+					GetName(), techDesc.Name ? techDesc.Name : "", info.renderTargetName));
+				L->warn("[EFFECTS11] {}", warnings.back());
+				info.renderTargetName.clear();
+			}
 			info.passCount = techDesc.Passes;
 
 			for (int bi = 0; bi < 16; ++bi) {
@@ -1120,6 +1289,7 @@ void Effect::ClearVariableCache()
 	variableCache.clear();
 	commonTexturePointerCache.clear();
 	rtvDimensionCache.clear();
+	positionLayoutCache.clear();
 }
 
 bool Effect::SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource)
@@ -1242,6 +1412,12 @@ void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 
 	uint32_t outputWidth = 0, outputHeight = 0;
 
+	// FO4: a change of scene size recreates the full-size textures, so the sizes remembered for their old views are dropped.
+	if (const auto generation = TextureManager::GetSingleton().GetSceneSizeGeneration(); generation != sceneSizeGeneration) {
+		sceneSizeGeneration = generation;
+		rtvDimensionCache.clear();
+	}
+
 	auto cacheIt = rtvDimensionCache.find(outputRTV);
 	if (cacheIt != rtvDimensionCache.end()) {
 		outputWidth = cacheIt->second.first;
@@ -1278,12 +1454,48 @@ void Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 	D3DX11_TECHNIQUE_DESC techDesc;
 	technique->GetDesc(&techDesc);
 
+	// FO4: stock REACTOR's quad vertex shaders take SV_POSITION as their input, which the shared POSITION layout cannot feed. Such a
+	// pass gets the same quad under that semantic, as the earlier FO4 host bound it, and the shared layout is put back afterwards.
+	const auto [layouts, reflect] = positionLayoutCache.try_emplace(technique);
+	auto& positionLayouts = layouts->second;
+	if (reflect) {
+		positionLayouts.resize(techDesc.Passes);
+		for (UINT p = 0; p < techDesc.Passes; p++) {
+			auto* pass = technique->GetPassByIndex(p);
+			D3DX11_PASS_DESC passDesc{};
+			D3DX11_PASS_SHADER_DESC vertex{};
+			D3DX11_EFFECT_SHADER_DESC shader{};
+			if (FAILED(pass->GetDesc(&passDesc)) || FAILED(pass->GetVertexShaderDesc(&vertex)) || !vertex.pShaderVariable ||
+				FAILED(vertex.pShaderVariable->GetShaderDesc(vertex.ShaderIndex, &shader)))
+				continue;
+			for (UINT i = 0; i < shader.NumInputSignatureEntries; ++i) {
+				D3D11_SIGNATURE_PARAMETER_DESC input{};
+				if (FAILED(vertex.pShaderVariable->GetInputSignatureElementDesc(vertex.ShaderIndex, i, &input)) || _stricmp(input.SemanticName, "SV_POSITION") != 0)
+					continue;
+				const D3D11_INPUT_ELEMENT_DESC elements[] = {
+					{ "SV_POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+					{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 }
+				};
+				cs::engine::GetDevice()->CreateInputLayout(elements, 2, passDesc.pIAInputSignature, passDesc.IAInputSignatureSize, positionLayouts[p].put());
+				break;
+			}
+		}
+	}
+	const bool swapLayout = std::any_of(positionLayouts.begin(), positionLayouts.end(), [](const auto& a_layout) { return a_layout != nullptr; });
+	winrt::com_ptr<ID3D11InputLayout> sharedLayout;
+	if (swapLayout)
+		context->IAGetInputLayout(sharedLayout.put());
+
 	for (UINT p = 0; p < techDesc.Passes; p++) {
 		if (profiler)
 			profiler->BeginPass(std::format("Effects11::{} Pass {}", GetName(), passOffset + p));
 		technique->GetPassByIndex(p)->Apply(0, context);
+		if (swapLayout)
+			context->IASetInputLayout(positionLayouts[p] ? positionLayouts[p].get() : sharedLayout.get());
 		context->Draw(4, 0);
 		if (profiler)
 			profiler->EndPass();
 	}
+	if (swapLayout)
+		context->IASetInputLayout(sharedLayout.get());
 }

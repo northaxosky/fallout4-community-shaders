@@ -3,8 +3,14 @@
 #	define FO4CS_SUBSTRATE
 #endif
 #define HDR_OUTPUT
-#define BLEND 4
-#define FO4_EFFECTS11
+#ifdef FO4_UNFILTERED_GAMMA
+// ISGammaLUT normally applies the image space's 3D LUT after the cinematic pass.
+// Compile the same gamma and display paths without the LUT for presets that opt out.
+#	include "ISGamma.hlsl"
+#else
+#	define BLEND 4
+#	define FO4_EFFECTS11
 
 Texture2D<float4> EffectOutput : register(t83);
-#include "ISHDR.hlsl"
+#	include "ISHDR.hlsl"
+#endif
