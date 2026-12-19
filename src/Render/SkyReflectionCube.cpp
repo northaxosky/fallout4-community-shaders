@@ -129,6 +129,7 @@ namespace cs::engine
 			std::function<bool()> wantsCube;
 			std::function<bool()> wantsLod;
 			Feature* owner;
+			bool skyOnly;
 		};
 
 		struct Counters
@@ -212,29 +213,35 @@ namespace cs::engine
 			return player && player->parentCell && !render::GetFrameState().mainOrLoading;
 		}
 
-		[[nodiscard]] bool AnyConsumerWants(
+		[[nodiscard]] bool Wants(
+			const Consumer& a_consumer,
 			std::function<bool()> Consumer::* a_callback,
 			std::string_view a_phase) noexcept
 		{
-			return std::ranges::any_of(g_consumers, [a_callback, a_phase](const Consumer& a_consumer) {
-				const auto& callback = a_consumer.*a_callback;
-				if (!callback)
-					return false;
-				bool wants = false;
-				return render::RunRenderCallback(a_consumer.owner, a_phase, [&] {
-					wants = callback();
-				}) && wants;
-			});
+			const auto& callback = a_consumer.*a_callback;
+			if (!callback)
+				return false;
+			bool wants = false;
+			return render::RunRenderCallback(a_consumer.owner, a_phase, [&] {
+				wants = callback();
+			}) && wants;
 		}
 
 		[[nodiscard]] bool AnyConsumerWantsCube() noexcept
 		{
-			return AnyConsumerWants(&Consumer::wantsCube, "SkyReflectionCube::wantsCube");
+			return std::ranges::any_of(g_consumers, [](const Consumer& a_consumer) {
+				return Wants(a_consumer, &Consumer::wantsCube, "SkyReflectionCube::wantsCube");
+			});
 		}
 
-		[[nodiscard]] bool AnyConsumerWantsLod() noexcept
+		[[nodiscard]] bool DrawsLod() noexcept
 		{
-			return AnyConsumerWants(&Consumer::wantsLod, "SkyReflectionCube::wantsLod");
+			const bool skyOnly = std::ranges::any_of(g_consumers, [](const Consumer& a_consumer) {
+				return a_consumer.skyOnly && Wants(a_consumer, &Consumer::wantsCube, "SkyReflectionCube::wantsCube");
+			});
+			return !skyOnly && std::ranges::any_of(g_consumers, [](const Consumer& a_consumer) {
+				return Wants(a_consumer, &Consumer::wantsLod, "SkyReflectionCube::wantsLod");
+			});
 		}
 
 		[[nodiscard]] RE::BSGraphics::CubeMapRenderTarget* GetEngineCube() noexcept
@@ -609,7 +616,7 @@ namespace cs::engine
 			const REX::TScopeExit cubeMode{ [&]() noexcept {
 				a_manager.SetCurrentCubeMapRenderTarget(static_cast<std::int32_t>(RE::BSGraphics::CubeMapRenderTargetID::kNone), RE::BSGraphics::SetRenderTargetMode::kNoClear, 0);
 			} };
-			const bool lod = AnyConsumerWantsLod();
+			const bool lod = DrawsLod();
 			QueueLodRefresh(a_eye, lod);
 			const auto polar = kPolarFirstFace + g_polarNext;
 			// Upstream draws LOD on every face; +Z stays sky only to bound the cost.
@@ -719,7 +726,8 @@ namespace cs::engine
 		Feature* a_owner,
 		std::string_view a_name,
 		std::function<bool()> a_wantsCube,
-		std::function<bool()> a_wantsLod)
+		std::function<bool()> a_wantsLod,
+		bool a_skyOnly)
 	{
 		if (!RenderHookRegistrationAllowed("SkyReflectionCubeConsumer"))
 			return false;
@@ -733,7 +741,7 @@ namespace cs::engine
 			InstallCubeSizeHook();
 			g_hookInstalled.store(true, std::memory_order_release);
 		}
-		g_consumers.push_back({ std::string(a_name), std::move(a_wantsCube), std::move(a_wantsLod), a_owner });
+		g_consumers.push_back({ std::string(a_name), std::move(a_wantsCube), std::move(a_wantsLod), a_owner, a_skyOnly });
 		L->info("Sky reflection cube consumer registered: {}", a_name);
 		return true;
 	}
@@ -741,9 +749,9 @@ namespace cs::engine
 	bool RegisterSkyReflectionCubeConsumer(
 		std::string_view a_name,
 		std::function<bool()> a_wantsCube,
-		std::function<bool()> a_wantsLod)
+		bool a_skyOnly)
 	{
-		return RegisterConsumer(nullptr, a_name, std::move(a_wantsCube), std::move(a_wantsLod));
+		return RegisterConsumer(nullptr, a_name, std::move(a_wantsCube), {}, a_skyOnly);
 	}
 
 	bool RegisterSkyReflectionCubeConsumer(
@@ -752,7 +760,7 @@ namespace cs::engine
 		std::function<bool()> a_wantsCube,
 		std::function<bool()> a_wantsLod)
 	{
-		return RegisterConsumer(&a_owner, a_name, std::move(a_wantsCube), std::move(a_wantsLod));
+		return RegisterConsumer(&a_owner, a_name, std::move(a_wantsCube), std::move(a_wantsLod), false);
 	}
 
 	void ReselectSkyReflectionCubeCull() noexcept

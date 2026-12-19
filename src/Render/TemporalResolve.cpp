@@ -1,4 +1,5 @@
 #include "Render/FrameBuffer.h"
+#include "Render/RayReconstruction.h"
 #include "Render/SharedData.h"
 #include "Render/TemporalRendererInternals.h"
 
@@ -196,6 +197,11 @@ namespace cs::render
 					.exposure = render::temporal::ExposureMode::kAutomatic },
 				.camera = camera
 			};
+			// Path tracing's guides turn DLSS super resolution into Ray Reconstruction.
+			if (upscaleMethod == temporal::SuperResolutionMethod::kDLSS) {
+				request.rayReconstruction = render::temporal::ray_reconstruction::Query();
+				request.rayReconstructionPreset = settings.presetDLSSRR;
+			}
 			(void)render::TemporalPipeline::Get().ApplyFrozenFrameConstants(
 				request);
 			if (request.resetHistory) {

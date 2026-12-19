@@ -11,6 +11,7 @@
 #include "Menu/Menu.h"
 #include "Render/Annotation.h"
 #include "Render/FrameProfiler.h"
+#include "Render/Raytracing/Runtime.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
 #include "Render/TemporalPipeline.h"
@@ -166,6 +167,10 @@ namespace cs::d3d11
 			});
 			InvokeOwner("Temporal pipeline D3D11 readiness", [&] {
 				render::TemporalPipeline::Get().OnD3D11Ready(a_adapter, *a_device);
+			});
+			// Shares the temporal pipeline's D3D12 device; its clients compile in the feature callbacks.
+			InvokeOwner("Raytracing D3D11 readiness", [&] {
+				render::raytracing::Runtime::Get().OnD3D11Ready(a_adapter, *a_device);
 			});
 			InvokeOwner("FeatureManager D3D11 readiness", [&] {
 				FeatureManager::Get().OnD3D11ReadyAll(a_adapter, *a_device);

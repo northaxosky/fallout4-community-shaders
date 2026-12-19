@@ -65,6 +65,10 @@ namespace
 			{ "GrassCollision/CollisionUpdateCS.hlsl" },
 
 			{ "IBL/DiffuseIBLCS.hlsl" },
+			{ "FO4/Raytracing/CubeToHemiCS.hlsl", "cs_5_0", { { "RESOLUTION", "512" } } },
+			{ "FO4/Raytracing/ConvertGBufferCS.hlsl" },
+			{ "FO4/PathTracing/CompositeCS.hlsl" },
+			{ "FO4/PathTracing/CopyDepthMotionVectorsPS.hlsl", "ps_5_0" },
 
 			{ "LightLimitFix/ClusterBuildingCS.hlsl" },
 			{ "LightLimitFix/ClusterCullingCS.hlsl" },
