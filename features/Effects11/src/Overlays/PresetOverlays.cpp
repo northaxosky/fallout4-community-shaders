@@ -75,6 +75,11 @@ namespace Overlays
 		return seriesPath / kFolderName;
 	}
 
+	std::filesystem::path Manager::UserFolderPath() const
+	{
+		return userPath.empty() ? std::filesystem::path() : userPath / kFolderName;
+	}
+
 	const Overlay* Manager::FindOverlay(std::string_view a_fileName) const
 	{
 		const auto it = std::find_if(overlays.begin(), overlays.end(), [&](const Overlay& overlay) { return Util::IEquals(overlay.fileName, a_fileName); });
@@ -98,6 +103,7 @@ namespace Overlays
 		if (newSeries != seriesPath)
 			editTarget.clear();
 		seriesPath = newSeries;
+		userPath = PresetManager::GetSingleton().GetOverridesFolder();
 
 		stacks.clear();
 		applied = false;
@@ -111,14 +117,25 @@ namespace Overlays
 		failedReadFile.clear();
 		++generation;
 
+		// FO4: the user's list and overlay files are layered over the author's: a user file replaces the author's file of the same name.
 		std::error_code ec;
-		hasFolder = std::filesystem::is_directory(FolderPath(), ec);
-		list = LoadList(seriesPath);
-		if (hasFolder) {
-			for (const auto& entry : std::filesystem::directory_iterator(FolderPath(), ec)) {
-				if (entry.is_regular_file(ec) && Util::IEquals(Util::PathHelpers::ToUtf8(entry.path().extension()), kIniExtension))
-					overlays.push_back(LoadOverlay(entry.path()));
+		hasFolder = false;
+		list = LoadList(!userPath.empty() && std::filesystem::exists(userPath / kListFileName, ec) ? userPath : seriesPath);
+		for (const auto& folder : { FolderPath(), UserFolderPath() }) {
+			if (!std::filesystem::is_directory(folder, ec))
+				continue;
+			hasFolder = true;
+			for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+				if (!entry.is_regular_file(ec) || !Util::IEquals(Util::PathHelpers::ToUtf8(entry.path().extension()), kIniExtension))
+					continue;
+				auto overlay = LoadOverlay(entry.path());
+				if (auto* authored = FindOverlayMutable(overlay.fileName))
+					*authored = std::move(overlay);
+				else
+					overlays.push_back(std::move(overlay));
 			}
+		}
+		if (hasFolder) {
 			std::sort(overlays.begin(), overlays.end(), [](const Overlay& a, const Overlay& b) { return Util::ToLower(a.fileName) < Util::ToLower(b.fileName); });
 		}
 
@@ -362,12 +379,14 @@ namespace Overlays
 
 	void Manager::SaveListFile()
 	{
-		TrackWrite(kListFileName, SaveList(seriesPath, list));
+		// FO4: the list is written to the user's folder; the author's list stays as shipped.
+		TrackWrite(kListFileName, !userPath.empty() && SaveList(userPath, list));
 	}
 
 	bool Manager::SaveOverlayFile(Overlay& a_overlay)
 	{
-		if (!TrackWrite(a_overlay.fileName, SaveOverlay(FolderPath() / Util::PathHelpers::FromUtf8(a_overlay.fileName), a_overlay)))
+		// FO4: an overlay is written to the user's folder; the author's file stays as shipped.
+		if (!TrackWrite(a_overlay.fileName, !userPath.empty() && SaveOverlay(UserFolderPath() / Util::PathHelpers::FromUtf8(a_overlay.fileName), a_overlay)))
 			return false;
 		a_overlay.dirty = false;
 		return true;
@@ -421,7 +440,10 @@ namespace Overlays
 			return;
 		}
 		// Authored ops wait for Save, so only the Amount goes into the file as it is on disk
-		auto onDisk = LoadOverlay(FolderPath() / Util::PathHelpers::FromUtf8(overlay->fileName));
+		// FO4: the file on disk is the user's copy when there is one.
+		std::error_code ec;
+		const auto userFile = UserFolderPath() / Util::PathHelpers::FromUtf8(overlay->fileName);
+		auto onDisk = LoadOverlay(std::filesystem::exists(userFile, ec) ? userFile : FolderPath() / Util::PathHelpers::FromUtf8(overlay->fileName));
 		onDisk.amount = overlay->amount;
 		if (onDisk.error.empty()) {
 			SaveOverlayFile(onDisk);
@@ -567,13 +589,14 @@ namespace Overlays
 
 	bool Manager::CreateOverlay(std::string_view a_name)
 	{
+		// FO4: a new overlay is created in the user's folder, under a name neither folder uses.
 		std::error_code ec;
-		std::filesystem::create_directories(FolderPath(), ec);
+		std::filesystem::create_directories(UserFolderPath(), ec);
 		auto stem = Util::FileHelpers::SanitizeFileName(std::string(a_name));
 		if (stem.empty())
 			stem = kDefaultOverlayName;
 		std::string fileName = stem + kIniExtension;
-		for (int suffix = 2; FindOverlay(fileName) || std::filesystem::exists(FolderPath() / Util::PathHelpers::FromUtf8(fileName), ec); ++suffix)
+		for (int suffix = 2; FindOverlay(fileName) || std::filesystem::exists(FolderPath() / Util::PathHelpers::FromUtf8(fileName), ec) || std::filesystem::exists(UserFolderPath() / Util::PathHelpers::FromUtf8(fileName), ec); ++suffix)
 			fileName = std::format("{}{}{}", stem, suffix, kIniExtension);
 
 		Overlay overlay;

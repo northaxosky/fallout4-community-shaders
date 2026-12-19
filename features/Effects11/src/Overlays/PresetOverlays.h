@@ -160,6 +160,8 @@ namespace Overlays
 
 		/** @brief The enbpresetoverlays folder of the active preset. */
 		std::filesystem::path FolderPath() const;
+		// FO4: overlay files the user creates or changes are kept beside the preset's overrides, never in the author's folder.
+		std::filesystem::path UserFolderPath() const;
 		/** @brief FindOverlay for edits; a separate name so callers holding a non-const Manager still reach the public const one. */
 		Overlay* FindOverlayMutable(std::string_view a_fileName);
 		/** @brief Index of an overlay in the Active order, or -1 when it is off. */
@@ -192,6 +194,7 @@ namespace Overlays
 		void ForgetStackOp(size_t a_overlay, size_t a_op);
 
 		std::filesystem::path seriesPath;
+		std::filesystem::path userPath;
 		std::vector<Overlay> overlays;
 		OverlayList list;
 		std::optional<Resolver> resolver;

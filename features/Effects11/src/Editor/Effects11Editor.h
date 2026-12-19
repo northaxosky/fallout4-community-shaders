@@ -28,39 +28,30 @@ namespace UITree
  * for the preset's .fx files. It is opened from the Effects 11 feature page or the
  * editor hotkey. The Community Shaders menu and the editor are never shown together.
  */
+// FO4: DearModdingUI has no client windows. The editor is the content of one DearModdingUI overlay page that the host
+// registers, shows while IsOpen() and gives overlay focus; the host shell and a focused overlay are never shown together.
 class Effects11Editor
 {
 public:
 	static Effects11Editor& GetSingleton();
 
-	/**
-	 * @brief Opens the editor and closes the Community Shaders menu.
-	 * @param a_returnToMenu Reopen the Community Shaders menu when the editor closes.
-	 */
-	void Open(bool a_returnToMenu);
+	// FO4: a DearModdingUI client cannot close or reopen the host's menu, so there is no return to the menu.
+	/** @brief Opens the editor. */
+	void Open();
 
-	/**
-	 * @brief Closes the editor.
-	 * @param a_restoreMenu Reopen the Community Shaders menu if the editor was opened from it.
-	 */
-	void Close(bool a_restoreMenu = true);
+	/** @brief Closes the editor. The host calls this when the editor's page loses overlay focus (Esc). */
+	void Close();
 
-	/** @brief Hotkey entry point: opens the editor (returning to the menu if it was open), or closes it. */
+	/** @brief Hotkey entry point: opens the editor, or closes it. */
 	void Toggle();
 
 	bool IsOpen() const { return open.load(std::memory_order_relaxed); }
 
-	/** @brief Draws the editor windows. Called once per frame by the overlay renderer while open. */
+	/** @brief Draws the editor panels. Called once per frame by the editor's DearModdingUI overlay page while open. */
 	void Draw();
 
 	/** @brief Draws the status summary and "Open editor" launcher on the Effects 11 feature page. */
 	void DrawLauncher();
-
-	/** @brief True if ESC should close the editor (no popup or text field consumed it). */
-	bool ShouldHandleEscapeKey();
-
-	/** @brief Moves both panels back to their default positions on the next frame. */
-	void RequestLayoutReset() { resetLayout = true; }
 
 private:
 	Effects11Editor() = default;
@@ -85,7 +76,7 @@ private:
 	// Settings window parts
 	void DrawToolbar();
 	void DrawStatus();
-	void DrawSearchBar(std::string& a_filter, const char* a_hint, bool& a_focusRequest);
+	void DrawSearchBar(std::string& a_filter, const char* a_hint);
 	void DrawPeriodFocusCombo();
 	void DrawSections();
 	std::vector<const Setting*> CollectRows(const std::string& a_category, const char* a_name) const;
@@ -110,7 +101,9 @@ private:
 	void ReloadShaders();
 	void RequestAction(PendingAction a_action);
 	void DrawPendingActionPopup();
-	void HandleShortcuts(bool& a_focusSearch);
+	// FO4: addition, see the definition.
+	/** @brief Draws the preset list, which switches presets, with rescan and reload, on the feature page. */
+	void DrawPresetSelector();
 
 	// Time of day
 	float PeriodWeight(int a_period) const;
@@ -127,20 +120,19 @@ private:
 	uint32_t EditWeatherID() const;
 
 	std::atomic<bool> open{ false };
-	bool returnToMenu = false;
 	bool showShaderPanel = true;
 	bool showOverlayPanel = false;
 	OverlayPanel overlayPanel;
-	bool resetLayout = false;
+	// FO4: content size of the editor's page this frame, which the panels are laid out in.
+	dmui::ui::Vec2 pageSize{};
 	bool dirty = false;
 	bool shaderReloadNeeded = false;
-	bool suppressNextEscape = false;
-	bool popupOpenLastFrame = false;
-	bool focusSettingsSearch = false;
-	bool focusShaderSearch = false;
+	bool presetSwitchFailed = false;
 	int periodFocus = kFocusCurrent;
 	int hiddenPeriodParameters = 0;
 	PendingAction pendingAction = PendingAction::None;
+	// FO4: set when an action starts waiting, so its popup is requested once; see DrawPendingActionPopup.
+	bool openPendingPopup = false;
 	std::string settingsFilter;
 	std::string shaderFilter;
 
