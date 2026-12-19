@@ -1,10 +1,42 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
-// FO4: F4CS has no unified preset catalogue, so there are no unified pack ids, flags or scans.
+// FO4: a preset's files stay as its author shipped them, so what Skyrim writes into the preset is kept as overrides in one ini
+// per preset under Documents, in the earlier FO4 host's format ([section] for enbseries.ini and <effect>.fx.ini keys,
+// [weatherNNN.section] for the weather file of that _weatherlist.ini section), and is read over the author's values.
+// ReadString, ReadInt and WriteString stand where Skyrim calls the Win32 profile functions on a preset file; Save stands for the flush.
+class PresetOverrides
+{
+public:
+	void Load(const std::filesystem::path& a_path, const std::filesystem::path& a_seriesPath);
+
+	unsigned long ReadString(const char* a_section, const char* a_key, const char* a_default, char* a_buffer, unsigned long a_size, const char* a_file) const;
+	unsigned int ReadInt(const char* a_section, const char* a_key, int a_default, const char* a_file) const;
+	bool Has(const std::filesystem::path& a_file, std::string_view a_section) const;
+
+	bool WriteString(const char* a_section, const char* a_key, const char* a_value, const char* a_file);
+	bool Save();
+
+	bool ApplyTo(const std::filesystem::path& a_presetRoot) const;
+
+private:
+	std::string SectionFor(const std::filesystem::path& a_file, std::string_view a_section) const;
+	const std::string* Find(const std::filesystem::path& a_file, std::string_view a_section, std::string_view a_key) const;
+
+	mutable std::mutex mutex;
+	std::filesystem::path path;
+	std::filesystem::path seriesPath;
+	std::map<std::string, std::map<std::string, std::string>> sections;
+	std::map<std::wstring, std::string> weatherSections;
+	bool readable = true;
+	bool dirty = false;
+};
+
 /** @brief Resolves the active ENBSeries root: the Legacy install or a library preset.
  *  Hotswap only redirects the paths it returns, so the Legacy install is never copied or modified. */
 class PresetManager
@@ -35,6 +67,12 @@ public:
 	std::filesystem::path GetENBSeriesPath() const;
 	/** @brief Active preset's enbseries.ini path (library or Legacy). */
 	std::filesystem::path GetENBSeriesIniPath() const;
+
+	// FO4: the active preset's overrides sit under Documents/My Games/<save folder>/F4SE/FO4CommunityShaders/Effects11/Overrides as
+	// Game, Data or Effects11/<preset folder>: that path plus ".ini" is the overrides file, and the folder itself holds the user's overlay files.
+	std::filesystem::path GetOverridesFolder() const;
+	PresetOverrides& GetOverrides() { return overrides; }
+	void LoadOverrides();
 
 	/** @brief Rescans Legacy and library folders and repairs an invalid active selection. */
 	void DiscoverPresets();
@@ -107,6 +145,7 @@ private:
 	static void ScanLibraryDirectory(const std::filesystem::path& relativePath, std::vector<PresetInfo>& out);
 
 	std::vector<PresetInfo> presets;
+	PresetOverrides overrides;
 	std::string activePresetId = kLegacyPresetId;
 	bool discovered = false;
 };

@@ -736,8 +736,8 @@ bool SettingManager::SaveWeatherSettings(const std::string& weatherKey, const st
 	}
 
 	if (!settingsToWrite.empty()) {
-		// Flush Windows .ini cache to disk; this form always returns FALSE
-		WritePrivateProfileStringA(NULL, NULL, NULL, absPathStr.c_str());
+		// FO4: the values went to the preset overrides, so the flush is their atomic save and its result counts.
+		ok &= PresetManager::GetSingleton().GetOverrides().Save();
 	}
 
 	if (!ok) {
@@ -833,14 +833,16 @@ void SettingManager::LoadFromFile(const std::string& filePath)
 		WeatherIgnoreData data;
 		data.category = category;
 
+		// FO4: the user's overrides are read over the author's file.
+		const auto& overrides = PresetManager::GetSingleton().GetOverrides();
 		char buffer[256];
-		GetPrivateProfileStringA(category.c_str(), "IgnoreWeatherSystem", "false", buffer, sizeof(buffer), absPathStr.c_str());
+		overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "false", buffer, sizeof(buffer), absPathStr.c_str());
 		bool parsed;
 		if (TryParseBool(buffer, parsed)) {
 			data.ignoreWeatherSystem = parsed;
 		}
 
-		GetPrivateProfileStringA(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer, sizeof(buffer), absPathStr.c_str());
+		overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer, sizeof(buffer), absPathStr.c_str());
 		if (TryParseBool(buffer, parsed)) {
 			data.ignoreWeatherSystemInterior = parsed;
 		}
@@ -918,15 +920,16 @@ bool SettingManager::SaveToFile(const std::string& filePath)
 		ok &= SaveSettingToFile(absPathStr, category, key, setting);
 	}
 
+	// FO4: the author's enbseries.ini is never written; the values go to the preset overrides and the flush is their atomic save.
+	auto& overrides = PresetManager::GetSingleton().GetOverrides();
 	for (const auto& [category, ignoreOut, ignoreIn] : weatherSupportFlags) {
-		ok &= WritePrivateProfileStringA(category.c_str(), "IgnoreWeatherSystem",
-				  ignoreOut ? "true" : "false", absPathStr.c_str()) != 0;
-		ok &= WritePrivateProfileStringA(category.c_str(), "IgnoreWeatherSystemInterior",
-				  ignoreIn ? "true" : "false", absPathStr.c_str()) != 0;
+		ok &= overrides.WriteString(category.c_str(), "IgnoreWeatherSystem",
+			ignoreOut ? "true" : "false", absPathStr.c_str());
+		ok &= overrides.WriteString(category.c_str(), "IgnoreWeatherSystemInterior",
+			ignoreIn ? "true" : "false", absPathStr.c_str());
 	}
 
-	// Flush cache; this form always returns FALSE, so it stays out of the result
-	WritePrivateProfileStringA(NULL, NULL, NULL, absPathStr.c_str());
+	ok &= overrides.Save();
 
 	if (!ok) {
 		L->warn("[SettingManager] Failed to save '{}'; the unsaved values are kept for the next save", absPathStr);
@@ -1010,7 +1013,8 @@ float3 SettingManager::ComputeColorTimeOfDayInterpolation(const ColorTimeOfDayVa
 static bool ReadIniValue(const std::string& filePath, const std::string& section, const std::string& key, std::string& a_out)
 {
 	char buffer[256];
-	DWORD length = GetPrivateProfileStringA(section.c_str(), key.c_str(), "", buffer, sizeof(buffer), filePath.c_str());
+	// FO4: the user's overrides are read over the author's file.
+	DWORD length = PresetManager::GetSingleton().GetOverrides().ReadString(section.c_str(), key.c_str(), "", buffer, sizeof(buffer), filePath.c_str());
 	if (length == 0)
 		return false;
 	a_out.assign(buffer, length);
@@ -1129,7 +1133,8 @@ bool SettingManager::SaveSettingToFile(const std::string& filePath, const std::s
 {
 	bool ok = true;
 	const auto write = [&](const std::string& a_key, const char* a_value) {
-		if (!WritePrivateProfileStringA(section.c_str(), a_key.c_str(), a_value, filePath.c_str())) {
+		// FO4: the author's file is never written; the value goes to the preset overrides, which the caller saves.
+		if (!PresetManager::GetSingleton().GetOverrides().WriteString(section.c_str(), a_key.c_str(), a_value, filePath.c_str())) {
 			L->warn("[SettingManager] Failed to write [{}] {} to '{}'", section, a_key, filePath);
 			ok = false;
 		}
@@ -1177,16 +1182,6 @@ bool SettingManager::SaveSettingToFile(const std::string& filePath, const std::s
 			break;
 		}
 	}
-
-	// Legacy-key deletes stay out of the result: the value is already under its current key
-	const bool isTimeOfDay = setting.type == SettingType::TimeOfDay || setting.type == SettingType::ColorTimeOfDay;
-	for (const auto& legacyKey : setting.legacyKeys) {
-		WritePrivateProfileStringA(section.c_str(), legacyKey.c_str(), nullptr, filePath.c_str());
-		if (isTimeOfDay) {
-			for (const char* suffix : kTimeOfDayNames)
-				WritePrivateProfileStringA(section.c_str(), (legacyKey + suffix).c_str(), nullptr, filePath.c_str());
-		}
-	}
 	return ok;
 }
 
@@ -1203,15 +1198,17 @@ void SettingManager::LoadWeatherIgnoreSettings(const std::string& filePath)
 		}
 
 		if (hasWeatherSupport) {
+			// FO4: the user's overrides are read over the author's file.
+			const auto& overrides = PresetManager::GetSingleton().GetOverrides();
 			char buffer1[256];
-			GetPrivateProfileStringA(category.c_str(), "IgnoreWeatherSystem", "false", buffer1, sizeof(buffer1), filePath.c_str());
+			overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "false", buffer1, sizeof(buffer1), filePath.c_str());
 			bool parsed;
 			if (TryParseBool(buffer1, parsed)) {
 				categoryData.ignoreWeatherSystem = parsed;
 			}
 
 			char buffer2[256];
-			GetPrivateProfileStringA(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer2, sizeof(buffer2), filePath.c_str());
+			overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer2, sizeof(buffer2), filePath.c_str());
 			if (TryParseBool(buffer2, parsed)) {
 				categoryData.ignoreWeatherSystemInterior = parsed;
 			}
@@ -1252,6 +1249,8 @@ void SettingManager::Load()
 {
 	// Every reload path (Initialize, ReloadActive, ReloadShaders, Revert) runs this first
 	Overlays::Manager::GetSingleton().RestoreBeforeReload();
+	// FO4: the user's overrides for the active preset are read first, since every load below layers them over the author's files.
+	PresetManager::GetSingleton().LoadOverrides();
 	LoadFromFile(PresetManager::GetSingleton().GetENBSeriesIniPath().string());
 	ReloadAllWeatherSettings();
 }

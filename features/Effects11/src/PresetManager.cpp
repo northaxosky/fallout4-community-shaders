@@ -3,14 +3,220 @@
 #include "EffectManager.h"
 #include "Overlays/PresetOverlays.h"
 #include "SettingManager.h"
+#include "Utils/F4SEUserDirectory.h"
 #include "Utils/FileSystem.h"
+#include "Utils/Format.h"
 
 #include <algorithm>
 #include <format>
+#include <fstream>
 
 namespace
 {
 	auto* L = cs::log::Get("cs.feature.effects11");
+
+	std::string Trim(std::string a_text)
+	{
+		constexpr auto spaces = " \r\n\t";
+		a_text.erase(a_text.find_last_not_of(spaces) + 1);
+		a_text.erase(0, a_text.find_first_not_of(spaces));
+		return a_text;
+	}
+
+	std::string NormaliseKey(std::string a_key)
+	{
+		std::string result;
+		for (char c : Util::ToLower(Trim(std::move(a_key)))) {
+			if (c == '.')
+				while (!result.empty() && (result.back() == ' ' || result.back() == '\t'))
+					result.pop_back();
+			if ((c != ' ' && c != '\t') || result.empty() || result.back() != '.')
+				result += c;
+		}
+		return result;
+	}
+
+	std::wstring FileKey(const std::filesystem::path& a_file)
+	{
+		auto key = a_file.lexically_normal().generic_wstring();
+		std::transform(key.begin(), key.end(), key.begin(), ::towlower);
+		return key;
+	}
+}
+
+void PresetOverrides::Load(const std::filesystem::path& a_path, const std::filesystem::path& a_seriesPath)
+{
+	std::scoped_lock lock(mutex);
+	path = a_path;
+	seriesPath = a_seriesPath;
+	sections.clear();
+	weatherSections.clear();
+	readable = true;
+	dirty = false;
+
+	std::error_code ec;
+	std::ifstream file(path);
+	if (!file && std::filesystem::exists(path, ec))
+		readable = false;
+	std::string section;
+	for (std::string line; std::getline(file, line);) {
+		if (line.starts_with("\xEF\xBB\xBF"))
+			line.erase(0, 3);
+		const auto comment = line.find("//");
+		if (comment != line.npos && (comment == 0 || line[comment - 1] == ' ' || line[comment - 1] == '\t'))
+			line.erase(comment);
+		line = Trim(line.substr(0, line.find(';')));
+		if (line.empty() || line.starts_with('#'))
+			continue;
+		if (line.front() == '[' && line.back() == ']') {
+			section = Util::ToLower(Trim(line.substr(1, line.size() - 2)));
+		} else if (const auto pos = line.find('='); pos != std::string::npos) {
+			auto value = Trim(line.substr(pos + 1));
+			if (value.size() > 1 && (value.front() == '"' || value.front() == '\'') && value.front() == value.back())
+				value = Trim(value.substr(1, value.size() - 2));
+			sections[section][NormaliseKey(line.substr(0, pos))] = std::move(value);
+		}
+	}
+	if (file.bad())
+		readable = false;
+	if (!readable) {
+		sections.clear();
+		L->error("[Effects11] Could not read the preset overrides '{}'; they are left untouched and nothing is saved over them", Util::PathHelpers::ToUtf8(path));
+	}
+
+	const auto list = (seriesPath / "_weatherlist.ini").string();
+	std::vector<char> names(32768);
+	GetPrivateProfileSectionNamesA(names.data(), static_cast<DWORD>(names.size()), list.c_str());
+	for (const char* name = names.data(); *name; name += strlen(name) + 1) {
+		char fileName[MAX_PATH] = {};
+		char weatherIDs[1024] = {};
+		if (_strnicmp(name, "WEATHER", 7) == 0 && GetPrivateProfileStringA(name, "FileName", "", fileName, MAX_PATH, list.c_str()) &&
+			GetPrivateProfileStringA(name, "WeatherIDs", "", weatherIDs, sizeof(weatherIDs), list.c_str()))
+			weatherSections.try_emplace(FileKey(seriesPath / fileName), Util::ToLower(name));
+	}
+}
+
+std::string PresetOverrides::SectionFor(const std::filesystem::path& a_file, std::string_view a_section) const
+{
+	auto section = Util::ToLower(Trim(std::string(a_section)));
+	const auto weather = weatherSections.find(FileKey(a_file));
+	return weather != weatherSections.end() ? weather->second + "." + section : section;
+}
+
+const std::string* PresetOverrides::Find(const std::filesystem::path& a_file, std::string_view a_section, std::string_view a_key) const
+{
+	const auto entries = sections.find(SectionFor(a_file, a_section));
+	if (entries == sections.end())
+		return nullptr;
+	const auto value = entries->second.find(NormaliseKey(std::string(a_key)));
+	return value != entries->second.end() ? &value->second : nullptr;
+}
+
+unsigned long PresetOverrides::ReadString(const char* a_section, const char* a_key, const char* a_default, char* a_buffer, unsigned long a_size, const char* a_file) const
+{
+	{
+		std::scoped_lock lock(mutex);
+		if (const auto* value = sections.empty() || !a_key ? nullptr : Find(a_file, a_section, a_key)) {
+			const auto length = static_cast<unsigned long>(value->copy(a_buffer, a_size - 1));
+			a_buffer[length] = '\0';
+			return length;
+		}
+	}
+	return GetPrivateProfileStringA(a_section, a_key, a_default, a_buffer, a_size, a_file);
+}
+
+unsigned int PresetOverrides::ReadInt(const char* a_section, const char* a_key, int a_default, const char* a_file) const
+{
+	{
+		std::scoped_lock lock(mutex);
+		if (const auto* value = sections.empty() || !a_key ? nullptr : Find(a_file, a_section, a_key))
+			return static_cast<unsigned int>(std::strtol(value->c_str(), nullptr, 10));
+	}
+	return GetPrivateProfileIntA(a_section, a_key, a_default, a_file);
+}
+
+bool PresetOverrides::Has(const std::filesystem::path& a_file, std::string_view a_section) const
+{
+	std::scoped_lock lock(mutex);
+	return sections.contains(SectionFor(a_file, a_section));
+}
+
+bool PresetOverrides::WriteString(const char* a_section, const char* a_key, const char* a_value, const char* a_file)
+{
+	std::scoped_lock lock(mutex);
+	const auto section = SectionFor(a_file, a_section);
+	const auto key = NormaliseKey(a_key);
+	const std::string_view value = a_value;
+	if (section.empty() || key.empty() || section.find_first_of("[];\r\n") != std::string::npos ||
+		key.find_first_of("=;\r\n") != std::string::npos || key.starts_with('#') || key.starts_with("//") ||
+		value.find_first_of(";\r\n") != std::string_view::npos)
+		return false;
+	sections[section][key] = value;
+	dirty = true;
+	return true;
+}
+
+bool PresetOverrides::Save()
+{
+	std::scoped_lock lock(mutex);
+	if (!dirty)
+		return true;
+	if (path.empty() || !readable) {
+		L->error("[Effects11] Preset overrides not saved: {}", path.empty() ? "the F4SE user folder is unavailable" : "the existing file could not be read");
+		return false;
+	}
+
+	std::error_code ec;
+	std::filesystem::create_directories(path.parent_path(), ec);
+	auto temp = path;
+	temp += std::format(L".{}.tmp", GetCurrentProcessId());
+	std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+	for (const auto& [section, entries] : sections) {
+		out << '[' << section << "]\r\n";
+		for (const auto& [key, value] : entries)
+			out << key << '=' << value << "\r\n";
+	}
+	out.close();
+	if (!out || !MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+		L->error("[Effects11] Could not save the preset overrides '{}'", Util::PathHelpers::ToUtf8(path));
+		std::filesystem::remove(temp, ec);
+		return false;
+	}
+	dirty = false;
+	return true;
+}
+
+bool PresetOverrides::ApplyTo(const std::filesystem::path& a_presetRoot) const
+{
+	std::scoped_lock lock(mutex);
+	const auto series = a_presetRoot / PresetManager::kEnbSeriesDirName;
+	bool ok = true;
+	for (const auto& [section, entries] : sections) {
+		auto file = a_presetRoot / PresetManager::kEnbSeriesIniName;
+		auto name = section;
+		const auto dot = section.find('.');
+		const auto weather = std::find_if(weatherSections.begin(), weatherSections.end(), [&](const auto& a_entry) { return a_entry.second == section.substr(0, dot); });
+		if (dot != std::string::npos && weather != weatherSections.end()) {
+			file = series / std::filesystem::path(weather->first).lexically_relative(FileKey(seriesPath));
+			name = section.substr(dot + 1);
+		} else if (name.ends_with(".fx")) {
+			file = series / (name + ".ini");
+		}
+		std::transform(name.begin(), name.end(), name.begin(), ::toupper);
+
+		const auto target = file.string();
+		std::vector<char> keys(65536);
+		const auto length = GetPrivateProfileStringA(name.c_str(), nullptr, "", keys.data(), static_cast<DWORD>(keys.size()), target.c_str());
+		std::map<std::string, std::string> authored;
+		for (const char* key = keys.data(); key < keys.data() + length && *key; key += strlen(key) + 1)
+			authored.try_emplace(NormaliseKey(key), key);
+		for (const auto& [key, value] : entries) {
+			const auto existing = authored.find(key);
+			ok &= WritePrivateProfileStringA(name.c_str(), (existing != authored.end() ? existing->second : key).c_str(), value.c_str(), target.c_str()) != 0;
+		}
+		WritePrivateProfileStringA(NULL, NULL, NULL, target.c_str());
+	}
+	return ok;
 }
 
 PresetManager& PresetManager::GetSingleton()
@@ -182,6 +388,25 @@ std::filesystem::path PresetManager::GetENBSeriesIniPath() const
 	return GetLegacyENBSeriesIniPath();
 }
 
+std::filesystem::path PresetManager::GetOverridesFolder() const
+{
+	const auto user = cs::util::F4SEUserDirectory();
+	if (user.empty())
+		return {};
+	const auto root = user / "FO4CommunityShaders" / "Effects11" / "Overrides";
+	if (const auto libraryRoot = GetActiveLibraryRoot(); !libraryRoot.empty())
+		return root / "Effects11" / libraryRoot.filename();
+	return root / (UseDataFolder() ? "Data" : "Game");
+}
+
+void PresetManager::LoadOverrides()
+{
+	auto file = GetOverridesFolder();
+	if (!file.empty())
+		file += ".ini";
+	overrides.Load(file, GetENBSeriesPath());
+}
+
 bool PresetManager::SetActivePreset(const std::string& id)
 {
 	if (!discovered)
@@ -286,15 +511,18 @@ bool PresetManager::ExportActivePresetTo(const std::filesystem::path& destRoot, 
 		return true;
 	}
 
-	Util::FileHelpers::EnsureDirectoryExists(destRoot);
-
 	const auto srcIni = sourceRoot / kEnbSeriesIniName;
 	const auto srcSeries = sourceRoot / kEnbSeriesDirName;
 	const auto destIni = destRoot / kEnbSeriesIniName;
 	const auto destSeries = destRoot / kEnbSeriesDirName;
 
-	std::filesystem::remove(destIni, ec);
-	std::filesystem::remove_all(destSeries, ec);
+	// FO4: the destination may hold a preset as its author shipped it, so an existing one is refused where Skyrim replaced it.
+	if (std::filesystem::exists(destIni, ec) || std::filesystem::exists(destSeries, ec)) {
+		L->error("[Effects11] Export failed: '{}' already holds a preset", Util::PathHelpers::ToUtf8(destRoot));
+		return false;
+	}
+
+	Util::FileHelpers::EnsureDirectoryExists(destRoot);
 
 	std::filesystem::copy_file(srcIni, destIni, std::filesystem::copy_options::overwrite_existing, ec);
 	if (ec) {
@@ -316,6 +544,17 @@ bool PresetManager::ExportActivePresetTo(const std::filesystem::path& destRoot, 
 			std::filesystem::copy_options::overwrite_existing, ec);
 		if (ec)
 			L->warn("[Effects11] Export could not copy enblocal.ini: {}", ec.message());
+	}
+
+	// FO4: the user's saved edits and overlay files live outside the preset, so the copy takes them here.
+	if (const auto userFiles = GetOverridesFolder(); std::filesystem::is_directory(userFiles, ec))
+		std::filesystem::copy(userFiles, destSeries,
+			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+	else
+		ec.clear();
+	if (ec || !overrides.ApplyTo(destRoot)) {
+		L->error("[Effects11] Export failed writing the saved edits into '{}'", Util::PathHelpers::ToUtf8(destRoot));
+		return false;
 	}
 
 	std::string destReason;
