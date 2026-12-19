@@ -20,9 +20,11 @@ descriptors before any page that references their stable IDs:
 - one settings page for every menu-visible registered feature that is in the feature list,
   including inactive features under Unloaded;
 - the managed Performance Overlay and Shader Compilation Overlay pages;
+- the Effects 11 Editor overlay page;
 - the Clear Shader Cache action;
 - frame and page-activity observers;
-- contextual Performance Overlay, RenderDoc, and log-dump hotkeys.
+- contextual Performance Overlay, RenderDoc, and log-dump hotkeys;
+- the Effects 11 cursor, editor, and toggle hotkeys, registered unbound.
 
 The host-ready state remains authoritative for render services. The final D3D11-facing swapchain
 is attached from `D3D11Bootstrap` after any upscaling proxy has replaced the native chain. A busy
@@ -98,6 +100,15 @@ The Shader Compilation Overlay shows once a batch has compiled for over a second
 main menu's Continue, Load, and New Game queued behind its own spinner; loads that bypass the menu
 (console `load`, autoload mods) proceed with stock shaders. Quitting stops pending compiles. The
 window is centered with the ABI 2.2 `SCREEN_POSITION` anchor; older hosts do not show it.
+
+The Effects 11 Editor page draws `Effects11Editor::Draw()`. While the editor is open the frame observer
+demands frames for it, configures it across the screen inside a 12-pixel margin with background and
+border off, and requests overlay focus (ABI 2.1) each frame until the host grants it; the host
+answers `BUSY` while the shell is visible. When focus ends (Escape, the shell, a load) the editor is
+closed, and when the editor closes focus and frames are released. The focused page forwards
+`ui::GetPointerState()` to Effects 11, and the Effects 11 cursor overlay gives up focus while the
+editor is open. The editor and toggle hotkeys use `DMUI_HOTKEY_CONTEXT_ALWAYS`, so they reach the
+focused editor.
 
 Performance Overlay offset and size are author defaults. DearModdingUI persists the user's
 arrangement in its `imgui.ini`; Reset Layout discards it and reapplies the defaults.

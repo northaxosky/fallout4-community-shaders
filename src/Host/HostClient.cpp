@@ -9,12 +9,15 @@
 #include "Menu/SettingsEdit.h"
 #include "Menu/SettingsLayout.h"
 #include "Plugin.h"
+#include "Render/Engine.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/ShaderInjection.h"
 #include "Settings/FeatureConfig.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
+#include "Editor/Effects11Editor.h"
+#include "Effects11.h"
 #include "Effects11Settings.h"
 #include "PerformanceOverlay.h"
 #include "RenderDoc.h"
@@ -35,6 +38,28 @@ namespace cs::host
 		bool UsesPresetCursor()
 		{
 			return engine::IsCinematicTonemapEnabled(engine::TonemapMode::kEffects11);
+		}
+
+		// The editor's panels draw their own surfaces on a page that spans the screen inside Skyrim's window margin.
+		DMUI_ManagedOverlayOptions Effects11EditorOverlayOptions(bool a_screenPosition) noexcept
+		{
+			constexpr float kMargin = 12.0f;
+			const auto* state = engine::GetGraphicsState();
+			const float width = state ? static_cast<float>(state->screenWidth) : 0.0f;
+			const float height = state ? static_cast<float>(state->screenHeight) : 0.0f;
+			return {
+				// Hosts before ABI 2.2 lack the unscaled anchor and scale the offset.
+				.anchor = a_screenPosition ? DMUI_OVERLAY_ANCHOR_SCREEN_POSITION : DMUI_OVERLAY_ANCHOR_FREE,
+				.offset = { kMargin, kMargin },
+				.size = { std::max(width - 2.0f * kMargin, 0.0f), std::max(height - 2.0f * kMargin, 0.0f) },
+				.minimumSize = { 0.0f, 0.0f },
+				.maximumSize = { 0.0f, 0.0f },
+				.opacity = 1.0f,
+				.contentScale = 1.0f,
+				.backgroundVisible = 0u,
+				.borderVisible = 0u,
+				.allowArrangement = 0u
+			};
 		}
 
 		constexpr std::uint32_t kBindingPollFrames = 120;
@@ -228,7 +253,8 @@ namespace cs::host
 				.sortKey = page->descriptor.sortKey,
 				.kind = page->descriptor.kind == HostPageKind::kOverlay ||
 				                page->descriptor.kind == HostPageKind::kShaderCompileOverlay ||
-				                page->descriptor.kind == HostPageKind::kFeatureStatusOverlay ?
+				                page->descriptor.kind == HostPageKind::kFeatureStatusOverlay ||
+				                page->descriptor.kind == HostPageKind::kEffects11EditorOverlay ?
 				            DMUI_PAGE_KIND_OVERLAY :
 				            DMUI_PAGE_KIND_SETTINGS
 			};
@@ -251,6 +277,8 @@ namespace cs::host
 				_shaderCompileOverlay.page = stored;
 			else if (stored->descriptor.kind == HostPageKind::kFeatureStatusOverlay)
 				_featureStatusOverlay.page = stored;
+			else if (stored->descriptor.kind == HostPageKind::kEffects11EditorOverlay)
+				_effects11Editor.page = stored;
 		}
 		return true;
 	}
@@ -357,6 +385,16 @@ namespace cs::host
 					if (pressed && _registrationComplete.load(std::memory_order_acquire))
 						_requestCursor = true; }, UsesPresetCursor);
 
+		// Always active, so they also reach the editor while its page holds overlay focus.
+		auto* effects11 = Effects11::GetSingleton();
+		RegisterHotkey(_hotkeys[kEffects11Editor], "dearmodding.cs.effects11.editor", "Toggle Effects 11 Editor", "none", [this](bool pressed) {
+				if (pressed && _registrationComplete.load(std::memory_order_acquire))
+					Effects11Editor::GetSingleton().Toggle(); }, [effects11] { return effects11->IsHealthy(); }, DMUI_HOTKEY_CONTEXT_ALWAYS);
+
+		RegisterHotkey(_hotkeys[kEffects11Toggle], "dearmodding.cs.effects11.toggle", "Toggle Effects 11", "none", [this, effects11](bool pressed) {
+				if (pressed && _registrationComplete.load(std::memory_order_acquire) && effects11->IsLoaded())
+					effects11->ToggleEnabled(); }, [effects11] { return effects11->IsHealthy(); }, DMUI_HOTKEY_CONTEXT_ALWAYS);
+
 		RegisterHotkey(_hotkeys[kDump], "dearmodding.cs.logging.dump", "Dump Community Shaders Log", log::GetDumpHotkey().c_str(), [this](bool pressed) {
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire))
@@ -433,6 +471,9 @@ namespace cs::host
 			break;
 		case HostPageKind::kFeatureStatusOverlay:
 			DrawFeatureStatusOverlayPage();
+			break;
+		case HostPageKind::kEffects11EditorOverlay:
+			DrawEffects11EditorPage();
 			break;
 		}
 	}
@@ -620,6 +661,17 @@ namespace cs::host
 		}
 	}
 
+	void HostClient::DrawEffects11EditorPage()
+	{
+		// The focused page owns the pointer, as the cursor overlay does.
+		if (_editorFocused && UsesPresetCursor())
+			features::effects::SetPointer(dmui::ui::GetPointerState());
+		auto& manager = FeatureManager::Get();
+		auto& feature = *Effects11::GetSingleton();
+		if (manager.PrepareRuntimeCallback(feature, "DearModdingUI::DrawEffects11Editor"))
+			manager.QuarantineOnThrow(feature, "DearModdingUI::DrawEffects11Editor", [] { Effects11Editor::GetSingleton().Draw(); });
+	}
+
 	void HostClient::DrawFeatureOverlay(Feature& a_feature)
 	{
 		auto& manager = FeatureManager::Get();
@@ -685,6 +737,7 @@ namespace cs::host
 			SyncPerformanceOverlay();
 			SyncShaderCompileOverlay();
 			SyncFeatureStatusOverlay();
+			SyncEffects11Editor();
 		} catch (...) {
 			L->error("DearModdingUI frame observer failed");
 		}
@@ -761,16 +814,18 @@ namespace cs::host
 		if (!_featureStatusOverlay.page)
 			return;
 		const auto page = _featureStatusOverlay.page->handle;
+		// One page holds overlay focus, and the open editor's page forwards the pointer itself.
+		const bool editorOpen = Effects11Editor::GetSingleton().IsOpen();
 		if (_cursorFocused) {
 			const auto focus = _client.QueryOverlayFocus(page);
-			if (!focus || !focus->focused || !UsesPresetCursor()) {
+			if (!focus || !focus->focused || !UsesPresetCursor() || editorOpen) {
 				if ((!focus || focus->focused) && !_client.ReleaseOverlayFocus(page))
 					LogFailure("release Effects11 cursor");
 				_cursorFocused = false;
 				features::effects::SetPointer({});
 			}
 		}
-		const bool request = _requestCursor.exchange(false) && UsesPresetCursor();
+		const bool request = _requestCursor.exchange(false) && UsesPresetCursor() && !editorOpen;
 		const bool wanted = request || _cursorFocused || std::ranges::any_of(FeatureManager::Get().GetAll(), [](const Feature* a_feature) { return ShowsStatusOverlay(*a_feature); });
 		// Bottom-right, clear of the top-centered shader compile window.
 		constexpr DMUI_ManagedOverlayOptions kOptions{
@@ -791,6 +846,46 @@ namespace cs::host
 			if (!_cursorFocused)
 				LogFailure("request Effects11 cursor");
 		}
+	}
+
+	void HostClient::SyncEffects11Editor() noexcept
+	{
+		if (!_effects11Editor.page)
+			return;
+		auto& editor = Effects11Editor::GetSingleton();
+		const auto page = _effects11Editor.page->handle;
+		if (_editorFocused) {
+			// Esc, the shell, a load or the host ended focus: the editor closes with it.
+			const auto focus = _client.QueryOverlayFocus(page);
+			const bool lost = !focus || !focus->focused;
+			if (lost)
+				editor.Close();
+			if (!editor.IsOpen()) {
+				if (!lost && !_client.ReleaseOverlayFocus(page))
+					LogFailure("release Effects 11 editor focus");
+				_editorFocused = false;
+				features::effects::SetPointer({});
+			}
+		}
+		const bool wanted = editor.IsOpen();
+		SyncOverlay(_effects11Editor, "Effects 11 editor", wanted, Effects11EditorOverlayOptions(_client.AbiMinor() >= 2));
+		if (!wanted || _editorFocused)
+			return;
+		// Never leave the editor open on a page the host does not show.
+		if (!_effects11Editor.demand.Requested()) {
+			editor.Close();
+			return;
+		}
+		if (_client.RequestOverlayFocus(page)) {
+			_editorFocused = true;
+			_editorFocusFailure.Reset();
+			return;
+		}
+		// Busy while the shell is visible or the cursor overlay still holds focus; asked again next frame.
+		if (_client.LastResult() == DMUI_RESULT_BUSY)
+			return;
+		LogFailureOnce("Effects 11 editor focus request", _editorFocusFailure);
+		editor.Close();
 	}
 
 	void HostClient::SyncOverlay(

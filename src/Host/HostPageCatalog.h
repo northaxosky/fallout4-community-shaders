@@ -19,7 +19,8 @@ namespace cs::host
 		kFeature,
 		kOverlay,
 		kShaderCompileOverlay,
-		kFeatureStatusOverlay
+		kFeatureStatusOverlay,
+		kEffects11EditorOverlay
 	};
 
 	struct FeaturePageInput
@@ -69,6 +70,7 @@ namespace cs::host
 	inline constexpr std::string_view kOverlayPageId = "overlay";
 	inline constexpr std::string_view kShaderCompileOverlayPageId = "shader-compile-overlay";
 	inline constexpr std::string_view kFeatureStatusOverlayPageId = "feature-status-overlay";
+	inline constexpr std::string_view kEffects11EditorPageId = "effects11-editor";
 
 	HostPageCatalog BuildPageCatalog(const std::vector<FeaturePageInput>& a_features);
 }

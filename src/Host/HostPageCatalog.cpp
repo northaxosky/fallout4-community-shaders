@@ -254,6 +254,12 @@ namespace cs::host
 			.categoryId = std::string(kOverlayCategoryId),
 			.sortKey = kOverlaySortKey,
 			.kind = HostPageKind::kFeatureStatusOverlay });
+		pages.push_back(HostPageDescriptor{
+			.id = std::string(kEffects11EditorPageId),
+			.displayName = "Effects 11 Editor",
+			.categoryId = std::string(kOverlayCategoryId),
+			.sortKey = kOverlaySortKey,
+			.kind = HostPageKind::kEffects11EditorOverlay });
 
 		return catalog;
 	}

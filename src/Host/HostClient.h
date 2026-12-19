@@ -104,6 +104,8 @@ namespace cs::host
 			kCapture,
 			kDump,
 			kPresetCursor,
+			kEffects11Editor,
+			kEffects11Toggle,
 			kHotkeyCount
 		};
 
@@ -125,6 +127,7 @@ namespace cs::host
 		void DrawOverlayPage();
 		void DrawShaderCompileOverlayPage();
 		void DrawFeatureStatusOverlayPage();
+		void DrawEffects11EditorPage();
 		void DrawFeatureOverlay(Feature& a_feature);
 		[[nodiscard]] static bool ShowsStatusOverlay(const Feature& a_feature) noexcept;
 		void ObserveFrame() noexcept;
@@ -133,6 +136,7 @@ namespace cs::host
 		void SyncPerformanceOverlay() noexcept;
 		void SyncShaderCompileOverlay() noexcept;
 		void SyncFeatureStatusOverlay() noexcept;
+		void SyncEffects11Editor() noexcept;
 		void SyncOverlay(
 			OverlayChannel& a_overlay,
 			std::string_view a_name,
@@ -153,18 +157,23 @@ namespace cs::host
 		OverlayChannel _performanceOverlay;
 		OverlayChannel _shaderCompileOverlay;
 		OverlayChannel _featureStatusOverlay;
+		OverlayChannel _effects11Editor;
 		ShaderCompileOverlay _shaderCompile;
 		std::array<HotkeyChannel, kHotkeyCount> _hotkeys{
 			HotkeyChannel{ "Performance Overlay" },
 			HotkeyChannel{ "RenderDoc multi-frame capture" },
 			HotkeyChannel{ "RenderDoc single-frame capture" },
 			HotkeyChannel{ "telemetry dump" },
-			HotkeyChannel{ "Effects11 cursor" }
+			HotkeyChannel{ "Effects11 cursor" },
+			HotkeyChannel{ "Effects 11 editor" },
+			HotkeyChannel{ "Effects 11 toggle" }
 		};
 		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
+		log::ChangeLatch<DMUI_Result> _editorFocusFailure;
 		std::uint32_t _bindingPollCountdown{};
 		std::atomic_bool _requestCursor{};
 		std::atomic_bool _cursorFocused{};
+		std::atomic_bool _editorFocused{};
 		std::atomic_bool _overlayVisible{ false };
 		std::atomic_bool _registrationComplete{};
 		std::atomic_bool _readySeen{};
