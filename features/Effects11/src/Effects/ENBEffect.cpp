@@ -1,0 +1,114 @@
+#include "ENBEffect.h"
+
+#include "../EffectManager.h"
+#include "../SettingManager.h"
+#include "../TextureManager.h"
+
+#include "RE/I/ImageSpaceManager.h"
+
+void ENBEffect::Execute()
+{
+	auto& textureManager = TextureManager::GetSingleton();
+
+	auto textureSDRTemp = textureManager.GetCommonTexture("TextureSDRTemp");
+	auto textureSDRTemp2 = textureManager.GetCommonTexture("TextureSDRTemp2");
+
+	if (!textureSDRTemp || !textureSDRTemp2) {
+		return;
+	}
+
+	// FO4: the chain's scene copy stands where Skyrim read kMAIN.
+	auto& textureOriginal = EffectManager::GetSingleton().textureOriginal;
+
+	if (!textureOriginal.srv) {
+		return;
+	}
+
+	// Execute with: input (16bit HDR), output (10bit SDR), temp (10bit SDR)
+	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), textureOriginal.srv.get(), *textureSDRTemp, *textureSDRTemp2);
+
+	if (executed && !inOutput) {
+		textureManager.SwapTextures("TextureSDRTemp", "TextureSDRTemp2");
+	} else if (!executed) {
+		// Side-target-only sequences leave TextureSDRTemp holding an earlier frame, so fall back to this one
+		EffectManager::GetSingleton().CopyTexture(textureOriginal.srv.get(), textureSDRTemp->rtv.get(), false);
+	}
+}
+
+void ENBEffect::UpdateEffectVariables()
+{
+	// FO4: Fallout 4 presets read Params01 in the layout of the game's ISHDR constants, as the earlier FO4 host filled it.
+	// Rows 1, 2, 4 and 6 are neutral until image-space data exists. Row 4 is the bloom UV scale, which stays 1 because
+	// the preset's bloom fills its own 1024 target. Row 5 stays zero because the game's shader applies the fade after
+	// the preset, which reads the amount from FO4FadeAmount.
+	float4 rows[7]{ {}, { 1, 1, 1, 0 }, { 1, 0, 1, 1 }, {}, { 1, 1, 1, 1 }, {}, { 1, 1, 1, 1 } };
+	float FO4FadeAmount = 0.0f;
+
+	if (auto imageSpaceManager = RE::ImageSpaceManager::GetSingleton()) {
+		auto& data = imageSpaceManager->currentEOFData;
+		auto& baseData = data.baseData;
+
+		rows[1] = { baseData.hdrData.autoExposureMax,
+			baseData.hdrData.autoExposureMin,
+			baseData.hdrData.middleGray,
+			baseData.hdrData.tonemapE };
+
+		rows[2].x = baseData.cinematicData.saturation;
+		rows[2].z = baseData.cinematicData.contrast;
+		rows[2].w = baseData.cinematicData.brightness;
+
+		rows[3] = { baseData.tintData.color.red,
+			baseData.tintData.color.green,
+			baseData.tintData.color.blue,
+			baseData.tintData.amount };
+
+		rows[6] = { baseData.hdrData.bloomThreshold, baseData.hdrData.bloomScale, 1, 1 };
+
+		FO4FadeAmount = data.modData.fadeAmount;
+	}
+
+	// FO4: only the rows the preset declares are written, as in the earlier FO4 host.
+	if (auto* params01 = GetCachedVariable("Params01"); params01 && params01->IsValid()) {
+		D3DX11_EFFECT_TYPE_DESC type{};
+		if (SUCCEEDED(params01->GetType()->GetDesc(&type)) && type.Type == D3D_SVT_FLOAT && type.Columns == 4 && type.Rows == 1 && type.Elements)
+			params01->SetRawValue(rows, 0, std::min(type.Elements, 7u) * sizeof(float4));
+	}
+
+	SetVectorVariable("FO4FadeAmount", &FO4FadeAmount, sizeof(FO4FadeAmount));
+
+	auto& textureManager = TextureManager::GetSingleton();
+	auto& settingManager = SettingManager::GetSingleton();
+
+	if (!idsCached) {
+		idBloomAmount = settingManager.GetSettingID("Amount", "BLOOM");
+		idLensAmount = settingManager.GetSettingID("Amount", "LENS");
+		idEnableBloom = settingManager.GetSettingID("EnableBloom", "EFFECT");
+		idEnableLens = settingManager.GetSettingID("EnableLens", "EFFECT");
+		idEnableAdaptation = settingManager.GetSettingID("EnableAdaptation", "EFFECT");
+		idsCached = true;
+	}
+
+	float4 enbParams01{};
+	enbParams01.x = settingManager.GetInterpolatedTimeOfDayValue("Amount", "BLOOM");
+	enbParams01.y = settingManager.GetInterpolatedTimeOfDayValue("Amount", "LENS");
+
+	SetVectorVariable("ENBParams01", &enbParams01, sizeof(enbParams01));
+
+	auto bindTextureIfEnabled = [&](uint32_t settingID, const char* shaderVar, const char* textureName) {
+		ID3D11ShaderResourceView* srv = nullptr;
+		if (settingID != 0xFFFFFFFF && settingManager.GetValue<bool>(settingID)) {
+			auto* texture = textureManager.FindCommonTexture(textureName);
+			srv = texture ? texture->srv.get() : nullptr;
+		}
+		SetShaderResourceVariable(shaderVar, srv);
+	};
+
+	auto& effectManager = EffectManager::GetSingleton();
+	bindTextureIfEnabled(effectManager.enbBloom.IsCompiled() ? idEnableBloom : 0xFFFFFFFF, "TextureBloom", "TextureBloom");
+	bindTextureIfEnabled(effectManager.enbLens.IsCompiled() ? idEnableLens : 0xFFFFFFFF, "TextureLens", "TextureLens");
+
+	const char* adaptationTexName = (textureManager.GetTextureSwap() & 1) ? "TextureAdaptation" : "TextureAdaptationSwap";
+	bindTextureIfEnabled(effectManager.enbAdaptation.IsCompiled() ? idEnableAdaptation : 0xFFFFFFFF, "TextureAdaptation", adaptationTexName);
+
+	SetShaderResourceVariable("TextureOriginal", effectManager.textureOriginal.srv.get());
+}
