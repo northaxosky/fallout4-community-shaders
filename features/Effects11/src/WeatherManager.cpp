@@ -3,6 +3,7 @@
 #include "EffectManager.h"
 #include "PresetManager.h"
 #include "SettingManager.h"
+#include "Utils/Format.h"
 #include <Windows.h>
 #include <charconv>
 #include <filesystem>
@@ -50,20 +51,31 @@ void WeatherManager::LoadWeatherList()
 	}
 
 	// Parse section names (null-separated strings)
-	const char* ptr = buffer.data();
-	while (*ptr != '\0') {
-		std::string sectionName = ptr;
-		ptr += sectionName.length() + 1;
-
+	// FO4: ENB keeps the first weather group that lists an ID and matches section names without case; the earlier FO4 host took
+	// the sections in name order, so the group kept does not depend on where the file puts it, and took a group number only up to
+	// 16777215, the largest the shaders receive exactly.
+	std::vector<std::string> sectionNames;
+	for (const char* ptr = buffer.data(); *ptr != '\0'; ptr += strlen(ptr) + 1)
+		sectionNames.emplace_back(ptr);
+	std::ranges::sort(sectionNames, {}, [](const std::string& name) { return Util::ToLower(name); });
+	for (const std::string& sectionName : sectionNames) {
 		// Skip non-weather sections
-		if (sectionName.find("WEATHER") != 0) {
+		if (_strnicmp(sectionName.c_str(), "WEATHER", 7) != 0) {
+			continue;
+		}
+
+		uint32_t group = 0;
+		const char* sectionEnd = sectionName.data() + sectionName.size();
+		if (const auto parsed = std::from_chars(sectionName.data() + 7, sectionEnd, group); parsed.ec != std::errc() || parsed.ptr != sectionEnd || group > 0xFFFFFF) {
 			continue;
 		}
 
 		// Get filename
 		char fileName[MAX_PATH] = {};
 		GetPrivateProfileStringA(sectionName.c_str(), "FileName", "", fileName, MAX_PATH, weatherListPathStr.c_str());
-		if (strlen(fileName) == 0) {
+		// FO4: a weather file stays inside the preset folder, as in the earlier FO4 host.
+		const auto relativeName = std::filesystem::path(fileName).lexically_normal();
+		if (relativeName.empty() || relativeName.has_root_path() || *relativeName.begin() == "..") {
 			continue;  // Skip empty weather entries
 		}
 
@@ -77,6 +89,7 @@ void WeatherManager::LoadWeatherList()
 		WeatherEntry entry;
 		entry.fileName = fileName;
 		ParseWeatherIDs(weatherIDsStr, entry.weatherIDs);
+		std::erase_if(entry.weatherIDs, [&](uint32_t weatherID) { return weatherIDMap.contains(weatherID); });
 
 		// Load the weather file through SettingManager once for all associated IDs
 		std::filesystem::path weatherFilePath = PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName;
