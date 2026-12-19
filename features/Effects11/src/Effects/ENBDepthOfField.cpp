@@ -102,6 +102,9 @@ void ENBDepthOfField::UpdateEffectVariables()
 		auto* texture = textureManager.FindCommonTexture((textureManager.GetTextureSwap() & 1) ? "TextureAdaptationSwap" : "TextureAdaptation");
 		adaptationSRV = texture ? texture->srv.get() : nullptr;
 	}
+	// FO4: with UseOriginalAdaptation the game's luminance texture stands for the preset's adaptation result.
+	if (auto* gameAdaptation = EffectManager::GetSingleton().textureGameAdaptation)
+		adaptationSRV = gameAdaptation;
 	SetShaderResourceVariable("TextureAdaptation", adaptationSRV);
 
 	// FO4: the frame time is the chain's own Timer.w, the wall-clock delta the earlier FO4 host used.

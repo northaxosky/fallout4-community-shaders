@@ -15,6 +15,16 @@ public:
 	/** @brief This frame's aperture texture for other effects, or null if DOF did not run this frame. */
 	ID3D11ShaderResourceView* GetApertureSRV() const;
 
+	// FO4: the chain starts the focus history again after a resize, a game reset or a skipped frame, and asks which technique draws the image to see whether it reads depth.
+	/** @brief Makes the next frame clear the aperture and focus histories and skip their blending, and drops the published aperture. */
+	void ResetHistory()
+	{
+		historyValid = false;
+		apertureSRV = nullptr;
+	}
+	/** @brief The technique Execute draws the image with: the selected one, or the fallback when no UIName technique exists. */
+	std::string GetImageTechnique() const { return selectedTechniqueIndex < uiTechniques.size() ? GetSelectedTechnique() : fallbackTechnique; }
+
 protected:
 	void CreateEffectTextures() override;
 
