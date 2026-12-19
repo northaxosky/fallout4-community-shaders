@@ -8,6 +8,8 @@
 #include "ShaderPatches.h"
 #include "Overlays/PresetOverlays.h"
 #include "PresetManager.h"
+#include "Utils/Format.h"
+#include "WeatherManager.h"
 
 #include "Render/Engine.h"
 #include <REX/TScopeExit.h>
@@ -1433,8 +1435,10 @@ namespace ENBExtender
 			std::string key = line.substr(0, equals);
 			Trim(key);
 			if (!key.empty())
-				keys.insert(NormalizeIniKey(key));
+				keys.insert(Util::ToLower(NormalizeIniKey(key)));
 		}
+		// FO4: the user's overrides are read over this file, so their keys count with it; they are stored lower-case, and ini keys match without case.
+		PresetManager::GetSingleton().GetOverrides().CollectKeys(iniPath, section, keys);
 		return keys;
 	}
 
@@ -1475,8 +1479,12 @@ namespace ENBExtender
 	void ResolveCompiledGroups(Effect& effect, const std::filesystem::path& iniPath)
 	{
 		auto keys = ReadIniSectionKeys(iniPath, effect.GetName());
+		// FO4: a group's keys can exist only in the weather files or their overrides, which the earlier FO4 host also read.
+		std::unordered_set<std::string> weatherKeys;
+		for (const auto& [section, entry] : WeatherManager::GetSingleton().GetWeatherEntries())
+			weatherKeys.merge(ReadIniSectionKeys(PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName, effect.GetName()));
 		auto scopes = CollectGroupScopes(effect);
-		if (keys.empty() || scopes.size() < 2)
+		if ((keys.empty() && weatherKeys.empty()) || scopes.size() < 2)
 			return;
 
 		std::vector<Effect::UIVariable*> vars;
@@ -1496,6 +1504,40 @@ namespace ENBExtender
 			scopeIdOf[scope] = it->second;
 		}
 
+		// FO4: the earlier FO4 host's rules for one label. Scopes holding its key are matched to its controls in marker order when the counts agree,
+		// from the stage's keys first; failing that an ungrouped key in any file keeps the label ungrouped, and only then do weather keys count.
+		const auto holds = [](const std::unordered_set<std::string>& set, const Effect::UIVariable& uiVar, const std::string& scope) {
+			const auto key = Util::ToLower(NormalizeIniKey(scope.empty() ? uiVar.displayName : scope + "." + uiVar.displayName));
+			const int components = Effect::IsPerComponentVector(uiVar) ? Effect::GetComponentCount(uiVar.type) : 0;
+			return set.contains(key) || std::any_of(Effect::kComponentSuffixes, Effect::kComponentSuffixes + components, [&](const char* suffix) { return set.contains(key + Util::ToLower(suffix)); });
+		};
+		std::unordered_map<std::string, std::vector<size_t>> labels;
+		for (size_t var = 0; var < vars.size(); ++var)
+			labels[vars[var]->displayName].push_back(var);
+		std::vector<uint32_t> pinned(vars.size());
+		std::vector<bool> ungrouped(vars.size());
+		for (const auto& [label, members] : labels) {
+			const auto holding = [&](bool weather, const std::string& scope) {
+				return std::ranges::any_of(members, [&](size_t var) { return holds(keys, *vars[var], scope) || (weather && holds(weatherKeys, *vars[var], scope)); });
+			};
+			for (const bool weather : { false, true }) {
+				if (weather && holding(true, {})) {
+					for (size_t var : members)
+						ungrouped[var] = true;
+					break;
+				}
+				std::vector<uint32_t> matches;
+				for (uint32_t unique = 1; unique < uniqueScopes.size(); ++unique)
+					if (holding(weather, *uniqueScopes[unique]))
+						matches.push_back(unique);
+				if (matches.size() != members.size())
+					continue;
+				for (size_t member = 0; member < members.size(); ++member)
+					pinned[members[member]] = matches[member];
+				break;
+			}
+		}
+
 		// A scoped ini hit beats a root hit, which beats a miss
 		static constexpr uint8_t scopedHitCost = 0, rootHitCost = 1, missCost = 4;
 		const size_t varCount = vars.size(), scopeCount = scopes.size(), uniqueCount = uniqueScopes.size();
@@ -1503,8 +1545,7 @@ namespace ENBExtender
 		for (size_t var = 0; var < varCount; ++var) {
 			for (size_t unique = 0; unique < uniqueCount; ++unique) {
 				const auto& scope = *uniqueScopes[unique];
-				auto key = NormalizeIniKey(scope.empty() ? vars[var]->displayName : scope + "." + vars[var]->displayName);
-				bool found = keys.contains(key) || keys.contains(key + "X");
+				bool found = !ungrouped[var] && ((pinned[var] && unique) ? pinned[var] == unique : holds(keys, *vars[var], scope));
 				cost[var * uniqueCount + unique] = found ? (scope.empty() ? rootHitCost : scopedHitCost) : missCost;
 			}
 		}
@@ -1530,7 +1571,8 @@ namespace ENBExtender
 		size_t scope = std::min_element(total.begin(), total.end()) - total.begin();
 		size_t matched = 0;
 		for (size_t var = varCount; var-- > 0;) {
-			vars[var]->group = scopes[scope];
+			if (!ungrouped[var])
+				vars[var]->group = scopes[scope];
 			if (cost[var * uniqueCount + scopeIdOf[scope]] < missCost)
 				++matched;
 			scope = from[var * scopeCount + scope];
