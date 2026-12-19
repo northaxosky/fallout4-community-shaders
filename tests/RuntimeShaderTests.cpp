@@ -123,6 +123,8 @@ namespace
 			{ "FO4/OccluderCullCS.hlsl" },
 
 			{ "FO4/CloudShadows/DebugOverlay.hlsl", "ps_5_0", { { "CLOUD_SHADOWS", "1" } }, { { { {}, { { "CLOUD_SKY_OVERLAY", "1" } }, { { "CLOUD_LAYERS", "1" } } } } } },
+			{ "ISDepthOfField.hlsl", "ps_5_0", { { "PSHADER", "1" }, { "FO4CS_SUBSTRATE", "1" }, { "FO4_SKIP_DOF", "1" } }, { Toggle("FOGGED", "1") } },
+			{ "ISBokehBlur.hlsl", "ps_5_0", { { "PSHADER", "1" }, { "FO4CS_SUBSTRATE", "1" }, { "FO4_SKIP_DOF", "1" }, { "COMPOSITE", "1" } }, { Toggle("FOGGED", "1") } },
 			{ "FO4/WaterEffects/Debug.hlsl", "ps_5_0", {}, { Toggle("WATER_SUBMERSION_DEBUG", "1") } }
 		};
 		return shaders;
