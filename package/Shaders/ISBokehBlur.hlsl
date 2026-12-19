@@ -112,8 +112,13 @@ float4 main(PS_INPUT input) : SV_Target0
 #		else
 	float coc = GetCoC(input.TexCoord, pixel, linearDepth);
 	float4 color = colorMap.Load(pixel);
+#			ifdef FO4_SKIP_DOF
+	// Keep the full-resolution image and the game's fog in the final composite.
+	float4 result = color;
+#			else
 	float4 blurred = colorMap2.Load(int3(input.BlurredPixelCoord, 0));
 	float4 result = (abs(coc) == 0.0 || blurred.w == 0.0) ? color : blurred;
+#			endif
 #			ifdef FOGGED
 	float fogScale = 1.0 / (params6.x - params6.y);
 	float fog = saturate(linearDepth * fogScale - params6.y * fogScale) *
