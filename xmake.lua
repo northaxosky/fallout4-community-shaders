@@ -504,3 +504,50 @@ target("ShaderCacheTests", function()
     add_syslinks("d3d11")
     add_tests("ShaderCache")
 end)
+
+-- Runs the Effects11 chain on a WARP device. Engine singletons are test memory behind the
+-- Address Library lookup, and the framework accessors the chain calls are test doubles.
+target("Effects11Tests", function()
+    set_kind("binary")
+    set_default(false)
+    set_group("unit")
+    -- The preset library is found beside the executing module, as it is beside the plugin in a mod folder.
+    set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/Effects11Tests/F4SE/Plugins")
+    add_rules("fo4cs.directxtk")
+    add_deps("ShaderStage", "commonlibf4", plugin_name .. "Version")
+    add_files(
+        "tests/Effects11Tests.cpp",
+        "tests/Effects11TestEngine.cpp",
+        "tests/Effects11Tests.rc",
+        "features/Effects11/src/**.cpp|Effects11.cpp|SceneHandoff.cpp|Editor/Effects11Editor.cpp",
+        "extern/community-shaders-shared/src/Profiler.cpp",
+        "src/Utils/Bitmap.cpp",
+        "src/Utils/FileSystem.cpp",
+        "src/Utils/Format.cpp"
+    )
+    add_includedirs(
+        generated_include,
+        "extern",
+        "features/Effects11/src",
+        "extern/community-shaders-shared/src"
+    )
+    add_sysincludedirs("extern/Streamline/external/json/include")
+    add_packages(
+        "vcpkg::detours",
+        "vcpkg::directx-headers",
+        "vcpkg::directxmath",
+        "vcpkg::directxtex",
+        "vcpkg::directxtk",
+        "vcpkg::effects11",
+        "vcpkg::magic-enum",
+        "vcpkg::tomlplusplus"
+    )
+    add_syslinks("bcrypt", "d3dcompiler", "d3d11", "dxgi", "ole32", "oleaut32", "runtimeobject", "version", "windowscodecs")
+    add_defines("_WINDOWS", "_AMD64_", "_UNICODE", "UNICODE", "COMMONLIB_RUNTIMECOUNT=3", "ENABLE_ENB_EXTENDER")
+    set_pcxxheader("src/PCH.h")
+    after_build(stage_shader_compiler)
+    add_tests("Effects11", {
+        runargs = { path.join(os.projectdir(), "build/ShaderStage/Shaders") },
+        run_timeout = 600000
+    })
+end)
