@@ -56,6 +56,18 @@ float3 GetTonemapFactorHejlBurgessDawson(float3 value, bool isHDR = false)
 	return value;
 }
 #			include "Common/DisplayMapping.hlsli"
+
+#			ifdef FO4_EFFECTS11
+// FO4 composites the UI before HDR presentation. Expand only the linear world
+// here so the game can still fade it, and leave menus and Pip-Boy pixels alone.
+float3 ExpandCinematic(float3 color)
+{
+	if (!FO4HDR::IsActive())
+		return color;
+	float4 display = SharedData::HDRData;
+	return DisplayMapping::PumboAutoHDR(max(color, 0.0), display.z, max(display.y, 1.0), 2.75, 1.0);
+}
+#			endif
 #		endif
 
 float3 FilmicCurve(float3 x, float toeNumerator)
@@ -158,6 +170,22 @@ float4 main(PS_INPUT input) : SV_Target0
 	if (abs(materialClass * 255.0 - PipboyClass) < 0.25) {
 		return float4(scene, 1.0);
 	}
+
+#		ifdef FO4_EFFECTS11
+	// A failed or skipped draw binds a null view and continues through the game curve.
+	uint width, height;
+	EffectOutput.GetDimensions(width, height);
+	if (width && height) {
+		// The preset and its postpass produce gamma-encoded SDR. The fade consumes
+		// linear colour before FO4 applies its own 1/2.2 gamma and LUT.
+		float3 encoded = EffectOutput.SampleLevel(SceneSampler, input.TexCoord, 0).rgb;
+		float4 result = float4(ExpandCinematic(pow(max(encoded, 0.0), 2.2)), 1.0);
+#			ifdef FADE
+		result = lerp(result, Fade, Fade.w);
+#			endif
+		return result;
+	}
+#		endif
 
 	float3 bloom = BloomTexture.Sample(
 								   BloomSampler, input.TexCoord * BloomUvScale)
