@@ -16,6 +16,7 @@ namespace cs::engine
 
 	// Unit direction from the camera to the drawn sun disc.
 	bool TryGetSunDiscDirectionWS(float& outX, float& outY, float& outZ) noexcept;
+	[[nodiscard]] float SunDiscVisibility() noexcept;
 
 	// Linear sun radiance as the deferred sun pass receives it.
 	bool TryGetSunLightColor(DirectX::XMFLOAT3& a_color) noexcept;
@@ -41,6 +42,8 @@ namespace cs::engine
 
 	// Interior cell, no-sky worldspace, or Sky::mode != kFull.
 	bool IsInterior() noexcept;
+
+	bool IsSkylessInterior() noexcept;
 
 	// Interior cell with both sun-shadow bits: the engine renders sun cascades.
 	bool InteriorRendersSunShadows(const RE::TESObjectCELL& a_cell) noexcept;
