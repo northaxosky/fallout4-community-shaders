@@ -1,6 +1,7 @@
 #include "Authoring/LightAuthoring.h"
 #include "CloudShadowsSettings.h"
 #include "DynamicCubemapsSettings.h"
+#include "Effects11Settings.h"
 #include "ExtendedMaterialsSettings.h"
 #include "FrameGenerationSettings.h"
 #include "HDRDisplaySettings.h"
@@ -59,6 +60,7 @@ namespace
 			std::pair{ "TerrainShadows", SchemaView{} },
 			std::pair{ "SkySync", MakeSchemaView(sky_sync::kSchema) },
 			std::pair{ "VolumetricShadows", SchemaView{} },
+			std::pair{ "Effects11", MakeSchemaView(effects::kSchema) },
 			std::pair{ "CloudShadows", MakeSchemaView(cloud_shadows::kSchema) },
 			std::pair{ "LODBlending", MakeSchemaView(lod_blending::kSchema) },
 			std::pair{ "TerrainVariation", MakeSchemaView(terrain_variation::kSchema) },

@@ -106,6 +106,7 @@ add_requires("vcpkg::directx-headers")
 add_requires("vcpkg::directxmath")
 add_requires("vcpkg::directxtex")
 add_requires("vcpkg::directxtk")
+add_requires("vcpkg::effects11")
 add_requires("vcpkg::magic-enum")
 add_requires("vcpkg::tomlplusplus")
 
@@ -284,6 +285,7 @@ target(plugin_name, function()
         "vcpkg::directxmath",
         "vcpkg::directxtex",
         "vcpkg::directxtk",
+        "vcpkg::effects11",
         "vcpkg::magic-enum",
         "vcpkg::tomlplusplus"
     )
@@ -310,7 +312,9 @@ target(plugin_name, function()
         "_AMD64_",
         "_UNICODE",
         "UNICODE",
-        "COMMONLIB_RUNTIMECOUNT=3"
+        "COMMONLIB_RUNTIMECOUNT=3",
+        -- Upstream builds its ENB Extender support by default.
+        "ENABLE_ENB_EXTENDER"
     )
     if is_mode("release", "releasedbg") then
         -- The LTO policy appends a full -LTCG that overrides incremental codegen.
