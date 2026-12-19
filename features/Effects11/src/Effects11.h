@@ -1,0 +1,91 @@
+#pragma once
+
+#include "Effects11Settings.h"
+#include "Feature.h"
+#include "FeatureCategories.h"
+#include "SceneHandoff.h"
+#include "Settings/LiveSettings.h"
+
+#include <array>
+#include <atomic>
+
+// FO4: an F4CS feature is a registered singleton, and the owner of a cinematic tonemap must be a ShaderInjectionFeature.
+struct Effects11 final : cs::ShaderInjectionFeature
+{
+public:
+	static Effects11* GetSingleton();
+
+	std::string_view GetName() const override { return "Effects11"; }
+	std::string_view GetDisplayName() const override { return "Effects 11"; }
+	// FO4: F4CS has a fixed category list without Post-Processing.
+	std::string GetCategory() const override { return cs::FeatureCategories::kDisplay; }
+
+	std::string GetFeatureSummary() const override
+	{
+		return "Effects 11 loads ENBSeries-compatible FX post-processing. Install multiple presets under Data/F4SE/Plugins/CommunityShaders/Effects11/Presets/<Name>/ (each with enbseries.ini + enbseries/), or use a classic root/Data enbseries install as Legacy. Hotswap does not modify root files.";
+	}
+
+	bool enableEffect = false;
+
+	/** @brief Whether the active preset hands this feature back to CS through its manifest sceneControl. */
+	bool IsHandedOff(E11Handoff::Feature feature) const { return handedOff[static_cast<size_t>(feature)]; }
+	/** @brief Sets the runtime handoff flag. */
+	void SetHandedOff(E11Handoff::Feature feature, bool value) { handedOff[static_cast<size_t>(feature)] = value; }
+	/** @brief Whether Effects 11 drives a feature it can hand to CS. */
+	bool OwnsFeature(E11Handoff::Feature feature) const { return IsLoaded() && enableEffect && !IsHandedOff(feature); }
+
+	void DrawSettings() override;
+	void Load() override;
+	// FO4: F4CS creates feature resources here; it has no SetupResources or PostSetupResources.
+	void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
+	// FO4: F4CS calls this once per world frame on the render thread, where Skyrim called Reset.
+	void Prepass() override;
+	cs::settings::LiveSettingsAccess* GetLiveSettings() override { return &live; }
+	bool ProducesTelemetry() const override { return true; }
+	void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
+
+	/** @brief UseEffect is on in enbseries.ini; does not require a compiled preset. */
+	bool IsUseEffectEnabled() const;
+	/** @brief UseEffect on and a compiled preset is ready (Effects 11 actually drives the frame). */
+	bool IsPresetEnabled() const;
+	// FO4: Feature::IsActive is the framework's runtime state, so the preset state has its own name.
+	bool IsPresetActive() const { return presetActive; }
+
+	void CheckCommonData();
+
+	/**
+	 * @brief Whether Effects11 wants to replace the vanilla tonemap this frame.
+	 *
+	 * Does not render anything; refreshes per-frame common data as a side effect.
+	 */
+	bool WantsTonemapOwnership();
+
+	/**
+	 * @brief Runs the ENB effect chain in place of the vanilla tonemap pass.
+	 * @param a_context The context about to draw the cinematic pass, with that draw's inputs bound.
+	 * @return True only if the chain wrote the output; false means the draw falls
+	 *         back to the vanilla pass.
+	 */
+	bool RenderTonemap(ID3D11DeviceContext* a_context);
+
+private:
+	/** @brief Matches presetActive to IsPresetEnabled(). */
+	void SyncPresetActive();
+	/** @brief Clears the main targets of a skyless interior, where the game leaves uncovered pixels untouched. */
+	void ClearInteriorBackground();
+
+	bool presetActive = false;
+	bool resourcesReady = false;
+
+	std::array<bool, static_cast<size_t>(E11Handoff::Feature::Count)> handedOff{};
+
+	cs::settings::LiveSettings<cs::features::effects::kSchema> live;
+	std::string selectedPreset;
+	std::atomic_bool tonemapWanted{ false };
+	std::atomic_uint64_t focusFrame{ UINT64_MAX };
+	bool clearOnExit = false;
+
+	std::atomic_uint64_t presetDraws{ 0 };
+	std::atomic_uint64_t fallbackDraws{ 0 };
+	std::atomic_uint64_t interiorClears{ 0 };
+};
