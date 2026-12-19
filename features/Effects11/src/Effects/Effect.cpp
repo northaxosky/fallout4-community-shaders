@@ -521,7 +521,8 @@ bool Effect::LoadFXFile()
 	auto compile = [&](const std::string& source, ID3DInclude* include) -> bool {
 		winrt::com_ptr<ID3DBlob> compiled = include ? nullptr : effectCache.Find(source), err;
 		const bool cached = compiled != nullptr;
-		HRESULT hr = cached ? S_OK : D3DCompile(source.c_str(), source.size(), filePathStr.c_str(), nullptr, include, nullptr, "fx_5_0", 0, 0, compiled.put(), err.put());
+		// FO4: compiled at the earlier FO4 host's optimisation level; stock REACTOR draws the same image at either level.
+		HRESULT hr = cached ? S_OK : D3DCompile(source.c_str(), source.size(), filePathStr.c_str(), nullptr, include, nullptr, "fx_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, compiled.put(), err.put());
 		if (FAILED(hr)) {
 			if (err) {
 				std::string raw(static_cast<const char*>(err->GetBufferPointer()), err->GetBufferSize());
@@ -597,8 +598,9 @@ bool Effect::LoadFXFile()
 	if (!compiled) {
 		ENBExtender::PresetInclude includeHandler(enbseriesPath, uiDefines, iniPathStr, iniSection);
 		winrt::com_ptr<ID3DBlob> compiledShader, errorBlob;
+		// FO4: the earlier FO4 host's optimisation level, as in the first attempt.
 		HRESULT hr = D3DCompile(sourceCode.c_str(), sourceCode.size(), filePathStr.c_str(),
-			nullptr, &includeHandler, nullptr, "fx_5_0", 0, 0, compiledShader.put(), errorBlob.put());
+			nullptr, &includeHandler, nullptr, "fx_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, compiledShader.put(), errorBlob.put());
 		if (FAILED(hr)) {
 			std::string errorMsg = "Compilation failed";
 			if (errorBlob) {
@@ -723,6 +725,10 @@ bool Effect::ExecuteTechnique(const std::string& techniqueName, TextureManager::
 
 	auto technique = effect->GetTechniqueByName(techniqueName.c_str());
 	if (!technique || !technique->IsValid())
+		return false;
+
+	// FO4: a helper technique switched off through its UIBinding draws nothing, as in the earlier FO4 host, so a preset can hold its meter.
+	if (const auto sequence = techniques.find(techniqueName); sequence != techniques.end() && !sequence->second.empty() && !IsTechniqueEnabled(sequence->second.front()))
 		return false;
 
 	RenderPasses(technique, output.rtv.get());
