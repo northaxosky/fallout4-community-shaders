@@ -38,6 +38,9 @@ public:
 
 	/** @brief Drops the load-order index; ENB weather list and location keys are matched without it. */
 	static constexpr uint32_t LocalFormIDMask = 0x00FFFFFF;
+	// FO4: a light plugin's record keeps its FE prefix and light index, or FE040CB5 and 00040CB5 would select the same weather.
+	/** @brief A form ID as weather list and location keys match it: whole for light-plugin records, else without the load-order index. */
+	static constexpr uint32_t PresetFormID(uint32_t formID) { return (formID >> 24) == 0xFE ? formID : formID & LocalFormIDMask; }
 
 private:
 	std::unordered_map<std::string, WeatherEntry> weatherEntries;

@@ -136,7 +136,7 @@ uint32_t WeatherManager::ParseHexID(const std::string& hexStr)
 		return 0;
 	}
 
-	return static_cast<uint32_t>(std::stoul(hexStr, nullptr, 16)) & LocalFormIDMask;
+	return PresetFormID(static_cast<uint32_t>(std::stoul(hexStr, nullptr, 16)));
 }
 
 void WeatherManager::LoadLocationWeather()
@@ -167,7 +167,7 @@ void WeatherManager::LoadLocationWeather()
 
 		uint32_t worldSpaceID = 0;
 		try {
-			worldSpaceID = ParseHexID(sectionName) & LocalFormIDMask;
+			worldSpaceID = ParseHexID(sectionName);
 		} catch (...) {
 			continue;
 		}
@@ -197,7 +197,7 @@ void WeatherManager::LoadLocationWeather()
 			std::string weatherStr = entry.substr(eqPos + 1);
 
 			try {
-				uint32_t locationID = ParseHexID(locationStr) & LocalFormIDMask;
+				uint32_t locationID = ParseHexID(locationStr);
 				uint32_t fakeWeatherID = ParseHexID(weatherStr);
 				if (locationID != 0 && fakeWeatherID != 0) {
 					locationWeatherMap[worldSpaceID][locationID] = fakeWeatherID;
@@ -244,11 +244,11 @@ uint32_t WeatherManager::GetEffectiveWeatherID(uint32_t actualWeatherID)
 	try {
 		// FO4: CommonLibF4 exposes worldSpace directly, in a union with tempDataOffset, so it is read for exterior cells only.
 		if (auto worldSpace = parentCell->IsInterior() ? nullptr : parentCell->worldSpace) {
-			worldSpaceID = worldSpace->GetFormID() & LocalFormIDMask;
+			worldSpaceID = PresetFormID(worldSpace->GetFormID());
 		}
 
 		if (auto location = parentCell->GetLocation()) {
-			locationID = location->GetFormID() & LocalFormIDMask;
+			locationID = PresetFormID(location->GetFormID());
 		}
 	} catch (...) {
 		return actualWeatherID;
