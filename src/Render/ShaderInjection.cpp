@@ -100,6 +100,10 @@ namespace cs::engine
 				LogLateMutation("Replacement registration");
 				return false;
 			}
+			if (a_candidate.tonemap && std::ranges::any_of(service.registrations, [&](const auto& route) { return route.tonemap && route.tonemap->mode == a_candidate.tonemap->mode; })) {
+				L->error("Cinematic tonemap mode already registered. Cannot register '{}'.", a_candidate.contributor);
+				return false;
+			}
 			if (!IsValidTarget(a_candidate.targetId)) {
 				L->error("Replacement registration rejected: unknown target.");
 				return false;

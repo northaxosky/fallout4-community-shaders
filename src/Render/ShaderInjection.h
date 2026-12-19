@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -42,6 +43,11 @@ namespace RE
 		class RendererShadowState;
 		class VertexShader;
 	}
+}
+
+namespace cs
+{
+	class ShaderInjectionFeature;
 }
 
 namespace cs::feature_config
@@ -166,6 +172,31 @@ namespace cs::engine
 	using ShaderInjectionDefines = std::map<std::string, std::string, std::less<>>;
 	using ShaderInjectionBindCallback = std::function<void(ID3D11DeviceContext*)>;
 
+	enum class TonemapMode : std::uint8_t
+	{
+		kPostProcessing,
+		kEffects11,
+		kCount
+	};
+	using TonemapBind = void (*)(ID3D11DeviceContext*) noexcept;
+	using TonemapReady = bool (*)() noexcept;
+	struct CinematicTonemap;
+	struct CinematicOverrides
+	{
+		ID3D11PixelShader* gamma = nullptr;
+		TonemapReady skipLut = nullptr;
+		TonemapBind bindGamma = nullptr;
+		TonemapReady skipDof = nullptr;
+		TonemapBind bindDof = nullptr;
+		TonemapBind bindDofFog = nullptr;
+		TonemapBind bindBokeh = nullptr;
+		TonemapBind bindBokehFog = nullptr;
+	};
+	bool RegisterCinematicTonemap(ShaderInjectionFeature& a_owner, TonemapMode a_mode,
+		ID3D11PixelShader* a_normal, ID3D11PixelShader* a_fade, TonemapBind a_bind, TonemapReady a_ready = nullptr,
+		CinematicOverrides a_overrides = {});
+	[[nodiscard]] bool IsCinematicTonemapEnabled(TonemapMode a_mode) noexcept;
+
 	struct ShaderReplacementRegistration
 	{
 		ShaderInjectionTarget targetId = ShaderInjectionTarget::kCount;
@@ -176,6 +207,7 @@ namespace cs::engine
 		// For binds the shader needs while off (declared RTs, depth reads).
 		bool bindWhileDisabled = false;
 		bool requiresGraphicsPair = false;
+		std::shared_ptr<CinematicTonemap> tonemap;
 	};
 
 	struct ShaderVariantCompilationDescriptor
