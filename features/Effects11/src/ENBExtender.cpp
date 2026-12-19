@@ -7,6 +7,7 @@
 
 #include "ShaderPatches.h"
 #include "Overlays/PresetOverlays.h"
+#include "PresetManager.h"
 
 #include "Render/Engine.h"
 #include <REX/TScopeExit.h>
@@ -232,7 +233,8 @@ namespace ENBExtender
 			if (iniKey.empty())
 				iniKey = uiGroup.empty() ? uiName : (uiGroup + "." + uiName);
 			char buf[1024];
-			if (GetPrivateProfileStringA(iniSection.c_str(), iniKey.c_str(), "", buf, sizeof(buf), iniPath.c_str()) > 0) {
+			// FO4: the user's overrides are read over the author's ini.
+			if (PresetManager::GetSingleton().GetOverrides().ReadString(iniSection.c_str(), iniKey.c_str(), "", buf, sizeof(buf), iniPath.c_str()) > 0) {
 				std::string iniVal(buf);
 				Trim(iniVal);
 				if (iniVal == "false")

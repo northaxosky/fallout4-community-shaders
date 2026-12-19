@@ -216,13 +216,13 @@ void ExtendedEffect::LoadWeatherData()
 				for (int c = 0; c < comps; ++c) {
 					std::string compKey = iniKey + kComponentSuffixes[c];
 					char buffer[256];
-					DWORD result = GetPrivateProfileStringA(section.c_str(), compKey.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str());
+					DWORD result = PresetManager::GetSingleton().GetOverrides().ReadString(section.c_str(), compKey.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str());
 					if (result > 0)
 						values[compKey] = buffer;
 				}
 			} else {
 				char buffer[1024];
-				DWORD result = GetPrivateProfileStringA(section.c_str(), iniKey.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str());
+				DWORD result = PresetManager::GetSingleton().GetOverrides().ReadString(section.c_str(), iniKey.c_str(), "", buffer, sizeof(buffer), filePathStr.c_str());
 				if (result > 0)
 					values[iniKey] = buffer;
 			}
@@ -437,6 +437,8 @@ bool ExtendedEffect::SaveWeatherOverrides()
 	std::string section = GetName();
 	std::transform(section.begin(), section.end(), section.begin(), ::toupper);
 
+	// FO4: weather values the user edits go to the preset's overrides, never into the author's weather files.
+	auto& overrides = PresetManager::GetSingleton().GetOverrides();
 	// A file with a failed write stays dirty, so the next save retries it
 	std::erase_if(dirtyWeatherFiles, [&](const auto& a_file) {
 		const auto& [fileName, dirtyKeys] = a_file;
@@ -447,12 +449,12 @@ bool ExtendedEffect::SaveWeatherOverrides()
 			if (valuesIt == weatherData.end())
 				continue;
 			auto it = valuesIt->second.find(key);
-			if (it != valuesIt->second.end() && !WritePrivateProfileStringA(section.c_str(), key.c_str(), it->second.c_str(), filePath.c_str())) {
+			if (it != valuesIt->second.end() && !overrides.WriteString(section.c_str(), key.c_str(), it->second.c_str(), filePath.c_str())) {
 				L->warn("[EFFECTS11] Failed to write key '{}' to weather file '{}'", key, filePath);
 				written = false;
 			}
 		}
-		WritePrivateProfileStringA(NULL, NULL, NULL, filePath.c_str());
+		written &= overrides.Save();
 		if (written)
 			L->info("[EFFECTS11] Saved {} weather override(s) to '{}' for effect '{}'", dirtyKeys.size(), filePath, GetName());
 		return written;
@@ -708,7 +710,7 @@ namespace
 			return;
 		dmui::ui::PushTextWrapPos(dmui::ui::GetFontSize() * Effects11UI::kTooltipWrapEm);
 		dmui::ui::TextUnformatted(uiVar.displayName.c_str());
-		dmui::ui::TextDisabled("%s", uiVar.name.c_str());
+		Util::TextUnformattedDisabled(uiVar.name.c_str());
 
 		const bool isDropdown = uiVar.type == Effect::UIVariableType::Int && !uiVar.dropdownItems.empty();
 		if (uiVar.type == Effect::UIVariableType::Int && !isDropdown)
@@ -718,14 +720,14 @@ namespace
 		if (uiVar.hasDefaultValue)
 			dmui::ui::Text("%s %s", "Shader default:", FormatDefault(uiVar).c_str());
 
-		// FO4: the status colours come from the DearModdingUI theme; the tooltip's wrap position already wraps them.
 		if (Effect::IsWeatherSeparated(uiVar))
-			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusInfo), "%s", WeatherSeparatedTooltip());
+			Util::Text::WrappedInfo("%s", WeatherSeparatedTooltip());
 		if (uiVar.isDefine)
-			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusWarning), "%s", CompileTimeTooltip());
+			Util::Text::WrappedWarning("%s", CompileTimeTooltip());
 		if (overlayRow)
 			OverlayPanel::DrawRowTooltip(*overlayRow);
-		dmui::ui::TextDisabled("%s", "Right-click for reset, copy and paste.");
+		// FO4: the context menu opens from the row's button, not a right-click.
+		Util::TextUnformattedDisabled("Use the ... button for reset, copy and paste.");
 		dmui::ui::PopTextWrapPos();
 		dmui::ui::EndTooltip();
 	}
@@ -733,29 +735,31 @@ namespace
 	/** @return True when a menu action changed the value. */
 	bool DrawParameterContextMenu(Effect::UIVariable& uiVar)
 	{
-		if (!ImGui::BeginPopupContextItem("##ctx"))
+		// FO4: DearModdingUI has no BeginPopupContextItem or MenuItem; the popup is opened by the row's
+		// Effects11UI::ContextButton and its entries are Selectables, disabled by their flag.
+		if (!dmui::ui::BeginPopup("##ctx"))
 			return false;
 
 		bool changed = false;
 		if (uiVar.hasDefaultValue) {
 			const std::string label = std::format("{} ({})", "Reset to shader default", FormatDefault(uiVar));
-			if (ImGui::MenuItem(label.c_str()))
+			if (dmui::ui::Selectable(label.c_str()))
 				changed = Effect::RestoreDefaultValue(uiVar);
 		}
 
 		if (uiVar.type == Effect::UIVariableType::Float) {
 			dmui::ui::Separator();
-			if (ImGui::MenuItem("Copy"))
+			if (dmui::ui::Selectable("Copy"))
 				Effects11UI::Clipboard::SetFloat(uiVar.floatValue);
-			if (ImGui::MenuItem("Paste", nullptr, false, Effects11UI::Clipboard::HasFloat())) {
+			if (dmui::ui::Selectable("Paste", false, Effects11UI::Clipboard::HasFloat() ? dmui::ui::SelectableFlags::kNone : dmui::ui::SelectableFlags::kDisabled)) {
 				uiVar.floatValue = std::clamp(Effects11UI::Clipboard::GetFloat(), uiVar.floatMin, uiVar.floatMax);
 				changed = true;
 			}
 		} else if (IsColorVector(uiVar)) {
 			dmui::ui::Separator();
-			if (ImGui::MenuItem("Copy"))
+			if (dmui::ui::Selectable("Copy"))
 				Effects11UI::Clipboard::SetColor(uiVar.vectorValue);
-			if (ImGui::MenuItem("Paste", nullptr, false, Effects11UI::Clipboard::HasColor())) {
+			if (dmui::ui::Selectable("Paste", false, Effects11UI::Clipboard::HasColor() ? dmui::ui::SelectableFlags::kNone : dmui::ui::SelectableFlags::kDisabled)) {
 				Effects11UI::Clipboard::GetColor(uiVar.vectorValue);
 				for (int i = 0; i < Effects11UI::Clipboard::kColorComponents; ++i)
 					uiVar.vectorValue[i] = std::clamp(uiVar.vectorValue[i], uiVar.floatMin, uiVar.floatMax);
@@ -764,7 +768,7 @@ namespace
 		}
 
 		if (!uiVar.hasDefaultValue && uiVar.type != Effect::UIVariableType::Float && !IsColorVector(uiVar))
-			dmui::ui::TextDisabled("%s", "No actions for this parameter");
+			Util::TextUnformattedDisabled("No actions for this parameter");
 
 		dmui::ui::EndPopup();
 		return changed;
@@ -778,9 +782,9 @@ namespace
 
 		Effects11UI::LabelBadge badge;
 		if (uiVar.isDefine)
-			badge = { "reload", dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusWarning), CompileTimeTooltip() };
+			badge = { "reload", Util::Colors::GetWarning(), CompileTimeTooltip() };
 		else if (Effect::IsWeatherSeparated(uiVar))
-			badge = { "W", dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusInfo), WeatherSeparatedTooltip() };
+			badge = { "W", Util::Colors::GetInfo(), WeatherSeparatedTooltip() };
 		const auto* overlayRow = ctx.view.overlayRow ? ctx.view.overlayRow(*ref.effect, static_cast<size_t>(ref.index)) : nullptr;
 		readOnly = readOnly || ctx.view.allLocked || (overlayRow && overlayRow->locked);
 		const std::string overlaidLabel = overlayRow ? uiVar.displayName + OverlayPanel::kOverlaidSuffix : std::string();
@@ -788,6 +792,7 @@ namespace
 		const auto before = Overlays::ReadVariableValue(uiVar, false);
 
 		dmui::ui::BeginDisabled(readOnly);
+		Effects11UI::ContextButton("##ctx");
 		bool changed = false;
 		switch (uiVar.type) {
 		case Effect::UIVariableType::Float:
@@ -801,7 +806,7 @@ namespace
 				if (dmui::ui::BeginCombo("##v", preview)) {
 					for (int j = 0; j < static_cast<int>(uiVar.dropdownItems.size()); ++j) {
 						const int value = quality ? j - 1 : j;
-						if (dmui::ui::Selectable(uiVar.dropdownItems[j].c_str(), uiVar.intValue == value)) {
+						if (Util::Selectable(uiVar.dropdownItems[j].c_str(), uiVar.intValue == value)) {
 							uiVar.intValue = value;
 							changed = true;
 						}
@@ -832,11 +837,8 @@ namespace
 			break;
 		}
 
-		if (!readOnly) {
-			if (labelHovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right))
-				dmui::ui::OpenPopup("##ctx");
+		if (!readOnly)
 			changed |= DrawParameterContextMenu(uiVar);
-		}
 		dmui::ui::EndDisabled();
 
 		if (labelHovered)
@@ -876,9 +878,9 @@ namespace
 				Effects11UI::EndPropertyTable();
 				inTable = false;
 			}
-			// FO4: the disabled status colour comes from the DearModdingUI theme.
+			// FO4: F4CS has no menu theme; Util::Colors gives the DearModdingUI theme's disabled colour.
 			if (uiVar.isReadOnly)
-				dmui::ui::PushStyleColor(dmui::ui::Color::kText, dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusDisable));
+				dmui::ui::PushStyleColor(dmui::ui::Color::kText, Util::Colors::GetDisabled());
 			dmui::ui::TextWrapped("%s", uiVar.displayName.c_str());
 			if (uiVar.isReadOnly)
 				dmui::ui::PopStyleColor();
@@ -906,7 +908,7 @@ namespace
 			if (dmui::ui::BeginCombo("##technique", current)) {
 				for (uint32_t i = 0; i < effect->uiTechniques.size(); ++i) {
 					dmui::ui::PushID(static_cast<int>(i));
-					if (dmui::ui::Selectable(effect->uiTechniques[i].displayName.c_str(), effect->selectedTechniqueIndex == i)) {
+					if (Util::Selectable(effect->uiTechniques[i].displayName.c_str(), effect->selectedTechniqueIndex == i)) {
 						effect->selectedTechniqueIndex = i;
 						ctx.changedEffects.insert(effect);
 						ctx.view.changed = true;
@@ -985,17 +987,18 @@ namespace
 					}
 					lastWasSeparator = false;
 
-					dmui::ui::TreeNodeFlags flags = dmui::ui::TreeNodeFlags::kSpanAvailWidth;
+					// FO4: DearModdingUI has no TreeNodeEx, TreePop or SetNextItemOpen. A collapsing header, which already
+					// spans the width, with indented content is the node, and a search draws it whatever the header's state.
+					dmui::ui::TreeNodeFlags flags = dmui::ui::TreeNodeFlags::kNone;
 					auto metaIt = ctx.meta.find(item.group->fullPath);
 					if (metaIt != ctx.meta.end() && metaIt->second.defaultOpen)
 						flags |= dmui::ui::TreeNodeFlags::kDefaultOpen;
-					if (ctx.Filtering())
-						ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 
 					const std::string label = std::format("{}###ugrp_{}", GroupDisplayName(*item.group, ctx.meta), item.group->fullPath);
-					if (ImGui::TreeNodeEx(label.c_str(), flags)) {
+					if (dmui::ui::CollapsingHeader(label.c_str(), flags) || ctx.Filtering()) {
+						dmui::ui::Indent();
 						RenderGroupNode(*item.group, ctx, techDropdowns, groupMatched);
-						ImGui::TreePop();
+						dmui::ui::Unindent();
 					}
 				}
 				break;
