@@ -73,6 +73,9 @@ void ENBAdaptation::UpdateEffectVariables()
 	adaptationParameters.y = !forceMinMaxValues ? 65535.0f : settingManager.GetValue<float>(idAdaptMax);
 	adaptationParameters.z = settingManager.GetValue<float>(idAdaptSens);
 	adaptationParameters.w = std::clamp((adaptationTime > 0.0f) ? (deltaTime / adaptationTime) : 1.0f, 0.0f, 1.0f);
+	// FO4: after a resize, a game reset or a skipped frame the exposure takes the current value at once, as in the earlier FO4 host.
+	if (EffectManager::GetSingleton().historyReset)
+		adaptationParameters.w = 1.0f;
 
 	SetVectorVariable("AdaptationParameters", &adaptationParameters, sizeof(adaptationParameters));
 }
