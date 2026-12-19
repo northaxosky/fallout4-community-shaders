@@ -11,17 +11,30 @@
 #include "Utils/Logging.h"
 #include "WeatherManager.h"
 
+#include "F4SE/Version.h"
+#include "RE/B/BGSLightingTemplate.h"
+#include "RE/B/BSExtraData.h"
+#include "RE/E/ExtraDataList.h"
 #include "RE/P/PlayerCamera.h"
+#include "RE/P/PlayerCharacter.h"
+#include "RE/S/Sky.h"
+#include "RE/T/TESObjectCELL.h"
 #include "RE/T/TESWeather.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
+#include "Render/Extent.h"
 #include "Render/FrameBuffer.h"
 #include "Render/FrameProfiler.h"
+#include "Render/FrameState.h"
+#include "Render/RenderExtents.h"
+#include "Utils/CSUtil.h"
 #include "World/GameTime.h"
 #include "World/Sky.h"
 #include "World/Weather.h"
 
+#include <REX/TScopeExit.h>
 #include <chrono>
+#include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +48,75 @@ namespace
 namespace
 {
 	using namespace Effects11Util;
+
+	// FO4: ResetHistory clears the side targets UpdateCommonVariablesForEffect binds, so the list is shared.
+	const std::string RenderTargets[] = {
+		"RenderTargetRGBA32", "RenderTargetRGBA64", "RenderTargetRGBA64F",
+		"RenderTargetR16F", "RenderTargetR32F", "RenderTargetRGB32F",
+		"RenderTarget1024", "RenderTarget512", "RenderTarget256", "RenderTarget128",
+		"RenderTarget64", "RenderTarget32", "RenderTarget16"
+	};
+
+	// FO4: a technique needs the cinematic depth when a vertex or pixel shader of one of its passes binds TextureDepth, as the earlier FO4 host read it.
+	bool TechniqueReadsDepth(ID3DX11EffectTechnique* a_technique)
+	{
+		D3DX11_TECHNIQUE_DESC techDesc{};
+		if (FAILED(a_technique->GetDesc(&techDesc)))
+			return true;
+
+		for (UINT p = 0; p < techDesc.Passes; p++) {
+			auto* pass = a_technique->GetPassByIndex(p);
+			D3DX11_PASS_SHADER_DESC shaders[2]{};
+			if (FAILED(pass->GetVertexShaderDesc(&shaders[0])) || FAILED(pass->GetPixelShaderDesc(&shaders[1])))
+				return true;
+
+			for (const auto& shader : shaders) {
+				if (!shader.pShaderVariable || !shader.pShaderVariable->IsValid())
+					continue;
+				D3DX11_EFFECT_SHADER_DESC shaderDesc{};
+				if (FAILED(shader.pShaderVariable->GetShaderDesc(shader.ShaderIndex, &shaderDesc)))
+					return true;
+				if (!shaderDesc.pBytecode)
+					continue;
+				winrt::com_ptr<ID3D11ShaderReflection> reflection;
+				if (FAILED(D3DReflect(shaderDesc.pBytecode, shaderDesc.BytecodeLength, IID_PPV_ARGS(reflection.put()))))
+					return true;
+				D3D11_SHADER_INPUT_BIND_DESC input{};
+				if (SUCCEEDED(reflection->GetResourceBindingDescByName("TextureDepth", &input)))
+					return true;
+			}
+		}
+		return false;
+	}
+
+	// FO4: XRMR's optional LNAM is on the room reference, not Sky::extLightingOverride. The earlier FO4 host verified this layout
+	// against the records on 1.11.240 only, so SelectInteriorTemplates reads it on that runtime alone.
+	struct RoomLighting
+	{
+		std::byte pad[0x28];
+		RE::BGSLightingTemplate* lighting;
+	};
+
+	struct ExtraRoomData : RE::BSExtraData
+	{
+		static constexpr auto TYPE = RE::EXTRA_DATA_TYPE::kRoomRefData;
+		RoomLighting* data;
+	};
+
+	static_assert(offsetof(RoomLighting, lighting) == 0x28);
+	static_assert(offsetof(ExtraRoomData, data) == 0x18);
+
+	uint32_t RoomTemplate(const RE::ObjectRefHandle& a_handle, const RE::TESObjectCELL* a_cell)
+	{
+		if (!a_handle)
+			return 0;
+		const auto room = a_handle.get();
+		if (!room || room->GetParentCell() != a_cell || !room->extraList)
+			return 0;
+		const auto* extra = room->extraList->GetByType<ExtraRoomData>();
+		const auto* data = extra ? extra->data : nullptr;
+		return data && data->lighting ? data->lighting->GetFormID() : 0;
+	}
 }
 
 EffectManager& EffectManager::GetSingleton()
@@ -61,6 +143,9 @@ std::vector<std::string> EffectManager::GetAllErrors() const
 		if (effect->IsFilePresent() && !effect->GetErrors().empty())
 			for (const auto& err : effect->GetErrors())
 				result.push_back(std::format("{}: {}", effect->GetName(), err));
+	// FO4: a chain that threw while drawing is off until the next Apply; the reason is reported with the effect errors.
+	if (!drawError.empty())
+		result.push_back(drawError);
 	return result;
 }
 
@@ -89,6 +174,8 @@ void EffectManager::Initialize()
 		{ colorCorrectionComputeShader.get(), "colorCorrectionComputeShader" },
 		{ colorCorrectionConstantBuffer.get(), "colorCorrectionConstantBuffer" },
 		{ ditherConstantBuffer.get(), "ditherConstantBuffer" },
+		{ padBloomPixelShader.get(), "padBloomPixelShader" },
+		{ padBloomConstantBuffer.get(), "padBloomConstantBuffer" },
 	};
 
 	bool resourcesValid = true;
@@ -133,6 +220,10 @@ void EffectManager::Apply()
 	// Overlays must be read before compiling, since #define values are taken from them while preprocessing
 	Overlays::Manager::GetSingleton().LoadFiles();
 	Overlays::Manager::GetSingleton().ClearCompiledDefines();
+
+	// FO4: a reload gives a chain that failed while drawing another try, and its first frame starts the histories again.
+	drawError.clear();
+	lastFrame.reset();
 
 	enbEffectPrePass.Apply();
 	enbDepthOfField.Apply();
@@ -197,10 +288,18 @@ void EffectManager::RegisterSettings()
 	// FO4: Fallout 4 presets switch enbeffectprepass.fx and the game's own depth of field blur with these keys.
 	settingManager.RegisterBoolSetting("EnablePrepass", "EFFECT", false, false);
 	settingManager.RegisterBoolSetting("DisableGameDepthOfField", "EFFECT", false, false);
+	// FO4: Fallout 4 presets hand bloom, adaptation and the image space's colour filter back to the game with these keys, and ask for output dithering.
+	settingManager.RegisterBoolSetting("UseOriginalBloom", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("UseOriginalAdaptation", "EFFECT", false, false);
+	settingManager.RegisterBoolSetting("UseOriginalColorFilter", "EFFECT", true, false);
+	settingManager.RegisterBoolSetting("EnableDithering", "EFFECT", false, false);
 	settingManager.RegisterBoolSetting("EnableWater", "EFFECT", false, false);
 
 	settingManager.RegisterFloatSetting("Brightness", "COLORCORRECTION", 1.0f, 0.0f, 10000.0f, 0.01f, false);
 	settingManager.RegisterFloatSetting("GammaCurve", "COLORCORRECTION", 1.0f, 1.0f, 2.2f, 0.01f, false);
+	// FO4: Fallout 4's enbeffect.fx is compiled for the palette texture or the procedural correction by these keys.
+	settingManager.RegisterBoolSetting("UsePaletteTexture", "COLORCORRECTION", false, false);
+	settingManager.RegisterBoolSetting("UseProceduralCorrection", "COLORCORRECTION", false, false);
 
 	settingManager.RegisterBoolSetting("EnableMultipleWeathers", "WEATHER", false, false);
 	settingManager.RegisterBoolSetting("EnableLocationWeather", "WEATHER", false, false);
@@ -407,6 +506,9 @@ void EffectManager::RegisterSettings()
 	ids.usePostPass = settingManager.GetSettingID("EnablePostPassShader", "EFFECT");
 	ids.useDepthOfField = settingManager.GetSettingID("EnableDepthOfField", "EFFECT");
 	ids.usePrePass = settingManager.GetSettingID("EnablePrepass", "EFFECT");
+	ids.useOriginalBloom = settingManager.GetSettingID("UseOriginalBloom", "EFFECT");
+	ids.useOriginalAdaptation = settingManager.GetSettingID("UseOriginalAdaptation", "EFFECT");
+	ids.enableDithering = settingManager.GetSettingID("EnableDithering", "EFFECT");
 
 	ids.enableMultipleWeathers = settingManager.GetSettingID("EnableMultipleWeathers", "WEATHER");
 	ids.enableLocationWeather = settingManager.GetSettingID("EnableLocationWeather", "WEATHER");
@@ -443,7 +545,7 @@ void EffectManager::ExecuteEffect(EffectBase& a_effect, uint32_t enableSettingID
 	a_effect.profiler = nullptr;
 }
 
-bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11ShaderResourceView* a_depth)
+bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11ShaderResourceView* a_depth, ID3D11ShaderResourceView* a_bloom, ID3D11ShaderResourceView* a_adaptation)
 {
 	if (!initialized)
 		return false;
@@ -460,11 +562,44 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	if (!IsPresetLoaded())
 		return false;
 
-	if (!CreateSceneTextures(a_input))
+	// FO4: the game's curve draws the frame when the chain would read a depth, camera, bloom or luminance input the game did not give, as in the earlier FO4 host.
+	auto& settingManager = SettingManager::GetSingleton();
+	const bool originalBloom = settingManager.GetValue<bool>(ids.useOriginalBloom);
+	const bool originalAdaptation = settingManager.GetValue<bool>(ids.useOriginalAdaptation);
+	if ((!a_depth && NeedsDepth()) || (NeedsCamera() && !cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount())) ||
+		(originalBloom && !a_bloom) || (originalAdaptation && !a_adaptation))
 		return false;
+
+	bool resized = false;
+	if (!CreateSceneTextures(a_input, resized))
+		return false;
+
+	// FO4: the game can draw the cinematic pass again within a frame; the chain runs once and the later draws read the output it left.
+	const auto frameState = cs::render::GetFrameState();
+	if (!resized && lastFrame == frameState.engineFrame)
+		return true;
 
 	D3D11FullStateBackup stateBackup;
 	stateBackup.Save(context);
+
+	// FO4: the game still draws its own pass after the chain, and after a chain that threw, so its state is put back on every way out.
+	const REX::TScopeExit restoreState{ [&] {
+		textureDepth = textureGameBloom = textureGameAdaptation = nullptr;
+		historyReset = false;
+		stateBackup.Restore(context);
+		stateBackup.Release();
+	} };
+
+	// FO4: a resize, a game reset, the first frame and a skipped frame all leave histories that describe another image, as in the earlier FO4 host.
+	historyReset = resized || frameState.HasReset() || !lastFrame || *lastFrame + 1 != frameState.engineFrame;
+
+	// FO4: an effect's own textures can be sized from the common ones (the postpass scratch copy), so they are made again when the scene size changes.
+	if (resized) {
+		for (auto* effect : AllEffects()) {
+			if (effect->IsCompiled())
+				effect->CreateEffectTextures();
+		}
+	}
 
 	// Effects sample textureOriginal as TextureOriginal, so mirror the input into it
 	winrt::com_ptr<ID3D11Resource> inputResource;
@@ -492,6 +627,11 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	auto& textureManager = TextureManager::GetSingleton();
 
 	textureDepth = a_depth;
+	textureGameBloom = originalBloom ? PadGameBloom(a_bloom) : nullptr;
+	textureGameAdaptation = originalAdaptation ? a_adaptation : nullptr;
+
+	if (historyReset)
+		ResetHistory();
 
 	// FO4: the Fallout 4 prepass runs first, so depth of field and every later stage read its result.
 	ExecuteEffect(enbEffectPrePass, ids.usePrePass);
@@ -506,27 +646,26 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	ExecuteEffect(enbEffect);
 	ExecuteEffect(enbEffectPostPass, ids.usePostPass);
 
-	textureDepth = nullptr;
-
 	textureManager.IncrementTextureSwap();
 
 	auto* textureSDRTemp = textureManager.GetCommonTexture("TextureSDRTemp");
 	bool wroteOutput = false;
 	if (textureSDRTemp && textureOutput.rtv) {
 		profiled = cs::render::profiling::BeginPass("Effects11::CopyToOutput");
-		wroteOutput = CopyTexture(textureSDRTemp->srv.get(), textureOutput.rtv.get());
+		// FO4: ENB for Fallout 4 dithers the output only for a preset that sets EnableDithering.
+		wroteOutput = CopyTexture(textureSDRTemp->srv.get(), textureOutput.rtv.get(), settingManager.GetValue<bool>(ids.enableDithering));
 		if (profiled)
 			cs::render::profiling::EndPass();
 	}
 
-	stateBackup.Restore(context);
-	stateBackup.Release();
+	if (wroteOutput)
+		lastFrame = frameState.engineFrame;
 
 	return wroteOutput;
 }
 
 // FO4: Skyrim's chain worked on the engine's kMAIN target and wrote the tonemap output target; here both are the chain's own.
-bool EffectManager::CreateSceneTextures(ID3D11ShaderResourceView* a_input)
+bool EffectManager::CreateSceneTextures(ID3D11ShaderResourceView* a_input, bool& a_resized)
 {
 	D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
 	a_input->GetDesc(&viewDesc);
@@ -542,6 +681,9 @@ bool EffectManager::CreateSceneTextures(ID3D11ShaderResourceView* a_input)
 	D3D11_TEXTURE2D_DESC sceneDesc{};
 	scene->GetDesc(&sceneDesc);
 
+	// FO4: Fallout 4 can render the scene at another resolution than the output, so the common textures follow the scene texture before any effect asks for one.
+	TextureManager::GetSingleton().SetSceneSize(sceneDesc.Width, sceneDesc.Height);
+
 	if (textureOriginal.texture) {
 		D3D11_TEXTURE2D_DESC texDesc{};
 		textureOriginal.texture->GetDesc(&texDesc);
@@ -549,6 +691,7 @@ bool EffectManager::CreateSceneTextures(ID3D11ShaderResourceView* a_input)
 			return true;
 	}
 
+	a_resized = true;
 	textureOriginal = {};
 	textureOriginalUAV = nullptr;
 	textureOutput = {};
@@ -736,6 +879,11 @@ void EffectManager::CreateCopyShaders()
 	cs::engine::GetDevice()->CreateBuffer(&cbDesc, nullptr, ditherConstantBuffer.put());
 	cs::render::annotation::SetName(ditherConstantBuffer.get(), "EffectManager::DitherCB");
 
+	// FO4: PadGameBloom draws through CopyTexture with this shader and its edge constants.
+	padBloomPixelShader = cs::util::CompilePixelShader("EffectManager::PadBloomPS", L"Data\\Shaders\\FO4\\Effects11\\PadBloom.ps.hlsl");
+	cs::engine::GetDevice()->CreateBuffer(&cbDesc, nullptr, padBloomConstantBuffer.put());
+	cs::render::annotation::SetName(padBloomConstantBuffer.get(), "EffectManager::PadBloomCB");
+
 	L->info("[EFFECTS11] Created texture copy shaders successfully");
 }
 
@@ -788,6 +936,9 @@ void EffectManager::UpdateCommonData()
 	// FO4: weather, game hour and interior state come from the F4CS accessors the earlier FO4 host used.
 	const auto weather = cs::engine::SnapshotWeather();
 	const float gameHour = cs::engine::GetGameHour().value_or(12.0f);
+	const GameWeather lastGameWeather = std::exchange(gameWeather, {});
+	gameWeather.transition = weather.transitionPct;
+	gameWeather.hour = gameHour;
 
 	// Update timer
 	{
@@ -810,7 +961,8 @@ void EffectManager::UpdateCommonData()
 
 		commonData.timer[0] = modifiedTimer;
 		commonData.timer[1] = averageFps;
-		commonData.timer[2] = static_cast<float>(frameCount % 9999);
+		// FO4: Timer.z is the engine's frame number, as in the earlier FO4 host; the chain's own count below only seeds the dither.
+		commonData.timer[2] = static_cast<float>(cs::render::GetFrameState().engineFrame % 9999);
 		commonData.timer[3] = delta;
 
 		frameCount++;
@@ -819,20 +971,25 @@ void EffectManager::UpdateCommonData()
 	// Update weather
 	{
 		if (weather.current || weather.previous) {
-			if (weather.previous)
-				cachedLastWeather = weather.previous;
-			auto* lastWeather = weather.previous ? weather.previous : cachedLastWeather;
+			// FO4: Fallout 4 clears lastWeather once a transition ends, where Skyrim keeps it. One cleared while the transition still runs is
+			// taken from the last frame, and a settled weather is its own outgoing weather, as in the earlier FO4 host.
+			gameWeather.current = weather.current ? weather.current->GetFormID() : 0;
+			gameWeather.previous = weather.previous ? weather.previous->GetFormID() : 0;
+			if (!gameWeather.previous && weather.transitionPct < 1.0f && lastGameWeather.valid && !cs::render::GetFrameState().HasReset())
+				gameWeather.previous = lastGameWeather.current == gameWeather.current ? lastGameWeather.previous : lastGameWeather.current;
+			gameWeather.valid = true;
 
 			auto& weatherManager = WeatherManager::GetSingleton();
-			constexpr auto localMask = WeatherManager::LocalFormIDMask;
-			uint32_t currentID = weather.current ? weather.current->GetFormID() & localMask : 0;
-			uint32_t lastID = lastWeather ? lastWeather->GetFormID() & localMask : 0;
+			uint32_t currentID = WeatherManager::PresetFormID(gameWeather.current);
+			uint32_t lastID = WeatherManager::PresetFormID(gameWeather.previous || weather.transitionPct < 1.0f ? gameWeather.previous : gameWeather.current);
 
 			currentWeatherID = weatherManager.GetEffectiveWeatherID(currentID);
 			previousWeatherID = weatherManager.GetEffectiveWeatherID(lastID);
+			float transition = weather.transitionPct;
+			SelectInteriorTemplates(transition);
 			commonData.weather[0] = static_cast<float>(currentWeatherID);
 			commonData.weather[1] = static_cast<float>(previousWeatherID);
-			commonData.weather[2] = weather.transitionPct;
+			commonData.weather[2] = transition;
 			commonData.weather[3] = gameHour;
 
 			commonData.enbWeather[0] = static_cast<float>(weatherManager.GetWeatherIndex(currentWeatherID));
@@ -979,6 +1136,54 @@ void EffectManager::UpdateCommonData()
 	UpdateLightParameters();
 }
 
+// FO4: a skyless interior has no weather of its own, so the cell's lighting template, and on 1.11.240 the room's, selects the weather
+// group unless the location is mapped explicitly, as in the earlier FO4 host. Each end of a room transition may fall back to the cell's
+// template, and that blend is not carried into a weather transition.
+void EffectManager::SelectInteriorTemplates(float& a_transition)
+{
+	auto& weatherManager = WeatherManager::GetSingleton();
+	if (!cs::engine::IsInterior() || !cs::engine::IsSkylessInterior() || !SettingManager::GetSingleton().GetValue<bool>(ids.enableMultipleWeathers) ||
+		weatherManager.GetWeatherEntries().empty() || weatherManager.GetEffectiveWeatherID(0) != 0)
+		return;
+
+	auto* player = RE::PlayerCharacter::GetSingleton();
+	const auto* cell = player ? player->GetParentCell() : nullptr;
+	if (!cell || !cell->IsInterior())
+		return;
+
+	if (cell->lightingTemplate)
+		gameWeather.lightingTemplate = cell->lightingTemplate->GetFormID();
+
+	uint32_t previousTemplate = 0;
+	float roomTransition = 1.0f;
+	if (REX::FModule::GetExecutingModule().GetFileVersion() == F4SE::RUNTIME_1_11_240) {
+		if (const auto* sky = RE::Sky::GetSingleton()) {
+			gameWeather.roomTemplate = RoomTemplate(sky->currentRoom, cell);
+			if (sky->previousRoom && sky->previousRoom != sky->currentRoom && sky->lightingTransitionTimer > 0) {
+				previousTemplate = RoomTemplate(sky->previousRoom, cell);
+				roomTransition = std::clamp(sky->lightingTransition, 0.0f, 1.0f);
+			}
+		}
+	}
+
+	const auto listed = [&](uint32_t a_id) {
+		a_id = WeatherManager::PresetFormID(a_id);
+		return weatherManager.FindWeatherEntry(a_id) ? a_id : 0u;
+	};
+	const uint32_t cellTemplate = listed(gameWeather.lightingTemplate);
+	const auto resolve = [&](uint32_t a_id) {
+		const uint32_t room = listed(a_id);
+		return room ? room : cellTemplate;
+	};
+	const uint32_t target = resolve(gameWeather.roomTemplate);
+	const uint32_t source = roomTransition < 1.0f ? resolve(previousTemplate) : target;
+	if (target || source) {
+		currentWeatherID = target;
+		previousWeatherID = source;
+		a_transition = target == source ? 1.0f : roomTransition;
+	}
+}
+
 void EffectManager::UpdateCursorData()
 {
 	commonData.tempInfo1[0] = cursorPosition[0];
@@ -1046,7 +1251,142 @@ void EffectManager::UpdateLightParameters()
 
 bool EffectManager::WillEffectRun(EffectBase& a_effect, uint32_t enableSettingID)
 {
+	// FO4: UseOriginalBloom and UseOriginalAdaptation give those stages to the game, so the preset's own file does not run.
+	if ((&a_effect == &enbBloom && SettingManager::GetSingleton().GetValue<bool>(ids.useOriginalBloom)) ||
+		(&a_effect == &enbAdaptation && SettingManager::GetSingleton().GetValue<bool>(ids.useOriginalAdaptation)))
+		return false;
+
 	return a_effect.IsCompiled() && (enableSettingID == 0xFFFFFFFF || SettingManager::GetSingleton().GetValue<bool>(enableSettingID));
+}
+
+std::array<std::pair<EffectBase*, uint32_t>, 7> EffectManager::Stages()
+{
+	return { { { &enbEffectPrePass, ids.usePrePass }, { &enbDepthOfField, ids.useDepthOfField }, { &enbBloom, ids.useBloom }, { &enbLens, ids.useLens },
+		{ &enbAdaptation, ids.useAdaptation }, { &enbEffect, 0xFFFFFFFF }, { &enbEffectPostPass, ids.usePostPass } } };
+}
+
+// FO4: Skyrim always has its depth; Fallout 4's canonical depth is a copy that can be missing, so the chain says whether it reads one.
+bool EffectManager::NeedsDepth()
+{
+	for (const auto& [effect, enableSettingID] : Stages()) {
+		if (!WillEffectRun(*effect, enableSettingID) || !effect->GetEffect())
+			continue;
+
+		auto& reads = depthReads[effect];
+		if (reads.effect.get() != effect->GetEffect()) {
+			reads.effect.copy_from(effect->GetEffect());
+			reads.techniques.clear();
+		}
+
+		const auto technique = [&](ID3DX11EffectTechnique* a_technique) {
+			if (!a_technique || !a_technique->IsValid())
+				return false;
+			const auto [it, added] = reads.techniques.try_emplace(a_technique, false);
+			if (added)
+				it->second = TechniqueReadsDepth(a_technique);
+			return it->second;
+		};
+		const auto sequence = [&](const std::string& a_name) {
+			const auto it = effect->techniques.find(a_name);
+			return it != effect->techniques.end() &&
+			       std::ranges::any_of(it->second, [&](auto& a_info) { return effect->IsTechniqueEnabled(a_info) && technique(a_info.technique.get()); });
+		};
+		const auto helper = [&](const char* a_name) { return technique(effect->GetEffect()->GetTechniqueByName(a_name)); };
+
+		if (effect == &enbDepthOfField) {
+			if (helper("Aperture") || helper("ReadFocus") || helper("Focus") || sequence(enbDepthOfField.GetImageTechnique()))
+				return true;
+		} else if (effect == &enbAdaptation) {
+			if (helper("Downsample") || helper("Draw"))
+				return true;
+		} else if (sequence(effect->GetSelectedTechnique())) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool EffectManager::NeedsCamera()
+{
+	return std::ranges::any_of(Stages(), [&](const auto& a_stage) { return WillEffectRun(*a_stage.first, a_stage.second) && !a_stage.first->externBindings.empty(); });
+}
+
+// FO4: with a scaled render the game's bloom fills only part of its texture, and a clamp sampler stops at the allocation edge, not the
+// scaled viewport; the last active texels are extended in a private copy and the game's UV scale is kept, as in the earlier FO4 host.
+ID3D11ShaderResourceView* EffectManager::PadGameBloom(ID3D11ShaderResourceView* a_bloom)
+{
+	const auto resolution = cs::render::GetRenderResolution();
+	if (resolution.widthRatio >= 1.0f && resolution.heightRatio >= 1.0f)
+		return a_bloom;
+
+	D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+	a_bloom->GetDesc(&viewDesc);
+	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
+		return a_bloom;
+
+	winrt::com_ptr<ID3D11Resource> resource;
+	a_bloom->GetResource(resource.put());
+	const auto texture = resource.try_as<ID3D11Texture2D>();
+	if (!texture)
+		return a_bloom;
+
+	D3D11_TEXTURE2D_DESC desc{};
+	texture->GetDesc(&desc);
+	const uint32_t width = std::max(1u, desc.Width >> viewDesc.Texture2D.MostDetailedMip);
+	const uint32_t height = std::max(1u, desc.Height >> viewDesc.Texture2D.MostDetailedMip);
+	const uint32_t x = cs::render::ScaledExtent(width, resolution.widthRatio);
+	const uint32_t y = cs::render::ScaledExtent(height, resolution.heightRatio);
+	if (!x || !y || (x == width && y == height))
+		return a_bloom;
+
+	if (texturePaddedBloom.texture) {
+		D3D11_TEXTURE2D_DESC paddedDesc{};
+		texturePaddedBloom.texture->GetDesc(&paddedDesc);
+		if (paddedDesc.Width != width || paddedDesc.Height != height)
+			texturePaddedBloom = {};
+	}
+	if (!texturePaddedBloom.texture)
+		texturePaddedBloom = TextureManager::CreateTexture(width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "EffectManager::GameBloom");
+
+	auto context = cs::engine::GetImmediateContext();
+
+	D3D11_MAPPED_SUBRESOURCE mapped;
+	DX::ThrowIfFailed(context->Map(padBloomConstantBuffer.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
+	*static_cast<float4*>(mapped.pData) = { static_cast<float>(x - 1), static_cast<float>(y - 1), 0.0f, 0.0f };
+	context->Unmap(padBloomConstantBuffer.get(), 0);
+	ID3D11Buffer* cbs[] = { padBloomConstantBuffer.get() };
+	context->PSSetConstantBuffers(1, 1, cbs);
+
+	if (!CopyTexture(a_bloom, texturePaddedBloom.rtv.get(), false, padBloomPixelShader.get()))
+		return a_bloom;
+
+	ID3D11RenderTargetView* nullRTV = nullptr;
+	context->OMSetRenderTargets(1, &nullRTV, nullptr);
+	return texturePaddedBloom.srv.get();
+}
+
+// FO4: Skyrim's histories only start again when an effect is applied; the earlier FO4 host also started them after a resize, a game
+// reset and a skipped frame, clearing the side targets, which can hold history such as lens droplets.
+void EffectManager::ResetHistory()
+{
+	auto context = cs::engine::GetImmediateContext();
+	auto& textureManager = TextureManager::GetSingleton();
+
+	static constexpr float clearColor[4] = {};
+	for (const auto& targetName : RenderTargets) {
+		if (auto* texture = textureManager.FindCommonTexture(targetName))
+			context->ClearRenderTargetView(texture->rtv.get(), clearColor);
+	}
+
+	if (WillEffectRun(enbAdaptation, ids.useAdaptation)) {
+		static constexpr float neutralExposure[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		for (const char* name : { "TextureAdaptation", "TextureAdaptationSwap" }) {
+			if (auto* texture = textureManager.GetCommonTexture(name))
+				context->ClearRenderTargetView(texture->rtv.get(), neutralExposure);
+		}
+	}
+
+	enbDepthOfField.ResetHistory();
 }
 
 void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
@@ -1057,15 +1397,8 @@ void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
 	// FO4: the canonical cinematic depth stands where Skyrim read the main depth-stencil.
 	effect.SetShaderResourceVariable("TextureDepth", textureDepth);
 
-	static const std::string renderTargets[] = {
-		"RenderTargetRGBA32", "RenderTargetRGBA64", "RenderTargetRGBA64F",
-		"RenderTargetR16F", "RenderTargetR32F", "RenderTargetRGB32F",
-		"RenderTarget1024", "RenderTarget512", "RenderTarget256", "RenderTarget128",
-		"RenderTarget64", "RenderTarget32", "RenderTarget16"
-	};
-
 	auto& textureManager = TextureManager::GetSingleton();
-	for (const auto& targetName : renderTargets) {
+	for (const auto& targetName : RenderTargets) {
 		if (auto* texture = textureManager.FindCommonTexture(targetName))
 			effect.SetShaderResourceVariable(targetName, texture->srv.get());
 	}

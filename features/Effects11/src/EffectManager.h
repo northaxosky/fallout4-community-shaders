@@ -2,6 +2,8 @@
 
 #include <array>
 #include <mutex>
+#include <optional>
+#include <unordered_map>
 
 #include <DearModdingUI/UI.h>
 
@@ -49,8 +51,14 @@ public:
 	// Effect execution
 	/** @brief Runs the effect chain from a_input into textureOutput.
 		@return true only if textureOutput was written; false means the caller must fall back to the stock pass. */
-	// FO4: the cinematic draw hands over its scene view and the canonical depth; the game draws the real output itself.
-	bool ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11ShaderResourceView* a_depth);
+	// FO4: the cinematic draw hands over its scene view, the canonical depth and the game's own bloom and luminance; the game draws the real output itself.
+	bool ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11ShaderResourceView* a_depth, ID3D11ShaderResourceView* a_bloom, ID3D11ShaderResourceView* a_adaptation);
+
+	// FO4: the canonical depth is requested only for a chain that reads it, so the feature asks before the draw.
+	/** @brief Whether a technique that will run this frame binds TextureDepth in a vertex or pixel shader. */
+	bool NeedsDepth();
+	/** @brief Marks the chain as failed with this reason, so IsPresetLoaded is false until the next Apply. */
+	void FailChain(std::string a_error) { drawError = std::move(a_error); }
 
 	// Lifecycle
 	void Initialize();
@@ -90,6 +98,9 @@ public:
 	winrt::com_ptr<ID3D11VertexShader> copyVertexShader;
 	winrt::com_ptr<ID3D11PixelShader> copyPixelShader;
 	winrt::com_ptr<ID3D11Buffer> ditherConstantBuffer;
+	// FO4: pads the game's bloom when it fills only part of its texture; see PadGameBloom.
+	winrt::com_ptr<ID3D11PixelShader> padBloomPixelShader;
+	winrt::com_ptr<ID3D11Buffer> padBloomConstantBuffer;
 
 	// Color correction compute shader resources
 	winrt::com_ptr<ID3D11ComputeShader> colorCorrectionComputeShader;
@@ -102,6 +113,11 @@ public:
 	TextureManager::Texture textureOutput;
 	// FO4: the canonical cinematic depth of the frame being drawn; null outside ExecuteEffects.
 	ID3D11ShaderResourceView* textureDepth = nullptr;
+	// FO4: the game's bloom and luminance for a preset with UseOriginalBloom or UseOriginalAdaptation; null outside ExecuteEffects and without the switch.
+	ID3D11ShaderResourceView* textureGameBloom = nullptr;
+	ID3D11ShaderResourceView* textureGameAdaptation = nullptr;
+	// FO4: true while a frame runs that follows a resize, a game reset or a skipped frame, so the effects start their histories again.
+	bool historyReset = false;
 
 	static std::string LoadShaderFile(const char* path);
 	void CreateQuadGeometry();
@@ -128,6 +144,17 @@ public:
 	uint32_t currentWeatherID = 0;
 	uint32_t previousWeatherID = 0;
 	uint32_t frameCount = 0;
+	// FO4: what the weather selection read from the game this frame, before preset matching; the feature reports it as telemetry.
+	struct GameWeather
+	{
+		uint32_t current = 0;
+		uint32_t previous = 0;
+		uint32_t lightingTemplate = 0;
+		uint32_t roomTemplate = 0;
+		float transition = 0.0f;
+		float hour = 0.0f;
+		bool valid = false;
+	} gameWeather;
 
 	void UpdateCommonData();
 
@@ -139,6 +166,9 @@ public:
 		uint32_t useDepthOfField = 0xFFFFFFFF;
 		uint32_t usePostPass = 0xFFFFFFFF;
 		uint32_t usePrePass = 0xFFFFFFFF;
+		uint32_t useOriginalBloom = 0xFFFFFFFF;
+		uint32_t useOriginalAdaptation = 0xFFFFFFFF;
+		uint32_t enableDithering = 0xFFFFFFFF;
 
 		uint32_t enableMultipleWeathers = 0xFFFFFFFF;
 		uint32_t enableLocationWeather = 0xFFFFFFFF;
@@ -164,7 +194,8 @@ public:
 
 	/** @brief True when a usable preset is present; enbeffect.fx is required, so its absence means no preset.
 		Effects11 must stay fully inert in that case, leaving the image untouched. */
-	bool IsPresetLoaded() const { return enbEffect.IsCompiled(); }
+	// FO4: a chain that threw while drawing counts as not loaded until it is applied again.
+	bool IsPresetLoaded() const { return enbEffect.IsCompiled() && drawError.empty(); }
 
 	bool performanceMode = false;
 
@@ -199,11 +230,29 @@ private:
 	/** @brief True if the effect is compiled and its enable setting (if any) is on. */
 	bool WillEffectRun(EffectBase& effect, uint32_t enableSettingID);
 	/** @brief Sizes textureOriginal and textureOutput to the cinematic scene. @return False when the scene is not a 2D texture. */
-	bool CreateSceneTextures(ID3D11ShaderResourceView* a_input);
+	bool CreateSceneTextures(ID3D11ShaderResourceView* a_input, bool& a_resized);
+	/** @brief Every preset effect with its [EFFECT] enable setting, in execution order. */
+	std::array<std::pair<EffectBase*, uint32_t>, 7> Stages();
+	/** @brief Whether an effect that will run this frame binds the camera matrices. */
+	bool NeedsCamera();
+	/** @brief The game's bloom, copied with its last active texels extended when the game renders it into part of its texture. */
+	ID3D11ShaderResourceView* PadGameBloom(ID3D11ShaderResourceView* a_bloom);
+	/** @brief Clears the side targets and the adaptation and depth of field histories. */
+	void ResetHistory();
+	/** @brief In a skyless interior, replaces the weather pair with the weather groups of the cell's and rooms' lighting templates. */
+	void SelectInteriorTemplates(float& a_transition);
 
 	bool initialized = false;
 
-	const RE::TESWeather* cachedLastWeather = nullptr;
+	std::string drawError;
+	std::optional<uint32_t> lastFrame;
+	TextureManager::Texture texturePaddedBloom;
+	struct DepthReads
+	{
+		winrt::com_ptr<ID3DX11Effect> effect;
+		std::unordered_map<ID3DX11EffectTechnique*, bool> techniques;
+	};
+	std::unordered_map<const Effect*, DepthReads> depthReads;
 	float averageFps = 60.0f;
 	std::mutex pointerMutex;
 	DMUI_PointerState pointer{};

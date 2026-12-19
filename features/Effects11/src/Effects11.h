@@ -8,6 +8,8 @@
 
 #include <array>
 #include <atomic>
+#include <optional>
+#include <string>
 
 // FO4: an F4CS feature is a registered singleton, and the owner of a cinematic tonemap must be a ShaderInjectionFeature.
 struct Effects11 final : cs::ShaderInjectionFeature
@@ -44,12 +46,22 @@ public:
 	bool ProducesTelemetry() const override { return true; }
 	void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 
+	/** @brief Switches between Effects 11 and the pipeline that ran before it; bound to the Effects 11 toggle hotkey. */
+	void ToggleEnabled();
+	/** @brief Writes the "UseEffect" GLOBAL setting. */
+	void SetUseEffect(bool enabled);
 	/** @brief UseEffect is on in enbseries.ini; does not require a compiled preset. */
 	bool IsUseEffectEnabled() const;
 	/** @brief UseEffect on and a compiled preset is ready (Effects 11 actually drives the frame). */
 	bool IsPresetEnabled() const;
 	// FO4: Feature::IsActive is the framework's runtime state, so the preset state has its own name.
 	bool IsPresetActive() const { return presetActive; }
+
+	// FO4: the preset choice is the feature's own live F4CS setting, so the editor reads and writes it here on the UI thread.
+	/** @brief The stored preset choice: empty optional when nothing is stored, PresetManager::kLegacyPresetId for Legacy, else a library preset id. */
+	std::optional<std::string> GetStoredPreset();
+	/** @brief Stores a preset choice, or with an empty optional clears it; Prepass applies it on the next frame. */
+	void StorePreset(const std::optional<std::string>& a_id);
 
 	void CheckCommonData();
 
@@ -83,9 +95,16 @@ private:
 	std::string selectedPreset;
 	std::atomic_bool tonemapWanted{ false };
 	std::atomic_uint64_t focusFrame{ UINT64_MAX };
+	std::atomic_uint64_t unfilteredFrame{ UINT64_MAX };
 	bool clearOnExit = false;
 
 	std::atomic_uint64_t presetDraws{ 0 };
 	std::atomic_uint64_t fallbackDraws{ 0 };
+	std::atomic_uint64_t gammaDraws{ 0 };
+	std::atomic_uint64_t focusDraws{ 0 };
+	std::atomic_uint64_t blurPasses[4]{};
 	std::atomic_uint64_t interiorClears{ 0 };
+	std::atomic_uint64_t handoverClears{ 0 };
+	std::atomic_uint32_t currentWeather{ 0 }, previousWeather{ 0 }, lightingTemplate{ 0 }, roomTemplate{ 0 };
+	std::atomic<float> transition{ 0.0f }, hour{ 0.0f }, fov{ 0.0f };
 };
