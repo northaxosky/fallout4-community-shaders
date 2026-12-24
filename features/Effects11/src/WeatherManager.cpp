@@ -8,6 +8,8 @@
 #include <charconv>
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
+#include <string_view>
 
 namespace
 {
@@ -51,13 +53,14 @@ void WeatherManager::LoadWeatherList()
 	}
 
 	// Parse section names (null-separated strings)
-	// FO4: ENB keeps the first weather group that lists an ID and matches section names without case; the earlier FO4 host took
-	// the sections in name order, so the group kept does not depend on where the file puts it, and took a group number only up to
+	// FO4: ENB keeps the first weather group that lists an ID and matches section names without case. The sections are taken in
+	// name order, so the group kept does not depend on where the file puts it, and a group number counts only up to
 	// 16777215, the largest the shaders receive exactly.
 	std::vector<std::string> sectionNames;
 	for (const char* ptr = buffer.data(); *ptr != '\0'; ptr += strlen(ptr) + 1)
 		sectionNames.emplace_back(ptr);
 	std::ranges::sort(sectionNames, {}, [](const std::string& name) { return Util::ToLower(name); });
+	std::vector<char> weatherIDs(bufferSize);
 	for (const std::string& sectionName : sectionNames) {
 		// Skip non-weather sections
 		if (_strnicmp(sectionName.c_str(), "WEATHER", 7) != 0) {
@@ -73,22 +76,24 @@ void WeatherManager::LoadWeatherList()
 		// Get filename
 		char fileName[MAX_PATH] = {};
 		GetPrivateProfileStringA(sectionName.c_str(), "FileName", "", fileName, MAX_PATH, weatherListPathStr.c_str());
-		// FO4: a weather file stays inside the preset folder, as in the earlier FO4 host.
+		// FO4: a weather file stays inside the preset folder.
 		const auto relativeName = std::filesystem::path(fileName).lexically_normal();
 		if (relativeName.empty() || relativeName.has_root_path() || *relativeName.begin() == "..") {
 			continue;  // Skip empty weather entries
 		}
 
 		// Get weather IDs
-		char weatherIDsStr[1024] = {};
-		GetPrivateProfileStringA(sectionName.c_str(), "WeatherIDs", "", weatherIDsStr, 1024, weatherListPathStr.c_str());
-		if (strlen(weatherIDsStr) == 0) {
-			continue;  // Skip entries without weather IDs
+		const DWORD length = GetPrivateProfileStringA(sectionName.c_str(), "WeatherIDs", "", weatherIDs.data(), bufferSize, weatherListPathStr.c_str());
+		if (length == 0)
+			continue;
+		if (length == bufferSize - 1) {
+			L->warn("[WeatherManager] WeatherIDs too long in {}", sectionName);
+			continue;
 		}
 
 		WeatherEntry entry;
 		entry.fileName = fileName;
-		ParseWeatherIDs(weatherIDsStr, entry.weatherIDs);
+		ParseWeatherIDs(weatherIDs.data(), entry.weatherIDs);
 		std::erase_if(entry.weatherIDs, [&](uint32_t weatherID) { return weatherIDMap.contains(weatherID); });
 
 		// Load the weather file through SettingManager once for all associated IDs
@@ -145,11 +150,22 @@ void WeatherManager::ParseWeatherIDs(const std::string& weatherIDsStr, std::vect
 
 uint32_t WeatherManager::ParseHexID(const std::string& hexStr)
 {
-	if (hexStr.empty()) {
+	constexpr auto whitespace = " \t\r\n\f\v";
+	const auto first = hexStr.find_first_not_of(whitespace);
+	if (first == std::string::npos)
 		return 0;
-	}
 
-	return PresetFormID(static_cast<uint32_t>(std::stoul(hexStr, nullptr, 16)));
+	std::string_view token(hexStr.data() + first, hexStr.find_last_not_of(whitespace) - first + 1);
+	if (token.starts_with("0x") || token.starts_with("0X"))
+		token.remove_prefix(2);
+
+	uint32_t id = 0;
+	const auto end = token.data() + token.size();
+	const auto result = std::from_chars(token.data(), end, id, 16);
+	if (result.ec != std::errc() || result.ptr != end)
+		throw std::invalid_argument("Invalid hexadecimal form ID");
+
+	return PresetFormID(id);
 }
 
 void WeatherManager::LoadLocationWeather()
