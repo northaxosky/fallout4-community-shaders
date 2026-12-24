@@ -8,8 +8,8 @@
 #include <vector>
 
 // FO4: a preset's files stay as its author shipped them, so what Skyrim writes into the preset is kept as overrides in one ini
-// per preset under Documents, in the earlier FO4 host's format ([section] for enbseries.ini and <effect>.fx.ini keys,
-// [weatherNNN.section] for the weather file of that _weatherlist.ini section), and is read over the author's values.
+// per preset under Documents ([section] for enbseries.ini and <effect>.fx.ini keys, [weatherNNN.section] for the weather
+// file of that _weatherlist.ini section), and is read over the author's values.
 // ReadString, ReadInt and WriteString stand where Skyrim calls the Win32 profile functions on a preset file; Save stands for the flush.
 class PresetOverrides
 {
@@ -23,8 +23,6 @@ public:
 
 	bool WriteString(const char* a_section, const char* a_key, const char* a_value, const char* a_file);
 	bool Save();
-
-	bool ApplyTo(const std::filesystem::path& a_presetRoot) const;
 
 private:
 	std::string SectionFor(const std::filesystem::path& a_file, std::string_view a_section) const;
@@ -115,15 +113,6 @@ public:
 
 	/** @brief Folder that currently holds the active enbseries.ini + enbseries/ (library or Legacy). */
 	std::filesystem::path GetActivePresetRoot() const;
-
-	/** @brief Whether the active selection has a valid ENBSeries layout that can be exported. */
-	bool CanExportActivePreset() const;
-
-	/**
-	 * @brief Saves the live ENB settings (optional) and copies enbseries.ini + enbseries/ into destRoot.
-	 *  Only those ENB files are copied, never the whole Legacy game/Data root. No-ops when source == dest.
-	 */
-	bool ExportActivePresetTo(const std::filesystem::path& destRoot, bool saveCurrent = true);
 
 private:
 	/** @brief Whether the Legacy install lives under Data rather than the game root. */

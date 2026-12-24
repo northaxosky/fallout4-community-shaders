@@ -146,7 +146,7 @@ void PresetOverrides::CollectKeys(const std::filesystem::path& a_file, std::stri
 	std::scoped_lock lock(mutex);
 	if (const auto entries = sections.find(SectionFor(a_file, a_section)); entries != sections.end())
 		for (const auto& [key, value] : entries->second)
-			a_keys.insert(key);
+			a_keys.insert(Effect::NormalizeIniKey(key));
 }
 
 bool PresetOverrides::WriteString(const char* a_section, const char* a_key, const char* a_value, const char* a_file)
@@ -192,39 +192,6 @@ bool PresetOverrides::Save()
 	}
 	dirty = false;
 	return true;
-}
-
-bool PresetOverrides::ApplyTo(const std::filesystem::path& a_presetRoot) const
-{
-	std::scoped_lock lock(mutex);
-	const auto series = a_presetRoot / PresetManager::kEnbSeriesDirName;
-	bool ok = true;
-	for (const auto& [section, entries] : sections) {
-		auto file = a_presetRoot / PresetManager::kEnbSeriesIniName;
-		auto name = section;
-		const auto dot = section.find('.');
-		const auto weather = std::find_if(weatherSections.begin(), weatherSections.end(), [&](const auto& a_entry) { return a_entry.second == section.substr(0, dot); });
-		if (dot != std::string::npos && weather != weatherSections.end()) {
-			file = series / std::filesystem::path(weather->first).lexically_relative(FileKey(seriesPath));
-			name = section.substr(dot + 1);
-		} else if (name.ends_with(".fx")) {
-			file = series / (name + ".ini");
-		}
-		std::transform(name.begin(), name.end(), name.begin(), ::toupper);
-
-		const auto target = file.string();
-		std::vector<char> keys(65536);
-		const auto length = GetPrivateProfileStringA(name.c_str(), nullptr, "", keys.data(), static_cast<DWORD>(keys.size()), target.c_str());
-		std::map<std::string, std::string> authored;
-		for (const char* key = keys.data(); key < keys.data() + length && *key; key += strlen(key) + 1)
-			authored.try_emplace(NormaliseKey(key), key);
-		for (const auto& [key, value] : entries) {
-			const auto existing = authored.find(key);
-			ok &= WritePrivateProfileStringA(name.c_str(), (existing != authored.end() ? existing->second : key).c_str(), value.c_str(), target.c_str()) != 0;
-		}
-		WritePrivateProfileStringA(NULL, NULL, NULL, target.c_str());
-	}
-	return ok;
 }
 
 PresetManager& PresetManager::GetSingleton()
@@ -475,103 +442,4 @@ bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)
 std::filesystem::path PresetManager::GetActivePresetRoot() const
 {
 	return GetENBSeriesIniPath().parent_path();
-}
-
-bool PresetManager::CanExportActivePreset() const
-{
-	std::string reason;
-	return ValidateLibraryPreset(GetActivePresetRoot(), reason);
-}
-
-bool PresetManager::ExportActivePresetTo(const std::filesystem::path& destRoot, bool saveCurrent)
-{
-	if (destRoot.empty()) {
-		L->error("[Effects11] Export failed: destination root is empty");
-		return false;
-	}
-
-	if (!discovered)
-		DiscoverPresets();
-
-	const auto* current = FindPreset(activePresetId);
-	if (!current || !current->valid) {
-		L->error("[Effects11] Export failed: active preset '{}' is missing or invalid",
-			FormatPresetIdForLog(activePresetId));
-		return false;
-	}
-
-	if (saveCurrent && !Overlays::Manager::GetSingleton().SavePreset()) {
-		L->error("[Effects11] Export failed: the preset or an overlay could not be saved");
-		return false;
-	}
-
-	const auto sourceRoot = GetActivePresetRoot();
-	std::string sourceReason;
-	if (!ValidateLibraryPreset(sourceRoot, sourceReason)) {
-		L->error("[Effects11] Export failed: active preset root '{}' is invalid ({})",
-			Util::PathHelpers::ToUtf8(sourceRoot), sourceReason);
-		return false;
-	}
-
-	std::error_code ec;
-	if (std::filesystem::equivalent(sourceRoot, destRoot, ec)) {
-		L->info("[Effects11] Export skipped copy; '{}' is already the active preset root", Util::PathHelpers::ToUtf8(destRoot));
-		return true;
-	}
-
-	const auto srcIni = sourceRoot / kEnbSeriesIniName;
-	const auto srcSeries = sourceRoot / kEnbSeriesDirName;
-	const auto destIni = destRoot / kEnbSeriesIniName;
-	const auto destSeries = destRoot / kEnbSeriesDirName;
-
-	// FO4: the destination may hold a preset as its author shipped it, so an existing one is refused where Skyrim replaced it.
-	if (std::filesystem::exists(destIni, ec) || std::filesystem::exists(destSeries, ec)) {
-		L->error("[Effects11] Export failed: '{}' already holds a preset", Util::PathHelpers::ToUtf8(destRoot));
-		return false;
-	}
-
-	Util::FileHelpers::EnsureDirectoryExists(destRoot);
-
-	std::filesystem::copy_file(srcIni, destIni, std::filesystem::copy_options::overwrite_existing, ec);
-	if (ec) {
-		L->error("[Effects11] Export failed copying '{}': {}", Util::PathHelpers::ToUtf8(srcIni), ec.message());
-		return false;
-	}
-
-	std::filesystem::copy(srcSeries, destSeries,
-		std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
-	if (ec) {
-		L->error("[Effects11] Export failed copying '{}': {}", Util::PathHelpers::ToUtf8(srcSeries), ec.message());
-		return false;
-	}
-
-	// Optional companion file some ENB packs ship next to enbseries.ini.
-	const auto srcLocal = sourceRoot / "enblocal.ini";
-	if (std::filesystem::is_regular_file(srcLocal, ec)) {
-		std::filesystem::copy_file(srcLocal, destRoot / "enblocal.ini",
-			std::filesystem::copy_options::overwrite_existing, ec);
-		if (ec)
-			L->warn("[Effects11] Export could not copy enblocal.ini: {}", ec.message());
-	}
-
-	// FO4: the user's saved edits and overlay files live outside the preset, so the copy takes them here.
-	if (const auto userFiles = GetOverridesFolder(); std::filesystem::is_directory(userFiles, ec))
-		std::filesystem::copy(userFiles, destSeries,
-			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
-	else
-		ec.clear();
-	if (ec || !overrides.ApplyTo(destRoot)) {
-		L->error("[Effects11] Export failed writing the saved edits into '{}'", Util::PathHelpers::ToUtf8(destRoot));
-		return false;
-	}
-
-	std::string destReason;
-	if (!ValidateLibraryPreset(destRoot, destReason)) {
-		L->error("[Effects11] Export wrote an invalid layout at '{}': {}", Util::PathHelpers::ToUtf8(destRoot), destReason);
-		return false;
-	}
-
-	L->info("[Effects11] Exported active preset '{}' to '{}'",
-		FormatPresetIdForLog(activePresetId), Util::PathHelpers::ToUtf8(destRoot));
-	return true;
 }
