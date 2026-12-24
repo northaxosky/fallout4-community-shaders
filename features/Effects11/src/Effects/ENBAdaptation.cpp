@@ -8,6 +8,10 @@
 
 void ENBAdaptation::Execute()
 {
+	const auto [texturePreviousName, textureAdaptationName] = GetTextureNames();
+	const bool hasHistory = outputTextureName != nullptr;
+	outputTextureName = nullptr;
+
 	auto& textureManager = TextureManager::GetSingleton();
 
 	auto* currentSRV = textureManager.GetDownsampleTextureBlurry();
@@ -17,19 +21,18 @@ void ENBAdaptation::Execute()
 
 	SetShaderResourceVariable("TextureCurrent", currentSRV);
 
-	if (!textureCurrent.texture)
-		return;
-
-	ExecuteTechnique("Downsample", textureCurrent);
-
-	SetShaderResourceVariable("TextureCurrent", textureCurrent.srv.get());
-
-	const auto [texturePreviousName, textureAdaptationName] = GetTextureNames();
+	// Without Downsample, Draw can still sample the scene directly
+	if (textureCurrent.texture && ExecuteTechnique("Downsample", textureCurrent))
+		SetShaderResourceVariable("TextureCurrent", textureCurrent.srv.get());
 
 	// Set input texture (previous frame's adaptation value)
 	auto* texturePrevious = textureManager.GetCommonTexture(texturePreviousName);
-	if (!texturePrevious) {
+	if (!texturePrevious || !texturePrevious->rtv) {
 		return;
+	}
+	if (!hasHistory) {
+		static constexpr float neutral[4] = { 1.0f };
+		cs::engine::GetImmediateContext()->ClearRenderTargetView(texturePrevious->rtv.get(), neutral);
 	}
 	SetShaderResourceVariable("TexturePrevious", texturePrevious->srv.get());
 
@@ -38,15 +41,25 @@ void ENBAdaptation::Execute()
 	if (!textureAdaptation) {
 		return;
 	}
-	// FO4: a technique that skips its output keeps the previous exposure when the history buffers swap, as in the earlier FO4 host.
-	if (!ExecuteTechnique("Draw", *textureAdaptation))
-		cs::engine::GetImmediateContext()->CopyResource(textureAdaptation->texture.get(), texturePrevious->texture.get());
+	if (ExecuteTechnique("Draw", *textureAdaptation))
+		outputTextureName = textureAdaptationName;
+	// FO4: Fallout 4 presets can switch Draw off through its UIBinding to hold the exposure, so the last result stays the output.
+	else if (hasHistory)
+		outputTextureName = texturePreviousName;
 }
 
-std::pair<const char*, const char*> ENBAdaptation::GetTextureNames()
+std::pair<const char*, const char*> ENBAdaptation::GetTextureNames() const
 {
-	const bool swap = (TextureManager::GetSingleton().GetTextureSwap() & 1) != 0;
+	const bool swap = outputTextureName && std::string_view(outputTextureName) == "TextureAdaptationSwap";
 	return swap ? std::pair{ "TextureAdaptationSwap", "TextureAdaptation" } : std::pair{ "TextureAdaptation", "TextureAdaptationSwap" };
+}
+
+ID3D11ShaderResourceView* ENBAdaptation::GetOutputSRV() const
+{
+	if (!outputTextureName)
+		return nullptr;
+	auto* texture = TextureManager::GetSingleton().FindCommonTexture(outputTextureName);
+	return texture ? texture->srv.get() : nullptr;
 }
 
 void ENBAdaptation::UpdateEffectVariables()
@@ -65,22 +78,20 @@ void ENBAdaptation::UpdateEffectVariables()
 	auto forceMinMaxValues = settingManager.GetValue<bool>(idForceMinMax);
 
 	float adaptationTime = settingManager.GetValue<float>(idAdaptTime);
-	// FO4: the frame time is the chain's own Timer.w, the wall-clock delta the earlier FO4 host used.
+	// FO4: the frame time is the chain's own Timer.w, a wall-clock delta.
 	float deltaTime = EffectManager::GetSingleton().GetCommonData().timer[3];
 
 	float4 adaptationParameters{};
 	adaptationParameters.x = !forceMinMaxValues ? 0.0f : settingManager.GetValue<float>(idAdaptMin);
 	adaptationParameters.y = !forceMinMaxValues ? 65535.0f : settingManager.GetValue<float>(idAdaptMax);
 	adaptationParameters.z = settingManager.GetValue<float>(idAdaptSens);
-	adaptationParameters.w = std::clamp((adaptationTime > 0.0f) ? (deltaTime / adaptationTime) : 1.0f, 0.0f, 1.0f);
-	// FO4: after a resize, a game reset or a skipped frame the exposure takes the current value at once, as in the earlier FO4 host.
-	if (EffectManager::GetSingleton().historyReset)
-		adaptationParameters.w = 1.0f;
+	adaptationParameters.w = outputTextureName && adaptationTime > 0.0f ? std::clamp(deltaTime / adaptationTime, 0.0f, 1.0f) : 1.0f;
 
 	SetVectorVariable("AdaptationParameters", &adaptationParameters, sizeof(adaptationParameters));
 }
 
 void ENBAdaptation::CreateEffectTextures()
 {
+	outputTextureName = nullptr;
 	textureCurrent = CreateTexture(16, 16, DXGI_FORMAT_R32_FLOAT, "ENBAdaptation::TextureCurrent");
 }
