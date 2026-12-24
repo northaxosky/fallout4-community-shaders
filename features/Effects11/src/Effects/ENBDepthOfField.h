@@ -19,7 +19,8 @@ public:
 	/** @brief Makes the next frame clear the aperture and focus histories and skip their blending, and drops the published aperture. */
 	void ResetHistory()
 	{
-		historyValid = false;
+		apertureValid = false;
+		focusValid = false;
 		apertureSRV = nullptr;
 	}
 	/** @brief The technique Execute draws the image with: the selected one, or the fallback when no UIName technique exists. */
@@ -33,9 +34,11 @@ private:
 	uint32_t idFocusingTime = 0xFFFFFFFF;
 	uint32_t idEnableAdaptation = 0xFFFFFFFF;
 	bool idsCached = false;
-	bool historyValid = false;
+	bool apertureValid = false;
+	bool focusValid = false;
 	std::string fallbackTechnique;
 
 	ID3D11ShaderResourceView* apertureSRV = nullptr;
 	uint32_t apertureFrame = UINT32_MAX;
+	bool swapHistory = false;
 };

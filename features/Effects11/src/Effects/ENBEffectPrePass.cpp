@@ -18,7 +18,7 @@ void ENBEffectPrePass::Execute()
 
 	auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), textureOriginal.srv.get(), *textureHDRTemp, *textureHDRTemp2);
 
-	// FO4: the result becomes the scene every later stage reads, as the earlier FO4 host chained it.
+	// FO4: the result becomes the scene every later stage reads.
 	if (executed && (inOutput || inTemp)) {
 		auto* result = inOutput ? textureHDRTemp : textureHDRTemp2;
 		effectManager.CopyToTarget(result->texture.get(), result->srv.get(), textureOriginal.texture.get(), textureOriginal.rtv.get());
