@@ -107,7 +107,7 @@ void Effects11::OnD3D11Ready(IDXGIAdapter*, ID3D11Device*)
 	const auto fade = cs::util::CompilePixelShader("Effects11/CinematicFade", L"Data\\Shaders\\FO4\\Effects11\\Tonemap.ps.hlsl", { { runtime, "1" }, { "FADE", "1" } });
 	// FO4: Fallout 4 applies the image space's LUT in the gamma pass after the cinematic draw; a preset without UseOriginalColorFilter gets that pass without the LUT.
 	const auto gamma = cs::util::CompilePixelShader("Effects11/Gamma", L"Data\\Shaders\\FO4\\Effects11\\Tonemap.ps.hlsl", { { runtime, "1" }, { "FO4_UNFILTERED_GAMMA", "1" } });
-	// FO4: the game's four depth-of-field composites are counted as they are bypassed, as in the earlier FO4 host.
+	// FO4: the game's four depth-of-field composites are counted as they are bypassed.
 	static constexpr auto bindDof = [](size_t a_index) noexcept {
 		auto* self = GetSingleton();
 		++self->blurPasses[a_index];
@@ -174,7 +174,7 @@ void Effects11::SyncPresetActive()
 
 void Effects11::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 {
-	// FO4: the in-game test harness reads these fields under the names the earlier FO4 host gave them.
+	// FO4: the in-game test harness reads these field names.
 	a_sink.Field("dof_bypass_draws", focusDraws.load(std::memory_order_relaxed))
 		.Field("depth", blurPasses[0].load(std::memory_order_relaxed))
 		.Field("depth_fog", blurPasses[1].load(std::memory_order_relaxed))
@@ -231,7 +231,7 @@ bool Effects11::WantsTonemapOwnership()
 	if (!effectManager.IsInitialized() || !effectManager.IsPresetLoaded())
 		return false;
 
-	return enableEffect && !SettingManager::GetSingleton().GetValue<bool>("UseOriginalPostProcessing", "EFFECT");
+	return enableEffect && !effectManager.enbEffect.LeavesFrameToGame();
 }
 
 bool Effects11::RenderTonemap(ID3D11DeviceContext* a_context)
@@ -256,7 +256,7 @@ bool Effects11::RenderTonemap(ID3D11DeviceContext* a_context)
 	bloom.attach(inputs[REX::FModule::IsRuntimeOG() ? 0 : 1]);
 	adaptation.attach(inputs[2]);
 
-	// FO4: this runs inside the game's own draw, so a chain that throws leaves the frame to the game's curve and stays off until the preset is reloaded, as in the earlier FO4 host.
+	// FO4: this runs inside the game's own draw, so a chain that throws leaves the frame to the game's curve and stays off until the preset is reloaded.
 	const auto fail = [&](const char* a_error) {
 		effectManager.FailChain(a_error);
 		L->error("Effects11 draw failed. {}", a_error);

@@ -57,7 +57,7 @@ namespace
 		"RenderTarget64", "RenderTarget32", "RenderTarget16"
 	};
 
-	// FO4: a technique needs the cinematic depth when a vertex or pixel shader of one of its passes binds TextureDepth, as the earlier FO4 host read it.
+	// FO4: a technique needs the cinematic depth when a vertex or pixel shader of one of its passes binds TextureDepth.
 	bool TechniqueReadsDepth(ID3DX11EffectTechnique* a_technique)
 	{
 		D3DX11_TECHNIQUE_DESC techDesc{};
@@ -89,8 +89,8 @@ namespace
 		return false;
 	}
 
-	// FO4: XRMR's optional LNAM is on the room reference, not Sky::extLightingOverride. The earlier FO4 host verified this layout
-	// against the records on 1.11.240 only, so SelectInteriorTemplates reads it on that runtime alone.
+	// FO4: XRMR's optional LNAM is on the room reference, not Sky::extLightingOverride. This layout
+	// is known on 1.11.240 only, so SelectInteriorTemplates reads it on that runtime alone.
 	struct RoomLighting
 	{
 		std::byte pad[0x28];
@@ -562,7 +562,7 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	if (!IsPresetLoaded())
 		return false;
 
-	// FO4: the game's curve draws the frame when the chain would read a depth, camera, bloom or luminance input the game did not give, as in the earlier FO4 host.
+	// FO4: the game's curve draws the frame when the chain would read a depth, camera, bloom or luminance input the game did not give.
 	auto& settingManager = SettingManager::GetSingleton();
 	const bool originalBloom = settingManager.GetValue<bool>(ids.useOriginalBloom);
 	const bool originalAdaptation = settingManager.GetValue<bool>(ids.useOriginalAdaptation);
@@ -585,13 +585,12 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	// FO4: the game still draws its own pass after the chain, and after a chain that threw, so its state is put back on every way out.
 	const REX::TScopeExit restoreState{ [&] {
 		textureDepth = textureGameBloom = textureGameAdaptation = nullptr;
-		historyReset = false;
 		stateBackup.Restore(context);
 		stateBackup.Release();
 	} };
 
-	// FO4: a resize, a game reset, the first frame and a skipped frame all leave histories that describe another image, as in the earlier FO4 host.
-	historyReset = resized || frameState.HasReset() || !lastFrame || *lastFrame + 1 != frameState.engineFrame;
+	// FO4: a resize, a game reset, the first frame and a skipped frame all leave histories that describe another image.
+	const bool historyReset = resized || frameState.HasReset() || !lastFrame || *lastFrame + 1 != frameState.engineFrame;
 
 	// FO4: an effect's own textures can be sized from the common ones (the postpass scratch copy), so they are made again when the scene size changes.
 	if (resized) {
@@ -645,8 +644,6 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	ExecuteEffect(enbAdaptation, ids.useAdaptation);
 	ExecuteEffect(enbEffect);
 	ExecuteEffect(enbEffectPostPass, ids.usePostPass);
-
-	textureManager.IncrementTextureSwap();
 
 	auto* textureSDRTemp = textureManager.GetCommonTexture("TextureSDRTemp");
 	bool wroteOutput = false;
@@ -933,7 +930,7 @@ void EffectManager::UpdateCommonData()
 	commonData = {};
 	currentWeatherID = previousWeatherID = 0;
 
-	// FO4: weather, game hour and interior state come from the F4CS accessors the earlier FO4 host used.
+	// FO4: weather, game hour and interior state come from the F4CS accessors.
 	const auto weather = cs::engine::SnapshotWeather();
 	const float gameHour = cs::engine::GetGameHour().value_or(12.0f);
 	const GameWeather lastGameWeather = std::exchange(gameWeather, {});
@@ -942,7 +939,7 @@ void EffectManager::UpdateCommonData()
 
 	// Update timer
 	{
-		// FO4: presets are timed with the wall clock, as in the earlier FO4 host.
+		// FO4: presets are timed with the wall clock.
 		static auto lastTime = std::chrono::steady_clock::now();
 		const auto now = std::chrono::steady_clock::now();
 		auto delta = std::chrono::duration<float>(now - lastTime).count();
@@ -961,7 +958,7 @@ void EffectManager::UpdateCommonData()
 
 		commonData.timer[0] = modifiedTimer;
 		commonData.timer[1] = averageFps;
-		// FO4: Timer.z is the engine's frame number, as in the earlier FO4 host; the chain's own count below only seeds the dither.
+		// FO4: Timer.z is the engine's frame number; the chain's own count below only seeds the dither.
 		commonData.timer[2] = static_cast<float>(cs::render::GetFrameState().engineFrame % 9999);
 		commonData.timer[3] = delta;
 
@@ -972,7 +969,7 @@ void EffectManager::UpdateCommonData()
 	{
 		if (weather.current || weather.previous) {
 			// FO4: Fallout 4 clears lastWeather once a transition ends, where Skyrim keeps it. One cleared while the transition still runs is
-			// taken from the last frame, and a settled weather is its own outgoing weather, as in the earlier FO4 host.
+			// taken from the last frame, and a settled weather is its own outgoing weather.
 			gameWeather.current = weather.current ? weather.current->GetFormID() : 0;
 			gameWeather.previous = weather.previous ? weather.previous->GetFormID() : 0;
 			if (!gameWeather.previous && weather.transitionPct < 1.0f && lastGameWeather.valid && !cs::render::GetFrameState().HasReset())
@@ -988,7 +985,7 @@ void EffectManager::UpdateCommonData()
 		}
 
 		// FO4: a cell can be drawn with no weather set, which Skyrim does not expect; the preset still gets the transition, the hour and
-		// the interior's lighting template, as in the earlier FO4 host.
+		// the interior's lighting template.
 		auto& weatherManager = WeatherManager::GetSingleton();
 		float transition = weather.transitionPct;
 		SelectInteriorTemplates(transition);
@@ -1088,8 +1085,8 @@ void EffectManager::UpdateCommonData()
 			if (powDay > FLT_MIN) {
 				const float complement = 1.0f - powDay;
 
-				// FO4: a preset's DayTime can sit next to dawn, dusk or night instead of sunrise or sunset; as in the earlier FO4 host the period
-				// blended with day takes the complement, whichever it is, so the weights still add up to one.
+				// FO4: a preset's DayTime can sit next to dawn, dusk or night instead of sunrise or sunset, so the period
+				// blended with day takes the complement, whichever it is, and the weights still add up to one.
 				const int other = currentFactor == static_cast<int>(TimeOfDayFactorIndex::Day) ? nextFactor : currentFactor;
 				if (other != static_cast<int>(TimeOfDayFactorIndex::Day)) {
 					factors[other] = std::clamp(complement, 0.0f, 1.0f);
@@ -1140,7 +1137,7 @@ void EffectManager::UpdateCommonData()
 }
 
 // FO4: a skyless interior has no weather of its own, so the cell's lighting template, and on 1.11.240 the room's, selects the weather
-// group unless the location is mapped explicitly, as in the earlier FO4 host. Each end of a room transition may fall back to the cell's
+// group unless the location is mapped explicitly. Each end of a room transition may fall back to the cell's
 // template, and that blend is not carried into a weather transition.
 void EffectManager::SelectInteriorTemplates(float& a_transition)
 {
@@ -1228,7 +1225,7 @@ void EffectManager::UpdateCursorData()
 
 void EffectManager::UpdateLightParameters()
 {
-	// FO4: sun direction, visibility and the camera come from the F4CS accessors the earlier FO4 host used.
+	// FO4: sun direction, visibility and the camera come from the F4CS accessors.
 	float3 sunDirection;
 	if (cs::engine::IsInterior() || cs::engine::IsSkyHidden() || !cs::engine::TryGetSunDiscDirectionWS(sunDirection.x, sunDirection.y, sunDirection.z))
 		return;
@@ -1302,7 +1299,7 @@ bool EffectManager::NeedsDepth()
 		} else if (effect == &enbAdaptation) {
 			if (helper("Downsample") || helper("Draw"))
 				return true;
-		} else if (sequence(effect->GetSelectedTechnique())) {
+		} else if (sequence(effect == &enbEffect ? enbEffect.GetImageTechnique() : effect->GetSelectedTechnique())) {
 			return true;
 		}
 	}
@@ -1315,7 +1312,7 @@ bool EffectManager::NeedsCamera()
 }
 
 // FO4: with a scaled render the game's bloom fills only part of its texture, and a clamp sampler stops at the allocation edge, not the
-// scaled viewport; the last active texels are extended in a private copy and the game's UV scale is kept, as in the earlier FO4 host.
+// scaled viewport; the last active texels are extended in a private copy and the game's UV scale is kept.
 ID3D11ShaderResourceView* EffectManager::PadGameBloom(ID3D11ShaderResourceView* a_bloom)
 {
 	const auto resolution = cs::render::GetRenderResolution();
@@ -1368,7 +1365,7 @@ ID3D11ShaderResourceView* EffectManager::PadGameBloom(ID3D11ShaderResourceView* 
 	return texturePaddedBloom.srv.get();
 }
 
-// FO4: Skyrim's histories only start again when an effect is applied; the earlier FO4 host also started them after a resize, a game
+// FO4: Skyrim's histories only start again when an effect is applied; here they also start after a resize, a game
 // reset and a skipped frame, clearing the side targets, which can hold history such as lens droplets.
 void EffectManager::ResetHistory()
 {
@@ -1381,14 +1378,7 @@ void EffectManager::ResetHistory()
 			context->ClearRenderTargetView(texture->rtv.get(), clearColor);
 	}
 
-	// FO4: an exposure history that exists is cleared even while the adaptation stage is switched off, so switching it on later does not show the exposure from before the cut.
-	const bool adaptationRuns = WillEffectRun(enbAdaptation, ids.useAdaptation);
-	static constexpr float neutralExposure[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-	for (const char* name : { "TextureAdaptation", "TextureAdaptationSwap" }) {
-		if (auto* texture = adaptationRuns ? textureManager.GetCommonTexture(name) : textureManager.FindCommonTexture(name))
-			context->ClearRenderTargetView(texture->rtv.get(), neutralExposure);
-	}
-
+	enbAdaptation.ResetHistory();
 	enbDepthOfField.ResetHistory();
 }
 
@@ -1432,23 +1422,21 @@ void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
 	if (&effect != &enbDepthOfField)
 		effect.SetShaderResourceVariable("TextureAperture", enbDepthOfField.GetApertureSRV());
 
-	// FO4: the earlier FO4 host gave every stage the bloom, lens and adaptation results that exist when the stage runs, where Skyrim binds
-	// them for enbeffect.fx and the depth of field alone; a Fallout 4 prepass or postpass that samples them read nothing.
+	// FO4: every stage gets the bloom, lens and adaptation results that exist when it runs, where Skyrim binds them for enbeffect.fx and
+	// depth of field alone, because Fallout 4 prepass and postpass files sample them.
 	const auto stages = Stages();
 	const auto position = [&](const Effect* a_stage) {
 		return std::ranges::find(stages, a_stage, [](const auto& a_entry) { return static_cast<const Effect*>(a_entry.first); }) - stages.begin();
 	};
-	const auto result = [&](EffectBase& a_stage, uint32_t a_setting, const char* a_texture, const char* a_earlier) -> ID3D11ShaderResourceView* {
-		const char* name = position(&effect) > position(&a_stage) ? a_texture : a_earlier;
-		auto* texture = name && WillEffectRun(a_stage, a_setting) ? textureManager.FindCommonTexture(name) : nullptr;
+	const auto result = [&](auto& a_stage, uint32_t a_setting, const char* a_texture) -> ID3D11ShaderResourceView* {
+		const bool available = position(&effect) > position(&a_stage) && WillEffectRun(a_stage, a_setting) && a_stage.HasOutput();
+		auto* texture = available ? textureManager.FindCommonTexture(a_texture) : nullptr;
 		return texture ? texture->srv.get() : nullptr;
 	};
-	const bool swap = (textureManager.GetTextureSwap() & 1) != 0;
-	const char* adaptationCurrent = swap ? "TextureAdaptation" : "TextureAdaptationSwap";
-	const char* adaptationPrevious = swap ? "TextureAdaptationSwap" : "TextureAdaptation";
-	effect.SetShaderResourceVariable("TextureBloom", textureGameBloom ? textureGameBloom : result(enbBloom, ids.useBloom, "TextureBloom", nullptr));
-	effect.SetShaderResourceVariable("TextureLens", result(enbLens, ids.useLens, "TextureLens", nullptr));
-	effect.SetShaderResourceVariable("TextureAdaptation", textureGameAdaptation ? textureGameAdaptation : result(enbAdaptation, ids.useAdaptation, adaptationCurrent, adaptationPrevious));
+	effect.SetShaderResourceVariable("TextureBloom", textureGameBloom ? textureGameBloom : result(enbBloom, ids.useBloom, "TextureBloom"));
+	effect.SetShaderResourceVariable("TextureLens", result(enbLens, ids.useLens, "TextureLens"));
+	auto* adaptation = WillEffectRun(enbAdaptation, ids.useAdaptation) ? enbAdaptation.GetOutputSRV() : nullptr;
+	effect.SetShaderResourceVariable("TextureAdaptation", textureGameAdaptation ? textureGameAdaptation : adaptation);
 }
 
 void EffectManager::CopyToTarget(ID3D11Texture2D* a_source, ID3D11ShaderResourceView* a_sourceSRV, ID3D11Texture2D* a_dest, ID3D11RenderTargetView* a_destRTV)

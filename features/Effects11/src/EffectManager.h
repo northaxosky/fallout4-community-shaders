@@ -116,8 +116,6 @@ public:
 	// FO4: the game's bloom and luminance for a preset with UseOriginalBloom or UseOriginalAdaptation; null outside ExecuteEffects and without the switch.
 	ID3D11ShaderResourceView* textureGameBloom = nullptr;
 	ID3D11ShaderResourceView* textureGameAdaptation = nullptr;
-	// FO4: true while a frame runs that follows a resize, a game reset or a skipped frame, so the effects start their histories again.
-	bool historyReset = false;
 
 	static std::string LoadShaderFile(const char* path);
 	void CreateQuadGeometry();
