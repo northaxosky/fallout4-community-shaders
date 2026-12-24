@@ -869,10 +869,10 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 		}
 	}
 
-	// FO4: in Skyrim rain is drawn by Rain Refraction; F4CS has no such feature, so this section is never usable.
+	// FO4: in Skyrim rain is drawn by Real Rain; F4CS has no such feature, so this section is never usable.
 	const bool usable = a_category != "RAIN";
 	if (!usable)
-		Util::Text::WrappedWarning("%s", "Rain is unavailable: Fallout 4 Community Shaders has no Rain Refraction feature");
+		Util::Text::WrappedWarning("%s", "Rain is unavailable: Fallout 4 Community Shaders has no Real Rain feature");
 
 	if (weatherAware)
 		DrawCategoryWeatherToggle(a_category);
@@ -1688,7 +1688,7 @@ void Effects11Editor::DrawLauncher()
 }
 
 // FO4: addition. Skyrim lists and switches Effects 11 presets on its unified Presets page, which F4CS does not have,
-// so the feature page carries the selector, with rescan and reload, as the earlier FO4 host's page did.
+// so the feature page carries the selector, with rescan and reload.
 void Effects11Editor::DrawPresetSelector()
 {
 	auto& presetManager = PresetManager::GetSingleton();
