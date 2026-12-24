@@ -40,7 +40,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [CS Editor](deviations/CSEditor.md) | Port | Weather picker, lock, time controls, weather panels and per-weather feature overrides; template/imagespace/godray editors, light editor and shell pending | N/A: Skyrim VL noise fields | Pt | H | L | High |
 | [Cloud Shadows](deviations/CloudShadows.md) | Mixed | Layer-cube producer, DFLight directional receivers, Water sun specular, lit Effect sun term; cloud self-shadowing pending | Ext: particle sun term. N/A: legacy VL consumer, BSParticleShader (never drawn) | Pt | H | L | High |
 | [Dynamic Cubemaps](deviations/DynamicCubemaps.md) | Mixed | Capture/filter/inference, water, Vanilla PBR environment source, Skylighting/IBL-specular providers, Creator tool | Ext: authored sentinel/reflectance selection, FO4 material workflow | Pt | H | S/M | High |
-| Effects11 | Port | `.fx` host and effect chain, color correction, editor, weather/light controls, volumetric rays, water shore fade/sun specular | N/A: ENB preset/binary compatibility | NS | H | L | Med |
+| [Effects11](deviations/Effects11.md) | Port | `.fx` host and effect chain, color correction, weather selection, presets, overlays and editor; sky, fog, light and water controls and volumetric rays pending | N/A: ENB binary compatibility | Pt | H | L | Med |
 | Exponential Height Fog | Superseded | — | Superseded: Physical Sky's shared volume stops its standalone renderer and takes its fog layers. N/A: standalone analytic fog (FO4's native height fog) and volumetric sun (GFSDK godrays) | — | L | — | High |
 | [Extended Materials](deviations/ExtendedMaterials.md) | Mixed | Object POM + contact refinement, warping fix, terrain POM/height blend (height from `_s` alpha) | Ext: complex envmask material; sun parallax soft shadows (done). N/A: point-light parallax shadows | Pt | H | M | Med |
 | Extended Translucency | N/A | — | N/A: FO4 never forward-renders lit alpha-blended world geometry; vanilla has no translucent lit fabric | — | L | — | High |
@@ -59,7 +59,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Post Processing | Port | Camera effects, color grading/LUT, vignette, bloom, glare/flare, physical lens, exposure, DoF, motion blur at the HDR-to-LDR tonemap attachment | N/A: imagespace debug view and mode switch | NS | M | L | Low |
 | Procedural Aurora | N/A | — | N/A: FO4 has no vanilla aurora; its aurora slot hosts only radstorm and MQ203 sky effects, so upstream's `Aurora*` ribbon test never matches | — | L | — | High |
 | Procedural Sun | Superseded | — | Superseded: Physical Sky's procedural sun disc | — | L | — | High |
-| Rain Refraction | Port | Rain-drop refraction texture and Effect `ENVCUBE_RAIN` consumer; needs Dynamic Cubemaps and Light Limit Fix's clustered lights; held until upstream draft PR #3420 (Real Rain replaces it) merges or closes | — | NS | M | M | Med |
+| Real Rain | Port | Refractive drops, rain shells, gusts and storm curtains, Effects11 `[RAIN]` keys; replaces Rain Refraction; needs Dynamic Cubemaps and Light Limit Fix's clustered lights | — | NS | M | M | Med |
 | [Remote Control](deviations/RemoteControl.md) | Port | DevBench C-ABI bridge; feature, settings, inspection, shader-cache and RenderDoc and screenshot capture and NvPerf and dev-flag tools and events | — | Pt | H | M | High |
 | Scene Manager | Port | Folded into CS Editor: location, time-of-day and interior scopes, preset export | — | NS | M | M/L | Med |
 | [Screen Space GI](deviations/ScreenSpaceGI.md) | Port | AO, GI, temporal, specular GI, vertex AO (relocated), provider wiring; non-cube specular adapters held until upstream PR #2573 (diffuse-only SSGI, specular in a new SSR feature) merges or closes | — | Pt | H | M | High |
@@ -97,7 +97,7 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
 - **Subsurface Scattering.** Replace FO4's fixed second-composite blur with upstream separable/Burley on
   native class-5 eligibility and a per-draw Human/Base profile from race keywords; never stack both.
 - **Light Limit Fix.** Opaque surfaces keep FO4's native tiled lighting (625 lights, 127 per tile). Forward
-  consumers (Effect, Water; Rain Refraction pending) read a clustered grid of every nearby light, with
+  consumers (Effect, Water; Real Rain pending) read a clustered grid of every nearby light, with
   portal-strict lights bound to rooms. Shadow-casting lights light effects and water through a per-light
   local shadow copied from the engine map right after it renders (opt-in).
 - **Grass.** Grass wind/collision/placement is already reconstructed in `DFPrepass.hlsl`; remaining stock
@@ -107,7 +107,8 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
   Lighting off. Open: turn the GFSDK sun godrays off or dim them while Physical Sky runs.
 - **Shadow receivers.** Water has no refraction sun term and takes shadows on its sun specular only; particles
   draw through Effect PARTICLES, so upstream's particle shadow consumer needs an FO4 sun term (extension).
-- **Effects11.** Replaces ENB's enbeffect natively; ColorCorrection can ship first.
+- **Effects11.** Runs a preset's `.fx` files on the cinematic tonemap draw; its sky, fog, light and water
+  controls still need FO4 consumers.
 
 ## Port order
 
@@ -126,9 +127,9 @@ features' pending slices are in rows and deviation records.
 - Scene Manager scopes (M/L): CS Editor follow-on.
 - Skin delta (M): upstream beta.
 - Physical Sky with the shared Atmosphere and Fog volume and Exponential Height Fog's layers (L): upstream beta.
-- Real Rain (M): after upstream PR #3420 merges; Rain Refraction instead if it closes.
+- Real Rain (M).
 - Interior Sun (M/L): `feat/interior-sun`; lands with window shadows after upstream PR #3417 merges.
-- Effects11 and Post Processing (L): churning upstream; alternative modes sharing the HDR-to-LDR tonemap.
+- Post Processing (L): churning upstream; an alternative mode to Effects11 sharing the HDR-to-LDR tonemap.
 
 ## Extension slices
 
