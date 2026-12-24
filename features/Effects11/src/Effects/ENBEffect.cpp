@@ -7,6 +7,24 @@
 #include "RE/I/ImageSpaceManager.h"
 #include "Render/RenderExtents.h"
 
+static constexpr auto OriginalTechnique = "ORIGINALPOSTPROCESS";
+
+static bool UseOriginalPostProcessing()
+{
+	return SettingManager::GetSingleton().GetValue<bool>("UseOriginalPostProcessing", "EFFECT");
+}
+
+// FO4: Fallout 4 presets keep this technique for UseOriginalPostProcessing, so it draws and the other stages still run, where Skyrim stops the chain.
+std::string ENBEffect::GetImageTechnique() const
+{
+	return UseOriginalPostProcessing() && techniques.contains(OriginalTechnique) ? OriginalTechnique : GetSelectedTechnique();
+}
+
+bool ENBEffect::LeavesFrameToGame() const
+{
+	return UseOriginalPostProcessing() && !techniques.contains(OriginalTechnique);
+}
+
 void ENBEffect::Execute()
 {
 	auto& textureManager = TextureManager::GetSingleton();
@@ -26,7 +44,7 @@ void ENBEffect::Execute()
 	}
 
 	// Execute with: input (16bit HDR), output (10bit SDR), temp (10bit SDR)
-	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), textureOriginal.srv.get(), *textureSDRTemp, *textureSDRTemp2);
+	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetImageTechnique(), textureOriginal.srv.get(), *textureSDRTemp, *textureSDRTemp2);
 
 	if (executed && !inOutput) {
 		textureManager.SwapTextures("TextureSDRTemp", "TextureSDRTemp2");
@@ -38,7 +56,7 @@ void ENBEffect::Execute()
 
 void ENBEffect::UpdateEffectVariables()
 {
-	// FO4: Fallout 4 presets read Params01 in the layout of the game's ISHDR constants, as the earlier FO4 host filled it.
+	// FO4: Fallout 4 presets read Params01 in the layout of the game's ISHDR constants.
 	// Rows 1, 2, 4 and 6 are neutral until image-space data exists. Row 4 is the bloom UV scale: 1 for the preset's own bloom,
 	// which fills its 1024 target, and the render ratio for the game's bloom under UseOriginalBloom (OG presets read zw, NG
 	// and AE read xy). Row 5 stays zero because the game's shader applies the fade after the preset, which reads the amount
@@ -75,7 +93,7 @@ void ENBEffect::UpdateEffectVariables()
 		FO4FadeAmount = data.modData.fadeAmount;
 	}
 
-	// FO4: only the rows the preset declares are written, as in the earlier FO4 host.
+	// FO4: only the rows the preset declares are written.
 	if (auto* params01 = GetCachedVariable("Params01"); params01 && params01->IsValid()) {
 		D3DX11_EFFECT_TYPE_DESC type{};
 		if (SUCCEEDED(params01->GetType()->GetDesc(&type)) && type.Type == D3D_SVT_FLOAT && type.Columns == 4 && type.Rows == 1 && type.Elements)
@@ -111,11 +129,11 @@ void ENBEffect::UpdateEffectVariables()
 		SetShaderResourceVariable(shaderVar, srv);
 	};
 
-	bindTextureIfEnabled(effectManager.enbBloom.IsCompiled() ? idEnableBloom : 0xFFFFFFFF, "TextureBloom", "TextureBloom");
-	bindTextureIfEnabled(effectManager.enbLens.IsCompiled() ? idEnableLens : 0xFFFFFFFF, "TextureLens", "TextureLens");
+	bindTextureIfEnabled(effectManager.enbBloom.IsCompiled() && effectManager.enbBloom.HasOutput() ? idEnableBloom : 0xFFFFFFFF, "TextureBloom", "TextureBloom");
+	bindTextureIfEnabled(effectManager.enbLens.IsCompiled() && effectManager.enbLens.HasOutput() ? idEnableLens : 0xFFFFFFFF, "TextureLens", "TextureLens");
 
-	const char* adaptationTexName = (textureManager.GetTextureSwap() & 1) ? "TextureAdaptation" : "TextureAdaptationSwap";
-	bindTextureIfEnabled(effectManager.enbAdaptation.IsCompiled() ? idEnableAdaptation : 0xFFFFFFFF, "TextureAdaptation", adaptationTexName);
+	const bool useAdaptation = idEnableAdaptation != 0xFFFFFFFF && settingManager.GetValue<bool>(idEnableAdaptation) && effectManager.enbAdaptation.IsCompiled();
+	SetShaderResourceVariable("TextureAdaptation", useAdaptation ? effectManager.enbAdaptation.GetOutputSRV() : nullptr);
 
 	// FO4: with UseOriginalBloom or UseOriginalAdaptation the preset reads the game's own bloom and luminance, whatever its Enable keys say.
 	if (effectManager.textureGameBloom)

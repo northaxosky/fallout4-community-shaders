@@ -32,7 +32,7 @@ public:
 	bool IsCompiled() const { return filePresent && errors.empty(); }
 	bool IsFilePresent() const { return filePresent; }
 	const std::vector<std::string>& GetErrors() const { return errors; }
-	// FO4: what the earlier FO4 host reported without failing the load: a missing texture, an unsupported RenderTarget name.
+	// FO4: problems reported without failing the load: a missing texture, an unsupported RenderTarget name.
 	const std::vector<std::string>& GetWarnings() const { return warnings; }
 
 	/** @brief Absolute path of this effect's .fx file inside the resolved preset folder. */
@@ -151,6 +151,10 @@ public:
 		bool isDefine = false;
 		bool isHidden = false;
 		bool isTopLevel = false;
+		bool hasRootAlias = false;   ///< Unambiguous ungrouped address for weather files and overlays after group recovery.
+		std::string componentAlias;  ///< Legacy component prefix for base INI reads only.
+		std::string legacyKey;       ///< Previous double-prefixed address, when unambiguous.
+		bool useLegacyKey[4]{};      ///< Keep existing base edits at their original keys, per component.
 		std::string uniqueName;
 		std::vector<UIBindingInfo> uiBindings;
 		bool ignorePerfMode = false;
@@ -176,7 +180,7 @@ public:
 	static int GetComponentCount(UIVariableType type);
 	/** @brief The ini key a variable is saved under: its UniqueName, else Group.UIName. */
 	static std::string GetVariableIniKey(const UIVariable& uiVar);
-	/** @brief Removes spaces around dots, which D3DPreprocess and ENB's #x place differently. */
+	/** @brief Matches INI keys regardless of case and spaces around dots. */
 	static std::string NormalizeIniKey(std::string_view key);
 	static void CaptureBaseValue(UIVariable& uiVar);
 	/** @brief Records the current value as the shader default. Only meaningful before the ini is applied. */
@@ -292,7 +296,7 @@ public:
 	bool SetVectorVariable(const std::string& variableName, const void* data, uint32_t size);
 
 	void UpdateExternBindings();
-	void RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
+	bool RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
 
 	// UI annotation helpers (public for ENBExtender access)
 	std::string GetUIAnnotation(ID3DX11EffectVariable* variable, const std::string& annotationName);
@@ -323,7 +327,9 @@ private:
 
 	void LoadTechniques();
 	void LoadUITechniques();
-	ID3D11RenderTargetView* GetRenderTargetView(const std::string& renderTargetName, ID3D11RenderTargetView* fallback);
+	TextureManager::Texture* GetRenderTarget(const std::string& renderTargetName, TextureManager::Texture* fallback);
+	ID3D11ShaderResourceView* CopyPassInput(const TextureManager::Texture& input);
+	TextureManager::Texture passInputCopy;
 
 	void LoadUIVariableValue(UIVariable& uiVar);
 	void LoadVariableFromString(UIVariable& uiVar, const std::string& value);

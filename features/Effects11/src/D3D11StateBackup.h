@@ -118,6 +118,10 @@ namespace Effects11Util
 
 		void Restore(ID3D11DeviceContext* ctx)
 		{
+			// D3D11 drops an SRV if the pass still has the same subresource bound for writing.
+			ctx->OMSetRenderTargets(kMaxRTVs, omRTVs, omDSV);
+			ctx->CSSetUnorderedAccessViews(0, kMaxUAVs, csUAVs, nullptr);
+
 			ctx->IASetInputLayout(iaInputLayout);
 			ctx->IASetPrimitiveTopology(iaTopology);
 			ctx->IASetVertexBuffers(0, kMaxVBs, iaVertexBuffers, iaVBStrides, iaVBOffsets);
@@ -137,7 +141,6 @@ namespace Effects11Util
 			ctx->PSSetShaderResources(0, kMaxSRVs, psSRVs);
 			ctx->PSSetSamplers(0, kMaxSamplers, psSamplers);
 
-			ctx->OMSetRenderTargets(kMaxRTVs, omRTVs, omDSV);
 			ctx->OMSetBlendState(omBlendState, omBlendFactor, omSampleMask);
 			ctx->OMSetDepthStencilState(omDepthStencilState, omStencilRef);
 
@@ -145,7 +148,6 @@ namespace Effects11Util
 			ctx->CSSetConstantBuffers(0, kMaxCBs, csCBs);
 			ctx->CSSetShaderResources(0, kMaxSRVs, csSRVs);
 			ctx->CSSetSamplers(0, kMaxSamplers, csSamplers);
-			ctx->CSSetUnorderedAccessViews(0, kMaxUAVs, csUAVs, nullptr);
 		}
 
 		void Release()
@@ -176,130 +178,6 @@ namespace Effects11Util
 			SafeReleaseArray(csSRVs);
 			SafeReleaseArray(csSamplers);
 			SafeReleaseArray(csUAVs);
-		}
-	};
-
-	// Saves/restores only the pipeline state DrawVolumetricRays binds. Keep the captured
-	// ranges in sync with its bindings.
-	struct D3D11ScopedPostFxBackup
-	{
-		D3D11ScopedPostFxBackup() = default;
-		D3D11ScopedPostFxBackup(const D3D11ScopedPostFxBackup&) = delete;
-		D3D11ScopedPostFxBackup& operator=(const D3D11ScopedPostFxBackup&) = delete;
-		~D3D11ScopedPostFxBackup() { Release(); }
-
-		static constexpr UINT kPSSRVs = 16;
-		static constexpr UINT kPSCBs = 2;
-		static constexpr UINT kCSSRVs = 2;
-		static constexpr UINT kCSCBs = 2;
-
-		// Input Assembler (vertex buffer slot 0 only)
-		ID3D11InputLayout* iaInputLayout = nullptr;
-		D3D11_PRIMITIVE_TOPOLOGY iaTopology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
-		ID3D11Buffer* iaVB0 = nullptr;
-		UINT iaVB0Stride = 0;
-		UINT iaVB0Offset = 0;
-
-		// Vertex Shader (shader only)
-		ID3D11VertexShader* vs = nullptr;
-
-		// Rasterizer (state + viewports)
-		ID3D11RasterizerState* rs = nullptr;
-		UINT rsNumViewports = kMaxViewports;
-		D3D11_VIEWPORT rsViewports[kMaxViewports] = {};
-
-		// Pixel Shader (shader + SRVs 0..15 + sampler 0 + CBs 0..1)
-		ID3D11PixelShader* ps = nullptr;
-		ID3D11ShaderResourceView* psSRVs[kPSSRVs] = {};
-		ID3D11SamplerState* psSampler0 = nullptr;
-		ID3D11Buffer* psCBs[kPSCBs] = {};
-
-		// Output Merger (render targets + blend + depth-stencil)
-		ID3D11RenderTargetView* omRTVs[kMaxRTVs] = {};
-		ID3D11DepthStencilView* omDSV = nullptr;
-		ID3D11BlendState* omBlendState = nullptr;
-		FLOAT omBlendFactor[4] = {};
-		UINT omSampleMask = 0;
-		ID3D11DepthStencilState* omDepthStencilState = nullptr;
-		UINT omStencilRef = 0;
-
-		// Compute Shader (shader + SRVs 0..1 + UAV 0 + CBs 0..1)
-		ID3D11ComputeShader* cs = nullptr;
-		ID3D11ShaderResourceView* csSRVs[kCSSRVs] = {};
-		ID3D11UnorderedAccessView* csUAV0 = nullptr;
-		ID3D11Buffer* csCBs[kCSCBs] = {};
-
-		void Save(ID3D11DeviceContext* ctx)
-		{
-			ctx->IAGetInputLayout(&iaInputLayout);
-			ctx->IAGetPrimitiveTopology(&iaTopology);
-			ctx->IAGetVertexBuffers(0, 1, &iaVB0, &iaVB0Stride, &iaVB0Offset);
-
-			ctx->VSGetShader(&vs, nullptr, nullptr);
-
-			ctx->RSGetState(&rs);
-			rsNumViewports = kMaxViewports;
-			ctx->RSGetViewports(&rsNumViewports, rsViewports);
-
-			ctx->PSGetShader(&ps, nullptr, nullptr);
-			ctx->PSGetShaderResources(0, kPSSRVs, psSRVs);
-			ctx->PSGetSamplers(0, 1, &psSampler0);
-			ctx->PSGetConstantBuffers(0, kPSCBs, psCBs);
-
-			ctx->OMGetRenderTargets(kMaxRTVs, omRTVs, &omDSV);
-			ctx->OMGetBlendState(&omBlendState, omBlendFactor, &omSampleMask);
-			ctx->OMGetDepthStencilState(&omDepthStencilState, &omStencilRef);
-
-			ctx->CSGetShader(&cs, nullptr, nullptr);
-			ctx->CSGetShaderResources(0, kCSSRVs, csSRVs);
-			ctx->CSGetUnorderedAccessViews(0, 1, &csUAV0);
-			ctx->CSGetConstantBuffers(0, kCSCBs, csCBs);
-		}
-
-		void Restore(ID3D11DeviceContext* ctx)
-		{
-			ctx->IASetInputLayout(iaInputLayout);
-			ctx->IASetPrimitiveTopology(iaTopology);
-			ctx->IASetVertexBuffers(0, 1, &iaVB0, &iaVB0Stride, &iaVB0Offset);
-
-			ctx->VSSetShader(vs, nullptr, 0);
-
-			ctx->RSSetState(rs);
-			ctx->RSSetViewports(rsNumViewports, rsViewports);
-
-			ctx->PSSetShader(ps, nullptr, 0);
-			ctx->PSSetShaderResources(0, kPSSRVs, psSRVs);
-			ctx->PSSetSamplers(0, 1, &psSampler0);
-			ctx->PSSetConstantBuffers(0, kPSCBs, psCBs);
-
-			ctx->OMSetRenderTargets(kMaxRTVs, omRTVs, omDSV);
-			ctx->OMSetBlendState(omBlendState, omBlendFactor, omSampleMask);
-			ctx->OMSetDepthStencilState(omDepthStencilState, omStencilRef);
-
-			ctx->CSSetShader(cs, nullptr, 0);
-			ctx->CSSetShaderResources(0, kCSSRVs, csSRVs);
-			ctx->CSSetUnorderedAccessViews(0, 1, &csUAV0, nullptr);
-			ctx->CSSetConstantBuffers(0, kCSCBs, csCBs);
-		}
-
-		void Release()
-		{
-			SafeRelease(iaInputLayout);
-			SafeRelease(iaVB0);
-			SafeRelease(vs);
-			SafeRelease(rs);
-			SafeRelease(ps);
-			SafeReleaseArray(psSRVs);
-			SafeRelease(psSampler0);
-			SafeReleaseArray(psCBs);
-			SafeReleaseArray(omRTVs);
-			SafeRelease(omDSV);
-			SafeRelease(omBlendState);
-			SafeRelease(omDepthStencilState);
-			SafeRelease(cs);
-			SafeReleaseArray(csSRVs);
-			SafeRelease(csUAV0);
-			SafeReleaseArray(csCBs);
 		}
 	};
 }

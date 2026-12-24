@@ -12,6 +12,11 @@ public:
 
 	virtual void UpdateEffectVariables() override;
 
+	/** @brief The technique that draws the image; UseOriginalPostProcessing changes it without touching the selection. */
+	std::string GetImageTechnique() const;
+	/** @brief True when UseOriginalPostProcessing is on and the preset has no technique for it, so the game draws the frame. */
+	bool LeavesFrameToGame() const;
+
 private:
 	uint32_t idBloomAmount = 0xFFFFFFFF;
 	uint32_t idLensAmount = 0xFFFFFFFF;

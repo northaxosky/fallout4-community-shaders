@@ -45,10 +45,6 @@ public:
 	ID3D11ShaderResourceView* GetDownsampleTexture() const;
 	ID3D11ShaderResourceView* GetDownsampleTextureBlurry() const;
 
-	// Frame-based state access
-	uint32_t GetTextureSwap() const { return textureSwap; }
-	void IncrementTextureSwap() { textureSwap++; }
-
 private:
 	void CreateDownsampleResources();
 	static DownsampleTexture CreateDownsampleTexture(DXGI_FORMAT format);
@@ -65,7 +61,4 @@ private:
 
 	winrt::com_ptr<ID3D11SamplerState> linearSampler;
 	DownsampleTexture sharedDownsampleTexture;
-
-	// Frame-based state
-	uint32_t textureSwap = 0;
 };

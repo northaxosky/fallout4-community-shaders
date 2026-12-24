@@ -133,7 +133,7 @@ TextureManager::Texture TextureManager::CreateTexture(uint32_t width, uint32_t h
 	rtvDesc.Texture2D.MipSlice = 0;
 
 	DX::ThrowIfFailed(cs::engine::GetDevice()->CreateRenderTargetView(result.texture.get(), &rtvDesc, result.rtv.put()));
-	// FO4: a new target starts black, as the earlier FO4 host's did, so a side target read before its first draw after a resize holds no leftover memory.
+	// FO4: a new target starts black, so a side target read before its first draw after a resize holds no leftover memory.
 	static constexpr float black[4] = {};
 	cs::engine::GetImmediateContext()->ClearRenderTargetView(result.rtv.get(), black);
 
