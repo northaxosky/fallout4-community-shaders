@@ -130,7 +130,7 @@ namespace cs::render
 		std::uint32_t EnableVolumetricRays;
 		float VolumetricRaysIntensity, VolumetricRaysDensity, VolumetricRaysSkyColorAmount;
 		float VolumetricRaysDesaturation, VolumetricRaysColorFilter[3];
-		// Effects11 blocks; FO4 has no Effects11, so they stay zero.
+		// Effects11 blocks; the sky controls are not ported, so they stay zero.
 		std::uint32_t EnableCloudsScattering;
 		float SkyScatteringIntensity, SkyScatteringShadowAmount, SkyScatteringAmount;
 		float SkyScatteringColor[3], SkyScatteringDustDarkening;

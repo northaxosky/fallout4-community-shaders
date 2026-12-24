@@ -16,7 +16,7 @@
 | Forced | Room index from the owning node's ancestors | Room is the owning fade node's direct parent | Engine association rule |
 | Pending | First-person effects lit from their own depth | Lit at background depth | Needs a view-space reconstruction |
 | N/A | Particle lights | | FO4 has no particle lights |
-| Pending | Effects11 point-light color override | Not applied | Effects11 not ported |
+| Pending | Effects11 point-light color override | Not applied | Effects11 light controls not ported |
 | N/A | ACEScg and color-mode cache key | | FO4 has no color management |
 | N/A | Local shadow scheduler | | FO4 has no shadow-caster cap |
 | N/A | Surface clustered shading | | Opaque lighting is native tiled |
