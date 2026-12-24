@@ -571,7 +571,8 @@ Texture2D TextureAdaptation;
 		const auto adaptation = Variable(effects.enbAdaptation, "AdaptationParameters");
 		const auto focus = Variable(effects.enbDepthOfField, "DofParameters");
 		std::cout << "  adaptation " << Text(adaptation) << ", focus " << Text(focus) << '\n';
-		CHECK_MSG(second.drawn && Near(adaptation, { 0, 65535, 0, timer[3] / 0.35f }) && Near(focus, { 0, 0, timer[3] / 0.4f, timer[3] / 0.12f }),
+		// REACTOR has no Aperture technique, so there is no aperture history to blend with.
+		CHECK_MSG(second.drawn && Near(adaptation, { 0, 65535, 0, timer[3] / 0.35f }) && Near(focus, { 0, 0, 1, timer[3] / 0.12f }),
 			"Wrong REACTOR adaptation or focus timing.");
 		world.frame.resets = static_cast<cs::render::ResetMask>(cs::render::ResetReason::kLoad);
 
@@ -855,11 +856,33 @@ technique11 PostProcess2 { PASS(VerifyOriginal) }
 		CHECK_MSG(!effects.IsPresetLoaded() && !Render(&scene).drawn, "Invalid shader accepted.");
 		Write(PresetRoot("") / "enbseries" / "enbeffect.fx", files.at("enbeffect.fx"));
 
-		Write(PresetRoot("") / "enbseries.ini", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nUseOriginalPostProcessing=true\n");
+		// UseOriginalPostProcessing: without ORIGINALPOSTPROCESS the game keeps the frame; with it that technique draws and the post pass still runs.
+		std::string originalIni = SyntheticIni;
+		originalIni.insert(originalIni.find("EnableAdaptation"), "UseOriginalPostProcessing=true\n");
+		Write(PresetRoot("") / "enbseries.ini", originalIni);
 		CHECK(Activate(""));
 		TakeLog();
-		CHECK_MSG(settings.GetValue<bool>("UseOriginalPostProcessing", "EFFECT"), "Original post-processing did not release ownership.");
+		CHECK_MSG(effects.IsPresetLoaded() && effects.enbEffect.LeavesFrameToGame(), "Original post-processing did not release ownership.");
+
+		// The selected technique reads depth and ORIGINALPOSTPROCESS does not, so the chain draws without depth only under the switch.
+		auto originalEffect = files.at("enbeffect.fx");
+		const std::string extra = "float4 Extra() : SV_Target { return TextureColor.Load(int3(0,0,0)) + float4(0.1,0,0,0); }";
+		CHECK(originalEffect.contains(extra));
+		originalEffect.replace(originalEffect.find(extra), extra.size(), "Texture2D TextureDepth;\nfloat4 Extra() : SV_Target { return TextureColor.Load(int3(0,0,0)) + TextureDepth.Load(int3(0,0,0)).r; }");
+		originalEffect += "float4 Original() : SV_Target { return float4(0.25, 0.5, 0.75, 1); }\ntechnique11 ORIGINALPOSTPROCESS <string UIName=\"Vanilla\";> { PASS(Original) }\n";
+		Write(PresetRoot("") / "enbseries" / "enbeffect.fx", originalEffect);
+		CHECK(Activate(""));
+		TakeLog();
+		CHECK_MSG(effects.IsPresetLoaded() && !effects.enbEffect.LeavesFrameToGame(), "Original post-processing released a frame its technique can draw.");
+		const auto original = Render(&scene);
+		std::cout << "  original post-processing: " << Text(First(original)) << ", selected '" << effects.enbEffect.GetSelectedTechnique() << "'\n";
+		CHECK_MSG(original.drawn && Near(First(original).r, 0.25f) && Near(First(original).g, 0.4f) && Near(First(original).b, 0.75f), "ORIGINALPOSTPROCESS or the post pass after it did not draw.");
+		CHECK_MSG(effects.enbEffect.GetSelectedTechnique() == "On", "Original post-processing changed the selected technique.");
 		Write(PresetRoot("") / "enbseries.ini", SyntheticIni);
+		CHECK(Activate(""));
+		TakeLog();
+		CHECK_MSG(!effects.enbEffect.LeavesFrameToGame() && !Render(&scene).drawn, "The selected technique drew without the depth it reads.");
+		Write(PresetRoot("") / "enbseries" / "enbeffect.fx", files.at("enbeffect.fx"));
 		RemovePreset("Disabled");
 		ResetWorld();
 	}
@@ -1303,12 +1326,12 @@ technique11 Draw { PASS(P) }
 		CHECK_MSG(HashTree(root) == before, "The author's files changed.");
 
 		// The include handler: a file outside the preset folder, and a missing include.
-		Write(root.parent_path() / "outside.fxh", "#define OUTSIDE 1\n");
+		Write(root.parent_path() / "outside.fxh", "#error Outside the preset folder\n");
 		Write(root / "enbseries" / "enbeffect.fx", "#include \"../../outside.fxh\"\n" + effect);
 		CHECK(Activate("Edits"));
 		auto log = TakeLog();
 		std::cout << "  include outside the preset folder: loaded " << effects.IsPresetLoaded() << '\n';
-		PORT_DIFFERS(effects.IsPresetLoaded(), "T-082 Include escaped the preset folder. Earlier: an include outside the preset folder fails the load. Port: it is read.");
+		PORT_DIFFERS(effects.IsPresetLoaded(), "T-082 Include escaped the preset folder. Earlier: an include outside the preset folder fails the load. Port: it is skipped with a warning.");
 		Write(root / "enbseries" / "enbeffect.fx", "#include \"missing.fxh\"\n" + effect);
 		CHECK(Activate("Edits"));
 		log = TakeLog();
@@ -2041,9 +2064,9 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			{ "R-c weather file alone", scope.c_str(), "", "Scope.Intensity=2\n", "", { { "Level", "Scope.Intensity" } } },
 			{ "R-a ungrouped override ahead of a weather group", scope.c_str(), "", "Scope.Intensity=2\n", "[enbeffect.fx]\r\nintensity=5\r\n", { { "Level", "Intensity" } } },
 			{ "R-b ungrouped stage key", scope.c_str(), "Intensity=5\n", "Scope.Intensity=2\n", "", { { "Level", "Intensity" } } },
-			{ "R-h ungrouped weather key", scope.c_str(), "", "Intensity=3\nScope.Intensity=2\n", "", { { "Level", "Intensity" } } },
+			{ "R-h ungrouped weather key", scope.c_str(), "", "Intensity=3\nScope.Intensity=2\n", "", { { "Level", "Scope.Intensity" } } },
 			{ "FX-013 grouped key in the user's overrides", plainScope.c_str(), "", "", "[enbeffect.fx]\r\nscope.intensity=3\r\n", { { "Level", "Scope.Intensity" } } },
-			{ "FX-016 ungrouped key between grouped ones", bare.c_str(), "A.a1=1\nA.a2=2\nx=5\n", "", "", { { "a1", "A.a1" }, { "x", "x" }, { "a2", "A.a2" } } },
+			{ "FX-016 ungrouped key between grouped ones", bare.c_str(), "A.a1=1\nA.a2=2\nx=5\n", "", "", { { "a1", "A.a1" }, { "x", "A.x" }, { "a2", "A.a2" } } },
 			{ "R-e grouped key", plainScope.c_str(), "Scope.Intensity=3\n", "", "", { { "Level", "Scope.Intensity" } } },
 		};
 		const std::string plain = std::string(CommonFxh) + "float4 P() : SV_Target { return 0.5; }\ntechnique11 Draw { PASS(P) }\n";
@@ -2151,9 +2174,8 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		Save(frame.output, "final");
 		Save(Read(textures.FindCommonTexture("TextureBloom")), "bloom");
 		Save(Read(textures.FindCommonTexture("TextureLens")), "lens");
-		const bool swap = (textures.GetTextureSwap() & 1) != 0;
-		// The swap counter has advanced, so the result of the frame just drawn is the other one of the pair.
-		Save(Read(textures.FindCommonTexture(swap ? "TextureAdaptationSwap" : "TextureAdaptation")), "adaptation");
+		auto* adaptation = effects.enbAdaptation.GetOutputSRV();
+		Save(Read(textures.FindCommonTexture(adaptation == textures.FindCommonTexture("TextureAdaptation")->srv.get() ? "TextureAdaptation" : "TextureAdaptationSwap")), "adaptation");
 		Save(Read(effects.textureOriginal.texture.get()), "depthoffield");
 
 		// Each colour stage's result, by running the chain again with the later stages switched off.
