@@ -28,6 +28,7 @@
 #include "Render/FrameState.h"
 #include "Render/RenderExtents.h"
 #include "Utils/CSUtil.h"
+#include "Utils/FileSystem.h"
 #include "World/GameTime.h"
 #include "World/Sky.h"
 #include "World/Weather.h"
@@ -135,27 +136,38 @@ uint32_t EffectManager::GetFailedEffectCount() const
 	return count;
 }
 
-std::vector<std::string> EffectManager::GetAllErrors() const
+std::string EffectManager::GetFailure() const
 {
-	std::vector<std::string> result;
-	const Effect* allEffects[] = { &enbEffectPrePass, &enbDepthOfField, &enbBloom, &enbLens, &enbAdaptation, &enbEffect, &enbEffectPostPass };
-	for (const auto* effect : allEffects)
-		if (effect->IsFilePresent() && !effect->GetErrors().empty())
-			for (const auto& err : effect->GetErrors())
-				result.push_back(std::format("{}: {}", effect->GetName(), err));
-	// FO4: a chain that threw while drawing is off until the next Apply; the reason is reported with the effect errors.
+	if (!loadError.empty())
+		return loadError;
 	if (!drawError.empty())
-		result.push_back(drawError);
-	return result;
+		return drawError;
+	return enbEffect.IsFilePresent() && !enbEffect.GetErrors().empty() ? enbEffect.GetErrors().back() : std::string();
+}
+
+bool EffectManager::RunLoad(const std::function<void()>& a_load)
+{
+	loadError.clear();
+	try {
+		a_load();
+	} catch (const std::exception& e) {
+		loadError = e.what();
+	} catch (const winrt::hresult_error& e) {
+		loadError = winrt::to_string(e.message());
+	} catch (...) {
+		loadError = "Unknown error.";
+	}
+	if (!loadError.empty())
+		L->error("[EFFECTS11] The preset could not be read: {}", loadError);
+	return IsPresetLoaded();
 }
 
 void EffectManager::Initialize()
 {
 	TextureManager::GetSingleton().Initialize();
 	RegisterSettings();
-	SettingManager::GetSingleton().Load();
 	CreateCommonResources();
-	Apply();
+	PresetManager::GetSingleton().ReloadActive();
 
 	// Verify all critical common resources are initialized correctly
 	struct ResourceCheck
@@ -200,17 +212,17 @@ void EffectManager::LogPresetStatus() const
 
 	if (IsPresetLoaded()) {
 		L->info("[EFFECTS11] Preset loaded from '{}', settings from '{}'",
-			presetManager.GetENBSeriesPath().string(),
-			presetManager.GetENBSeriesIniPath().string());
+			Util::PathHelpers::ToUtf8(presetManager.GetENBSeriesPath()),
+			Util::PathHelpers::ToUtf8(presetManager.GetENBSeriesIniPath()));
 		return;
 	}
 
 	// Effects11 stays inert without a preset, so make the reason findable
 	if (!enbEffect.IsFilePresent()) {
-		L->warn("[EFFECTS11] No preset in use: '{}' not found", enbEffect.GetFilePath().string());
+		L->warn("[EFFECTS11] No preset in use: '{}' not found", Util::PathHelpers::ToUtf8(enbEffect.GetFilePath()));
 	} else {
 		const auto& errors = enbEffect.GetErrors();
-		L->error("[EFFECTS11] No preset in use: '{}' failed to load: {}", enbEffect.GetFilePath().string(),
+		L->error("[EFFECTS11] No preset in use: '{}' failed to load: {}", Util::PathHelpers::ToUtf8(enbEffect.GetFilePath()),
 			errors.empty() ? "unknown error" : errors.back());
 	}
 }
@@ -982,6 +994,9 @@ void EffectManager::UpdateCommonData()
 
 			currentWeatherID = weatherManager.GetEffectiveWeatherID(currentID);
 			previousWeatherID = weatherManager.GetEffectiveWeatherID(lastID);
+		} else {
+			// FO4: a skyless interior has no weather, and its location can still be mapped to one.
+			currentWeatherID = previousWeatherID = WeatherManager::GetSingleton().GetEffectiveWeatherID(0);
 		}
 
 		// FO4: a cell can be drawn with no weather set, which Skyrim does not expect; the preset still gets the transition, the hour and

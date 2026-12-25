@@ -49,14 +49,10 @@ void Effects11::DrawSettings()
 
 void Effects11::ToggleEnabled()
 {
-	// FO4: Skyrim switches PostProcessingMode here; F4CS has no such mode, so the toggle flips UseEffect and the game's own pipeline takes over.
-	SetUseEffect(!IsUseEffectEnabled());
-}
-
-void Effects11::SetUseEffect(bool enabled)
-{
-	auto& settingManager = SettingManager::GetSingleton();
-	settingManager.SetValue<bool>(settingManager.GetSettingID("UseEffect", "GLOBAL"), enabled);
+	// FO4: Skyrim switches PostProcessingMode here; F4CS has no such mode, so the toggle turns the preset's UseEffect around until it is
+	// pressed again or UseEffect itself changes. The preset's own value stays as it is, so nothing is saved.
+	const auto preset = SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL");
+	toggledUseEffect = toggledUseEffect == static_cast<int>(preset) ? -1 : static_cast<int>(preset);
 }
 
 std::optional<std::string> Effects11::GetStoredPreset()
@@ -75,7 +71,8 @@ void Effects11::StorePreset(const std::optional<std::string>& a_id)
 
 bool Effects11::IsUseEffectEnabled() const
 {
-	return IsLoaded() && SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL");
+	const auto preset = SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL");
+	return IsLoaded() && preset != (toggledUseEffect == static_cast<int>(preset));
 }
 
 bool Effects11::IsPresetEnabled() const
@@ -146,15 +143,8 @@ void Effects11::Prepass()
 	if (const auto& preset = live.Get().preset; preset != selectedPreset) {
 		selectedPreset = preset;
 		auto& presetManager = PresetManager::GetSingleton();
-		if (!selectedPreset.empty())
-			presetManager.SwitchPreset(StoredPresetId(selectedPreset));
-		// FO4: an emptied setting returns at once to the selection a fresh start makes: Legacy when it is installed, else Skyrim's default preset.
-		else if (!presetManager.SwitchPreset(PresetManager::kLegacyPresetId)) {
-			const std::string active = presetManager.GetActivePresetId();
-			presetManager.SelectDefaultPreset();
-			if (presetManager.GetActivePresetId() != active)
-				presetManager.ReloadActive();
-		}
+		// FO4: an emptied setting returns at once to the selection a fresh start makes.
+		presetManager.SwitchPreset(selectedPreset.empty() ? presetManager.GetDefaultPresetId() : StoredPresetId(selectedPreset));
 	}
 
 	SyncPresetActive();
@@ -166,6 +156,8 @@ void Effects11::Prepass()
 void Effects11::SyncPresetActive()
 {
 	// FO4: no game shader compiles against the preset state and the framework arbitrates tonemap owners, so it changes at once.
+	if (toggledUseEffect == static_cast<int>(!SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL")))
+		toggledUseEffect = -1;
 	presetActive = IsPresetEnabled();
 	// CheckCommonData only clears this when a hook calls it, which may not happen outside the world.
 	if (!presetActive)

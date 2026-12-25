@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -59,6 +60,11 @@ public:
 	bool NeedsDepth();
 	/** @brief Marks the chain as failed with this reason, so IsPresetLoaded is false until the next Apply. */
 	void FailChain(std::string a_error) { drawError = std::move(a_error); }
+
+	// FO4: F4CS switches a feature off for the session when it throws, so an error while a preset is read only leaves the chain off
+	// until a load succeeds.
+	/** @brief Runs a_load, which reads the preset from disk, and keeps the reason when it throws. @return Whether a preset is loaded after it. */
+	bool RunLoad(const std::function<void()>& a_load);
 
 	// Lifecycle
 	void Initialize();
@@ -193,7 +199,12 @@ public:
 	/** @brief True when a usable preset is present; enbeffect.fx is required, so its absence means no preset.
 		Effects11 must stay fully inert in that case, leaving the image untouched. */
 	// FO4: a chain that threw while drawing counts as not loaded until it is applied again.
-	bool IsPresetLoaded() const { return enbEffect.IsCompiled() && drawError.empty(); }
+	bool IsPresetLoaded() const { return HasPresetValues() && drawError.empty(); }
+	// FO4: a chain that threw while drawing still holds the user's edits, which can be saved.
+	/** @brief True when a preset was read completely, even if drawing it failed. */
+	bool HasPresetValues() const { return enbEffect.IsCompiled() && loadError.empty(); }
+	/** @brief Why the preset stopped or did not load; empty when nothing failed. */
+	std::string GetFailure() const;
 
 	bool performanceMode = false;
 
@@ -215,7 +226,6 @@ public:
 
 	// Error reporting for overlay display
 	uint32_t GetFailedEffectCount() const;
-	std::vector<std::string> GetAllErrors() const;
 
 private:
 	/** @brief Logs the resolved preset location, or why no preset is in use. */
@@ -243,6 +253,7 @@ private:
 	bool initialized = false;
 
 	std::string drawError;
+	std::string loadError;
 	std::optional<uint32_t> lastFrame;
 	TextureManager::Texture texturePaddedBloom;
 	struct DepthReads

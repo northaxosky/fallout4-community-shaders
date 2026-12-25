@@ -48,10 +48,10 @@ public:
 
 	/** @brief Switches between Effects 11 and the pipeline that ran before it; bound to the Effects 11 toggle hotkey. */
 	void ToggleEnabled();
-	/** @brief Writes the "UseEffect" GLOBAL setting. */
-	void SetUseEffect(bool enabled);
-	/** @brief UseEffect is on in enbseries.ini; does not require a compiled preset. */
+	/** @brief UseEffect is on in enbseries.ini, or off and toggled on by the hotkey; does not require a compiled preset. */
 	bool IsUseEffectEnabled() const;
+	/** @brief Whether the hotkey currently turns the preset's UseEffect around. */
+	bool IsToggled() const { return toggledUseEffect >= 0; }
 	/** @brief UseEffect on and a compiled preset is ready (Effects 11 actually drives the frame). */
 	bool IsPresetEnabled() const;
 	// FO4: Feature::IsActive is the framework's runtime state, so the preset state has its own name.
@@ -93,6 +93,7 @@ private:
 
 	cs::settings::LiveSettings<cs::features::effects::kSchema> live;
 	std::string selectedPreset;
+	std::atomic_int toggledUseEffect{ -1 };  ///< The UseEffect value the hotkey turned around, or -1
 	std::atomic_bool tonemapWanted{ false };
 	std::atomic_uint64_t focusFrame{ UINT64_MAX };
 	std::atomic_uint64_t unfilteredFrame{ UINT64_MAX };
