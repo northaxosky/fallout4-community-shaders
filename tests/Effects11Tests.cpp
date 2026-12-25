@@ -10,6 +10,7 @@
 #include "TextureManager.h"
 #include "Utils/FileSystem.h"
 #include "WeatherManager.h"
+#include "WorldSettings.h"
 
 #include <DirectXTex.h>
 
@@ -2351,6 +2352,112 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		ResetWorld();
 	}
 
+	void TestWorldSettings()
+	{
+		std::cout << "World settings\n";
+		ResetWorld();
+		WritePreset("World", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n[EFFECT]\nEnableVolumetricRays=true\nEnableWater=true\n"
+							 "[ENVIRONMENT]\nColorPow=2\nPointLightingCurve=1.5\nPointLightingDesaturation=0.25\nPointLightingIntensitySunrise=2\n"
+							 "PointLightingIntensityDay=4\nPointLightingIntensityInteriorDay=8\nPointLightingIntensityInteriorNight=4\n"
+							 "[SKY]\nGradientIntensity=3\nStarsCurve=2.5\nCloudsEdgeFadeRange=0.5\nCloudsColorFilter=0.5,0.25,1\n"
+							 "[SKYSCATTERING]\nAmount=0.5\nDustVolume=0.5\nHorizonRange=0.5\nAtmosphereThickness=2\n"
+							 "[VOLUMETRICRAYS]\nQuality=2\n[PROCEDURALSUN]\nSize=5\nEdgeSoftness=0.5\nGlowCurve=10\nGlowIntensity=0.5\n",
+			{ { "enbeffect.fx", std::string(CommonFxh) + "float4 P() : SV_Target { return 0.5; }\ntechnique11 Draw { PASS(P) }\n" },
+				{ "_weatherlist.ini", "[WEATHER001]\nFileName=wet.ini\nWeatherIDs=AA\n[WEATHER002]\nFileName=dry.ini\nWeatherIDs=BB\n" },
+				{ "wet.ini", "[ENVIRONMENT]\nPointLightingIntensityDay=6\n" }, { "dry.ini", "[ENVIRONMENT]\nPointLightingIntensityDay=2\n" } });
+		CHECK(Activate("World"));
+		PrintLog("  load: ");
+
+		auto& world = GetWorld();
+		world.currentWeather = 0xAA;
+		world.previousWeather = 0xBB;
+		world.transition = 0.25f;
+		world.hour = 10.0f;
+		world.sunDirection = { 0.0f, 0.99875f, 0.05f };
+		world.sunVisibility = 1.0f;
+		auto& horizonColor = RE::Sky::GetSingleton()->skyColor[RE::TESWeather::kHorizon];
+		horizonColor = { 0.1f, 0.2f, 0.3f };
+		const auto publish = [](bool a_enableEffect) {
+			BeginFrame(++frameNumber);
+			WorldSettings::Publish(frameNumber, a_enableEffect, 4096.0f);
+			return WorldSettings::Get();
+		};
+
+		// Halfway from sunrise to day, day weighs 0.5^0.6. A quarter into the change from dry to wet, the day value is 3; sunrise keeps the base 2.
+		const auto exterior = publish(true);
+		std::cout << "  exterior: sunrise " << exterior->timeOfDay1[1] << ", day " << exterior->timeOfDay1[2] << ", point light " << exterior->pointLighting.intensity << '\n';
+		CHECK(exterior->enableEffect && exterior->frame == frameNumber);
+		CHECK_MSG(Near({ exterior->timeOfDay1[0], exterior->timeOfDay1[1], exterior->timeOfDay1[2], exterior->timeOfDay1[3] }, Vector{ 0, 0.340246f, 0.659754f, 0 }), "Wrong exterior time of day.");
+		CHECK_MSG(exterior->currentWeatherID == 0xAA && exterior->previousWeatherID == 0xBB && exterior->weatherBlend == 0.25f, "Wrong weather pair.");
+		CHECK_MSG(Near(exterior->pointLighting.intensity, 2.659754f, 1e-4f) && Near(exterior->pointLighting.curve, 1.5f, 1e-4f) && Near(exterior->pointLighting.desaturation, 0.25f, 1e-4f), "Wrong point light settings.");
+
+		// Read by the offsets of the shader's struct.
+		cs::render::SharedFeatureDataCB shared;
+		const auto number = [&](std::size_t a_offset) {
+			float value = 0.0f;
+			std::memcpy(&value, reinterpret_cast<const std::byte*>(&shared) + 960 + a_offset, sizeof(value));
+			return value;
+		};
+		const auto flag = [&](std::size_t a_offset) {
+			std::uint32_t value = 0;
+			std::memcpy(&value, reinterpret_cast<const std::byte*>(&shared) + 960 + a_offset, sizeof(value));
+			return value;
+		};
+		const auto expect = [&](std::size_t a_offset, float a_expected, const char* a_field) {
+			if (!Near(number(a_offset), a_expected, 1e-3f)) {
+				std::cout << "  " << a_field << " is " << number(a_offset) << ", expected " << a_expected << '\n';
+				FAIL(a_field);
+			}
+		};
+		shared.enbSettings = exterior->perFrame;
+		CHECK_MSG(flag(0) == 1 && flag(48) == 0 && flag(112) == 1 && flag(144) == 0 && flag(320) == 1 && flag(464) == 8, "Wrong switches or sample count.");
+		expect(4, 2.0f, "ColorPow");
+		expect(60, 0.25f, "ProceduralSunEdgeSoftness");
+		expect(68, 0.5f, "ProceduralSunHaloIntensity");
+		expect(84, 10.416667f, "ProceduralSunHaloFalloff");
+		expect(88, 4096.0f, "ProceduralSunRadianceLimit");
+		expect(156, 0.25f, "SkyScatteringAmount");
+		expect(188, 0.08f, "SkyScatteringDustVolume");
+		expect(200, 0.05f, "SkyScatteringSunDirection.z");
+		expect(204, 0.75f, "SkyScatteringSunVisibility");
+		expect(208, 8.0f, "SkyScatteringHorizonRange");
+		expect(212, 25.0f, "SkyScatteringAtmosphereThickness");
+		expect(276, 0.25f, "CloudsColorFilter.y");
+		expect(296, 34.0f, "CloudsEdgeFadePower");
+		expect(312, 3.0f, "SkyScaleMultiplier");
+		expect(368, 0.5f, "StarsCurve");
+		expect(456, 0.3f, "VolumetricRaysSkyColor.z");
+		// The disc terms, scattering color, dust tint, billboard sizes and volumetric light color have no source yet.
+		for (const std::size_t offset : { 52u, 56u, 64u, 160u, 164u, 168u, 176u, 180u, 184u, 300u, 304u, 308u, 480u, 484u, 488u, 492u, 496u, 500u, 504u })
+			CHECK_MSG(flag(offset) == 0, "A field without a source was published.");
+
+		// A hidden sun is mirrored below the horizon. In a menu the values stay and the switches turn off.
+		world.sunVisibility = 0.0f;
+		shared.enbSettings = publish(false)->perFrame;
+		CHECK_MSG(flag(0) == 0 && flag(112) == 0 && flag(320) == 0, "A disabled frame kept its switches.");
+		expect(4, 2.0f, "ColorPow of a disabled frame");
+		expect(200, -0.05f, "SkyScatteringSunDirection.z of a hidden sun");
+		expect(204, 0.25f, "SkyScatteringSunVisibility of a hidden sun");
+		expect(312, 1.0f, "SkyScaleMultiplier of a disabled frame");
+
+		// Hour 10 is 9 hours from night and 3 from day. Interiors ignore the weather files by default.
+		world.interior = true;
+		const auto interior = publish(true);
+		std::cout << "  interior: day " << interior->timeOfDay2[2] << ", night " << interior->timeOfDay2[3] << ", point light " << interior->pointLighting.intensity << '\n';
+		CHECK_MSG(Near({ interior->timeOfDay2[0], interior->timeOfDay2[1], interior->timeOfDay2[2], interior->timeOfDay2[3] }, Vector{ 0, 0, 0.75f, 0.25f }), "Wrong interior time of day.");
+		CHECK_MSG(Near(interior->pointLighting.intensity, 7.0f, 1e-4f), "Wrong interior point light settings.");
+		CHECK_MSG(exterior->frame != interior->frame && Near(exterior->pointLighting.intensity, 2.659754f, 1e-4f), "Published settings changed after they were read.");
+
+		WorldSettings::Clear();
+		const auto cleared = WorldSettings::Get();
+		const cs::render::ENBSettings neutral{};
+		CHECK_MSG(!cleared->enableEffect && std::memcmp(&cleared->perFrame, &neutral, sizeof(neutral)) == 0, "A frame without a preset published settings.");
+
+		horizonColor = {};
+		RemovePreset("World");
+		ResetWorld();
+	}
+
 	void TestShaderSyntax()
 	{
 		std::cout << "Shader syntax\n";
@@ -2537,6 +2644,7 @@ int main(int a_argc, char** a_argv)
 		{ "ini reader", [&] { TestIniReader(hasReactor ? reactor : fs::path()); } },
 		{ "preset loading", [] { TestPresetLoading(); } },
 		{ "weather files", [] { TestWeatherFiles(); } },
+		{ "world settings", [] { TestWorldSettings(); } },
 		{ "shader syntax", [] { TestShaderSyntax(); } },
 		{ "preset switch", needsReactor([&] { TestSwitch(reactor); }) },
 		{ "images", needsReactor([] { RenderReactorImages(); }) },
