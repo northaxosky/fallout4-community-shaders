@@ -280,9 +280,11 @@ std::unordered_map<std::string, std::filesystem::path> WeatherManager::GetWeathe
 
 std::vector<uint32_t> WeatherManager::GetWeathersSharingFile(const WeatherEntry& a_entry) const
 {
+	// The same file can be written with either slash, or with another case
+	const auto file = [](const WeatherEntry& a_group) { return std::filesystem::path(a_group.fileName).lexically_normal(); };
 	std::vector<uint32_t> weatherIDs;
 	for (const auto& [sectionName, entry] : weatherEntries)
-		if (Util::IEquals(entry.fileName, a_entry.fileName))
+		if (_wcsicmp(file(entry).c_str(), file(a_entry).c_str()) == 0)
 			weatherIDs.insert(weatherIDs.end(), entry.weatherIDs.begin(), entry.weatherIDs.end());
 	return weatherIDs;
 }
