@@ -614,7 +614,7 @@ namespace Overlays
 		return true;
 	}
 
-	bool Manager::CreateOverlayFromChanges(std::string_view a_name, const std::function<void()>& a_revert)
+	bool Manager::CreateOverlayFromChanges(std::string_view a_name, const std::function<bool()>& a_revert)
 	{
 		// Files are created and saved before the revert, so a failed write keeps the unsaved edits
 		if (!SaveDirtyOverlays())
@@ -628,7 +628,9 @@ namespace Overlays
 			return false;
 
 		const std::string fileName = editTarget;
-		a_revert();
+		// FO4: a reload that fails leaves no slots to record the edits against
+		if (!a_revert())
+			return false;
 		SetEditTarget(fileName);  // the reload keeps it active only when the list write succeeded
 		if (editTarget.empty()) {
 			// The reloaded overlay cannot take the edits, so they go back into the base preset

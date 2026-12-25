@@ -97,7 +97,8 @@ private:
 	void RefreshPresetPaths();
 	/** @brief Saves the preset and its overlays. @return False when nothing was loaded or an overlay write failed; unsaved changes stay marked. */
 	bool Save();
-	void Revert();
+	/** @return False when the preset could not be read again. */
+	bool Revert();
 	void ReloadShaders();
 	void RequestAction(PendingAction a_action);
 	void DrawPendingActionPopup();

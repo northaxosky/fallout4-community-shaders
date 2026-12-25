@@ -115,7 +115,7 @@ namespace Overlays
 		/** @brief Creates an empty overlay file, enables it and makes it the edit target. */
 		bool CreateOverlay(std::string_view a_name);
 		/** @brief Moves unsaved base edits into a new overlay: snapshots every value, creates the file, runs a_revert to reload from disk, and records each difference. @return False when edits remain unsaved, in the base preset or the overlay. */
-		bool CreateOverlayFromChanges(std::string_view a_name, const std::function<void()>& a_revert);
+		bool CreateOverlayFromChanges(std::string_view a_name, const std::function<bool()>& a_revert);
 		/** @brief Whether any overlay has authored ops not yet written to its file. */
 		bool HasDirtyOverlays() const;
 		/** @brief Writes every overlay with unsaved authored ops. @return False when any overlay write failed. */

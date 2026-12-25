@@ -448,7 +448,7 @@ void Effects11Editor::DrawOverlayWindow()
 	const OverlayPanel::Callbacks callbacks{
 		[this]() { return SetNextOverlayPanelPlacement(pageSize); },
 		[this](std::string& a_filter) { DrawSearchBar(a_filter, "Search overlays..."); },
-		[this]() { Revert(); },
+		[this]() { return Revert(); },
 	};
 	overlayPanel.Draw(showOverlayPanel, dirty, callbacks);
 }
@@ -494,10 +494,10 @@ void Effects11Editor::DrawNoPreset()
 	Util::Text::Warning("%s", "No preset loaded");
 	dmui::ui::Spacing();
 	dmui::ui::PushTextWrapPos(0.0f);
-	if (mainEffect.IsFilePresent() && mainEffect.GetErrors().empty()) {
-		// FO4: the shaders compiled, so the preset stopped while it was read or drawn.
+	if (const auto failure = effectManager.GetFailure(); !failure.empty() && mainEffect.GetErrors().empty()) {
+		// FO4: no shader error, so the preset stopped while it was read or drawn.
 		dmui::ui::TextUnformatted("The preset stopped with an error, so Effects 11 stays off until it is reloaded.");
-		Util::Text::WrappedError("%s", effectManager.GetFailure().c_str());
+		Util::Text::WrappedError("%s", failure.c_str());
 	} else if (mainEffect.IsFilePresent()) {
 		dmui::ui::TextUnformatted("enbeffect.fx was found but failed to compile, so Effects 11 stays off until it is fixed.");
 		for (const auto& error : mainEffect.GetErrors())
@@ -1535,10 +1535,10 @@ void Effects11Editor::RefreshPresetPaths()
 	}
 }
 
-void Effects11Editor::Revert()
+bool Effects11Editor::Revert()
 {
 	RefreshPresetPaths();
-	EffectManager::GetSingleton().RunLoad([] {
+	const bool loaded = EffectManager::GetSingleton().RunLoad([] {
 		SettingManager::GetSingleton().Load();
 		// Load only overwrites keys present in the ini, so edits to omitted keys must be reset first
 		for (const auto& file : GetEffectFiles())
@@ -1547,6 +1547,7 @@ void Effects11Editor::Revert()
 	});
 	dirty = false;
 	shaderReloadNeeded = false;
+	return loaded;
 }
 
 void Effects11Editor::ReloadShaders()

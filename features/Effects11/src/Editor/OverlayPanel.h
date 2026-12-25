@@ -25,7 +25,7 @@ public:
 		std::function<dmui::ui::Vec2()> placeWindow;  ///< Positions the panel before it begins and returns its size
 		// FO4: no Ctrl+F focus request; DearModdingUI has no key query.
 		std::function<void(std::string&)> searchBar;  ///< Draws the editor's search field
-		std::function<void()> revert;                 ///< Reloads every value from disk
+		std::function<bool()> revert;                 ///< Reloads every value from disk; false when that failed
 	};
 
 	/** @brief Tooltip lines naming the overlays that change a row, and why it is locked. */
