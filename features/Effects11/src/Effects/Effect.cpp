@@ -18,6 +18,7 @@
 #include "Render/Engine.h"
 #include "Render/SharedDataLayout.h"
 #include "Utils/Bitmap.h"
+#include "Utils/FileSystem.h"
 
 namespace
 {
@@ -150,7 +151,7 @@ bool Effect::Load()
 	const auto& overrides = PresetManager::GetSingleton().GetOverrides();
 
 	if (!std::filesystem::exists(iniPath) && !overrides.Has(iniPath, GetName())) {
-		L->info("[EFFECTS11] Could not find ini file '{}' for effect '{}', using defaults", iniPath.string(), GetName());
+		L->info("[EFFECTS11] Could not find ini file '{}' for effect '{}', using defaults", Util::PathHelpers::ToUtf8(iniPath), GetName());
 		// Patches force off preset effects that clash with Community Shaders, so they apply without an ini too
 		Util::SettingsPatches::Apply(*this);
 		CaptureBaseValues();
@@ -164,18 +165,10 @@ bool Effect::Load()
 	// Build a normalized lookup from INI keys to handle whitespace differences
 	// around dots (D3DPreprocess vs ENB's #x produce different spacing).
 	std::unordered_multimap<std::string, std::string> normalizedIniKeys;
-	bool keyListComplete = false;
-	{
-		std::vector<char> keysBuf(65536);
-		DWORD keysLen = GetPrivateProfileStringA(section.c_str(), nullptr, "", keysBuf.data(), static_cast<DWORD>(keysBuf.size()), iniPath.string().c_str());
-		keyListComplete = keysLen > 0 && keysLen < keysBuf.size() - 2;
-		const char* p = keysBuf.data();
-		while (p < keysBuf.data() + keysLen && *p) {
-			std::string iniKey(p);
-			normalizedIniKeys.emplace(NormalizeIniKey(iniKey), iniKey);
-			p += iniKey.size() + 1;
-		}
-	}
+	const PresetIni ini(iniPath);
+	for (const auto& [iniKey, value] : ini.GetEntries(section))
+		normalizedIniKeys.emplace(NormalizeIniKey(iniKey), iniKey);
+	const bool keyListComplete = !normalizedIniKeys.empty();
 
 	// FO4: a key the user's overrides hold is present too.
 	std::unordered_set<std::string> overrideKeys;
@@ -211,7 +204,7 @@ bool Effect::Load()
 					compKey = alias + kComponentSuffixes[i];
 				const auto& realKey = findIniKey(compKey);
 				std::vector<char> valueBuffer(1024);
-				DWORD result = overrides.ReadString(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
+				DWORD result = overrides.ReadString(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, ini);
 				if (result > 0) {
 					try {
 						uiVar.vectorValue[i] = std::stof(std::string(valueBuffer.data()));
@@ -223,7 +216,7 @@ bool Effect::Load()
 		} else {
 			const auto& realKey = findIniKey(uiVar.useLegacyKey[0] ? uiVar.legacyKey : iniKey);
 			std::vector<char> valueBuffer(1024);
-			DWORD result = overrides.ReadString(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, iniPath.string().c_str());
+			DWORD result = overrides.ReadString(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, ini);
 			if (result > 0) {
 				std::string value(valueBuffer.data());
 				LoadVariableFromString(uiVar, value);
@@ -232,7 +225,7 @@ bool Effect::Load()
 	}
 
 	if (!uiTechniques.empty()) {
-		uint32_t techniqueFromIni = static_cast<uint32_t>(overrides.ReadInt(section.c_str(), "TECHNIQUE", selectedTechniqueIndex + 1, iniPath.string().c_str()));
+		uint32_t techniqueFromIni = static_cast<uint32_t>(overrides.ReadInt(section.c_str(), "TECHNIQUE", selectedTechniqueIndex + 1, ini));
 		if (techniqueFromIni > 0) {
 			uint32_t maxIndex = static_cast<uint32_t>(uiTechniques.size() - 1);
 			selectedTechniqueIndex = (techniqueFromIni - 1 < maxIndex) ? (techniqueFromIni - 1) : maxIndex;
@@ -245,7 +238,7 @@ bool Effect::Load()
 	CaptureBaseValues();
 	CaptureSavedValues();
 
-	L->debug("[EFFECTS11] Loaded settings from '{}' for effect '{}'", iniPath.string(), GetName());
+	L->debug("[EFFECTS11] Loaded settings from '{}' for effect '{}'", Util::PathHelpers::ToUtf8(iniPath), GetName());
 	return true;
 }
 
@@ -258,7 +251,7 @@ void Effect::CaptureBaseValue(UIVariable& uiVar)
 
 void Effect::CaptureDefaultValue(UIVariable& uiVar)
 {
-	// #define-backed values are read from the preset ini while preprocessing, so they have no shader default
+	// #define-backed values are read from the preset ini while preprocessing; InsertUIDefines records their default
 	if (uiVar.isLabel || uiVar.isDefine || !uiVar.effectVariable)
 		return;
 	switch (uiVar.type) {
@@ -297,6 +290,13 @@ bool Effect::RestoreDefaultValue(UIVariable& uiVar)
 		break;
 	}
 	return true;
+}
+
+void Effect::RestoreDefaultValues()
+{
+	for (auto& uiVar : uiVariables)
+		RestoreDefaultValue(uiVar);
+	selectedTechniqueIndex = defaultTechniqueIndex;
 }
 
 void Effect::CaptureBaseValues()
@@ -373,7 +373,7 @@ bool Effect::Save()
 		return true;
 	assert(!Overlays::Manager::GetSingleton().IsApplied() && "save inside Overlays::Manager::RemovedScope");
 
-	const std::string iniPath = (PresetManager::GetSingleton().GetENBSeriesPath() / (GetName() + ".ini")).string();
+	const std::filesystem::path iniPath = PresetManager::GetSingleton().GetENBSeriesPath() / (GetName() + ".ini");
 
 	std::string section = GetName();
 	std::transform(section.begin(), section.end(), section.begin(), ::toupper);
@@ -385,8 +385,8 @@ bool Effect::Save()
 	for (auto& [key, value] : SerializeValues()) {
 		if (const auto saved = savedValues.find(key); saved != savedValues.end() && saved->second == value)
 			continue;
-		if (!overrides.WriteString(section.c_str(), key.c_str(), value.c_str(), iniPath.c_str())) {
-			L->warn("[EFFECTS11] Failed to write key '{}' to ini file '{}'", key, iniPath);
+		if (!overrides.WriteString(section.c_str(), key.c_str(), value.c_str(), iniPath)) {
+			L->warn("[EFFECTS11] Failed to write key '{}' to ini file '{}'", key, Util::PathHelpers::ToUtf8(iniPath));
 			ok = false;
 			continue;
 		}
@@ -396,7 +396,7 @@ bool Effect::Save()
 
 	ok &= overrides.Save();
 	if (written > 0)
-		L->info("[EFFECTS11] Saved {} setting(s) to '{}' for effect '{}'", written, iniPath, GetName());
+		L->info("[EFFECTS11] Saved {} setting(s) to '{}' for effect '{}'", written, Util::PathHelpers::ToUtf8(iniPath), GetName());
 
 	ok &= SaveWeatherOverrides();
 	return ok;
@@ -413,14 +413,14 @@ bool Effect::Apply()
 		if (!filePresent) {
 			// A missing optional effect is normal, a missing required one means there is no preset
 			if (IsRequired()) {
-				L->error("[EFFECTS11] Required effect file not found: '{}'", GetFilePath().string());
+				L->error("[EFFECTS11] Required effect file not found: '{}'", Util::PathHelpers::ToUtf8(GetFilePath()));
 				return false;
 			}
-			L->info("[EFFECTS11] Effect file not found, skipping: '{}'", GetFilePath().string());
+			L->info("[EFFECTS11] Effect file not found, skipping: '{}'", Util::PathHelpers::ToUtf8(GetFilePath()));
 			return true;
 		}
 		// The file exists but could not be read or compiled; errors holds the specific reason
-		L->error("[EFFECTS11] Failed to load '{}': {}", GetFilePath().string(), errors.empty() ? "unknown error" : errors.back());
+		L->error("[EFFECTS11] Failed to load '{}': {}", Util::PathHelpers::ToUtf8(GetFilePath()), errors.empty() ? "unknown error" : errors.back());
 		return false;
 	}
 
@@ -452,7 +452,7 @@ void Effect::Unload()
 	effectTextureCache.clear();
 	passInputCopy = {};
 	uiTechniques.clear();
-	selectedTechniqueIndex = 0;
+	selectedTechniqueIndex = defaultTechniqueIndex = 0;
 	groupMeta.clear();
 	techniqueDropdown = {};
 	sourceGroupMap.clear();
@@ -481,19 +481,19 @@ bool Effect::LoadFXFile()
 
 	std::ifstream mainFile(filePath, std::ios::binary | std::ios::ate);
 	if (!mainFile.is_open()) {
-		errors.push_back("Failed to open effect file: " + filePath.string());
+		errors.push_back("Failed to open effect file: " + Util::PathHelpers::ToUtf8(filePath));
 		return false;
 	}
 
 	std::streamsize size = mainFile.tellg();
 	if (size < 0) {
-		errors.push_back("Failed to determine size of effect file: " + filePath.string());
+		errors.push_back("Failed to determine size of effect file: " + Util::PathHelpers::ToUtf8(filePath));
 		return false;
 	}
 	mainFile.seekg(0, std::ios::beg);
 	std::string sourceCode(size, '\0');
 	if (!mainFile.read(sourceCode.data(), size)) {
-		errors.push_back("Failed to read effect file: " + filePath.string());
+		errors.push_back("Failed to read effect file: " + Util::PathHelpers::ToUtf8(filePath));
 		return false;
 	}
 	mainFile.close();
@@ -507,13 +507,12 @@ bool Effect::LoadFXFile()
 		}
 		ReflectCompiledEffect();
 		ENBExtender::ResolveCompiledGroups(*this, filePath.parent_path() / (GetName() + ".ini"));
-		L->info("[EFFECTS11] Loaded encrypted FX file through ENB Extender: {}", filePath.string());
+		L->info("[EFFECTS11] Loaded encrypted FX file through ENB Extender: {}", Util::PathHelpers::ToUtf8(filePath));
 		return true;
 	}
 
 	auto enbseriesPath = filePath.parent_path();
 	auto iniFilePath = enbseriesPath / (GetName() + ".ini");
-	std::string iniPathStr = iniFilePath.string();
 	std::string iniSection = GetName();
 	std::transform(iniSection.begin(), iniSection.end(), iniSection.begin(), ::toupper);
 
@@ -524,12 +523,12 @@ bool Effect::LoadFXFile()
 		sourceCode.insert(0, "#define E_CC_PALETTE 1\n");
 	if (GetName() == "enbeffect.fx" && SettingManager::GetSingleton().GetValue<bool>("UseProceduralCorrection", "COLORCORRECTION"))
 		sourceCode.insert(0, "#define E_CC_PROCEDURAL 1\n");
-	ENBExtender::ConvertExtenderSyntax(sourceCode, enbseriesPath, uiDefines, iniPathStr, iniSection);
+	ENBExtender::ConvertExtenderSyntax(sourceCode, enbseriesPath, uiDefines, iniFilePath, iniSection);
 
 	std::vector<std::string> stringifyMacros;
 	ENBExtender::StripStringifyDefines(sourceCode, stringifyMacros);
 
-	auto filePathStr = filePath.string();
+	auto filePathStr = Util::PathHelpers::ToUtf8(filePath);
 
 	auto compile = [&](const std::string& source, ID3DInclude* include) -> bool {
 		winrt::com_ptr<ID3DBlob> compiled = include ? nullptr : effectCache.Find(source), err;
@@ -584,7 +583,7 @@ bool Effect::LoadFXFile()
 	bool compiled = false;
 
 	{
-		ENBExtender::PresetInclude ppInclude(enbseriesPath, uiDefines, iniPathStr, iniSection);
+		ENBExtender::PresetInclude ppInclude(enbseriesPath, uiDefines, iniFilePath, iniSection);
 		auto pp = preprocess(sourceCode, &ppInclude);
 		if (!pp.empty()) {
 			auto allMacros = stringifyMacros;
@@ -603,13 +602,13 @@ bool Effect::LoadFXFile()
 	if (!compiled) {
 		std::vector<std::filesystem::path> dirs = { enbseriesPath };
 		std::unordered_set<std::string> visited;
-		auto inlined = ENBExtender::InlineIncludes(sourceCode, enbseriesPath, iniPathStr, iniSection, dirs, visited, uiDefines);
+		auto inlined = ENBExtender::InlineIncludes(sourceCode, enbseriesPath, iniFilePath, iniSection, dirs, visited, uiDefines);
 		ENBExtender::ExpandStringificationMacros(inlined);
 		compiled = tryPreprocessAndCompile(inlined, nullptr);
 	}
 
 	if (!compiled) {
-		ENBExtender::PresetInclude includeHandler(enbseriesPath, uiDefines, iniPathStr, iniSection);
+		ENBExtender::PresetInclude includeHandler(enbseriesPath, uiDefines, iniFilePath, iniSection);
 		winrt::com_ptr<ID3DBlob> compiledShader, errorBlob;
 		// FO4: the same optimisation level as the first attempt.
 		HRESULT hr = D3DCompile(sourceCode.c_str(), sourceCode.size(), filePathStr.c_str(),
@@ -771,7 +770,7 @@ ID3D11ShaderResourceView* Effect::LoadTextureFromFile(const std::string& filenam
 	std::filesystem::path filepath = PresetManager::GetSingleton().GetENBSeriesPath() / relative;
 	std::error_code ec;
 	if (!std::filesystem::exists(filepath, ec)) {
-		auto warning = std::format("Missing texture {}. Its shader input is unbound.", relative.generic_string());
+		auto warning = std::format("Missing texture {}. Its shader input is unbound.", Util::PathHelpers::ToUtf8(relative.generic_u8string()));
 		if (std::find(warnings.begin(), warnings.end(), warning) == warnings.end()) {
 			L->warn("[EFFECTS11] {}: {}", GetName(), warning);
 			warnings.push_back(std::move(warning));
@@ -798,8 +797,8 @@ ID3D11ShaderResourceView* Effect::LoadTextureFromFile(const std::string& filenam
 		hr = DirectX::CreateShaderResourceView(device, image.GetImages(), image.GetImageCount(), image.GetMetadata(), srv.put());
 
 	if (FAILED(hr)) {
-		L->error("[EFFECTS11] Failed to load texture file: {} (HRESULT: 0x{:08X})", filepath.string(), static_cast<uint32_t>(hr));
-		errors.push_back(decodeError.empty() ? std::format("Could not read {} ({:#x})", filepath.string(), static_cast<uint32_t>(hr)) : decodeError);
+		L->error("[EFFECTS11] Failed to load texture file: {} (HRESULT: 0x{:08X})", Util::PathHelpers::ToUtf8(filepath), static_cast<uint32_t>(hr));
+		errors.push_back(decodeError.empty() ? std::format("Could not read {} ({:#x})", Util::PathHelpers::ToUtf8(filepath), static_cast<uint32_t>(hr)) : decodeError);
 		return nullptr;
 	}
 
@@ -846,14 +845,19 @@ void Effect::LoadTechniques()
 				std::string techName = techDesc.Name ? std::string(techDesc.Name) : ("technique" + std::to_string(t));
 
 				// ENB convention: numbered follow-up techniques (Name1, Name2, ...) belong to the base technique (Name)
-				std::string baseName = techName;
-				while (!baseName.empty() && std::isdigit(static_cast<unsigned char>(baseName.back())))
-					baseName.pop_back();
-
-				if (!baseName.empty() && baseName != techName && techniques.contains(baseName))
-					key = baseName;
-				else
-					key = techName;
+				// FO4: a technique with its own UIName can be selected, so it is a base even when its name ends in a number,
+				// and a follow-up belongs to the longest base name it extends (Blur2 owns Blur21).
+				key = techName;
+				if (GetTechniqueAnnotation(technique, "UIName").empty()) {
+					std::string baseName = techName;
+					while (baseName.size() > 1 && std::isdigit(static_cast<unsigned char>(baseName.back()))) {
+						baseName.pop_back();
+						if (techniques.contains(baseName)) {
+							key = baseName;
+							break;
+						}
+					}
+				}
 			}
 
 			TechniqueInfo info;
@@ -886,7 +890,7 @@ void Effect::LoadTechniques()
 void Effect::LoadUITechniques()
 {
 	uiTechniques.clear();
-	selectedTechniqueIndex = 0;
+	selectedTechniqueIndex = defaultTechniqueIndex = 0;
 
 	D3DX11_EFFECT_DESC effectDesc;
 	if (FAILED(effect->GetDesc(&effectDesc)))
@@ -943,7 +947,7 @@ void Effect::LoadUITechniques()
 	}
 
 	if (defaultIndex < uiTechniques.size())
-		selectedTechniqueIndex = defaultIndex;
+		selectedTechniqueIndex = defaultTechniqueIndex = defaultIndex;
 }
 
 TextureManager::Texture* Effect::GetRenderTarget(const std::string& renderTargetName, TextureManager::Texture* fallback)

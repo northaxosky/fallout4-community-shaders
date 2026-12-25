@@ -39,7 +39,7 @@ namespace Util::ShaderPatches
 				entries.push_back(std::move(entry));
 			}
 		} catch (const std::exception& e) {
-			L->error("[ShaderPatches] Failed to parse {}: {}", path.string(), e.what());
+			L->error("[ShaderPatches] Failed to parse {}: {}", Util::PathHelpers::ToUtf8(path), e.what());
 		}
 
 		if (!entries.empty())

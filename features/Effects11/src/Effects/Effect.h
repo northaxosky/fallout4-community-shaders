@@ -187,6 +187,9 @@ public:
 	static void CaptureDefaultValue(UIVariable& uiVar);
 	/** @brief Restores the shader default captured by CaptureDefaultValue. @return False when none was captured. */
 	static bool RestoreDefaultValue(UIVariable& uiVar);
+	// FO4: Revert also resets the technique and the #define values, which Skyrim leaves edited when the ini has no key for them.
+	/** @brief Restores every shader default and the default technique, so a key the ini leaves out does not keep an edit. */
+	void RestoreDefaultValues();
 	void CaptureBaseValues();
 	/** @brief Writes edited weather values to their files. @return False when a write failed. */
 	virtual bool SaveWeatherOverrides() { return true; }
@@ -216,6 +219,7 @@ public:
 	// UI technique selection (indexed by uint, only includes annotated techniques)
 	std::vector<UITechnique> uiTechniques;
 	uint32_t selectedTechniqueIndex = 0;
+	uint32_t defaultTechniqueIndex = 0;  ///< The technique marked UIDefault, else the first
 
 	// Error tracking
 	bool filePresent = false;
@@ -253,6 +257,7 @@ public:
 		std::string group;
 		std::string type;
 		std::string value;
+		std::string defaultValue;  ///< The value in the pragma, before the preset ini is read
 		std::string widget;
 		std::string list;
 		std::string annotations;
