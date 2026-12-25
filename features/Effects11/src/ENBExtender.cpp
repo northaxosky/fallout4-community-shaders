@@ -11,6 +11,7 @@
 #include "WeatherManager.h"
 
 #include "Render/Engine.h"
+#include "Utils/FileSystem.h"
 #include <REX/TScopeExit.h>
 
 namespace
@@ -23,6 +24,18 @@ namespace ENBExtender
 	static bool IsTruthy(const std::string& s)
 	{
 		return !s.empty() && s != "0" && s != "false";
+	}
+
+	// FO4: Skyrim accepts only lower-case true and false here, so the editor could show another value than the shader got.
+	/** @brief Turns a bool word into the 0 or 1 a #define needs, by the rules Effect::LoadVariableFromString reads the ini with. */
+	static void NormalizeDefineBool(std::string& value)
+	{
+		std::string lower = value;
+		std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+		if (lower == "true" || lower == "yes" || lower == "on")
+			value = "1";
+		else if (lower == "false" || lower == "no" || lower == "off")
+			value = "0";
 	}
 
 	static bool IsIdentChar(char c)
@@ -165,8 +178,32 @@ namespace ENBExtender
 
 	// ConvertExtenderSyntax
 
-	static bool HandlePragmaUIDefine(std::string& line, std::istringstream& stream,
-		const std::string& iniPath, const std::string& iniSection, std::string& result, std::vector<Effect::UIDefineInfo>& uiDefines)
+	/** @brief The line with its comments blanked out. @param inComment Whether a block comment is open; updated for the next line. */
+	static std::string WithoutComments(std::string line, bool& inComment)
+	{
+		bool quoted = false;
+		for (size_t i = 0; i < line.size(); ++i) {
+			const std::string_view rest = std::string_view(line).substr(i, 2);
+			if (inComment) {
+				inComment = rest != "*/";
+				line[i] = ' ';
+				if (!inComment)
+					line[++i] = ' ';
+			} else if (!quoted && rest == "//") {
+				line.erase(i);
+			} else if (!quoted && rest == "/*") {
+				inComment = true;
+				line[i] = line[i + 1] = ' ';
+				++i;
+			} else if (line[i] == '"') {
+				quoted = !quoted;
+			}
+		}
+		return line;
+	}
+
+	static bool HandlePragmaUIDefine(std::string& line, std::istringstream& stream, bool& inComment,
+		const std::filesystem::path& iniPath, const std::string& iniSection, std::string& result, std::vector<Effect::UIDefineInfo>& uiDefines)
 	{
 		size_t pragmaPos = line.find("pragma");
 		if (pragmaPos == std::string::npos)
@@ -182,25 +219,30 @@ namespace ENBExtender
 			std::string next;
 			if (!std::getline(stream, next))
 				break;
-			line += next;
+			line += WithoutComments(std::move(next), inComment);
 		}
 
+		// FO4: the continuation lines are consumed, so a pragma that cannot be read is passed on whole
+		const auto malformed = [&] {
+			result += line + "\n";
+			return true;
+		};
 		size_t openParen = line.find('(', uidefPos);
 		size_t closeParen = line.rfind(')');
 		if (openParen == std::string::npos || closeParen == std::string::npos || closeParen <= openParen)
-			return false;
+			return malformed();
 
 		std::string inner = line.substr(openParen + 1, closeParen - openParen - 1);
 
 		size_t typeEnd = inner.find_first_of(" \t");
 		if (typeEnd == std::string::npos)
-			return false;
+			return malformed();
 		std::string typeName = inner.substr(0, typeEnd);
 		Trim(typeName);
 
 		size_t nameStart = inner.find_first_not_of(" \t", typeEnd);
 		if (nameStart == std::string::npos)
-			return false;
+			return malformed();
 		size_t nameEnd = inner.find_first_of("<=", nameStart);
 		std::string defineName = (nameEnd != std::string::npos) ? inner.substr(nameStart, nameEnd - nameStart) : inner.substr(nameStart);
 		Trim(defineName);
@@ -216,10 +258,7 @@ namespace ENBExtender
 		if (equalsPos != std::string::npos) {
 			defaultVal = inner.substr(equalsPos + 1);
 			Trim(defaultVal, " \t;");
-			if (defaultVal == "false")
-				defaultVal = "0";
-			else if (defaultVal == "true")
-				defaultVal = "1";
+			NormalizeDefineBool(defaultVal);
 		}
 
 		auto ann = [&](const char* name) { return ExtractAnnotation(annotations, name); };
@@ -235,13 +274,10 @@ namespace ENBExtender
 				iniKey = uiGroup.empty() ? uiName : (uiGroup + "." + uiName);
 			char buf[1024];
 			// FO4: the user's overrides are read over the author's ini.
-			if (PresetManager::GetSingleton().GetOverrides().ReadString(iniSection.c_str(), iniKey.c_str(), "", buf, sizeof(buf), iniPath.c_str()) > 0) {
+			if (PresetManager::GetSingleton().GetOverrides().ReadString(iniSection.c_str(), iniKey.c_str(), "", buf, sizeof(buf), PresetIni(iniPath)) > 0) {
 				std::string iniVal(buf);
 				Trim(iniVal);
-				if (iniVal == "false")
-					iniVal = "0";
-				else if (iniVal == "true")
-					iniVal = "1";
+				NormalizeDefineBool(iniVal);
 				finalVal = iniVal;
 			}
 			// The UI keeps the stored value; OnStoresLoaded applies overlays to it like any other slot
@@ -260,6 +296,7 @@ namespace ENBExtender
 				info.group = uiGroup;
 				info.type = typeName;
 				info.value = finalVal;
+				info.defaultValue = defaultVal;
 				info.widget = ann("UIWidget");
 				info.list = ann("UIList");
 
@@ -301,7 +338,7 @@ namespace ENBExtender
 		"#define ENB_EXT_WVP_MAT_AVAILABLE 1\n"
 		"#define ENB_EXT_INV_WVP_MAT_AVAILABLE 1\n";
 
-	void ConvertExtenderSyntax(std::string& content, const std::filesystem::path& enbseriesPath, std::vector<Effect::UIDefineInfo>& uiDefines, const std::string& iniPath, const std::string& iniSection)
+	void ConvertExtenderSyntax(std::string& content, const std::filesystem::path& enbseriesPath, std::vector<Effect::UIDefineInfo>& uiDefines, const std::filesystem::path& iniPath, const std::string& iniSection)
 	{
 		std::string result;
 		result.reserve(content.size() + extenderDefines.size());
@@ -309,14 +346,21 @@ namespace ENBExtender
 		std::istringstream stream(content);
 		std::string line;
 
+		bool inComment = false;
 		while (std::getline(stream, line)) {
-			size_t pragmaPos = line.find("#pragma");
+			const bool openBefore = inComment;
+			// FO4: a pragma in a comment is not one, and a comment after a pragma is not part of it
+			std::string code = WithoutComments(line, inComment);
+			const auto emit = [&](const std::string& converted) {
+				result += (openBefore ? "*/\n" : "") + converted + (inComment ? "/*\n" : "");
+			};
+			size_t pragmaPos = code.find("#pragma");
 			if (pragmaPos != std::string::npos) {
-				size_t existsPos = line.find("exists", pragmaPos + 7);
+				size_t existsPos = code.find("exists", pragmaPos + 7);
 				if (existsPos != std::string::npos) {
-					size_t op = line.find('(', existsPos), cp = line.rfind(')');
+					size_t op = code.find('(', existsPos), cp = code.rfind(')');
 					if (op != std::string::npos && cp != std::string::npos && cp > op) {
-						std::string args = line.substr(op + 1, cp - op - 1);
+						std::string args = code.substr(op + 1, cp - op - 1);
 						size_t q1 = args.find('"');
 						size_t q2 = (q1 != std::string::npos) ? args.find('"', q1 + 1) : std::string::npos;
 						size_t comma = (q2 != std::string::npos) ? args.find(',', q2 + 1) : std::string::npos;
@@ -324,15 +368,18 @@ namespace ENBExtender
 							std::string defName = args.substr(comma + 1);
 							Trim(defName);
 							bool exists = std::filesystem::exists(enbseriesPath / args.substr(q1 + 1, q2 - q1 - 1));
-							result += "#define " + defName + (exists ? " 1" : " 0") + "\n";
+							emit("#define " + defName + (exists ? " 1" : " 0") + "\n");
 							continue;
 						}
 					}
 				}
 			}
 
-			if (HandlePragmaUIDefine(line, stream, iniPath, iniSection, result, uiDefines))
+			std::string converted;
+			if (HandlePragmaUIDefine(code, stream, inComment, iniPath, iniSection, converted, uiDefines)) {
+				emit(converted);
 				continue;
+			}
 			result += line + "\n";
 		}
 
@@ -858,9 +905,11 @@ namespace ENBExtender
 			if (def.type == "bool") {
 				uiVar.type = Effect::UIVariableType::Bool;
 				uiVar.boolValue = (def.value != "0");
+				uiVar.defaultBoolValue = (def.defaultValue != "0");
 			} else if (def.type == "int") {
 				uiVar.type = Effect::UIVariableType::Int;
 				uiVar.intValue = SafeStoi(def.value);
+				uiVar.defaultIntValue = SafeStoi(def.defaultValue);
 				uiVar.intMin = def.intMin;
 				uiVar.intMax = def.intMax;
 				uiVar.widgetType = ParseWidgetType(def.widget);
@@ -874,9 +923,11 @@ namespace ENBExtender
 			} else {
 				uiVar.type = Effect::UIVariableType::Float;
 				uiVar.floatValue = SafeStof(def.value);
+				uiVar.defaultFloatValue = SafeStof(def.defaultValue);
 				uiVar.floatMin = def.floatMin;
 				uiVar.floatMax = def.floatMax;
 			}
+			uiVar.hasDefaultValue = true;
 
 			if (!def.group.empty() && def.hasExplicitOrdering) {
 				auto& gm = effect.groupMeta[def.group];
@@ -1020,7 +1071,7 @@ namespace ENBExtender
 
 	static std::string ReadAndProcessInclude(const std::filesystem::path& fullPath,
 		const std::filesystem::path& basePath,
-		const std::string& iniPath,
+		const std::filesystem::path& iniPath,
 		const std::string& iniSection,
 		std::vector<std::filesystem::path>& includeDirs,
 		std::unordered_set<std::string>& visited,
@@ -1029,7 +1080,7 @@ namespace ENBExtender
 
 	std::string InlineIncludes(const std::string& source,
 		const std::filesystem::path& basePath,
-		const std::string& iniPath,
+		const std::filesystem::path& iniPath,
 		const std::string& iniSection,
 		std::vector<std::filesystem::path>& includeDirs,
 		std::unordered_set<std::string>& visited,
@@ -1083,7 +1134,7 @@ namespace ENBExtender
 							inclPath = candidate;
 						}
 
-						std::string canonical = inclPath.string();
+						std::string canonical = Util::PathHelpers::ToUtf8(inclPath);
 						if (visited.count(canonical)) {
 							result += "\n";
 							continue;
@@ -1104,14 +1155,14 @@ namespace ENBExtender
 
 	static std::string ReadAndProcessInclude(const std::filesystem::path& fullPath,
 		const std::filesystem::path& basePath,
-		const std::string& iniPath,
+		const std::filesystem::path& iniPath,
 		const std::string& iniSection,
 		std::vector<std::filesystem::path>& includeDirs,
 		std::unordered_set<std::string>& visited,
 		std::vector<Effect::UIDefineInfo>& uiDefines,
 		int depth)
 	{
-		std::string canonical = fullPath.string();
+		std::string canonical = Util::PathHelpers::ToUtf8(fullPath);
 		visited.insert(canonical);
 
 		std::ifstream file(fullPath, std::ios::binary | std::ios::ate);
@@ -1127,7 +1178,7 @@ namespace ENBExtender
 		if (!file.read(content.data(), size))
 			return "";
 
-		Util::ShaderPatches::Apply(fullPath.filename().string().c_str(), content);
+		Util::ShaderPatches::Apply(Util::PathHelpers::ToUtf8(fullPath.filename()).c_str(), content);
 		ConvertExtenderSyntax(content, basePath, uiDefines, iniPath, iniSection);
 
 		auto parentDir = fullPath.parent_path();
@@ -1139,7 +1190,7 @@ namespace ENBExtender
 		return expanded;
 	}
 
-	PresetInclude::PresetInclude(const std::filesystem::path& a_basePath, std::vector<Effect::UIDefineInfo>& a_uiDefines, const std::string& a_iniPath, const std::string& a_iniSection) :
+	PresetInclude::PresetInclude(const std::filesystem::path& a_basePath, std::vector<Effect::UIDefineInfo>& a_uiDefines, const std::filesystem::path& a_iniPath, const std::string& a_iniSection) :
 		basePath(a_basePath), uiDefines(a_uiDefines), iniPath(a_iniPath), iniSection(a_iniSection) {}
 
 	HRESULT PresetInclude::Open(D3D_INCLUDE_TYPE, LPCSTR pFileName, LPCVOID, LPCVOID* ppData, UINT* pBytes)
@@ -1180,7 +1231,7 @@ namespace ENBExtender
 
 		std::ifstream file(fullPath, std::ios::binary | std::ios::ate);
 		if (!file.is_open()) {
-			L->debug("[ENBEXTENDER] Include file not found: '{}' (resolved: '{}')", std::string(name), fullPath.string());
+			L->debug("[ENBEXTENDER] Include file not found: '{}' (resolved: '{}')", std::string(name), Util::PathHelpers::ToUtf8(fullPath));
 			auto* buf = new char[1];
 			buf[0] = '\n';
 			*ppData = buf;
@@ -1343,7 +1394,7 @@ namespace ENBExtender
 
 	bool CreateEncryptedEffect(const std::filesystem::path& effectPath, winrt::com_ptr<ID3DX11Effect>& effect, std::string& error)
 	{
-		auto effectName = effectPath.filename().string();
+		auto effectName = Util::PathHelpers::ToUtf8(effectPath.filename());
 		auto index = GetKiCompileFileIndex(effectName);
 		if (!index) {
 			// FO4: the plugin builds spdlog on std::format, so fmt is not available.
@@ -1687,7 +1738,7 @@ namespace ENBExtender
 			scope = from[var * scopeCount + scope];
 		}
 
-		L->info("[ENBEXTENDER] Recovered groups for encrypted '{}': {}/{} parameters matched '{}'", effect.GetName(), matched, varCount, iniPath.filename().string());
+		L->info("[ENBEXTENDER] Recovered groups for encrypted '{}': {}/{} parameters matched '{}'", effect.GetName(), matched, varCount, Util::PathHelpers::ToUtf8(iniPath.filename()));
 	}
 
 	void ResolveCompiledGroups(Effect& effect, const std::filesystem::path& iniPath)

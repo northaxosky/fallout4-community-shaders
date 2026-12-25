@@ -11,6 +11,7 @@
 #	include "../PresetManager.h"
 #	include "../SettingManager.h"
 #	include "../WeatherManager.h"
+#	include "Utils/FileSystem.h"
 
 namespace
 {
@@ -193,10 +194,12 @@ void ExtendedEffect::LoadWeatherData()
 
 	for (const auto& [key, entry] : weatherEntries) {
 		std::filesystem::path filePath = PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName;
-		if (!std::filesystem::exists(filePath))
+		// FO4: the user can have saved values for a weather file the author did not ship.
+		const auto& overrides = PresetManager::GetSingleton().GetOverrides();
+		if (!std::filesystem::exists(filePath) && !overrides.Has(filePath, section))
 			continue;
 
-		std::string filePathStr = filePath.string();
+		const PresetIni file(filePath);
 
 		WeatherValues values;
 		for (const auto& uiVar : uiVariables) {
@@ -216,7 +219,7 @@ void ExtendedEffect::LoadWeatherData()
 				const auto key = iniKey + suffix;
 				char buffer[1024];
 				auto read = [&](const std::string& address, const char* fallback) {
-					return PresetManager::GetSingleton().GetOverrides().ReadString(section.c_str(), address.c_str(), fallback, buffer, sizeof(buffer), filePathStr.c_str());
+					return overrides.ReadString(section.c_str(), address.c_str(), fallback, buffer, sizeof(buffer), file);
 				};
 				if (!read(key, "")) {
 					// Only a missing key returns the non-empty default. An empty override blocks the alias.
@@ -416,7 +419,8 @@ void ExtendedEffect::SyncWeatherVarFromUI(size_t index, uint32_t weatherID)
 	// Empty when the effect failed to load, since LoadWeatherData only runs on compiled effects
 	const int slotIndex = index < weatherSlotOfVariable.size() ? weatherSlotOfVariable[index] : -1;
 
-	for (uint32_t linkedID : entry->weatherIDs) {
+	// FO4: several weather groups can name the same file.
+	for (uint32_t linkedID : WeatherManager::GetSingleton().GetWeathersSharingFile(*entry)) {
 		auto& values = weatherData[linkedID];
 		for (const auto& [key, value] : updates)
 			values[key] = value;
@@ -447,21 +451,21 @@ bool ExtendedEffect::SaveWeatherOverrides()
 	// A file with a failed write stays dirty, so the next save retries it
 	std::erase_if(dirtyWeatherFiles, [&](const auto& a_file) {
 		const auto& [fileName, dirtyKeys] = a_file;
-		std::string filePath = (PresetManager::GetSingleton().GetENBSeriesPath() / fileName).string();
+		std::filesystem::path filePath = PresetManager::GetSingleton().GetENBSeriesPath() / fileName;
 		bool written = true;
 		for (const auto& [key, sourceWeatherID] : dirtyKeys) {
 			auto valuesIt = weatherData.find(sourceWeatherID);
 			if (valuesIt == weatherData.end())
 				continue;
 			auto it = valuesIt->second.find(key);
-			if (it != valuesIt->second.end() && !overrides.WriteString(section.c_str(), key.c_str(), it->second.c_str(), filePath.c_str())) {
-				L->warn("[EFFECTS11] Failed to write key '{}' to weather file '{}'", key, filePath);
+			if (it != valuesIt->second.end() && !overrides.WriteString(section.c_str(), key.c_str(), it->second.c_str(), filePath)) {
+				L->warn("[EFFECTS11] Failed to write key '{}' to weather file '{}'", key, Util::PathHelpers::ToUtf8(filePath));
 				written = false;
 			}
 		}
 		written &= overrides.Save();
 		if (written)
-			L->info("[EFFECTS11] Saved {} weather override(s) to '{}' for effect '{}'", dirtyKeys.size(), filePath, GetName());
+			L->info("[EFFECTS11] Saved {} weather override(s) to '{}' for effect '{}'", dirtyKeys.size(), Util::PathHelpers::ToUtf8(filePath), GetName());
 		return written;
 	});
 	return dirtyWeatherFiles.empty();

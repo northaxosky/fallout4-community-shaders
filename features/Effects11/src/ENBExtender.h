@@ -16,7 +16,7 @@ namespace ENBExtender
 	float SafeStof(const std::string& s, float fallback = 0.0f);
 
 	// Source preprocessing
-	void ConvertExtenderSyntax(std::string& content, const std::filesystem::path& enbseriesPath, std::vector<Effect::UIDefineInfo>& uiDefines, const std::string& iniPath = "", const std::string& iniSection = "");
+	void ConvertExtenderSyntax(std::string& content, const std::filesystem::path& enbseriesPath, std::vector<Effect::UIDefineInfo>& uiDefines, const std::filesystem::path& iniPath = {}, const std::string& iniSection = "");
 	void ExpandStringificationMacros(std::string& source);
 	void StripStringifyDefines(std::string& source, std::vector<std::string>& macroNames);
 	void ExpandStringifyMacros(std::string& source, const std::vector<std::string>& macroNames);
@@ -25,7 +25,7 @@ namespace ENBExtender
 	void StripLineDirectives(std::string& source);
 	std::string InlineIncludes(const std::string& source,
 		const std::filesystem::path& basePath,
-		const std::string& iniPath,
+		const std::filesystem::path& iniPath,
 		const std::string& iniSection,
 		std::vector<std::filesystem::path>& includeDirs,
 		std::unordered_set<std::string>& visited,
@@ -35,7 +35,7 @@ namespace ENBExtender
 	class PresetInclude : public ID3DInclude
 	{
 	public:
-		PresetInclude(const std::filesystem::path& a_basePath, std::vector<Effect::UIDefineInfo>& a_uiDefines, const std::string& a_iniPath = "", const std::string& a_iniSection = "");
+		PresetInclude(const std::filesystem::path& a_basePath, std::vector<Effect::UIDefineInfo>& a_uiDefines, const std::filesystem::path& a_iniPath = {}, const std::string& a_iniSection = "");
 		HRESULT __stdcall Open(D3D_INCLUDE_TYPE, LPCSTR pFileName, LPCVOID, LPCVOID* ppData, UINT* pBytes) override;
 		HRESULT __stdcall Close(LPCVOID pData) override;
 
@@ -44,7 +44,7 @@ namespace ENBExtender
 	private:
 		std::filesystem::path basePath;
 		std::vector<Effect::UIDefineInfo>& uiDefines;
-		std::string iniPath;
+		std::filesystem::path iniPath;
 		std::string iniSection;
 		std::vector<std::filesystem::path> includeDirs;
 		std::vector<std::string> stringifyMacros;
