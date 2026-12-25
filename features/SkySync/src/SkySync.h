@@ -51,7 +51,9 @@ namespace cs::features
 
 		// Game-thread hooks. After Sky::Update: steers lights, consumes transitions.
 		void OnSkyUpdated(RE::Sky* a_sky);
-		// After Sky::UpdateColors: rebuilds night colors, then dims sunlight.
+		// After Sky::UpdateColors: rebuilds night colors, ahead of other features' color changes.
+		void ApplyMoonlightColors(RE::Sky* a_sky);
+		// After those changes: dims sunlight.
 		void OnSkyUpdateColors(RE::Sky* a_sky);
 		// After Sky::GetGodraysSettings: scales or rebuilds the godrays.
 		void OnGodraySettings(RE::Sky* a_sky, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_postprocess);
@@ -163,7 +165,6 @@ namespace cs::features
 
 		// Whether night colors replace the time-blended ones.
 		bool CanRebuildNightColors(const RE::Sky& a_sky) const;
-		void ApplyMoonlightColors(RE::Sky& a_sky);
 
 		// Radians of a sky-local direction above the effective horizon.
 		float GetHeightAboveHorizon(const RE::NiPoint3& a_dir) const;
