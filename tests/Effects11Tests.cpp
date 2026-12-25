@@ -313,10 +313,8 @@ namespace
 	{
 		auto& presets = PresetManager::GetSingleton();
 		presets.DiscoverPresets();
-		if (presets.GetActivePresetId() == a_name) {
-			presets.ReloadActive();
-			return true;
-		}
+		if (presets.GetActivePresetId() == a_name)
+			return presets.ReloadActive();
 		return presets.SwitchPreset(a_name, false);
 	}
 
@@ -852,7 +850,7 @@ technique11 PostProcess2 { PASS(VerifyOriginal) }
 
 		const auto files = SyntheticFiles();
 		Write(PresetRoot("") / "enbseries" / "enbeffect.fx", "invalid shader");
-		CHECK(Activate(""));
+		Activate("");  // expected not to load, as the next check says
 		TakeLog();
 		CHECK_MSG(!effects.IsPresetLoaded() && !Render(&scene).drawn, "Invalid shader accepted.");
 		Write(PresetRoot("") / "enbseries" / "enbeffect.fx", files.at("enbeffect.fx"));
@@ -1353,7 +1351,7 @@ technique11 Draw { PASS(P) }
 			for (int i = 0; i < depth; ++i)
 				Write(root / "enbseries" / std::format("n{}.fxh", i), i + 1 < depth ? std::format("#include \"n{}.fxh\"\n", i + 1) : std::string("#define NESTED 1\n"));
 			Write(root / "enbseries" / "enbeffect.fx", "#include \"n0.fxh\"\n" + effect);
-			CHECK(Activate("Edits"));
+			Activate("Edits");  // expected not to load, as the next check says
 			TakeLog();
 			nested += effects.IsPresetLoaded() ? "y" : "n";
 		}
@@ -1657,7 +1655,7 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		CHECK_MSG(frame.drawn && Near(First(frame).r, 0.75f, 0.002f), "Restored include was not used again.");
 
 		Write(root / "enbseries" / "nested" / "options.fxh", "#error Broken preset during rescan\n");
-		CHECK(Activate("Controls"));
+		Activate("Controls");  // expected not to load, as the next check says
 		TakeLog();
 		frame = Render(&scene);
 		PORT_DIFFERS(!effects.IsPresetLoaded() && !frame.drawn, "T-072, T-073 A reload that fails. Earlier: the preset that was running keeps drawing. Port: the chain is unloaded and the game draws "
@@ -1668,7 +1666,7 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		CHECK_MSG(effects.IsPresetLoaded() && Render(&scene).drawn, "Fixed preset did not replace the old host.");
 
 		Write(UserOverrides("Controls"), saved + "[enbeffect.fx]\r\nprofile=42\r\n");
-		CHECK(Activate("Controls"));
+		Activate("Controls");  // expected not to load, as the next check says
 		TakeLog();
 		PORT_DIFFERS(!effects.IsPresetLoaded(), "T-077 Bad define replaced the working preset. Earlier: a define value that does not compile (Profile=42) is refused when saved and the "
 												"running preset stays. Port: it is saved, and the next load fails and leaves the game drawing.");
@@ -2158,6 +2156,13 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 				CHECK((found ? *found : "<missing>") == std::string(expected));
 			}
 		}
+		for (const auto* key : { "A", "B", "E", "G", "K", "Absent" }) {
+			const auto expected = GetPrivateProfileIntA("Plain", key, 7, file.string().c_str());
+			const auto found = PresetManager::GetSingleton().GetOverrides().ReadInt("Plain", key, 7, ini);
+			if (found != expected)
+				std::cout << "  [Plain] " << key << " as a number: " << found << ", the profile function gives " << expected << '\n';
+			CHECK(found == expected);
+		}
 		fs::remove(file);
 		CHECK(PresetIni(file).GetSectionNames().empty());
 
@@ -2202,6 +2207,13 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			CHECK(Activate(id));
 			CHECK_MSG(Near(First(Render(&scene)).r, 0.75f), "Its saved edits were not read.");
 		}
+		// Switching away saves the edits first.
+		if (auto* level = Control(effects.enbEffect, "Level")) {
+			level->floatValue = 0.625f;
+			effects.enbEffect.UpdateUIVariables();
+			CHECK(presets.SwitchPreset("Plain") && presets.SwitchPreset(id));
+			CHECK_MSG(Near(First(Render(&scene)).r, 0.625f), "A switch dropped unsaved edits.");
+		}
 
 		// A preset whose shader does not compile gives way to the running one.
 		WritePreset("Broken", ini, { { "enbeffect.fx", "#error Broken on purpose\n" } });
@@ -2209,8 +2221,18 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		CHECK_MSG(!presets.SwitchPreset("Broken") && presets.GetActivePresetId() == id, "A broken preset replaced the running one.");
 		std::cout << "  switch to a broken preset: " << presets.GetSwitchError() << '\n';
 		CHECK(presets.GetSwitchError().contains("Broken on purpose"));
-		CHECK_MSG(effects.IsPresetLoaded() && Near(First(Render(&scene)).r, 0.75f), "The running preset was not kept.");
+		CHECK_MSG(effects.IsPresetLoaded() && Near(First(Render(&scene)).r, 0.625f), "The running preset was not kept.");
 		CHECK(!presets.SwitchPreset("Absent") && !presets.GetSwitchError().empty() && presets.GetActivePresetId() == id);
+
+		// When the running preset no longer loads either, the message says so, and Rescan loads it once it is repaired.
+		const auto running = presetLibrary / folder / "enbseries" / "enbeffect.fx";
+		Write(running, "#error Broken as well\n");
+		CHECK(!presets.SwitchPreset("Broken") && !effects.IsPresetLoaded());
+		std::cout << "  nothing left to go back to: " << presets.GetSwitchError() << '\n';
+		CHECK(presets.GetSwitchError().contains("could not be loaded again") && presets.GetSwitchError().contains("Broken on purpose"));
+		Write(running, ConstantEffect);
+		CHECK_MSG(presets.GetActivePresetId() == id && presets.Rescan() && effects.IsPresetLoaded() && Near(First(Render(&scene)).r, 0.625f),
+			"Rescan left a repaired preset unloaded.");
 		TakeLog();
 
 		// An error thrown while a preset is read stops the chain only until the next load.
@@ -2268,7 +2290,7 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		WritePreset("Groups", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\nEnableLocationWeather=true\n",
 			{ { "enbeffect.fx", effect },
 				{ "_weatherlist.ini", "[WEATHER001]\nFileName=one.ini\nWeatherIDs=A1\n[WEATHER002]\nFileName=shared.ini\nWeatherIDs=B1\n[WEATHER003]\nFileName=Shared.ini\nWeatherIDs=C1\n"
-									  "[WEATHER004]\nFileName=absent.ini\nWeatherIDs=D1\n[weather001]\nFileName=one.ini\nWeatherIDs=A1\n" },
+									  "[WEATHER004]\nFileName=absent.ini\nWeatherIDs=D1\n[WEATHER005]\nFileName=.\\shared.ini\nWeatherIDs=E1\n[weather001]\nFileName=one.ini\nWeatherIDs=A1\n" },
 				{ "_locationweather.ini", "[0]\n234=A1\n" },
 				{ "one.ini", "[ENBEFFECT.FX]\nWet=0.25\n[BLOOM]\nAmount=0.25\n" }, { "shared.ini", "[ENBEFFECT.FX]\nWet=0.5\n[BLOOM]\nAmount=0.5\n" } });
 		CHECK(Activate("Groups"));
@@ -2299,6 +2321,7 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		expect(0xA1, 0.25f, "a group listed twice");
 		edit(0xB1, 0.75f);
 		expect(0xC1, 0.75f, "an edit seen by the other group of a shared file");
+		expect(0xE1, 0.75f, "an edit seen by a group that spells the file's path another way");
 		edit(0xD1, 0.625f);
 		edit(0xA1, 0.375f);
 		CHECK(Overlays::Manager::GetSingleton().SavePreset());
@@ -2308,6 +2331,7 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		expect(0xA1, 0.375f, "a saved edit of a group listed twice");
 		expect(0xB1, 0.75f, "a saved edit of a shared file, first group");
 		expect(0xC1, 0.75f, "a saved edit of a shared file, second group");
+		expect(0xE1, 0.75f, "a saved edit of a shared file, path spelt another way");
 		expect(0xD1, 0.625f, "a saved edit of a file the author did not ship");
 
 		world.interior = world.skylessInterior = world.hasCell = true;
@@ -2341,12 +2365,13 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 two */
 #pragma exists("enbeffect.fx", HAS_EFFECT) // always (here)
 //#pragma exists("enbeffect.fx", HAS_NOTHING)
+#pragma uidefine(int ESCAPED < string UIName = "Quote \" // inside"; > = 3)
 #pragma uidefine(bool A < string UIName = "A"; > = false)
 #pragma uidefine(bool B < string UIName = "B"; > = False)
 #pragma uidefine(bool C < string UIName = "C"; > = TRUE)
 #pragma uidefine(bool D < string UIName = "D"; > = true)
 #pragma uidefine(bool E < string UIName = "E"; > = false)
-#if defined(OLD) || defined(HAS_OLD) || defined(HAS_NOTHING) || !HAS_EFFECT || COUNT != 2
+#if defined(OLD) || defined(HAS_OLD) || defined(HAS_NOTHING) || !HAS_EFFECT || COUNT != 2 || ESCAPED != 3
 #error Commented pragmas were read
 #endif
 float4 Base() : SV_Target { return float4(AMOUNT, (A + 2 * B + 4 * C + 8 * D + 16 * E) / 32.0, 0, 1); }
