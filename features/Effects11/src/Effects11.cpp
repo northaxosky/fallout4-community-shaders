@@ -31,6 +31,24 @@ namespace
 	{
 		return a_stored == cs::features::effects::kLegacyPreset ? std::string(PresetManager::kLegacyPresetId) : a_stored;
 	}
+
+	float GetMainTargetRadianceLimit()
+	{
+		auto* rtv = cs::engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kMain);
+		if (!rtv)
+			return 1.0f;
+
+		D3D11_RENDER_TARGET_VIEW_DESC desc{};
+		rtv->GetDesc(&desc);
+		switch (desc.Format) {
+		case DXGI_FORMAT_R16G16B16A16_FLOAT:
+		case DXGI_FORMAT_R32G32B32A32_FLOAT:
+		case DXGI_FORMAT_R11G11B10_FLOAT:
+			return 4096.0f;
+		default:
+			return 1.0f;
+		}
+	}
 }
 
 Effects11* Effects11::GetSingleton()
@@ -153,6 +171,8 @@ void Effects11::Prepass()
 	// FO4: the selected preset is a live F4CS setting, so a change is applied here on the render thread.
 	if (const auto& preset = live.Get().preset; preset != selectedPreset) {
 		selectedPreset = preset;
+		// FO4: WriteSharedData ran before this, so the frame's values are resolved again for the new preset.
+		checkedFrame = UINT32_MAX;
 		auto& presetManager = PresetManager::GetSingleton();
 		// FO4: an emptied setting returns at once to the selection a fresh start makes.
 		if (!presetManager.SwitchPreset(selectedPreset.empty() ? presetManager.GetDefaultPresetId() : StoredPresetId(selectedPreset))) {
@@ -171,6 +191,15 @@ void Effects11::Prepass()
 
 	// FO4: the framework may ask for ownership from any thread, so the answer is taken here once per frame.
 	tonemapWanted.store(WantsTonemapOwnership(), std::memory_order_release);
+}
+
+void Effects11::WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB&)
+{
+	// FO4: an error here would leave every feature without its shared data, so it only turns this feature off.
+	cs::FeatureManager::Get().RunRuntimeCallback(*this, "WriteSharedData", [&] {
+		CheckCommonData();
+		a_feature.enbSettings = WorldSettings::Get()->perFrame;
+	});
 }
 
 void Effects11::SyncPresetActive()
@@ -226,7 +255,6 @@ void Effects11::CheckCommonData()
 	}
 
 	// FO4: F4CS has no Util::FrameChecker, so the engine frame counter gates the update.
-	static uint32_t checkedFrame = UINT32_MAX;
 	if (const uint32_t frame = cs::engine::GetFrameCount(); frame != checkedFrame) {
 		checkedFrame = frame;
 
@@ -244,7 +272,7 @@ void Effects11::CheckCommonData()
 		settingManager.SetTimeOfDayData(commonData.timeOfDay1, commonData.timeOfDay2);
 		settingManager.SetWeatherBlendFactors(effectManager.currentWeatherID, effectManager.previousWeatherID, commonData.weather[2]);
 
-		WorldSettings::Publish(frame, enableEffect);
+		WorldSettings::Publish(frame, enableEffect, GetMainTargetRadianceLimit());
 	}
 }
 

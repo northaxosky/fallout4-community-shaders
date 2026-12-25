@@ -42,6 +42,7 @@ public:
 	void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 	// FO4: F4CS calls this once per world frame on the render thread, where Skyrim called Reset.
 	void Prepass() override;
+	void WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB& a_fo4) override;
 	cs::settings::LiveSettingsAccess* GetLiveSettings() override { return &live; }
 	bool ProducesTelemetry() const override { return true; }
 	void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
@@ -95,6 +96,7 @@ private:
 
 	cs::settings::LiveSettings<cs::features::effects::kSchema> live;
 	std::string selectedPreset;
+	uint32_t checkedFrame = UINT32_MAX;      ///< Engine frame CheckCommonData last resolved
 	std::atomic_int toggledUseEffect{ -1 };  ///< The UseEffect value the hotkey turned around, or -1
 	std::atomic_bool tonemapWanted{ false };
 	std::atomic_uint64_t focusFrame{ UINT64_MAX };
