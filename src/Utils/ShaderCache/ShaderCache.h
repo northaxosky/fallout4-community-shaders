@@ -3,7 +3,7 @@
 #include "Utils/ShaderCache/CacheRecord.h"
 #include "Utils/ShaderCache/RevalidationContext.h"
 #include "Utils/ShaderCache/ShaderRecipe.h"
-#include "Utils/ShaderSamplerBindings.h"
+#include "Utils/ShaderResourceUse.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -65,7 +65,7 @@ namespace cs::shader_cache
 		CacheDisposition disposition = CacheDisposition::kAbsent;
 		std::vector<std::uint8_t> bytecode;
 		// Reflected with the slot check; empty when reflection failed.
-		std::optional<util::ShaderSamplerUse> samplers;
+		std::optional<util::ShaderResourceUse> samplers;
 		std::filesystem::path recordPath;
 		bool recordWritten = false;
 		std::string error;

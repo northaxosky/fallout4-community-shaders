@@ -238,9 +238,9 @@ namespace cs::features
 
 		L->info(
 			"Registered post-sky capture, forward BSWater consumption at t{}-t{}, "
-			"composite consumption at t{}, and deferred lighting contributions.",
+			"composite consumption at t{}-t{}, and deferred lighting contributions.",
 			cs::render::kDynamicCubemapsSlot.first, cs::render::kDynamicCubemapsSlot.last(),
-			cs::render::kDynamicCubemapsCompositionSlot.first);
+			cs::render::kDynamicCubemapsCompositionSlot.first, cs::render::kDynamicCubemapsCompositionSlot.last());
 	}
 
 	void DynamicCubemaps::Prepass()
@@ -254,9 +254,13 @@ namespace cs::features
 		if (!a_context) {
 			return;
 		}
-		ID3D11ShaderResourceView* sharp = GetSharpReflectionsSRV();
+		std::array<ID3D11ShaderResourceView*, cs::render::kDynamicCubemapsCompositionSlot.count> resources{
+			GetEnvironmentSRV(), GetReflectionsSRV(), GetSharpReflectionsSRV()
+		};
+		if (Operational() && Visualization() == DebugVisualization::kEngineCube)
+			resources[1] = cs::engine::GetSkyReflectionCubeSRV();
 		cs::engine::BindFrameShaderResources(a_context, cs::engine::ShaderStage::kPixel,
-			cs::render::kDynamicCubemapsCompositionSlot.first, cs::render::kDynamicCubemapsCompositionSlot.count, &sharp);
+			cs::render::kDynamicCubemapsCompositionSlot.first, cs::render::kDynamicCubemapsCompositionSlot.count, resources.data());
 	}
 
 	// Upstream VanillaBinding: SSLR sky hits sample the engine cube.

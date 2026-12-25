@@ -71,24 +71,33 @@ namespace cs::util
 		}
 	}
 
-	// Exclusive slots accept only the reflected names the table lists.
-	[[nodiscard]] inline std::string ValidateSubstrateSlots(ID3D11ShaderReflection* reflection)
+	struct SubstrateSlotScan
 	{
+		std::string error;
+		std::uint64_t bound = 0;  // bit i: binds kSlotTable[i] under a listed name
+	};
+	static_assert(render::kSlotTable.size() <= 64);
+
+	// Exclusive slots accept only the reflected names the table lists.
+	[[nodiscard]] inline SubstrateSlotScan ScanSubstrateSlots(ID3D11ShaderReflection* reflection)
+	{
+		SubstrateSlotScan scan;
 		D3D11_SHADER_DESC desc{};
 		if (FAILED(reflection->GetDesc(&desc)))
-			return "Substrate slot validation could not read shader";
+			return { .error = "Substrate slot validation could not read shader" };
 		const auto stage = slot_detail::StageBit(static_cast<D3D11_SHADER_VERSION_TYPE>(D3D11_SHVER_GET_TYPE(desc.Version)));
 		for (UINT index = 0; index < desc.BoundResources; ++index) {
 			D3D11_SHADER_INPUT_BIND_DESC binding{};
 			if (FAILED(reflection->GetResourceBindingDesc(index, &binding)))
-				return "Substrate slot validation could not read binding";
+				return { .error = "Substrate slot validation could not read binding" };
 			const auto kind = slot_detail::KindOf(binding.Type);
 			if (!kind)
 				continue;
 			const auto name = std::string_view(binding.Name);
 			bool exclusive = false;
 			bool claimed = false;
-			for (const auto* block : render::kSlotTable) {
+			for (std::size_t slot = 0; slot < render::kSlotTable.size(); ++slot) {
+				const auto* block = render::kSlotTable[slot];
 				if (block->kind != *kind || (block->stages & stage) == 0 ||
 					binding.BindPoint < block->first || binding.BindPoint > block->last())
 					continue;
@@ -96,12 +105,20 @@ namespace cs::util
 				if (claim.empty())
 					continue;
 				exclusive |= block->exclusive;
-				claimed |= slot_detail::NameMatches(name, claim);
+				if (slot_detail::NameMatches(name, claim)) {
+					claimed = true;
+					scan.bound |= std::uint64_t{ 1 } << slot;
+				}
 			}
 			if (exclusive && !claimed)
-				return std::string(slot_detail::KindName(*kind)) + " slot collision at " + slot_detail::RegisterLetter(*kind) +
-				       std::to_string(binding.BindPoint) + ": " + std::string(name);
+				return { .error = std::string(slot_detail::KindName(*kind)) + " slot collision at " + slot_detail::RegisterLetter(*kind) +
+					              std::to_string(binding.BindPoint) + ": " + std::string(name) };
 		}
-		return {};
+		return scan;
+	}
+
+	[[nodiscard]] inline std::string ValidateSubstrateSlots(ID3D11ShaderReflection* reflection)
+	{
+		return ScanSubstrateSlots(reflection).error;
 	}
 }

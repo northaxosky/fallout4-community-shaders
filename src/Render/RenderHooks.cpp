@@ -46,6 +46,7 @@ namespace cs::engine
 		constexpr std::size_t kShadowLightKindCount = 3;
 
 		bool EnsureDeferredPrePassInstalled();
+		bool EnsureDeferredDecalsInstalled();
 		bool EnsureDeferredLightsImplInstalled();
 		bool EnsureDeferredCompositeInstalled();
 		bool EnsureForwardSkyInstalled();
@@ -72,6 +73,8 @@ namespace cs::engine
 
 		HookPoint g_postDeferredPrePass{ "PostDeferredPrePass", {}, EnsureDeferredPrePassInstalled };
 		HookPoint g_preDeferredPrePass{ "PreDeferredPrePass", {}, EnsureDeferredPrePassInstalled };
+		HookPoint g_preDeferredDecals{ "PreDeferredDecals", {}, EnsureDeferredDecalsInstalled };
+		HookPoint g_postDeferredDecals{ "PostDeferredDecals", {}, EnsureDeferredDecalsInstalled };
 		HookPoint g_preDeferredLightsImpl{ "PreDeferredLightsImpl", {}, EnsureDeferredLightsImplInstalled };
 		HookPoint g_postDeferredLightsImpl{ "PostDeferredLightsImpl", {}, EnsureDeferredLightsImplInstalled };
 		HookPoint g_preDeferredComposite{ "PreDeferredComposite", {}, EnsureDeferredCompositeInstalled };
@@ -129,6 +132,7 @@ namespace cs::engine
 		std::vector<ZPrepassPixelShaderSelection> g_zPrepassPixelShaders;
 		bool g_alphaZPrepassDrawInstalled = false;
 		bool g_prePassInstalled = false;
+		bool g_decalsInstalled = false;
 		bool g_prepassHoldInstalled = false;
 		bool g_zPrepassDrawInstalled = false;
 		bool g_insideWorldPrepassBatch = false;
@@ -238,6 +242,18 @@ namespace cs::engine
 				Dispatch(g_preDeferredPrePass, "Deferred prepass pre");
 				func();
 				Dispatch(g_postDeferredPrePass, "Deferred prepass post");
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		struct DeferredDecals_Hook
+		{
+			static void thunk()
+			{
+				MarkRegistrationClosed();
+				Dispatch(g_preDeferredDecals, "Deferred decals pre");
+				func();
+				Dispatch(g_postDeferredDecals, "Deferred decals post");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -719,6 +735,12 @@ namespace cs::engine
 				g_prePassInstalled, RE::ID::DrawWorld::DeferredPrePass, "DrawWorld::DeferredPrePass");
 		}
 
+		bool EnsureDeferredDecalsInstalled()
+		{
+			return EnsureDetourInstalled<DeferredDecals_Hook>(
+				g_decalsInstalled, RE::ID::DrawWorld::DeferredDecals, "DrawWorld::DeferredDecals");
+		}
+
 		bool EnsureDeferredCompositeInstalled()
 		{
 			return EnsureDetourInstalled<DeferredComposite_Hook>(
@@ -971,6 +993,8 @@ namespace cs::engine
 
 	CS_DEFINE_RENDER_HOOK(RegisterPostDeferredPrePass, g_postDeferredPrePass)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredPrePass, g_preDeferredPrePass)
+	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredDecals, g_preDeferredDecals)
+	CS_DEFINE_RENDER_HOOK(RegisterPostDeferredDecals, g_postDeferredDecals)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredLightsImpl, g_preDeferredLightsImpl)
 	CS_DEFINE_RENDER_HOOK(RegisterPostDeferredLightsImpl, g_postDeferredLightsImpl)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredComposite, g_preDeferredComposite)

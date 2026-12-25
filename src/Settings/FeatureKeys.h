@@ -6,7 +6,7 @@
 
 namespace cs::feature_config
 {
-	inline constexpr std::array<std::string_view, 30> kAllFeatureKeys{
+	inline constexpr std::array<std::string_view, 31> kAllFeatureKeys{
 		"ScreenSpaceGI",
 		"SubsurfaceScattering",
 		"HairSpecular",
@@ -27,6 +27,7 @@ namespace cs::feature_config
 		"TerrainBlending",
 		"GrassCollision",
 		"ExtendedMaterials",
+		"TruePBR",
 		"ShaderFixes",
 		"MotionVectorFixes",
 		"Upscaling",

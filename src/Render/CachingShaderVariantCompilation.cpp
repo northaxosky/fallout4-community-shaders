@@ -6,7 +6,7 @@
 #include "Render/ShaderInjection.h"
 #include "Utils/CSUtil.h"
 #include "Utils/ShaderCache/ShaderCache.h"
-#include "Utils/ShaderSamplerBindings.h"
+#include "Utils/ShaderResourceUse.h"
 #include "Utils/WinApi.h"
 
 #include <algorithm>
@@ -131,7 +131,7 @@ namespace cs::engine
 																																										  ".PS");
 			render::annotation::SetName(shader.get(), shaderName);
 
-			result.samplers = outcome.samplers.value_or(util::ShaderSamplerUse{});
+			result.samplers = outcome.samplers.value_or(util::ShaderResourceUse{});
 			result.shader = std::move(shader);
 			result.cacheHit = outcome.origin == shader_cache::CompileOrigin::kCacheHit;
 			return result;

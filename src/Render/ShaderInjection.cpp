@@ -146,6 +146,20 @@ namespace cs::engine
 		return true;
 	}
 
+	bool RegisterShaderInjectionFinalizer(ShaderInjectionTarget a_target, ShaderInjectionBindCallback a_finalize)
+	{
+		auto& service = GetService();
+		std::scoped_lock lock(service.mutex);
+		if (service.lifecycle != Lifecycle::kCollecting) {
+			LogLateMutation("Finalizer registration");
+			return false;
+		}
+		if (!IsValidTarget(a_target) || !a_finalize)
+			return false;
+		service.finalizers[ToIndex(a_target)].push_back(std::move(a_finalize));
+		return true;
+	}
+
 	bool ValidateShaderContributionName(std::string_view a_name, const ShaderDefineProvider& a_provider)
 	{
 		const auto* declaration = a_provider.GetShaderDefineDeclaration();
@@ -380,6 +394,11 @@ namespace cs::engine
 		L->info(
 			"Shader injection freeze: targets published={}; native variants compile asynchronously from observed descriptors.",
 			summary.published);
+	}
+
+	std::uint64_t GetShaderInjectionNativeDraws(ShaderInjectionTarget a_target) noexcept
+	{
+		return IsValidTarget(a_target) ? GetService().runtime[ToIndex(a_target)].frameNativeDraws.load(std::memory_order_relaxed) : 0;
 	}
 
 	ShaderInjectionTargetSnapshot GetShaderInjectionTargetSnapshot(

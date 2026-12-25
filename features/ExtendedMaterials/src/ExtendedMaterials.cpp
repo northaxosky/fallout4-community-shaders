@@ -1,6 +1,5 @@
 #include "ExtendedMaterials.h"
 #include "Render/SharedDataLayout.h"
-#include "Render/SubstrateSlots.h"
 
 #include <DearModdingUI/Client.h>
 
@@ -14,9 +13,9 @@
 #include "Render/ObjectLOD.h"
 #include "Render/OverlayShape.h"
 #include "Render/PrepassExtraTargets.h"
+#include "Render/PrepassLane.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
-#include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 
@@ -55,7 +54,7 @@ namespace cs::features
 			auto* pass = a_draw.pass;
 			if (a_draw.InObjectLOD() || cs::engine::IsOverlayShape(pass))
 				return false;
-			const auto* property = netimmerse_cast<RE::BSLightingShaderProperty*>(pass->GetShaderProperty());
+			const auto* property = a_draw.LightingProperty();
 			const auto* material = property ? static_cast<const RE::BSLightingShaderMaterialBase*>(property->material) : nullptr;
 			return material && HasAlphaChannel(cs::engine::GetTextureFormat(material->smoothnessSpecMaskTexture.get()));
 		}
@@ -75,15 +74,15 @@ namespace cs::features
 
 	void ExtendedMaterials::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this, cs::engine::AttachPrepassExtraTargets)) {
+		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
 			FailLoad("Extended Materials shader contribution registration failed.");
 			return;
 		}
-		if (!cs::engine::RegisterPrepassExtraTarget(*this, { .name = "ExtendedMaterials/ParallaxShadow", .rtvSlot = cs::render::kParallaxShadowTargetSlot, .format = DXGI_FORMAT_R8_UNORM, .clear = { 1, 1, 1, 1 }, .publishSlot = cs::render::kParallaxShadowSlot, .active = [this] { return ShadowsActive(); } })) {
+		if (!cs::engine::RegisterPrepassAuxChannel(*this, cs::engine::PrepassAuxChannel::kParallaxShadow, [this] { return ShadowsActive(); })) {
 			FailLoad("Extended Materials parallax shadows need the prepass target.");
 			return;
 		}
-		if (!cs::engine::RegisterPrepassDrawClassifier(*this, cs::engine::PrepassLaneComponent::kZ, &IsParallaxEligible)) {
+		if (!cs::engine::RegisterPrepassDrawClassifier(*this, cs::engine::PrepassDrawFlag::kExtendedMaterials, &IsParallaxEligible)) {
 			FailLoad("Extended Materials prepass draw classifier installation failed.");
 			return;
 		}
@@ -93,7 +92,7 @@ namespace cs::features
 	{
 		a_sink
 			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
-		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassLaneComponent::kZ, "eligible");
+		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassDrawFlag::kExtendedMaterials, "eligible");
 	}
 
 	bool ExtendedMaterials::ValidateInjectionPrerequisites(std::string& a_error)

@@ -12,6 +12,7 @@
 #	include "DFTiledLighting/TileCullCS.hlsli"
 #else
 
+#	include "FO4/TruePBRConsumer.hlsli"
 #	if defined(VANILLA_PBR)
 #		include "FO4/VanillaPBR.hlsli"
 #	endif
@@ -143,12 +144,14 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	float3 viewDirection = viewData.yzw;
 	float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 	float4 material = ShaderFixes::VanillaMaterial(materialStored);
+	FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material);
 	FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
 	FO4_AMBIENT_SKYLIGHTING_SET(float2(pixel), positionView, normalView);
 	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
+	FO4_TRUE_PBR_AMBIENT(pbr, GBufferAlbedo.Load(uint3(pixel, 0)).xyz, normalView, viewDirection, diffuseAccum);
 	FO4_HAIR_AMBIENT(hair, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
 
 	float normalDotView = dot(normalView, viewDirection);
@@ -212,6 +215,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 			-positionView * positionViewInverseLength;
 		float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 		float4 material = ShaderFixes::VanillaMaterial(materialStored);
+		FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material);
 		FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 #	endif
 
@@ -462,6 +466,9 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 					}
 				}
 
+				// FO4: flag 16 mirrors the raster specular choice.
+				FO4_TRUE_PBR_DIRECT(pbr, normalView, viewDirection, lightDirection, light.Color, (light.Flags & 16u) != 0, diffuse, specular);
+				FO4_TRUE_PBR_OVERRIDE(pbr, ignoreRim, true);
 				[branch] if (!ignoreRim)
 				{
 					float rim = saturate(

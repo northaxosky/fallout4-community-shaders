@@ -221,9 +221,10 @@ namespace cs::engine
 		RecordShaderInjectionD3DBinds(BindDrawConstantBuffers(a_context, a_stage, a_start, a_count, a_values));
 	}
 
-	void CaptureShaderInjectionBlendState(ID3D11DeviceContext* a_context) noexcept
+	bool CaptureShaderInjectionBlendState(ID3D11DeviceContext* a_context) noexcept
 	{
 		CaptureBindings(a_context, ShaderResourceType::kBlendState, 0, 1);
+		return t_bindings != nullptr;
 	}
 
 	void CaptureShaderInjectionRenderTargets(ID3D11DeviceContext* a_context) noexcept
@@ -261,6 +262,8 @@ namespace cs::engine
 			t_drawMetrics.frameBindings = GetFrameBindingMetrics();
 			g_completedDrawMetrics = t_drawMetrics;
 		}
+		for (auto& runtime : GetService().runtime)
+			runtime.frameNativeDraws.store(0, std::memory_order_relaxed);
 		const bool collect = telemetry::pump::Enabled();
 		g_collectMetrics.store(collect, std::memory_order_relaxed);
 		t_drawMetrics = { .frame = a_frame };
@@ -409,9 +412,9 @@ namespace cs::engine
 		void DispatchTarget(
 			const PublishedTarget& a_target,
 			ID3D11DeviceContext* a_context,
-			util::ShaderSamplerUse a_samplers) noexcept
+			util::ShaderResourceUse a_samplers) noexcept
 		{
-			const auto previousMask = std::exchange(t_samplerMask, a_samplers.declared);
+			const auto previousMask = std::exchange(t_samplerMask, static_cast<std::uint16_t>(a_samplers.declared));
 			if (a_samplers.hostLinearClamp) {
 				auto* sampler = render::GetLinearClampSampler();
 				BindInjectionSamplers(a_context, render::kLinearClampSamplerSlot, 1, &sampler);
@@ -420,6 +423,8 @@ namespace cs::engine
 			if (render::forward_draw::Covers(a_target.id))
 				render::forward_draw::BindDescriptor(a_context);
 			DispatchPublishedTarget(a_target, ShaderStage::kPixel, a_context);
+			for (const auto& finalize : GetService().finalizers[ToIndex(a_target.id)])
+				render::RunRenderCallback(nullptr, kTargets[ToIndex(a_target.id)].name, [&] { finalize(a_context); });
 			t_samplerMask = previousMask;
 		}
 
@@ -601,6 +606,8 @@ namespace cs::engine
 		if (!entry.family || !ShaderEnabled(entry.target)) {
 			if (miss)
 				Tally(t_drawMetrics.bindResolveMisses);
+			if (entry.family && native.pixel)
+				service.runtime[ToIndex(entry.target)].frameNativeDraws.fetch_add(1, std::memory_order_relaxed);
 			t_bound = nullptr;
 			return native;
 		}
@@ -614,6 +621,8 @@ namespace cs::engine
 		auto& runtime = service.runtime[ToIndex(entry.target)];
 		Tally(runtime.matches, entry.matches);
 		Tally(runtime.substitutions, (entry.replaced.vertex != native.vertex) + (entry.replaced.pixel != native.pixel));
+		if (native.pixel && entry.replaced.pixel == native.pixel)
+			runtime.frameNativeDraws.fetch_add(1, std::memory_order_relaxed);
 		return entry.replaced;
 	}
 
@@ -712,6 +721,14 @@ namespace cs::engine
 	{
 		const auto* defines = GetActiveShaderInjectionVariantDefines(a_target);
 		return defines && std::ranges::any_of(a_defines, [&](std::string_view a_define) { return defines->contains(a_define); });
+	}
+
+	bool ActiveShaderInjectionVariantBinds(
+		ShaderInjectionTarget a_target,
+		const render::SlotBlock& a_block) noexcept
+	{
+		const auto* variant = t_activeVariant;
+		return variant && variant->target == a_target && variant->samplers.load(std::memory_order_relaxed).Binds(a_block);
 	}
 
 	const ShaderInjectionDefines* GetActiveShaderInjectionVariantDefines(

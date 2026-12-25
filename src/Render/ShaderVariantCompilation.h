@@ -2,7 +2,7 @@
 
 #include "Render/ShaderCompileBatch.h"
 #include "Render/ShaderStage.h"
-#include "Utils/ShaderSamplerBindings.h"
+#include "Utils/ShaderResourceUse.h"
 
 #include <d3d11.h>
 #include <winrt/base.h>
@@ -48,14 +48,14 @@ namespace cs::engine
 		virtual ShaderVariantCompilationState GetState() const noexcept = 0;
 		virtual winrt::com_ptr<ID3D11DeviceChild> Acquire() noexcept = 0;
 		virtual std::string GetError() const = 0;
-		virtual util::ShaderSamplerUse GetSamplerUse() const noexcept { return {}; }
+		virtual util::ShaderResourceUse GetSamplerUse() const noexcept { return {}; }
 	};
 
 	struct ShaderVariantCompilationOutput
 	{
 		winrt::com_ptr<ID3D11DeviceChild> shader;
 		std::string error;
-		util::ShaderSamplerUse samplers;
+		util::ShaderResourceUse samplers;
 		bool cacheHit = false;
 	};
 

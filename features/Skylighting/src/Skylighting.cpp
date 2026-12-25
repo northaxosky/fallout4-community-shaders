@@ -34,7 +34,7 @@
 #include "Render/Occlusion/OccluderBatch.h"
 #include "Render/Occlusion/OccluderScene.h"
 #include "Render/Occlusion/PrecipitationOcclusion.h"
-#include "Render/PrepassVertexAO.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
@@ -125,10 +125,10 @@ namespace cs::features
 		}
 
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& registration) {
-				cs::engine::AttachPrepassVertexAO(registration);
 				if (const auto consumer = ConsumerFor(registration.targetId))
 					registration.bind = [this, consumer = *consumer](ID3D11DeviceContext* a_context) { BindConsumer(a_context, consumer); };
-			})) {
+			}) ||
+			!cs::engine::RegisterPrepassVertexAO()) {
 			FailLoad("Skylighting shader contribution registration failed.");
 			return;
 		}
@@ -200,14 +200,14 @@ namespace cs::features
 		// Only the raster sun reads shadow visibility; tiled has no directional lobes.
 		const bool shadowVisibility = a_consumer == Consumer::kLight;
 		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingProbeSlot.first, 1, &probes);
+		const std::array<ID3D11ShaderResourceView*, 2> coverage{ _texProbeCoverage->srv.get(), _zenithMap.Target().depthSRV };
+		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingCoverageSlot.first, static_cast<UINT>(coverage.size()), coverage.data());
 		if (lighting)
 			cs::engine::BindGBufferViews(a_context);
 		if (shadowVisibility) {
 			auto* visibility = _texShadowVisibility->srv.get();
 			cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingShadowVisibilitySlot.first, 1, &visibility);
 		}
-		const std::array<ID3D11ShaderResourceView*, 2> coverage{ _texProbeCoverage->srv.get(), _zenithMap.Target().depthSRV };
-		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingCoverageSlot.first, static_cast<UINT>(coverage.size()), coverage.data());
 		if (shadowVisibility && ActiveLightReadsShadowVisibility())
 			_probeCounters.shadowVisDraws.fetch_add(1, std::memory_order_relaxed);
 		auto& counter = a_consumer == Consumer::kWater     ? _probeCounters.waterDraws :

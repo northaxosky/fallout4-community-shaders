@@ -8,5 +8,9 @@ namespace FO4GBufferViews
 	Texture2D<float4> Normal : register(t70);
 	Texture2D<float4> Material : register(t71);
 	Texture2D<float4> Emissive : register(t72);
+
+	// Prepass aux: R parallax shadow, B material AO.
+	Texture2D<float4> Aux : register(t66);
+	Texture2D<float4> F0 : register(t67);
 }
 #endif

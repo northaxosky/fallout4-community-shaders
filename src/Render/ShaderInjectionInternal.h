@@ -53,6 +53,8 @@ namespace cs::engine::injection
 		std::atomic<std::uint64_t> passthroughNotReady{ 0 };
 		std::atomic<std::uint64_t> dispatches{ 0 };
 		std::atomic<std::uint64_t> draws{ 0 };
+		// Counted regardless of telemetry; TruePBR reads it.
+		std::atomic<std::uint64_t> frameNativeDraws{ 0 };
 		std::string publicationError;
 	};
 
@@ -192,10 +194,10 @@ namespace cs::engine::injection
 		std::atomic<bool> pendingObserved{ false };
 		// Published after preparation stores its final compilation (or none).
 		std::atomic<bool> settled{ false };
-		std::atomic<util::ShaderSamplerUse> samplers{ util::ShaderSamplerUse{} };
+		std::atomic<util::ShaderResourceUse> samplers{ util::ShaderResourceUse{} };
 		// Render thread: PS sampler slots its last engine-flush dispatch bound.
 		std::uint16_t samplerRequests = 0;
-		static_assert(std::atomic<util::ShaderSamplerUse>::is_always_lock_free);
+		static_assert(std::atomic<util::ShaderResourceUse>::is_always_lock_free);
 	};
 
 	struct Service
@@ -214,6 +216,10 @@ namespace cs::engine::injection
 			static_cast<std::size_t>(ShaderInjectionTarget::kCount)>
 			baselineOwnership{};
 		std::vector<ShaderReplacementRegistration> registrations;
+		// Written only while collecting, before any draw.
+		std::array<std::vector<ShaderInjectionBindCallback>,
+			static_cast<std::size_t>(ShaderInjectionTarget::kCount)>
+			finalizers;
 		std::array<TargetRuntimeState,
 			static_cast<std::size_t>(ShaderInjectionTarget::kCount)>
 			runtime;

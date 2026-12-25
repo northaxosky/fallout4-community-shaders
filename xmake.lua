@@ -107,6 +107,7 @@ add_requires("vcpkg::directxmath")
 add_requires("vcpkg::directxtex")
 add_requires("vcpkg::directxtk")
 add_requires("vcpkg::magic-enum")
+add_requires("vcpkg::nlohmann-json")
 add_requires("vcpkg::tomlplusplus")
 
 if has_config("tracy") then
@@ -285,6 +286,7 @@ target(plugin_name, function()
         "vcpkg::directxtex",
         "vcpkg::directxtk",
         "vcpkg::magic-enum",
+        "vcpkg::nlohmann-json",
         "vcpkg::tomlplusplus"
     )
     if has_config("tracy") then
@@ -342,17 +344,28 @@ target("FeatureConfigTests", function()
     set_group("unit")
     add_files(
         "tests/FeatureConfigTests.cpp",
+        "tests/TruePbrTests.cpp",
         "features/LightLimitFix/src/Authoring/LightAuthoring.cpp",
+        "features/TruePBR/src/Format/PbrJson.cpp",
+        "features/TruePBR/src/Format/PbrValidation.cpp",
+        "features/TruePBR/src/MaterialRegistry.cpp",
         "src/Settings/FeatureConfig.cpp"
     )
     add_headerfiles(
         "src/Settings/FeatureConfig.h",
-        "src/Settings/FeatureKeys.h"
+        "src/Settings/FeatureKeys.h",
+        "features/TruePBR/src/Format/PbrDecoded.h",
+        "features/TruePBR/src/Format/PbrJson.h",
+        "features/TruePBR/src/Format/PbrMaterial.h",
+        "features/TruePBR/src/Format/PbrSchema.h",
+        "features/TruePBR/src/Format/PbrValidation.h",
+        "features/TruePBR/src/MaterialRegistry.h"
     )
+    add_defines('FO4CS_TRUEPBR_TEST_DATA="' .. (path.join(os.projectdir(), "tests", "data", "truepbr"):gsub("\\", "/")) .. '"')
     for _, feature in ipairs(features) do
         add_includedirs("features/" .. feature .. "/src")
     end
-    add_packages("spdlog", "vcpkg::tomlplusplus")
+    add_packages("spdlog", "vcpkg::nlohmann-json", "vcpkg::tomlplusplus")
     add_tests("FeatureConfig")
 end)
 
@@ -407,7 +420,7 @@ target("ShaderTestSupport", function()
         "src/Utils/ShaderCache/ShaderRecipe.cpp",
         "src/Utils/ShaderCache/SourceCompile.cpp"
     )
-    add_headerfiles("src/Utils/CSSha256.h", "src/Utils/ShaderCompile.h", "src/Utils/ShaderCache/*.h")
+    add_headerfiles("src/Utils/ByteCodec.h", "src/Utils/CSSha256.h", "src/Utils/ShaderCompile.h", "src/Utils/ShaderCache/*.h")
     add_syslinks("bcrypt", "d3dcompiler", "version", { public = true })
 end)
 
@@ -417,6 +430,9 @@ local function use_shader_test_cache()
         set_runenv("FO4CS_SHADER_TEST_CACHE", path.join(os.projectdir(), ".shader-test-cache"))
     end
 end
+
+-- Hang guard: a cold CI compile of every variant runs about ten minutes.
+local shader_test_timeout = 1800000
 
 -- The two gates differ only in the DLL loaded beside the executable.
 target("StockShaderIdentityObjects", function()
@@ -455,7 +471,7 @@ local function stock_shader_identity_target(name, compiler, tests)
                     path.join(os.projectdir(), "tests/data", spec.file),
                     spec.mode
                 },
-                run_timeout = 600000
+                run_timeout = shader_test_timeout
             })
         end
     end)
@@ -487,7 +503,7 @@ target("RuntimeShaderTests", function()
     after_build(stage_shader_compiler)
     add_tests("RuntimeShaderCompile", {
         runargs = { path.join(os.projectdir(), "build/ShaderStage/Shaders") },
-        run_timeout = 600000
+        run_timeout = shader_test_timeout
     })
 end)
 

@@ -1,5 +1,6 @@
 #include "World/EditorIDs.h"
 
+#include "RE/B/BGSTextureSet.h"
 #include "RE/T/TESWeather.h"
 
 #include <mutex>
@@ -42,7 +43,11 @@ namespace cs::engine
 
 	void InstallEditorIDCache()
 	{
-		stl::write_vfunc<RE::TESWeather, SetFormEditorID<RE::TESWeather>>();
+		static std::once_flag installed;
+		std::call_once(installed, [] {
+			stl::write_vfunc<RE::TESWeather, SetFormEditorID<RE::TESWeather>>();
+			stl::write_vfunc<RE::BGSTextureSet, SetFormEditorID<RE::BGSTextureSet>>();
+		});
 	}
 
 	std::string_view GetEditorID(const RE::TESForm* a_form) noexcept
