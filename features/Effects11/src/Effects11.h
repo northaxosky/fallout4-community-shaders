@@ -51,7 +51,7 @@ public:
 	/** @brief UseEffect is on in enbseries.ini, or off and toggled on by the hotkey; does not require a compiled preset. */
 	bool IsUseEffectEnabled() const;
 	/** @brief Whether the hotkey currently turns the preset's UseEffect around. */
-	bool IsToggled() const { return toggledUseEffect >= 0; }
+	bool IsToggled() const;
 	/** @brief UseEffect on and a compiled preset is ready (Effects 11 actually drives the frame). */
 	bool IsPresetEnabled() const;
 	// FO4: Feature::IsActive is the framework's runtime state, so the preset state has its own name.

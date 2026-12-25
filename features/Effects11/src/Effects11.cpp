@@ -10,6 +10,7 @@
 #include "Render/CanonicalDepth.h"
 #include "Render/CinematicPass.h"
 #include "Render/Engine.h"
+#include "Render/FrameDispatcher.h"
 #include "Render/FrameState.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
@@ -71,8 +72,12 @@ void Effects11::StorePreset(const std::optional<std::string>& a_id)
 
 bool Effects11::IsUseEffectEnabled() const
 {
-	const auto preset = SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL");
-	return IsLoaded() && preset != (toggledUseEffect == static_cast<int>(preset));
+	return IsLoaded() && SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL") != IsToggled();
+}
+
+bool Effects11::IsToggled() const
+{
+	return toggledUseEffect == static_cast<int>(SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL"));
 }
 
 bool Effects11::IsPresetEnabled() const
@@ -144,7 +149,16 @@ void Effects11::Prepass()
 		selectedPreset = preset;
 		auto& presetManager = PresetManager::GetSingleton();
 		// FO4: an emptied setting returns at once to the selection a fresh start makes.
-		presetManager.SwitchPreset(selectedPreset.empty() ? presetManager.GetDefaultPresetId() : StoredPresetId(selectedPreset));
+		if (!presetManager.SwitchPreset(selectedPreset.empty() ? presetManager.GetDefaultPresetId() : StoredPresetId(selectedPreset))) {
+			// FO4: a refused preset would be the one the next launch starts with, so the setting goes back to the preset that runs.
+			cs::render::PostToFrame([this, id = presetManager.GetActivePresetId()] {
+				toml::table values;
+				values.insert_or_assign("preset", id.empty() ? std::string(cs::features::effects::kLegacyPreset) : id);
+				std::string error;
+				if (!cs::FeatureManager::Get().CommitLiveSettings(*this, values, cs::settings::Scope::kAll, cs::settings::Persist::kNow, "Effects11::Prepass", error))
+					L->warn("Could not store the preset that is running: {}", error);
+			});
+		}
 	}
 
 	SyncPresetActive();

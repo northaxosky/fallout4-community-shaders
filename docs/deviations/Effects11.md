@@ -22,12 +22,12 @@
 | Divergence | Edits are written into the preset | Edits and overlays are saved under Documents and read over the preset | A preset's files stay as its author shipped them |
 | Divergence | A missing or unreadable texture is logged | An unreadable texture, or one outside the preset, fails the effect; a missing one is reported | A preset that cannot draw correctly should say so |
 | Divergence | An effect that throws while drawing is not handled | The game draws the frame until the preset is reloaded | The chain runs inside the game's own draw |
-| Divergence | A preset that does not load leaves none running, and an error while it is read is not handled | A switch goes back to the preset that was running, and an error only leaves the chain off until a load succeeds | F4CS turns a feature off for the session when it throws |
+| Divergence | A preset that does not load leaves none running, and an error while it is read is not handled | A switch goes back to the preset that was running, if one was, and an error only leaves the chain off until a load succeeds | F4CS turns a feature off for the session when it throws |
 | Divergence | Preset ini files are read key by key through the narrow Win32 functions | Each section is read once through the wide functions | A preset with 42 weather files took seconds to load, and some folder names could not be opened |
 | Divergence | An edit reaches the weathers of its own group | It reaches every group that names the same file | The file holds one value for all of them |
 | Divergence | A technique whose name ends in a number always follows the base name | One with its own `UIName` is a base itself | It can be selected, and drew nothing |
 | Divergence | A commented-out `#pragma uidefine` or `exists` is read, and only `true` and `false` are bool words | Comments are ignored, and `yes`, `no`, `on`, `off` and any case are read as the editor reads them | The shader failed to compile or got another value than the editor showed |
-| Divergence | The toggle hotkey changes the post-processing mode | It turns the preset's `UseEffect` around until it is pressed again, without changing or saving it | F4CS has no such mode |
+| Divergence | The toggle hotkey changes the post-processing mode | It turns the preset's `UseEffect` around until it is pressed again or `UseEffect` changes, without changing or saving it | F4CS has no such mode |
 | Pending | Sky, cloud, fog, ambient, point-light, sun, sprite, particle, fire and water controls, and volumetric rays | Shown in the editor, not applied | Their consumers in FO4's lighting, sky and water shaders are not ported |
 | Pending | `[RAIN]` keys | Not usable | Real Rain is not ported |
 | Pending | Adapted luminance published to the engine | Not published | No typed FO4 target is known |
