@@ -34,7 +34,11 @@ public:
 
 	const std::unordered_map<std::string, WeatherEntry>& GetWeatherEntries() const { return weatherEntries; }
 
-	std::unordered_map<std::string, std::string> GetWeatherFiles() const;
+	std::unordered_map<std::string, std::filesystem::path> GetWeatherFiles() const;
+
+	// FO4: an edit belongs to the file, so it reaches every group that names it.
+	/** @brief The weather IDs of every group whose file is this entry's file. */
+	std::vector<uint32_t> GetWeathersSharingFile(const WeatherEntry& a_entry) const;
 
 	/** @brief Drops the load-order index; ENB weather list and location keys are matched without it. */
 	static constexpr uint32_t LocalFormIDMask = 0x00FFFFFF;

@@ -3,6 +3,7 @@
 #include "EffectManager.h"
 #include "PresetManager.h"
 #include "SettingManager.h"
+#include "Utils/FileSystem.h"
 #include "Utils/Format.h"
 #include <Windows.h>
 #include <charconv>
@@ -35,32 +36,21 @@ void WeatherManager::LoadWeatherList()
 	weatherIDMap.clear();
 
 	if (!std::filesystem::exists(weatherListPath)) {
-		L->warn("[WeatherManager] _weatherlist.ini not found at {}", weatherListPath.string());
+		L->warn("[WeatherManager] _weatherlist.ini not found at {}", Util::PathHelpers::ToUtf8(weatherListPath));
 		return;
 	}
 
-	// Use GetPrivateProfileString to enumerate sections
-	std::string weatherListPathStr = weatherListPath.string();
-
-	// Get all section names
-	constexpr DWORD bufferSize = 32768;
-	std::vector<char> buffer(bufferSize);
-	DWORD result = GetPrivateProfileSectionNamesA(buffer.data(), bufferSize, weatherListPathStr.c_str());
-
-	if (result == 0 || result == bufferSize - 2) {
+	const PresetIni weatherList(weatherListPath);
+	auto sectionNames = weatherList.GetSectionNames();
+	if (sectionNames.empty()) {
 		L->error("[WeatherManager] Failed to read sections from _weatherlist.ini");
 		return;
 	}
 
-	// Parse section names (null-separated strings)
 	// FO4: ENB keeps the first weather group that lists an ID and matches section names without case. The sections are taken in
 	// name order, so the group kept does not depend on where the file puts it, and a group number counts only up to
 	// 16777215, the largest the shaders receive exactly.
-	std::vector<std::string> sectionNames;
-	for (const char* ptr = buffer.data(); *ptr != '\0'; ptr += strlen(ptr) + 1)
-		sectionNames.emplace_back(ptr);
 	std::ranges::sort(sectionNames, {}, [](const std::string& name) { return Util::ToLower(name); });
-	std::vector<char> weatherIDs(bufferSize);
 	for (const std::string& sectionName : sectionNames) {
 		// Skip non-weather sections
 		if (_strnicmp(sectionName.c_str(), "WEATHER", 7) != 0) {
@@ -74,35 +64,25 @@ void WeatherManager::LoadWeatherList()
 		}
 
 		// Get filename
-		char fileName[MAX_PATH] = {};
-		GetPrivateProfileStringA(sectionName.c_str(), "FileName", "", fileName, MAX_PATH, weatherListPathStr.c_str());
+		const auto* fileName = weatherList.Find(sectionName, "FileName");
 		// FO4: a weather file stays inside the preset folder.
-		const auto relativeName = std::filesystem::path(fileName).lexically_normal();
+		const auto relativeName = std::filesystem::path(fileName ? *fileName : std::string()).lexically_normal();
 		if (relativeName.empty() || relativeName.has_root_path() || *relativeName.begin() == "..") {
 			continue;  // Skip empty weather entries
 		}
 
 		// Get weather IDs
-		const DWORD length = GetPrivateProfileStringA(sectionName.c_str(), "WeatherIDs", "", weatherIDs.data(), bufferSize, weatherListPathStr.c_str());
-		if (length == 0)
+		const auto* weatherIDs = weatherList.Find(sectionName, "WeatherIDs");
+		if (!weatherIDs || weatherIDs->empty())
 			continue;
-		if (length == bufferSize - 1) {
-			L->warn("[WeatherManager] WeatherIDs too long in {}", sectionName);
-			continue;
-		}
 
 		WeatherEntry entry;
-		entry.fileName = fileName;
-		ParseWeatherIDs(weatherIDs.data(), entry.weatherIDs);
+		entry.fileName = *fileName;
+		ParseWeatherIDs(*weatherIDs, entry.weatherIDs);
 		std::erase_if(entry.weatherIDs, [&](uint32_t weatherID) { return weatherIDMap.contains(weatherID); });
 
 		// Load the weather file through SettingManager once for all associated IDs
-		std::filesystem::path weatherFilePath = PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName;
-		if (std::filesystem::exists(weatherFilePath)) {
-			SettingManager::GetSingleton().LoadWeatherSettings(entry.weatherIDs, weatherFilePath.string());
-		} else {
-			L->warn("[WeatherManager] Weather file not found: {}", weatherFilePath.string());
-		}
+		SettingManager::GetSingleton().LoadWeatherSettings(entry.weatherIDs, PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName);
 
 		weatherEntries[sectionName] = std::move(entry);
 		for (uint32_t weatherID : weatherEntries[sectionName].weatherIDs) {
@@ -178,22 +158,8 @@ void WeatherManager::LoadLocationWeather()
 		return;
 	}
 
-	std::string pathStr = locationWeatherPath.string();
-
-	constexpr DWORD bufferSize = 32768;
-	std::vector<char> buffer(bufferSize);
-	DWORD result = GetPrivateProfileSectionNamesA(buffer.data(), bufferSize, pathStr.c_str());
-
-	if (result == 0 || result == bufferSize - 2) {
-		L->error("[WeatherManager] Failed to read sections from _locationweather.ini");
-		return;
-	}
-
-	const char* ptr = buffer.data();
-	while (*ptr != '\0') {
-		std::string sectionName = ptr;
-		ptr += sectionName.length() + 1;
-
+	const PresetIni locationWeather(locationWeatherPath);
+	for (const std::string& sectionName : locationWeather.GetSectionNames()) {
 		uint32_t worldSpaceID = 0;
 		try {
 			worldSpaceID = ParseHexID(sectionName);
@@ -201,30 +167,7 @@ void WeatherManager::LoadLocationWeather()
 			continue;
 		}
 
-		std::vector<char> sectionBuffer(bufferSize);
-		DWORD sectionResult = GetPrivateProfileSectionA(sectionName.c_str(), sectionBuffer.data(), bufferSize, pathStr.c_str());
-
-		if (sectionResult == 0 || sectionResult == bufferSize - 2) {
-			continue;
-		}
-
-		const char* entryPtr = sectionBuffer.data();
-		while (*entryPtr != '\0') {
-			std::string entry = entryPtr;
-			entryPtr += entry.length() + 1;
-
-			if (entry.empty() || entry[0] == '/' || entry[0] == ';') {
-				continue;
-			}
-
-			size_t eqPos = entry.find('=');
-			if (eqPos == std::string::npos) {
-				continue;
-			}
-
-			std::string locationStr = entry.substr(0, eqPos);
-			std::string weatherStr = entry.substr(eqPos + 1);
-
+		for (const auto& [locationStr, weatherStr] : locationWeather.GetEntries(sectionName)) {
 			try {
 				uint32_t locationID = ParseHexID(locationStr);
 				uint32_t fakeWeatherID = ParseHexID(weatherStr);
@@ -321,16 +264,25 @@ uint32_t WeatherManager::GetWeatherIndex(uint32_t weatherID) const
 	return result.ec == std::errc() && result.ptr == sectionEnd ? index : 0;
 }
 
-std::unordered_map<std::string, std::string> WeatherManager::GetWeatherFiles() const
+std::unordered_map<std::string, std::filesystem::path> WeatherManager::GetWeatherFiles() const
 {
-	std::unordered_map<std::string, std::string> result;
+	std::unordered_map<std::string, std::filesystem::path> result;
 
 	for (const auto& [sectionName, entry] : weatherEntries) {
-		std::string weatherFilePath = (PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName).string();
+		std::filesystem::path weatherFilePath = PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName;
 		for (uint32_t weatherID : entry.weatherIDs) {
 			result["weather_" + std::to_string(weatherID)] = weatherFilePath;
 		}
 	}
 
 	return result;
+}
+
+std::vector<uint32_t> WeatherManager::GetWeathersSharingFile(const WeatherEntry& a_entry) const
+{
+	std::vector<uint32_t> weatherIDs;
+	for (const auto& [sectionName, entry] : weatherEntries)
+		if (Util::IEquals(entry.fileName, a_entry.fileName))
+			weatherIDs.insert(weatherIDs.end(), entry.weatherIDs.begin(), entry.weatherIDs.end());
+	return weatherIDs;
 }
