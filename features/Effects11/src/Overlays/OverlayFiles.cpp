@@ -284,6 +284,11 @@ namespace Overlays
 	{
 		Overlay overlay;
 		overlay.fileName = Util::PathHelpers::ToUtf8(a_path.filename());
+		// FO4: the list of active overlays separates its names with commas, so such a name would be lost on the next load
+		if (overlay.fileName.contains(',')) {
+			overlay.error = "has a comma in its file name";
+			return overlay;
+		}
 		auto file = ReadIni(a_path);
 		if (!file) {
 			overlay.error = "could not read the file";

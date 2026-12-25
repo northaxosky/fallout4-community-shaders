@@ -593,6 +593,7 @@ namespace Overlays
 		std::error_code ec;
 		std::filesystem::create_directories(UserFolderPath(), ec);
 		auto stem = Util::FileHelpers::SanitizeFileName(std::string(a_name));
+		std::ranges::replace(stem, ',', '_');  // FO4: the list of active overlays is separated by commas
 		if (stem.empty())
 			stem = kDefaultOverlayName;
 		std::string fileName = stem + kIniExtension;

@@ -21,6 +21,7 @@
 #include "Menu/SettingsEdit.h"
 #include "OverlayPanel.h"
 #include "Render/ShaderInjection.h"
+#include "Utils/FileSystem.h"
 #include "Utils/UI.h"
 
 namespace
@@ -248,8 +249,8 @@ namespace
 		const auto gameFolder = std::filesystem::current_path(ec);
 		const auto relative = ec ? std::filesystem::path() : a_path.lexically_relative(gameFolder);
 		if (relative.empty() || relative.native().starts_with(std::filesystem::path("..").native()))
-			return a_path.string();
-		return relative.string();
+			return Util::PathHelpers::ToUtf8(a_path);
+		return Util::PathHelpers::ToUtf8(relative);
 	}
 
 	/** Shader file whose "Enable..." switch lives in the EFFECT section, if any. */
@@ -258,6 +259,8 @@ namespace
 		if (a_setting.category != "EFFECT")
 			return nullptr;
 		auto& effectManager = EffectManager::GetSingleton();
+		if (a_setting.key == "EnablePrepass")
+			return &effectManager.enbEffectPrePass;
 		if (a_setting.key == "EnableDepthOfField")
 			return &effectManager.enbDepthOfField;
 		if (a_setting.key == "EnableBloom")
@@ -285,6 +288,7 @@ namespace
 		const auto& ids = effectManager.ids;
 		return {
 			{ &effectManager.enbEffect, kInvalidSettingID, "Main Effect" },
+			{ &effectManager.enbEffectPrePass, ids.usePrePass, "Pre Pass" },
 			{ &effectManager.enbDepthOfField, ids.useDepthOfField, "Depth of Field" },
 			{ &effectManager.enbBloom, ids.useBloom, "Bloom" },
 			{ &effectManager.enbLens, ids.useLens, "Lens" },
@@ -484,12 +488,17 @@ void Effects11Editor::DrawSettingsWindow()
 
 void Effects11Editor::DrawNoPreset()
 {
-	const auto& mainEffect = EffectManager::GetSingleton().enbEffect;
+	const auto& effectManager = EffectManager::GetSingleton();
+	const auto& mainEffect = effectManager.enbEffect;
 
 	Util::Text::Warning("%s", "No preset loaded");
 	dmui::ui::Spacing();
 	dmui::ui::PushTextWrapPos(0.0f);
-	if (mainEffect.IsFilePresent()) {
+	if (mainEffect.IsFilePresent() && mainEffect.GetErrors().empty()) {
+		// FO4: the shaders compiled, so the preset stopped while it was read or drawn.
+		dmui::ui::TextUnformatted("The preset stopped with an error, so Effects 11 stays off until it is reloaded.");
+		Util::Text::WrappedError("%s", effectManager.GetFailure().c_str());
+	} else if (mainEffect.IsFilePresent()) {
 		dmui::ui::TextUnformatted("enbeffect.fx was found but failed to compile, so Effects 11 stays off until it is fixed.");
 		for (const auto& error : mainEffect.GetErrors())
 			Util::Text::WrappedError("%s", error.c_str());
@@ -524,8 +533,14 @@ void Effects11Editor::DrawNoPreset()
 		dmui::ui::Spacing();
 	}
 
+	if (dirty && effectManager.HasPresetValues()) {
+		if (Util::Button("Save"))
+			Save();
+		Util::AddTooltip("There are unsaved changes. Click to save.");
+		dmui::ui::SameLine();
+	}
 	if (Util::Button("Reload Shaders"))
-		ReloadShaders();
+		RequestAction(PendingAction::ReloadShaders);
 }
 
 void Effects11Editor::DrawToolbar()
@@ -544,6 +559,11 @@ void Effects11Editor::DrawToolbar()
 	}
 	// FO4: hotkeys are DearModdingUI host actions bound in the host's own interface, so the tooltip names no key.
 	Util::AddTooltip("Master switch for the whole preset.");
+	// FO4: the hotkey leaves the preset's switch alone, so its state is shown beside it.
+	if (Effects11::GetSingleton()->IsToggled()) {
+		dmui::ui::SameLine();
+		Util::Text::Warning("%s", enabled ? "Off by hotkey" : "On by hotkey");
+	}
 
 	// Overlay and shader panel toggles, right-aligned on the same line
 	const char* overlayLabel = showOverlayPanel ? "Hide Overlays" : "Show Overlays";
@@ -1478,7 +1498,7 @@ int Effects11Editor::CountHiddenPeriodParameters() const
 
 bool Effects11Editor::Save()
 {
-	if (!EffectManager::GetSingleton().IsPresetLoaded())
+	if (!EffectManager::GetSingleton().HasPresetValues())
 		return false;
 	if (!Overlays::Manager::GetSingleton().SavePreset())
 		return false;
@@ -1490,7 +1510,7 @@ void Effects11Editor::RefreshPresetPaths()
 {
 	auto& presetManager = PresetManager::GetSingleton();
 	const auto iniPath = presetManager.GetENBSeriesIniPath();
-	presetPaths.iniFull = iniPath.string();
+	presetPaths.iniFull = Util::PathHelpers::ToUtf8(iniPath);
 	presetPaths.iniDisplay = DisplayPath(iniPath);
 
 	// An incomplete Data layout makes the legacy lookup fall back to the game root, so report against Data
@@ -1505,26 +1525,26 @@ void Effects11Editor::RefreshPresetPaths()
 	const auto seriesPath = layoutRoot / PresetManager::kEnbSeriesDirName;
 	if (!std::filesystem::exists(layoutIniPath)) {
 		presetPaths.missing = PresetPaths::Missing::IniFile;
-		presetPaths.missingPath = layoutIniPath.string();
+		presetPaths.missingPath = Util::PathHelpers::ToUtf8(layoutIniPath);
 	} else if (!std::filesystem::is_directory(seriesPath)) {
 		presetPaths.missing = PresetPaths::Missing::SeriesFolder;
-		presetPaths.missingPath = seriesPath.string();
+		presetPaths.missingPath = Util::PathHelpers::ToUtf8(seriesPath);
 	} else {
 		presetPaths.missing = PresetPaths::Missing::MainEffect;
-		presetPaths.missingPath = EffectManager::GetSingleton().enbEffect.GetFilePath().string();
+		presetPaths.missingPath = Util::PathHelpers::ToUtf8(EffectManager::GetSingleton().enbEffect.GetFilePath());
 	}
 }
 
 void Effects11Editor::Revert()
 {
 	RefreshPresetPaths();
-	SettingManager::GetSingleton().Load();
-	// Load only overwrites keys present in the ini, so edits to omitted keys must be reset first
-	for (const auto& file : GetEffectFiles()) {
-		for (auto& uiVar : file.effect->uiVariables)
-			Effect::RestoreDefaultValue(uiVar);
-	}
-	EffectManager::GetSingleton().Load();
+	EffectManager::GetSingleton().RunLoad([] {
+		SettingManager::GetSingleton().Load();
+		// Load only overwrites keys present in the ini, so edits to omitted keys must be reset first
+		for (const auto& file : GetEffectFiles())
+			file.effect->RestoreDefaultValues();
+		EffectManager::GetSingleton().Load();
+	});
 	dirty = false;
 	shaderReloadNeeded = false;
 }
@@ -1534,8 +1554,7 @@ void Effects11Editor::ReloadShaders()
 	RefreshPresetPaths();
 	Util::ShaderPatches::Load();
 	Util::SettingsPatches::Load();
-	SettingManager::GetSingleton().Load();
-	EffectManager::GetSingleton().Apply();
+	PresetManager::GetSingleton().ReloadActive();
 	dirty = false;
 	shaderReloadNeeded = false;
 }
@@ -1715,18 +1734,26 @@ void Effects11Editor::DrawPresetSelector()
 	Util::AddTooltip("Presets found in the Community Shaders Effects11/Presets folder, and the Legacy enbseries install of the game folder or Data.");
 
 	if (selected) {
-		presetSwitchFailed = !presetManager.SwitchPreset(*selected);
-		if (!presetSwitchFailed) {
+		// Choosing the active preset again reads nothing from disk, so its unsaved changes stay
+		const bool reloads = *selected != activeId;
+		if (reloads && dirty)
+			Save();
+		if (presetManager.SwitchPreset(*selected)) {
 			// The feature's "preset" setting keeps the choice for the next launch; Effects11::Prepass compares against it.
 			Effects11::GetSingleton()->StorePreset(*selected);
-			dirty = false;
-			shaderReloadNeeded = false;
-			RefreshPresetPaths();
+			if (reloads) {
+				dirty = false;
+				shaderReloadNeeded = false;
+			}
 		}
+		RefreshPresetPaths();
 	}
 
 	if (Util::Button("Rescan")) {
-		presetManager.DiscoverPresets();
+		if (presetManager.Rescan()) {
+			dirty = false;
+			shaderReloadNeeded = false;
+		}
 		RefreshPresetPaths();
 	}
 	Util::AddTooltip("Look for presets on disk again.");
@@ -1741,8 +1768,11 @@ void Effects11Editor::DrawPresetSelector()
 	}
 	Util::AddTooltip(dirty ? "Save or revert the unsaved changes first." : "Read the active preset from disk again and recompile its shader files.", Util::kTooltipWhenDisabled);
 
-	if (presetSwitchFailed)
-		Util::Text::WrappedError("%s", "The preset could not be loaded. See FO4CommunityShaders.log.");
+	const auto& effectManager = EffectManager::GetSingleton();
+	if (!presetManager.GetSwitchError().empty())
+		Util::Text::WrappedError("%s", presetManager.GetSwitchError().c_str());
+	else if (const auto failure = effectManager.GetFailure(); !failure.empty())
+		Util::Text::WrappedError("%s", failure.c_str());
 	dmui::ui::Spacing();
 }
 

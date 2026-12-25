@@ -127,7 +127,6 @@ private:
 	dmui::ui::Vec2 pageSize{};
 	bool dirty = false;
 	bool shaderReloadNeeded = false;
-	bool presetSwitchFailed = false;
 	int periodFocus = kFocusCurrent;
 	int hiddenPeriodParameters = 0;
 	PendingAction pendingAction = PendingAction::None;
