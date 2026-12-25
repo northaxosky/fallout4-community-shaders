@@ -121,7 +121,7 @@ public:
 	bool ReloadActive();
 
 	// FO4: addition for the feature page.
-	/** @brief Looks for presets on disk again. When the active one is gone its edits are saved and the default is loaded. @return Whether the active preset changed. */
+	/** @brief Looks for presets on disk again. When the active one is gone its edits are saved and the default is loaded. @return Whether a preset was loaded. */
 	bool Rescan();
 
 	/** @brief Whether presetRoot has enbseries.ini and enbseries/enbeffect.fx; outReason says what is missing. */

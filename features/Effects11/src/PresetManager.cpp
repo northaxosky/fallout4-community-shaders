@@ -127,7 +127,8 @@ unsigned int PresetOverrides::ReadInt(const char* a_section, const char* a_key, 
 	const auto* value = sections.empty() ? nullptr : Find(a_file.GetPath(), a_section, a_key);
 	if (!value)
 		value = a_file.Find(a_section, a_key);
-	return static_cast<unsigned int>(value ? std::strtol(value->c_str(), nullptr, 10) : a_default);
+	// An empty value gives the default, as GetPrivateProfileInt does
+	return static_cast<unsigned int>(value && !value->empty() ? std::strtol(value->c_str(), nullptr, 10) : a_default);
 }
 
 bool PresetOverrides::HasWeather(const std::filesystem::path& a_file) const
@@ -458,11 +459,11 @@ bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)
 	if (ReloadActive() || !previousLoaded)
 		return true;
 
-	auto error = std::format("Preset '{}' could not be loaded, so '{}' was kept. {}", FormatPresetIdForLog(id), FormatPresetIdForLog(previousId), effectManager.GetFailure());
-	L->error("[Effects11] {}", error);
-	if (SetActivePreset(previousId))
-		ReloadActive();
-	switchError = std::move(error);
+	const std::string failure = effectManager.GetFailure();
+	const bool restored = SetActivePreset(previousId) && ReloadActive();
+	switchError = std::format("Preset '{}' could not be loaded, {} '{}' {}. {}", FormatPresetIdForLog(id), restored ? "so" : "and",
+		FormatPresetIdForLog(previousId), restored ? "was kept" : "could not be loaded again", failure);
+	L->error("[Effects11] {}", switchError);
 	return false;
 }
 
@@ -485,7 +486,9 @@ bool PresetManager::Rescan()
 	const std::string previousId = activePresetId;
 	EnsureDefaultSelection();
 	L->info("[Effects11] Found {} preset(s); active='{}'", presets.size(), FormatPresetIdForLog(activePresetId));
-	if (activePresetId == previousId)
+	// A preset that appeared under the active name, or that did not load before, is loaded as well
+	const auto* current = FindPreset(activePresetId);
+	if (activePresetId == previousId && (EffectManager::GetSingleton().HasPresetValues() || !current || !current->valid))
 		return false;
 	ReloadActive();
 	return true;
