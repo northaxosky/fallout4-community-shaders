@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <optional>
 #include <shared_mutex>
 #include <string_view>
@@ -124,6 +125,8 @@ struct Setting
 	uint32_t hdrWeightingID = 0xFFFFFFFF;  ///< Colour time-of-day only: ID of its ENB "<key>HDRWeighting" bool
 };
 
+class PresetIni;
+
 class SettingManager
 {
 	friend class WeatherManager;
@@ -209,17 +212,17 @@ public:
 	private:
 		float previous;
 	};
-	void LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs, const std::string& filePath);
+	void LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs, const std::filesystem::path& filePath);
 	/** @brief Writes the weather's changed values; the saved snapshot advances only when every write succeeds. @return False when a write failed. */
-	bool SaveWeatherSettings(const std::string& weatherKey, const std::string& filePath);
+	bool SaveWeatherSettings(const std::string& weatherKey, const std::filesystem::path& filePath);
 	/** @brief SaveWeatherSettings for each weather file. @return False when any write failed. */
 	bool SaveAllWeatherSettings();
 	void ReloadAllWeatherSettings();
 
 	// File I/O
-	void LoadFromFile(const std::string& filePath);
+	void LoadFromFile(const std::filesystem::path& filePath);
 	/** @brief Writes the changed base values; the saved snapshot advances only when every write succeeds. @return False when a write failed. */
-	bool SaveToFile(const std::string& filePath);
+	bool SaveToFile(const std::filesystem::path& filePath);
 
 	// Effect save/load coordination
 	void Load();
@@ -271,7 +274,7 @@ private:
 	mutable std::shared_mutex mutex;
 
 	void RegisterSettingInternal(Setting& setting);
-	void LoadWeatherIgnoreSettings(const std::string& filePath);
+	void LoadWeatherIgnoreSettings(const std::filesystem::path& filePath);
 	bool IsWeatherSystemEnabledInternal() const;
 	/** @brief Bitmask of the periods the weather defines for the setting, in its file or through a UI edit. */
 	uint8_t GetWeatherDefinedMask(uint32_t weatherID, uint32_t settingID) const;
@@ -293,7 +296,7 @@ private:
 	/** @brief Blends the periods by time-of-day weight; hdrWeighting also scales each weight by the period colour's luminance. */
 	float3 ComputeColorTimeOfDayInterpolation(const ColorTimeOfDayValue& value, bool hdrWeighting) const;
 	/** @return Bitmask of the periods the file set under any of its keys; scalars set every bit. */
-	uint8_t LoadSettingFromFile(const std::string& filePath, const std::string& section, const std::string& key, Setting& setting);
+	uint8_t LoadSettingFromFile(const PresetIni& file, const std::string& section, const std::string& key, Setting& setting);
 	/** @brief Writes the setting; time-of-day types write only the periods in periodMask. @return False when a value write failed. */
-	bool SaveSettingToFile(const std::string& filePath, const std::string& section, const std::string& key, const Setting& setting, uint8_t periodMask = AllPeriodsMask);
+	bool SaveSettingToFile(const std::filesystem::path& filePath, const std::string& section, const std::string& key, const Setting& setting, uint8_t periodMask = AllPeriodsMask);
 };

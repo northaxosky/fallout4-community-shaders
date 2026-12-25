@@ -84,15 +84,12 @@ void PresetOverrides::Load(const std::filesystem::path& a_path, const std::files
 		L->error("[Effects11] Could not read the preset overrides '{}'; they are left untouched and nothing is saved over them", Util::PathHelpers::ToUtf8(path));
 	}
 
-	const auto list = (seriesPath / "_weatherlist.ini").string();
-	std::vector<char> names(32768);
-	GetPrivateProfileSectionNamesA(names.data(), static_cast<DWORD>(names.size()), list.c_str());
-	for (const char* name = names.data(); *name; name += strlen(name) + 1) {
-		char fileName[MAX_PATH] = {};
-		char weatherIDs[1024] = {};
-		if (_strnicmp(name, "WEATHER", 7) == 0 && GetPrivateProfileStringA(name, "FileName", "", fileName, MAX_PATH, list.c_str()) &&
-			GetPrivateProfileStringA(name, "WeatherIDs", "", weatherIDs, sizeof(weatherIDs), list.c_str()))
-			weatherSections.try_emplace(FileKey(seriesPath / fileName), Util::ToLower(name));
+	const PresetIni list(seriesPath / "_weatherlist.ini");
+	for (const auto& name : list.GetSectionNames()) {
+		const auto* fileName = list.Find(name, "FileName");
+		const auto* weatherIDs = list.Find(name, "WeatherIDs");
+		if (_strnicmp(name.c_str(), "WEATHER", 7) == 0 && fileName && !fileName->empty() && weatherIDs && !weatherIDs->empty())
+			weatherSections.try_emplace(FileKey(seriesPath / *fileName), Util::ToLower(name));
 	}
 }
 
@@ -112,27 +109,33 @@ const std::string* PresetOverrides::Find(const std::filesystem::path& a_file, st
 	return value != entries->second.end() ? &value->second : nullptr;
 }
 
-unsigned long PresetOverrides::ReadString(const char* a_section, const char* a_key, const char* a_default, char* a_buffer, unsigned long a_size, const char* a_file) const
+unsigned long PresetOverrides::ReadString(const char* a_section, const char* a_key, const char* a_default, char* a_buffer, unsigned long a_size, const PresetIni& a_file) const
 {
-	{
-		std::scoped_lock lock(mutex);
-		if (const auto* value = sections.empty() || !a_key ? nullptr : Find(a_file, a_section, a_key)) {
-			const auto length = static_cast<unsigned long>(value->copy(a_buffer, a_size - 1));
-			a_buffer[length] = '\0';
-			return length;
-		}
-	}
-	return GetPrivateProfileStringA(a_section, a_key, a_default, a_buffer, a_size, a_file);
+	std::scoped_lock lock(mutex);
+	const auto* value = sections.empty() ? nullptr : Find(a_file.GetPath(), a_section, a_key);
+	if (!value)
+		value = a_file.Find(a_section, a_key);
+	const std::string_view text = value ? std::string_view(*value) : a_default;
+	const auto length = static_cast<unsigned long>(text.copy(a_buffer, a_size - 1));
+	a_buffer[length] = '\0';
+	return length;
 }
 
-unsigned int PresetOverrides::ReadInt(const char* a_section, const char* a_key, int a_default, const char* a_file) const
+unsigned int PresetOverrides::ReadInt(const char* a_section, const char* a_key, int a_default, const PresetIni& a_file) const
 {
-	{
-		std::scoped_lock lock(mutex);
-		if (const auto* value = sections.empty() || !a_key ? nullptr : Find(a_file, a_section, a_key))
-			return static_cast<unsigned int>(std::strtol(value->c_str(), nullptr, 10));
-	}
-	return GetPrivateProfileIntA(a_section, a_key, a_default, a_file);
+	std::scoped_lock lock(mutex);
+	const auto* value = sections.empty() ? nullptr : Find(a_file.GetPath(), a_section, a_key);
+	if (!value)
+		value = a_file.Find(a_section, a_key);
+	return static_cast<unsigned int>(value ? std::strtol(value->c_str(), nullptr, 10) : a_default);
+}
+
+bool PresetOverrides::HasWeather(const std::filesystem::path& a_file) const
+{
+	std::scoped_lock lock(mutex);
+	const auto weather = weatherSections.find(FileKey(a_file));
+	return weather != weatherSections.end() &&
+	       std::ranges::any_of(sections, [&](const auto& a_entry) { return a_entry.first.starts_with(weather->second + "."); });
 }
 
 bool PresetOverrides::Has(const std::filesystem::path& a_file, std::string_view a_section) const
@@ -149,7 +152,7 @@ void PresetOverrides::CollectKeys(const std::filesystem::path& a_file, std::stri
 			a_keys.insert(Effect::NormalizeIniKey(key));
 }
 
-bool PresetOverrides::WriteString(const char* a_section, const char* a_key, const char* a_value, const char* a_file)
+bool PresetOverrides::WriteString(const char* a_section, const char* a_key, const char* a_value, const std::filesystem::path& a_file)
 {
 	std::scoped_lock lock(mutex);
 	const auto section = SectionFor(a_file, a_section);
@@ -286,6 +289,12 @@ void PresetManager::SelectDefaultPreset()
 	activePresetId = kLegacyPresetId;
 }
 
+std::string PresetManager::GetDefaultPresetId() const
+{
+	const auto it = std::ranges::find_if(presets, &PresetInfo::valid);
+	return it != presets.end() ? it->id : kLegacyPresetId;
+}
+
 // FO4: without unified packs every library folder is the preset root and its name is the id.
 void PresetManager::ScanLibraryDirectory(const std::filesystem::path& relativePath, std::vector<PresetInfo>& out)
 {
@@ -402,18 +411,22 @@ bool PresetManager::SetActivePreset(const std::string& id)
 	return true;
 }
 
-void PresetManager::ReloadActive()
+bool PresetManager::ReloadActive()
 {
 	// SettingManager::Load() reinitializes WeatherManager via ReloadAllWeatherSettings().
 	// EffectManager::Apply() unloads/recompiles ENB FX only, not the CS shader cache.
-	SettingManager::GetSingleton().Load();
-	EffectManager::GetSingleton().Apply();
+	switchError.clear();
+	return EffectManager::GetSingleton().RunLoad([] {
+		SettingManager::GetSingleton().Load();
+		EffectManager::GetSingleton().Apply();
+	});
 }
 
 bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)
 {
 	if (!discovered)
 		DiscoverPresets();
+	switchError.clear();
 
 	if (id == activePresetId) {
 		if (const auto* current = FindPreset(activePresetId); current && current->valid)
@@ -421,20 +434,59 @@ bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)
 	}
 
 	const auto* target = FindPreset(id);
-	if (!target || !target->valid)
+	if (!target || !target->valid) {
+		switchError = std::format("Preset '{}' is not available{}", FormatPresetIdForLog(id), target ? ": " + target->invalidReason : ".");
+		L->warn("[Effects11] {}", switchError);
 		return false;
+	}
 
-	if (saveCurrent) {
+	auto& effectManager = EffectManager::GetSingleton();
+	if (saveCurrent && effectManager.HasPresetValues()) {
 		// Switching reloads from disk, so a failed write would lose its edits
 		if (const auto* current = FindPreset(activePresetId); current && current->valid && !Overlays::Manager::GetSingleton().SavePreset()) {
+			switchError = "The preset or an overlay could not be saved, so the preset was not switched.";
 			L->error("[Effects11] Preset switch stopped: the preset or an overlay could not be saved");
 			return false;
 		}
 	}
 
+	const std::string previousId = activePresetId;
+	const bool previousLoaded = effectManager.IsPresetLoaded();
 	if (!SetActivePreset(id))
 		return false;
 
+	if (ReloadActive() || !previousLoaded)
+		return true;
+
+	auto error = std::format("Preset '{}' could not be loaded, so '{}' was kept. {}", FormatPresetIdForLog(id), FormatPresetIdForLog(previousId), effectManager.GetFailure());
+	L->error("[Effects11] {}", error);
+	if (SetActivePreset(previousId))
+		ReloadActive();
+	switchError = std::move(error);
+	return false;
+}
+
+bool PresetManager::Rescan()
+{
+	switchError.clear();
+	auto found = ScanPresets();
+	const auto active = std::ranges::find(found, activePresetId, &PresetInfo::id);
+	if (active == found.end() || !active->valid) {
+		// The edits belong to the preset that is going away, so they are saved while its paths still resolve
+		if (EffectManager::GetSingleton().HasPresetValues() && !Overlays::Manager::GetSingleton().SavePreset()) {
+			switchError = "The active preset is no longer on disk and its unsaved changes could not be saved.";
+			L->error("[Effects11] {}", switchError);
+			return false;
+		}
+	}
+	presets = std::move(found);
+	discovered = true;
+
+	const std::string previousId = activePresetId;
+	EnsureDefaultSelection();
+	L->info("[Effects11] Found {} preset(s); active='{}'", presets.size(), FormatPresetIdForLog(activePresetId));
+	if (activePresetId == previousId)
+		return false;
 	ReloadActive();
 	return true;
 }

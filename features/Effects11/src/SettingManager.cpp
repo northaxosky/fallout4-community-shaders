@@ -3,12 +3,14 @@
 #include "IniSerialization.h"
 #include "Overlays/PresetOverlays.h"
 #include "PresetManager.h"
+#include "Utils/FileSystem.h"
 #include "WeatherManager.h"
 #include <Windows.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <tuple>
 
@@ -442,7 +444,8 @@ void SettingManager::SetValueInternal(uint32_t id, const T& value)
 
 		// Only the periods the edit changed become weather-defined; the rest keep following enbseries.ini
 		const uint8_t editedPeriods = ChangedPeriods(ResolveWeatherValue(targetWeatherID, id), value);
-		for (uint32_t linkedID : entry->weatherIDs) {
+		// FO4: several weather groups can name the same file.
+		for (uint32_t linkedID : weatherManager.GetWeathersSharingFile(*entry)) {
 			WeatherValuesFor(linkedID)[id] = value;
 			WeatherDefinedFor(linkedID)[id] |= editedPeriods;
 		}
@@ -633,10 +636,11 @@ void SettingManager::SetWeatherBlendFactors(uint32_t newCurrentWeatherID, uint32
 	weatherBlendFactor = blendFactor;
 }
 
-void SettingManager::LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs, const std::string& filePath)
+void SettingManager::LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs, const std::filesystem::path& filePath)
 {
-	if (!std::filesystem::exists(filePath)) {
-		L->warn("[SettingManager] Weather file not found: {}", filePath);
+	// FO4: the user can have saved values for a weather file the author did not ship.
+	if (!std::filesystem::exists(filePath) && !PresetManager::GetSingleton().GetOverrides().HasWeather(filePath)) {
+		L->warn("[SettingManager] Weather file not found: {}", Util::PathHelpers::ToUtf8(filePath));
 		return;
 	}
 
@@ -657,10 +661,11 @@ void SettingManager::LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs
 	for (size_t i = 0; i < settingsCopy.size(); ++i) {
 		loadedValues[i] = settingsCopy[i].currentValue;
 	}
+	const PresetIni file(filePath);
 	for (auto& setting : settingsCopy) {
 		if (setting.hasWeatherSupport) {
 			setting.defaultValue = setting.currentValue;
-			definedValues[setting.id] = LoadSettingFromFile(filePath, setting.category, setting.key, setting);
+			definedValues[setting.id] = LoadSettingFromFile(file, setting.category, setting.key, setting);
 			loadedValues[setting.id] = setting.currentValue;
 		}
 	}
@@ -677,7 +682,7 @@ void SettingManager::LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs
 	}
 }
 
-bool SettingManager::SaveWeatherSettings(const std::string& weatherKey, const std::string& filePath)
+bool SettingManager::SaveWeatherSettings(const std::string& weatherKey, const std::filesystem::path& filePath)
 {
 	assert(!Overlays::Manager::GetSingleton().IsApplied() && "save inside Overlays::Manager::RemovedScope");
 	uint32_t weatherID;
@@ -687,7 +692,6 @@ bool SettingManager::SaveWeatherSettings(const std::string& weatherKey, const st
 	}
 
 	std::filesystem::path absPath = std::filesystem::absolute(filePath);
-	std::string absPathStr = absPath.string();
 
 	std::vector<std::tuple<std::string, std::string, Setting, uint8_t>> settingsToWrite;
 	std::vector<SettingValue> writtenValues;
@@ -732,7 +736,7 @@ bool SettingManager::SaveWeatherSettings(const std::string& weatherKey, const st
 	// Perform IO outside of lock to prevent deadlocks
 	bool ok = true;
 	for (const auto& [category, key, setting, definedMask] : settingsToWrite) {
-		ok &= SaveSettingToFile(absPathStr, category, key, setting, definedMask);
+		ok &= SaveSettingToFile(absPath, category, key, setting, definedMask);
 	}
 
 	if (!settingsToWrite.empty()) {
@@ -741,13 +745,18 @@ bool SettingManager::SaveWeatherSettings(const std::string& weatherKey, const st
 	}
 
 	if (!ok) {
-		L->warn("[SettingManager] Failed to save weather file '{}'; the unsaved values are kept for the next save", absPathStr);
+		L->warn("[SettingManager] Failed to save weather file '{}'; the unsaved values are kept for the next save", Util::PathHelpers::ToUtf8(absPath));
 		return false;
 	}
 
+	// FO4: every weather group that names this file holds the values just written.
+	auto& weatherManager = WeatherManager::GetSingleton();
+	const auto* entry = weatherManager.FindWeatherEntry(weatherID);
 	std::unique_lock lock(mutex);
-	lastSavedWeatherData[weatherID] = std::move(writtenValues);
-	lastSavedWeatherDefined[weatherID] = std::move(writtenDefined);
+	for (uint32_t linkedID : entry ? weatherManager.GetWeathersSharingFile(*entry) : std::vector<uint32_t>{ weatherID }) {
+		lastSavedWeatherData[linkedID] = writtenValues;
+		lastSavedWeatherDefined[linkedID] = writtenDefined;
+	}
 	return true;
 }
 
@@ -757,7 +766,7 @@ bool SettingManager::SaveAllWeatherSettings()
 	const auto& weatherFiles = weatherManager.GetWeatherFiles();
 
 	// Deduplicate by file path to avoid redundant IO and overwrite bugs
-	std::unordered_map<std::string, std::string> uniqueFiles;
+	std::map<std::filesystem::path, std::string> uniqueFiles;
 	for (const auto& [weatherKey, filePath] : weatherFiles) {
 		if (uniqueFiles.find(filePath) == uniqueFiles.end()) {
 			uniqueFiles[filePath] = weatherKey;
@@ -789,12 +798,12 @@ void SettingManager::SetTimeOfDayData(const float newTimeOfDay1[4], const float 
 	memcpy(timeOfDay2, newTimeOfDay2, sizeof(timeOfDay2));
 }
 
-void SettingManager::LoadFromFile(const std::string& filePath)
+void SettingManager::LoadFromFile(const std::filesystem::path& filePath)
 {
 	std::filesystem::path absPath = std::filesystem::absolute(filePath);
 
 	if (!std::filesystem::exists(absPath)) {
-		L->warn("[SettingManager] Settings file not found: {}, using defaults", absPath.string());
+		L->warn("[SettingManager] Settings file not found: {}, using defaults", Util::PathHelpers::ToUtf8(absPath));
 		return;
 	}
 
@@ -815,9 +824,9 @@ void SettingManager::LoadFromFile(const std::string& filePath)
 	}
 
 	// Do all file I/O without holding any lock
-	std::string absPathStr = absPath.string();
+	const PresetIni file(absPath);
 	for (auto& setting : settingsCopy) {
-		LoadSettingFromFile(absPathStr, setting.category, setting.key, setting);
+		LoadSettingFromFile(file, setting.category, setting.key, setting);
 		setting.lastSavedValue = setting.currentValue;
 	}
 
@@ -836,13 +845,13 @@ void SettingManager::LoadFromFile(const std::string& filePath)
 		// FO4: the user's overrides are read over the author's file.
 		const auto& overrides = PresetManager::GetSingleton().GetOverrides();
 		char buffer[256];
-		overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "false", buffer, sizeof(buffer), absPathStr.c_str());
+		overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "false", buffer, sizeof(buffer), file);
 		bool parsed;
 		if (TryParseBool(buffer, parsed)) {
 			data.ignoreWeatherSystem = parsed;
 		}
 
-		overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer, sizeof(buffer), absPathStr.c_str());
+		overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer, sizeof(buffer), file);
 		if (TryParseBool(buffer, parsed)) {
 			data.ignoreWeatherSystemInterior = parsed;
 		}
@@ -875,11 +884,10 @@ void SettingManager::LoadFromFile(const std::string& filePath)
 	}
 }
 
-bool SettingManager::SaveToFile(const std::string& filePath)
+bool SettingManager::SaveToFile(const std::filesystem::path& filePath)
 {
 	assert(!Overlays::Manager::GetSingleton().IsApplied() && "save inside Overlays::Manager::RemovedScope");
 	std::filesystem::path absPath = std::filesystem::absolute(filePath);
-	std::string absPathStr = absPath.string();
 
 	std::vector<std::tuple<std::string, std::string, Setting>> settingsToWrite;
 	std::vector<std::tuple<std::string, bool, bool>> weatherSupportFlags;
@@ -917,22 +925,22 @@ bool SettingManager::SaveToFile(const std::string& filePath)
 	// Perform IO outside of lock
 	bool ok = true;
 	for (const auto& [category, key, setting] : settingsToWrite) {
-		ok &= SaveSettingToFile(absPathStr, category, key, setting);
+		ok &= SaveSettingToFile(absPath, category, key, setting);
 	}
 
 	// FO4: the author's enbseries.ini is never written; the values go to the preset overrides and the flush is their atomic save.
 	auto& overrides = PresetManager::GetSingleton().GetOverrides();
 	for (const auto& [category, ignoreOut, ignoreIn] : weatherSupportFlags) {
 		ok &= overrides.WriteString(category.c_str(), "IgnoreWeatherSystem",
-			ignoreOut ? "true" : "false", absPathStr.c_str());
+			ignoreOut ? "true" : "false", absPath);
 		ok &= overrides.WriteString(category.c_str(), "IgnoreWeatherSystemInterior",
-			ignoreIn ? "true" : "false", absPathStr.c_str());
+			ignoreIn ? "true" : "false", absPath);
 	}
 
 	ok &= overrides.Save();
 
 	if (!ok) {
-		L->warn("[SettingManager] Failed to save '{}'; the unsaved values are kept for the next save", absPathStr);
+		L->warn("[SettingManager] Failed to save '{}'; the unsaved values are kept for the next save", Util::PathHelpers::ToUtf8(absPath));
 		return false;
 	}
 
@@ -1010,11 +1018,11 @@ float3 SettingManager::ComputeColorTimeOfDayInterpolation(const ColorTimeOfDayVa
 }
 
 /** @brief Reads a raw ini value; returns false if the key is missing or empty. */
-static bool ReadIniValue(const std::string& filePath, const std::string& section, const std::string& key, std::string& a_out)
+static bool ReadIniValue(const PresetIni& file, const std::string& section, const std::string& key, std::string& a_out)
 {
 	char buffer[256];
 	// FO4: the user's overrides are read over the author's file.
-	DWORD length = PresetManager::GetSingleton().GetOverrides().ReadString(section.c_str(), key.c_str(), "", buffer, sizeof(buffer), filePath.c_str());
+	DWORD length = PresetManager::GetSingleton().GetOverrides().ReadString(section.c_str(), key.c_str(), "", buffer, sizeof(buffer), file);
 	if (length == 0)
 		return false;
 	a_out.assign(buffer, length);
@@ -1043,7 +1051,7 @@ static bool TryParseColor(const std::string& a_value, float a_min, float a_max, 
 	return true;
 }
 
-uint8_t SettingManager::LoadSettingFromFile(const std::string& filePath, const std::string& section, const std::string& key, Setting& setting)
+uint8_t SettingManager::LoadSettingFromFile(const PresetIni& file, const std::string& section, const std::string& key, Setting& setting)
 {
 	// Later keys override earlier ones, so the canonical key goes last to win over legacy names
 	std::vector<std::string> keys{ setting.legacyKeys };
@@ -1057,7 +1065,7 @@ uint8_t SettingManager::LoadSettingFromFile(const std::string& filePath, const s
 			for (const auto& k : keys) {
 				std::string str;
 				bool parsed;
-				if (ReadIniValue(filePath, section, k, str) && TryParseBool(str, parsed)) {
+				if (ReadIniValue(file, section, k, str) && TryParseBool(str, parsed)) {
 					value = parsed;
 					foundMask = AllPeriodsMask;
 				}
@@ -1071,7 +1079,7 @@ uint8_t SettingManager::LoadSettingFromFile(const std::string& filePath, const s
 			for (const auto& k : keys) {
 				std::string str;
 				float parsed;
-				if (ReadIniValue(filePath, section, k, str) && TryParseFloat(str, parsed)) {
+				if (ReadIniValue(file, section, k, str) && TryParseFloat(str, parsed)) {
 					value = std::clamp(parsed, setting.minValue, setting.maxValue);
 					foundMask = AllPeriodsMask;
 				}
@@ -1086,13 +1094,13 @@ uint8_t SettingManager::LoadSettingFromFile(const std::string& filePath, const s
 			for (const auto& k : keys) {
 				std::string str;
 				float parsed;
-				if (ReadIniValue(filePath, section, k, str) && TryParseFloat(str, parsed)) {
+				if (ReadIniValue(file, section, k, str) && TryParseFloat(str, parsed)) {
 					std::fill(std::begin(timeOfDayValue.values), std::end(timeOfDayValue.values), std::clamp(parsed, setting.minValue, setting.maxValue));
 					foundMask = AllPeriodsMask;
 				}
 
 				for (int i = 0; i < 8; ++i) {
-					if (ReadIniValue(filePath, section, k + kTimeOfDayNames[i], str) && TryParseFloat(str, parsed)) {
+					if (ReadIniValue(file, section, k + kTimeOfDayNames[i], str) && TryParseFloat(str, parsed)) {
 						timeOfDayValue.values[i] = std::clamp(parsed, setting.minValue, setting.maxValue);
 						foundMask |= PeriodBit(i);
 					}
@@ -1109,13 +1117,13 @@ uint8_t SettingManager::LoadSettingFromFile(const std::string& filePath, const s
 			for (const auto& k : keys) {
 				std::string str;
 				float3 parsed;
-				if (ReadIniValue(filePath, section, k, str) && TryParseColor(str, setting.minValue, setting.maxValue, parsed)) {
+				if (ReadIniValue(file, section, k, str) && TryParseColor(str, setting.minValue, setting.maxValue, parsed)) {
 					std::fill(std::begin(colorTimeOfDayValue.values), std::end(colorTimeOfDayValue.values), parsed);
 					foundMask = AllPeriodsMask;
 				}
 
 				for (int i = 0; i < 8; ++i) {
-					if (ReadIniValue(filePath, section, k + kTimeOfDayNames[i], str) && TryParseColor(str, setting.minValue, setting.maxValue, parsed)) {
+					if (ReadIniValue(file, section, k + kTimeOfDayNames[i], str) && TryParseColor(str, setting.minValue, setting.maxValue, parsed)) {
 						colorTimeOfDayValue.values[i] = parsed;
 						foundMask |= PeriodBit(i);
 					}
@@ -1129,13 +1137,13 @@ uint8_t SettingManager::LoadSettingFromFile(const std::string& filePath, const s
 	return foundMask;
 }
 
-bool SettingManager::SaveSettingToFile(const std::string& filePath, const std::string& section, const std::string& key, const Setting& setting, uint8_t periodMask)
+bool SettingManager::SaveSettingToFile(const std::filesystem::path& filePath, const std::string& section, const std::string& key, const Setting& setting, uint8_t periodMask)
 {
 	bool ok = true;
 	const auto write = [&](const std::string& a_key, const char* a_value) {
 		// FO4: the author's file is never written; the value goes to the preset overrides, which the caller saves.
-		if (!PresetManager::GetSingleton().GetOverrides().WriteString(section.c_str(), a_key.c_str(), a_value, filePath.c_str())) {
-			L->warn("[SettingManager] Failed to write [{}] {} to '{}'", section, a_key, filePath);
+		if (!PresetManager::GetSingleton().GetOverrides().WriteString(section.c_str(), a_key.c_str(), a_value, filePath)) {
+			L->warn("[SettingManager] Failed to write [{}] {} to '{}'", section, a_key, Util::PathHelpers::ToUtf8(filePath));
 			ok = false;
 		}
 	};
@@ -1185,8 +1193,9 @@ bool SettingManager::SaveSettingToFile(const std::string& filePath, const std::s
 	return ok;
 }
 
-void SettingManager::LoadWeatherIgnoreSettings(const std::string& filePath)
+void SettingManager::LoadWeatherIgnoreSettings(const std::filesystem::path& filePath)
 {
+	const PresetIni file(filePath);
 	// Caller must hold unique lock on mutex
 	for (auto& [category, categoryData] : categories) {
 		bool hasWeatherSupport = false;
@@ -1201,14 +1210,14 @@ void SettingManager::LoadWeatherIgnoreSettings(const std::string& filePath)
 			// FO4: the user's overrides are read over the author's file.
 			const auto& overrides = PresetManager::GetSingleton().GetOverrides();
 			char buffer1[256];
-			overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "false", buffer1, sizeof(buffer1), filePath.c_str());
+			overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "false", buffer1, sizeof(buffer1), file);
 			bool parsed;
 			if (TryParseBool(buffer1, parsed)) {
 				categoryData.ignoreWeatherSystem = parsed;
 			}
 
 			char buffer2[256];
-			overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer2, sizeof(buffer2), filePath.c_str());
+			overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer2, sizeof(buffer2), file);
 			if (TryParseBool(buffer2, parsed)) {
 				categoryData.ignoreWeatherSystemInterior = parsed;
 			}
@@ -1251,13 +1260,13 @@ void SettingManager::Load()
 	Overlays::Manager::GetSingleton().RestoreBeforeReload();
 	// FO4: the user's overrides for the active preset are read first, since every load below layers them over the author's files.
 	PresetManager::GetSingleton().LoadOverrides();
-	LoadFromFile(PresetManager::GetSingleton().GetENBSeriesIniPath().string());
+	LoadFromFile(PresetManager::GetSingleton().GetENBSeriesIniPath());
 	ReloadAllWeatherSettings();
 }
 
 bool SettingManager::Save()
 {
-	const bool baseSaved = SaveToFile(PresetManager::GetSingleton().GetENBSeriesIniPath().string());
+	const bool baseSaved = SaveToFile(PresetManager::GetSingleton().GetENBSeriesIniPath());
 	return SaveAllWeatherSettings() && baseSaved;
 }
 

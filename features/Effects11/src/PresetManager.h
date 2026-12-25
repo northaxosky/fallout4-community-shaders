@@ -7,6 +7,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "PresetIni.h"
+
 // FO4: a preset's files stay as its author shipped them, so what Skyrim writes into the preset is kept as overrides in one ini
 // per preset under Documents ([section] for enbseries.ini and <effect>.fx.ini keys, [weatherNNN.section] for the weather
 // file of that _weatherlist.ini section), and is read over the author's values.
@@ -16,12 +18,14 @@ class PresetOverrides
 public:
 	void Load(const std::filesystem::path& a_path, const std::filesystem::path& a_seriesPath);
 
-	unsigned long ReadString(const char* a_section, const char* a_key, const char* a_default, char* a_buffer, unsigned long a_size, const char* a_file) const;
-	unsigned int ReadInt(const char* a_section, const char* a_key, int a_default, const char* a_file) const;
+	unsigned long ReadString(const char* a_section, const char* a_key, const char* a_default, char* a_buffer, unsigned long a_size, const PresetIni& a_file) const;
+	unsigned int ReadInt(const char* a_section, const char* a_key, int a_default, const PresetIni& a_file) const;
+	/** @brief Whether the user saved a value for any section of a weather file. */
+	bool HasWeather(const std::filesystem::path& a_file) const;
 	bool Has(const std::filesystem::path& a_file, std::string_view a_section) const;
 	void CollectKeys(const std::filesystem::path& a_file, std::string_view a_section, std::unordered_set<std::string>& a_keys) const;
 
-	bool WriteString(const char* a_section, const char* a_key, const char* a_value, const char* a_file);
+	bool WriteString(const char* a_section, const char* a_key, const char* a_value, const std::filesystem::path& a_file);
 	bool Save();
 
 private:
@@ -90,6 +94,10 @@ public:
 	/** @brief Selects the first valid library preset, falling back to Legacy when none exists. */
 	void SelectDefaultPreset();
 
+	// FO4: without a stored choice the feature starts with the Legacy install when there is one, which Skyrim's default passes over.
+	/** @brief The first valid preset, Legacy first; kLegacyPresetId when there is none. */
+	std::string GetDefaultPresetId() const;
+
 	/** @brief Selects a discovered preset without reloading FX.
 	 *  @return False if the id is unknown or invalid. */
 	bool SetActivePreset(const std::string& id);
@@ -103,10 +111,18 @@ public:
 
 	/** @brief Hotswap: optionally saves the current preset, then reloads settings and weather and recompiles
 	 *         ENB FX for id. Does not clear the Community Shaders shader cache. */
+	// FO4: a preset that does not load gives way to the one that was running.
+	/** @return False when id was not selected; GetSwitchError says why. */
 	bool SwitchPreset(const std::string& id, bool saveCurrent = true);
+	/** @brief Why the last SwitchPreset or Rescan failed; empty when it did not. */
+	const std::string& GetSwitchError() const { return switchError; }
 
-	/** @brief Reloads settings and weather and recompiles ENB FX for the active preset. */
-	void ReloadActive();
+	/** @brief Reloads settings and weather and recompiles ENB FX for the active preset. @return False when it did not load. */
+	bool ReloadActive();
+
+	// FO4: addition for the feature page.
+	/** @brief Looks for presets on disk again. When the active one is gone its edits are saved and the default is loaded. @return Whether the active preset changed. */
+	bool Rescan();
 
 	/** @brief Whether presetRoot has enbseries.ini and enbseries/enbeffect.fx; outReason says what is missing. */
 	static bool ValidateLibraryPreset(const std::filesystem::path& presetRoot, std::string& outReason);
@@ -138,5 +154,6 @@ private:
 	std::vector<PresetInfo> presets;
 	PresetOverrides overrides;
 	std::string activePresetId = kLegacyPresetId;
+	std::string switchError;
 	bool discovered = false;
 };
