@@ -404,19 +404,25 @@ local function stage_shader_compiler(target)
     os.cp(source, target:targetdir())
 end
 
--- The runtime shader cache the shader test binaries compile through.
-local shader_cache_sources = {
-    "src/Utils/BCryptHash.cpp",
-    "src/Utils/CSSha256.cpp",
-    "src/Utils/ShaderCache/CacheRecord.cpp",
-    "src/Utils/ShaderCache/CacheStorage.cpp",
-    "src/Utils/ShaderCache/CompilerIdentity.cpp",
-    "src/Utils/ShaderCache/DependencyTrace.cpp",
-    "src/Utils/ShaderCache/RevalidationContext.cpp",
-    "src/Utils/ShaderCache/ShaderCache.cpp",
-    "src/Utils/ShaderCache/ShaderRecipe.cpp",
-    "src/Utils/ShaderCache/SourceCompile.cpp"
-}
+target("ShaderTestSupport", function()
+    set_kind("object")
+    set_default(false)
+    add_files(
+        "src/Utils/BCryptHash.cpp",
+        "src/Utils/CSSha256.cpp",
+        "src/Utils/ShaderCompile.cpp",
+        "src/Utils/ShaderCache/CacheRecord.cpp",
+        "src/Utils/ShaderCache/CacheStorage.cpp",
+        "src/Utils/ShaderCache/CompilerIdentity.cpp",
+        "src/Utils/ShaderCache/DependencyTrace.cpp",
+        "src/Utils/ShaderCache/RevalidationContext.cpp",
+        "src/Utils/ShaderCache/ShaderCache.cpp",
+        "src/Utils/ShaderCache/ShaderRecipe.cpp",
+        "src/Utils/ShaderCache/SourceCompile.cpp"
+    )
+    add_headerfiles("src/Utils/ByteCodec.h", "src/Utils/CSSha256.h", "src/Utils/ShaderCompile.h", "src/Utils/ShaderCache/*.h")
+    add_syslinks("bcrypt", "d3dcompiler", "version", { public = true })
+end)
 
 -- Local default; an explicit FO4CS_SHADER_TEST_CACHE wins.
 local function use_shader_test_cache()
@@ -428,7 +434,25 @@ end
 -- Hang guard: a cold CI compile of every variant runs about ten minutes.
 local shader_test_timeout = 1800000
 
--- One gate binary per compiler: d3dcompiler_47.dll resolves from the executable directory.
+-- The two gates differ only in the DLL loaded beside the executable.
+target("StockShaderIdentityObjects", function()
+    set_kind("object")
+    set_default(false)
+    add_deps("TestFeatureShaderDefines")
+    add_files(
+        "tests/StockShaderIdentityTests.cpp",
+        "tests/ShaderABIChecks.cpp",
+        "src/Render/ShaderFamilyDescriptor.cpp",
+        "src/Render/ShaderInjectionCompileRequest.cpp",
+        "src/Render/ShaderVariantRecipe.cpp",
+        "tests/StockShaderTable.cpp",
+        "tests/CSSha1.cpp"
+    )
+    add_defines("NOMINMAX", 'FO4CS_TEST_SHADER_DIR="' .. (path.join(os.projectdir(), "tests", "shaders"):gsub("\\", "/")) .. '"')
+    add_includedirs(generated_defines, "features/ScreenSpaceGI/src", "features/SubsurfaceScattering/src")
+    add_packages("spdlog", "vcpkg::directxmath", "vcpkg::tomlplusplus", { public = true })
+end)
+
 -- A nil compiler selects the pinned Windows SDK copy; otherwise it is a project-relative path.
 local function stock_shader_identity_target(name, compiler, tests)
     target(name, function()
@@ -436,23 +460,8 @@ local function stock_shader_identity_target(name, compiler, tests)
         set_default(false)
         set_group("shaders")
         set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/" .. name)
-        add_deps("ShaderStage", "TestFeatureShaderDefines")
+        add_deps("ShaderStage", "ShaderTestSupport", "StockShaderIdentityObjects")
         use_shader_test_cache()
-        add_files(
-            "tests/StockShaderIdentityTests.cpp",
-            "tests/ShaderABIChecks.cpp",
-            "src/Render/ShaderFamilyDescriptor.cpp",
-            "src/Render/ShaderInjectionCompileRequest.cpp",
-            "src/Render/ShaderVariantRecipe.cpp",
-            "tests/StockShaderTable.cpp",
-            "tests/CSSha1.cpp",
-            "src/Utils/ShaderCompile.cpp"
-        )
-        add_files(shader_cache_sources)
-        add_defines("NOMINMAX", 'FO4CS_TEST_SHADER_DIR="' .. (path.join(os.projectdir(), "tests", "shaders"):gsub("\\", "/")) .. '"')
-        add_includedirs(generated_defines, "features/ScreenSpaceGI/src", "features/SubsurfaceScattering/src")
-        add_packages("spdlog", "vcpkg::directxmath", "vcpkg::tomlplusplus")
-        add_syslinks("bcrypt", "d3dcompiler", "version")
         set_values("fo4cs.identity_compiler", compiler)
         after_build(stage_shader_compiler)
         for test, spec in pairs(tests) do
@@ -487,12 +496,10 @@ target("RuntimeShaderTests", function()
     set_default(false)
     set_group("shaders")
     set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/RuntimeShaderTests")
-    add_deps("ShaderStage")
+    add_deps("ShaderStage", "ShaderTestSupport")
     use_shader_test_cache()
-    add_files("tests/RuntimeShaderTests.cpp", "src/Utils/ShaderCompile.cpp")
-    add_files(shader_cache_sources)
+    add_files("tests/RuntimeShaderTests.cpp")
     add_packages("vcpkg::directxmath")
-    add_syslinks("bcrypt", "d3dcompiler", "version")
     after_build(stage_shader_compiler)
     add_tests("RuntimeShaderCompile", {
         runargs = { path.join(os.projectdir(), "build/ShaderStage/Shaders") },
@@ -504,26 +511,8 @@ target("ShaderCacheTests", function()
     set_kind("binary")
     set_default(false)
     set_group("unit")
-    add_files(
-        "tests/ShaderCacheTests.cpp",
-        "src/Render/ShaderVariantCompilation.cpp",
-        "src/Utils/ShaderCompile.cpp"
-    )
-    add_files(shader_cache_sources)
-    add_headerfiles(
-        "src/Utils/CSSha256.h",
-        "src/Utils/ShaderCompile.h",
-        "src/Utils/ByteCodec.h",
-        "src/Utils/ShaderCache/DigestCodec.h",
-        "src/Utils/ShaderCache/CacheRecord.h",
-        "src/Utils/ShaderCache/CacheStorage.h",
-        "src/Utils/ShaderCache/CompilerIdentity.h",
-        "src/Utils/ShaderCache/DependencyTrace.h",
-        "src/Utils/ShaderCache/RevalidationContext.h",
-        "src/Utils/ShaderCache/ShaderCache.h",
-        "src/Utils/ShaderCache/ShaderRecipe.h",
-        "src/Utils/ShaderCache/SourceCompile.h"
-    )
-    add_syslinks("bcrypt", "d3dcompiler", "d3d11", "version")
+    add_deps("ShaderTestSupport")
+    add_files("tests/ShaderCacheTests.cpp", "src/Render/ShaderVariantCompilation.cpp")
+    add_syslinks("d3d11")
     add_tests("ShaderCache")
 end)

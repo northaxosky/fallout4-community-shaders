@@ -49,7 +49,9 @@ format, deploy and pull requests.
 ```powershell
 xmake f -m releasedbg -y             # once per checkout or worktree
 xmake -y FO4CommunityShaders         # -> build\windows\x64\releasedbg\
-xmake test --output-on-failure       # one suite: xmake test FeatureConfigTests/FeatureConfig
+xmake test -g unit --output-on-failure
+xmake build -g shaders               # parallel C++ build before serial shader suites
+xmake test -g shaders -j 1 --output-on-failure
 ```
 
 - A git worktree nested under the checkout (for example `.claude\worktrees\`) needs `-P .` on
@@ -65,11 +67,11 @@ xmake test --output-on-failure       # one suite: xmake test FeatureConfigTests/
   | C++ | `xmake test -g unit` |
   | Injected shader | `StockShaderIdentityTests/FeatureShaderCompileAE`, `StockShaderIdentityTests/FeatureShaderIsolatedAE`, `StockShaderIdentityTests/FeatureShaderCompileOG` |
   | Runtime-compiled shader | `RuntimeShaderTests/RuntimeShaderCompile` |
-  | Shader recipe, cache or stock-table C++ | `xmake test -g shaders` |
+  | Shader recipe, cache or stock-table C++ | Shader build and test commands above |
 
-- Suite names must match exactly. A wrong name runs zero tests and reports a pass.
-- Run the full `xmake test` once on the final tree before a push. CI repeats the `unit` and
-  `shaders` groups.
+- For one suite, use `xmake test --output-on-failure FeatureConfigTests/FeatureConfig`.
+  Suite names must match exactly. A wrong name runs zero tests and reports a pass.
+- Run both test groups as above once on the final tree before a push. CI repeats them.
 - Always pass `--output-on-failure`. Without it xmake discards the failure output.
 
 [upstream]: https://github.com/community-shaders/skyrim-community-shaders

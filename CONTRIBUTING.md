@@ -73,8 +73,13 @@ For clangd, generate a compile database with `pwsh scripts\gen-compile-commands.
 ## Test
 
 ```powershell
-xmake test --output-on-failure
+xmake test -g unit --output-on-failure
+xmake build -g shaders
+xmake test -g shaders -j 1 --output-on-failure
 ```
+
+Each shader suite has its own worker pool, so run one suite at a time with `-j 1`.
+That also serializes compilation, so build first.
 
 Shader suites reuse compiled blobs from `.shader-test-cache` (override with
 `FO4CS_SHADER_TEST_CACHE`); entries are revalidated against source, includes, and compiler on every hit.
