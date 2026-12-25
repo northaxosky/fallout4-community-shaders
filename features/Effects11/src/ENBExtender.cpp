@@ -195,6 +195,8 @@ namespace ENBExtender
 				inComment = true;
 				line[i] = line[i + 1] = ' ';
 				++i;
+			} else if (quoted && line[i] == '\\') {
+				++i;
 			} else if (line[i] == '"') {
 				quoted = !quoted;
 			}
@@ -203,7 +205,7 @@ namespace ENBExtender
 	}
 
 	static bool HandlePragmaUIDefine(std::string& line, std::istringstream& stream, bool& inComment,
-		const std::filesystem::path& iniPath, const std::string& iniSection, std::string& result, std::vector<Effect::UIDefineInfo>& uiDefines)
+		const std::filesystem::path& iniPath, std::optional<PresetIni>& ini, const std::string& iniSection, std::string& result, std::vector<Effect::UIDefineInfo>& uiDefines)
 	{
 		size_t pragmaPos = line.find("pragma");
 		if (pragmaPos == std::string::npos)
@@ -273,8 +275,10 @@ namespace ENBExtender
 			if (iniKey.empty())
 				iniKey = uiGroup.empty() ? uiName : (uiGroup + "." + uiName);
 			char buf[1024];
-			// FO4: the user's overrides are read over the author's ini.
-			if (PresetManager::GetSingleton().GetOverrides().ReadString(iniSection.c_str(), iniKey.c_str(), "", buf, sizeof(buf), PresetIni(iniPath)) > 0) {
+			// FO4: the user's overrides are read over the author's ini, which is read once for all the defines of a file.
+			if (!ini)
+				ini.emplace(iniPath);
+			if (PresetManager::GetSingleton().GetOverrides().ReadString(iniSection.c_str(), iniKey.c_str(), "", buf, sizeof(buf), *ini) > 0) {
 				std::string iniVal(buf);
 				Trim(iniVal);
 				NormalizeDefineBool(iniVal);
@@ -347,6 +351,7 @@ namespace ENBExtender
 		std::string line;
 
 		bool inComment = false;
+		std::optional<PresetIni> ini;
 		while (std::getline(stream, line)) {
 			const bool openBefore = inComment;
 			// FO4: a pragma in a comment is not one, and a comment after a pragma is not part of it
@@ -376,7 +381,7 @@ namespace ENBExtender
 			}
 
 			std::string converted;
-			if (HandlePragmaUIDefine(code, stream, inComment, iniPath, iniSection, converted, uiDefines)) {
+			if (HandlePragmaUIDefine(code, stream, inComment, iniPath, ini, iniSection, converted, uiDefines)) {
 				emit(converted);
 				continue;
 			}
