@@ -63,6 +63,8 @@ public:
 	/** @brief Stores a preset choice, or with an empty optional clears it; Prepass applies it on the next frame. */
 	void StorePreset(const std::optional<std::string>& a_id);
 
+	// FO4: a job worker can run the sky update while the render thread draws, so this reads the published WorldSettings and never calls CheckCommonData.
+	void OnSkyUpdateColors(RE::Sky* a_sky);
 	void CheckCommonData();
 
 	/**
@@ -106,6 +108,10 @@ private:
 	std::atomic_uint64_t blurPasses[4]{};
 	std::atomic_uint64_t interiorClears{ 0 };
 	std::atomic_uint64_t handoverClears{ 0 };
+	std::atomic<DWORD> renderThread{ 0 };
+	std::atomic_uint64_t skyUpdates{ 0 };
+	std::atomic_uint64_t skyUpdatesOffRenderThread{ 0 };
+	std::atomic_uint32_t skySettingsFrame{ 0 };
 	std::atomic_uint32_t currentWeather{ 0 }, previousWeather{ 0 }, lightingTemplate{ 0 }, roomTemplate{ 0 };
 	std::atomic<float> transition{ 0.0f }, hour{ 0.0f }, fov{ 0.0f };
 };

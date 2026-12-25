@@ -5,6 +5,7 @@
 #include "EffectManager.h"
 #include "PresetManager.h"
 #include "SettingManager.h"
+#include "WorldSettings.h"
 
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
@@ -18,6 +19,7 @@
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 #include "World/Sky.h"
+#include "World/SkyHooks.h"
 
 namespace
 {
@@ -91,6 +93,9 @@ void Effects11::Load()
 	// FO4: in a skyless cell the game leaves uncovered pixels of both composites untouched, so the last preset frame would feed the next one.
 	if (!cs::engine::RegisterPreDeferredComposite(*this, [this] { ClearInteriorBackground(); }, cs::engine::HookPriority::Early))
 		L->warn("Could not clear the skyless interior background before deferred lighting.");
+	// Between Sky Sync's moonlight rebuild and its dim: a color filter lifts zero, so the dim comes last.
+	if (!cs::engine::RegisterPostSkyUpdateColors(*this, [](RE::Sky* a_sky) { GetSingleton()->OnSkyUpdateColors(a_sky); }))
+		L->warn("Could not follow the sky color update.");
 }
 
 void Effects11::OnD3D11Ready(IDXGIAdapter*, ID3D11Device*)
@@ -143,6 +148,7 @@ void Effects11::Prepass()
 {
 	if (!resourcesReady)
 		return;
+	renderThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);
 
 	// FO4: the selected preset is a live F4CS setting, so a change is applied here on the render thread.
 	if (const auto& preset = live.Get().preset; preset != selectedPreset) {
@@ -194,16 +200,28 @@ void Effects11::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 		.Field("hour", hour.load(std::memory_order_relaxed))
 		.Field("fov", fov.load(std::memory_order_relaxed));
 	a_sink.Field("interior_clears", interiorClears.load(std::memory_order_relaxed));
+	a_sink.Field("sky_updates", skyUpdates.load(std::memory_order_relaxed))
+		.Field("sky_updates_off_render_thread", skyUpdatesOffRenderThread.load(std::memory_order_relaxed))
+		.Field("sky_settings_frame", skySettingsFrame.load(std::memory_order_relaxed));
 	a_sink.Field("preset_ready", tonemapWanted.load(std::memory_order_acquire))
 		.Field("preset_draws", presetDraws.load(std::memory_order_relaxed))
 		.Field("fallback_draws", fallbackDraws.load(std::memory_order_relaxed))
 		.Field("unfiltered_gamma_draws", gammaDraws.load(std::memory_order_relaxed));
 }
 
+void Effects11::OnSkyUpdateColors(RE::Sky*)
+{
+	skySettingsFrame.store(WorldSettings::Get()->frame, std::memory_order_relaxed);
+	++skyUpdates;
+	if (::GetCurrentThreadId() != renderThread.load(std::memory_order_relaxed))
+		++skyUpdatesOffRenderThread;
+}
+
 void Effects11::CheckCommonData()
 {
 	if (!IsPresetActive()) {
 		enableEffect = false;
+		WorldSettings::Clear();
 		return;
 	}
 
@@ -225,6 +243,8 @@ void Effects11::CheckCommonData()
 		const auto& commonData = effectManager.GetCommonData();
 		settingManager.SetTimeOfDayData(commonData.timeOfDay1, commonData.timeOfDay2);
 		settingManager.SetWeatherBlendFactors(effectManager.currentWeatherID, effectManager.previousWeatherID, commonData.weather[2]);
+
+		WorldSettings::Publish(frame, enableEffect);
 	}
 }
 
