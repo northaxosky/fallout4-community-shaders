@@ -8,6 +8,7 @@
 #include "PresetManager.h"
 #include "SettingManager.h"
 #include "TextureManager.h"
+#include "Utils/FileSystem.h"
 #include "WeatherManager.h"
 
 #include <DirectXTex.h>
@@ -742,12 +743,12 @@ technique11 PostProcess2 { PASS(VerifyOriginal) }
 		CHECK_MSG(legacy() != presets.GetPresets().end() && legacy()->valid, "Legacy preset discovery failed.");
 
 		// A library preset that switches itself off.
-		WritePreset("Disabled", "[GLOBAL]\nUseEffect=false\n", { { "enbeffect.fx", "disabled" } });
+		WritePreset("Disabled", "[GLOBAL]\nUseEffect=false\n", { { "enbeffect.fx", std::string(CommonFxh) + "float4 P() : SV_Target { return 0.5; }\ntechnique11 Draw { PASS(P) }\n" } });
 		presets.DiscoverPresets();
 		CHECK_MSG(std::ranges::any_of(presets.GetPresets(), [](const auto& a_preset) { return a_preset.id == "Disabled" && a_preset.valid; }), "Library preset discovery failed.");
 		CHECK(Activate("Disabled"));
 		TakeLog();
-		CHECK_MSG(!settings.GetValue<bool>("UseEffect", "GLOBAL") || !effects.IsPresetLoaded(), "UseEffect=false did not release ownership.");
+		CHECK_MSG(!settings.GetValue<bool>("UseEffect", "GLOBAL"), "UseEffect=false did not release ownership.");
 		std::cout << "  disabled preset: UseEffect " << settings.GetValue<bool>("UseEffect", "GLOBAL") << ", loaded " << effects.IsPresetLoaded() << '\n';
 
 		CHECK(Activate(""));
@@ -2111,6 +2112,287 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		ResetWorld();
 	}
 
+	// PresetIni against the profile function it replaces: every key of every section must read the same.
+	std::size_t CompareIni(const fs::path& a_file)
+	{
+		const PresetIni ini(a_file);
+		std::size_t keys = 0;
+		for (const auto& section : ini.GetSectionNames()) {
+			for (const auto& [key, value] : ini.GetEntries(section)) {
+				std::vector<char> expected(65536);
+				GetPrivateProfileStringA(section.c_str(), key.c_str(), "<missing>", expected.data(), static_cast<DWORD>(expected.size()), a_file.string().c_str());
+				const auto* found = ini.Find(section, key);
+				if (!found || *found != expected.data()) {
+					std::cout << "  " << a_file.filename().string() << " [" << section << "] " << key << ": '" << (found ? *found : "<missing>") << "', expected '" << expected.data() << "'\n";
+					FAIL("PresetIni reads another value than the Windows profile functions.");
+				}
+				++keys;
+			}
+		}
+		return keys;
+	}
+
+	void TestIniReader(const fs::path& a_reactor)
+	{
+		std::cout << "Ini reader\n";
+		const auto file = gameRoot / "reader.ini";
+		std::string text = "outside=1\r\n[Plain]\r\nA=1\r\n  B  =  two words  \r\nC=\"quoted \"\r\nD='single'\r\nE=\r\nF=\"\"\r\nG=1 ; note\r\n;H=1\r\na=2\r\nI=a=b\r\nJ=\"half\r\nK\r\nL=\\path\t\r\n"
+						   "#M=1\r\n//N=1\r\nCaf\xE9=\xE9t\xE9\r\n[ Spaced ]\r\nA=3\r\n[Tail] ; note\r\nA=4\r\n[PLAIN]\r\nA=5\r\nZ=6\r\n[Open\r\nA=7\r\n[]\r\nA=8\r\n[Long]\r\n";
+		for (int i = 0; i < 9000; ++i)
+			text += std::format("Key{}=value{}\r\n", i, i);
+		text += "[Last]\nA=9";
+		Write(file, text);
+		auto keys = CompareIni(file);
+		const PresetIni ini(file);
+		std::cout << "  fixture: " << ini.GetSectionNames().size() << " sections, " << keys << " keys\n";
+		CHECK_MSG(ini.GetEntries("Long").size() == 9000 && ini.Find("Last", "A") && *ini.Find("Last", "A") == "9", "A long section was cut.");
+		CHECK_MSG(ini.Find("plain", "a") && *ini.Find("plain", "a") == "1", "The first of two equal keys or sections did not win.");
+		CHECK_MSG(!ini.Find("Plain", "Z") && ini.Find("Plain", "E") && ini.Find("Plain", "E")->empty() && !ini.Find("Plain", "absent"), "A missing and an empty key were confused.");
+		for (const auto* section : { "Plain", "Spaced", " Spaced ", "Tail", "Open", "Absent" }) {
+			for (const auto* key : { "A", "B", " B ", "C", "D", "E", "F", "G", "H", ";H", "I", "J", "K", "L", "#M", "//N", "Z", "Absent" }) {
+				char expected[256];
+				GetPrivateProfileStringA(section, key, "<missing>", expected, sizeof(expected), file.string().c_str());
+				const auto* found = ini.Find(section, key);
+				if ((found ? *found : "<missing>") != std::string(expected))
+					std::cout << "  [" << section << "] " << key << ": '" << (found ? *found : "<missing>") << "', the profile function gives '" << expected << "'\n";
+				CHECK((found ? *found : "<missing>") == std::string(expected));
+			}
+		}
+		fs::remove(file);
+		CHECK(PresetIni(file).GetSectionNames().empty());
+
+		if (a_reactor.empty())
+			return;
+		keys = 0;
+		std::size_t files = 0;
+		for (const auto& entry : fs::recursive_directory_iterator(a_reactor)) {
+			if (entry.path().extension() == ".ini") {
+				keys += CompareIni(entry.path());
+				++files;
+			}
+		}
+		std::cout << "  REACTOR: " << files << " files, " << keys << " keys\n";
+	}
+
+	const std::string ConstantEffect = std::string(CommonFxh) + "float Level <string UIName=\"Level\";> = 0.5;\nfloat4 P() : SV_Target { return Level; }\ntechnique11 Draw { PASS(P) }\n";
+
+	void TestPresetLoading()
+	{
+		std::cout << "Preset loading\n";
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		auto& presets = PresetManager::GetSingleton();
+		const auto scene = Flat(8);
+		const std::string ini = "[GLOBAL]\nUseEffect=true\n";
+
+		// A folder name outside the ANSI code page.
+		const fs::path folder = u8"\u65e5\u672c\u8a9e";
+		const std::string id = Util::PathHelpers::ToUtf8(folder);
+		WritePreset("Plain", ini + "[BLOOM]\nAmountDay=0.5\n", { { "enbeffect.fx", ConstantEffect }, { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.25\n" },
+			{ "_weatherlist.ini", "[WEATHER001]\nFileName=wet.ini\nWeatherIDs=AA\n" }, { "wet.ini", "[BLOOM]\nAmountDay=0.25\n" } });
+		fs::remove_all(presetLibrary / folder);
+		fs::copy(presetLibrary / "Plain", presetLibrary / folder, fs::copy_options::recursive);
+		CHECK(Activate(id));
+		PrintLog("  load: ");
+		CHECK_MSG(effects.IsPresetLoaded() && Near(First(Render(&scene)).r, 0.25f), "A preset in a folder outside the code page did not load.");
+		if (auto* level = Control(effects.enbEffect, "Level")) {
+			level->floatValue = 0.75f;
+			effects.enbEffect.UpdateUIVariables();
+			CHECK(Overlays::Manager::GetSingleton().SavePreset());
+			CHECK(Activate(id));
+			CHECK_MSG(Near(First(Render(&scene)).r, 0.75f), "Its saved edits were not read.");
+		}
+
+		// A preset whose shader does not compile gives way to the running one.
+		WritePreset("Broken", ini, { { "enbeffect.fx", "#error Broken on purpose\n" } });
+		presets.DiscoverPresets();
+		CHECK_MSG(!presets.SwitchPreset("Broken") && presets.GetActivePresetId() == id, "A broken preset replaced the running one.");
+		std::cout << "  switch to a broken preset: " << presets.GetSwitchError() << '\n';
+		CHECK(presets.GetSwitchError().contains("Broken on purpose"));
+		CHECK_MSG(effects.IsPresetLoaded() && Near(First(Render(&scene)).r, 0.75f), "The running preset was not kept.");
+		CHECK(!presets.SwitchPreset("Absent") && !presets.GetSwitchError().empty() && presets.GetActivePresetId() == id);
+		TakeLog();
+
+		// An error thrown while a preset is read stops the chain only until the next load.
+		CHECK(!effects.RunLoad([] { throw std::runtime_error("Thrown on purpose"); }));
+		CHECK(!effects.IsPresetLoaded() && !effects.HasPresetValues() && effects.GetFailure() == "Thrown on purpose" && !Render(&scene).drawn);
+		CHECK(!effects.RunLoad([] { throw winrt::hresult_invalid_argument(L"Refused"); }) && effects.GetFailure() == "Refused");
+		CHECK_MSG(presets.ReloadActive() && effects.GetFailure().empty() && Render(&scene).drawn, "The preset did not come back after an error.");
+		// A chain that failed while drawing still holds the edits.
+		effects.FailChain("Drawing failed");
+		CHECK(!effects.IsPresetLoaded() && effects.HasPresetValues() && effects.GetFailure() == "Drawing failed");
+		CHECK(presets.ReloadActive());
+
+		// Rescan loads the preset it falls back to, and saves the edits of the one that went away first.
+		CHECK(!presets.Rescan() && presets.GetActivePresetId() == id);
+		if (auto* level = Control(effects.enbEffect, "Level")) {
+			level->floatValue = 0.875f;
+			effects.enbEffect.UpdateUIVariables();
+		}
+		fs::remove_all(PresetRoot("Broken"));
+		fs::rename(presetLibrary / folder, gameRoot / "Moved");
+		CHECK_MSG(presets.Rescan() && presets.GetActivePresetId() != id, "Rescan kept a preset that is gone.");
+		std::cout << "  after the preset went away: '" << presets.GetActivePresetId() << "', loaded " << effects.IsPresetLoaded() << '\n';
+		CHECK_MSG(effects.IsPresetLoaded(), "Rescan changed the active preset without loading it.");
+		fs::rename(gameRoot / "Moved", presetLibrary / folder);
+		CHECK(Activate(id));
+		CHECK_MSG(Near(First(Render(&scene)).r, 0.875f), "Rescan dropped unsaved edits.");
+		CHECK(presets.GetDefaultPresetId() != id && Activate("Plain"));
+		TakeLog();
+
+		// An overlay name with a comma cannot be kept in the list of active overlays.
+		auto& overlays = Overlays::Manager::GetSingleton();
+		CHECK(overlays.CreateOverlay("Warm, bright"));
+		CHECK(overlays.GetActive().size() == 1 && overlays.GetActive().front() == "Warm_ bright.ini");
+		CHECK(Activate("Plain"));
+		CHECK_MSG(overlays.GetActive().size() == 1, "A new overlay was off after a reload.");
+		Write(PresetRoot("Plain") / "enbseries" / "enbpresetoverlays" / "a, b.ini", "[OVERLAYINFO]\nUIName=Comma\n");
+		CHECK(Activate("Plain"));
+		const auto* comma = overlays.FindOverlay("a, b.ini");
+		CHECK(comma && !comma->error.empty());
+		TakeLog();
+
+		fs::remove_all(UserOverrides("Plain").parent_path());
+		fs::remove_all(presetLibrary / folder);
+		RemovePreset("Plain");
+		ResetWorld();
+	}
+
+	void TestWeatherFiles()
+	{
+		std::cout << "Weather files\n";
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		auto& settings = SettingManager::GetSingleton();
+		const std::string effect = std::string(CommonFxh) + "float Wet <string UIName=\"Wet\"; string Separation=\"Weather\";> = 0.125;\nfloat4 P() : SV_Target { return Wet; }\ntechnique11 Draw { PASS(P) }\n";
+		WritePreset("Groups", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\nEnableLocationWeather=true\n",
+			{ { "enbeffect.fx", effect },
+				{ "_weatherlist.ini", "[WEATHER001]\nFileName=one.ini\nWeatherIDs=A1\n[WEATHER002]\nFileName=shared.ini\nWeatherIDs=B1\n[WEATHER003]\nFileName=Shared.ini\nWeatherIDs=C1\n"
+									  "[WEATHER004]\nFileName=absent.ini\nWeatherIDs=D1\n[weather001]\nFileName=one.ini\nWeatherIDs=A1\n" },
+				{ "_locationweather.ini", "[0]\n234=A1\n" },
+				{ "one.ini", "[ENBEFFECT.FX]\nWet=0.25\n[BLOOM]\nAmount=0.25\n" }, { "shared.ini", "[ENBEFFECT.FX]\nWet=0.5\n[BLOOM]\nAmount=0.5\n" } });
+		CHECK(Activate("Groups"));
+		PrintLog("  load: ");
+		auto& world = GetWorld();
+		const auto scene = Flat(8);
+		const auto expect = [&](std::uint32_t a_weather, float a_value, const char* a_case) {
+			world.currentWeather = world.previousWeather = a_weather;
+			const auto frame = Render(&scene);
+			const float bloom = settings.GetInterpolatedTimeOfDayValue("Amount", "BLOOM");
+			std::cout << "  " << a_case << ": control " << First(frame).r << ", bloom " << bloom << '\n';
+			CHECK_MSG(frame.drawn && Near(First(frame).r, a_value) && Near(bloom, a_value), a_case);
+		};
+		const auto edit = [&](std::uint32_t a_weather, float a_value) {
+			world.currentWeather = world.previousWeather = a_weather;
+			Render(&scene);
+			auto& variables = effects.enbEffect.uiVariables;
+			const auto index = static_cast<std::size_t>(std::ranges::find(variables, "Wet", &Effect::UIVariable::name) - variables.begin());
+			CHECK(index < variables.size());
+			if (index < variables.size()) {
+				variables[index].floatValue = a_value;
+				effects.enbEffect.SyncWeatherVarFromUI(index, a_weather);
+			}
+			TimeOfDayValue amount;
+			std::ranges::fill(amount.values, a_value);
+			settings.SetValue<TimeOfDayValue>(settings.GetSettingID("Amount", "BLOOM"), amount);
+		};
+		expect(0xA1, 0.25f, "a group listed twice");
+		edit(0xB1, 0.75f);
+		expect(0xC1, 0.75f, "an edit seen by the other group of a shared file");
+		edit(0xD1, 0.625f);
+		edit(0xA1, 0.375f);
+		CHECK(Overlays::Manager::GetSingleton().SavePreset());
+		std::cout << "  overrides file:\n" << ReadFile(UserOverrides("Groups"));
+		CHECK(Activate("Groups"));
+		TakeLog();
+		expect(0xA1, 0.375f, "a saved edit of a group listed twice");
+		expect(0xB1, 0.75f, "a saved edit of a shared file, first group");
+		expect(0xC1, 0.75f, "a saved edit of a shared file, second group");
+		expect(0xD1, 0.625f, "a saved edit of a file the author did not ship");
+
+		world.interior = world.skylessInterior = world.hasCell = true;
+		world.location = 0x234;
+		world.currentWeather = world.previousWeather = 0;
+		Render(&scene);
+		CHECK_MSG(effects.currentWeatherID == 0xA1 && effects.previousWeatherID == 0xA1 && effects.commonData.enbWeather[0] == 1, "Location weather was ignored without a weather.");
+		world.location = 0;
+		Render(&scene);
+		CHECK(effects.currentWeatherID == 0 && effects.commonData.enbWeather[0] == 0);
+
+		// A comment-only location list is an empty one, not an error.
+		Write(PresetRoot("Groups") / "enbseries" / "_locationweather.ini", "; nothing mapped\n");
+		CHECK(Activate("Groups"));
+		CHECK(!Logged(TakeLog(), "_locationweather.ini"));
+		RemovePreset("Groups");
+		ResetWorld();
+	}
+
+	void TestShaderSyntax()
+	{
+		std::cout << "Shader syntax\n";
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		const std::string effect = std::string(CommonFxh) + R"FX(
+//#pragma uidefine(float AMOUNT < string UIName = "Amount"; > = 0.75)
+#pragma uidefine(float AMOUNT < string UIName = "Amount"; > = 0.25) // was 0.5 (too bright)
+/* #pragma uidefine(int OLD < string UIName = "Old"; > = 1)
+#pragma exists("common.fxh", HAS_OLD)
+*/ #pragma uidefine(int COUNT < string UIName = "Count"; string UIGroup = "a // b"; > = 2) /* (one)
+two */
+#pragma exists("enbeffect.fx", HAS_EFFECT) // always (here)
+//#pragma exists("enbeffect.fx", HAS_NOTHING)
+#pragma uidefine(bool A < string UIName = "A"; > = false)
+#pragma uidefine(bool B < string UIName = "B"; > = False)
+#pragma uidefine(bool C < string UIName = "C"; > = TRUE)
+#pragma uidefine(bool D < string UIName = "D"; > = true)
+#pragma uidefine(bool E < string UIName = "E"; > = false)
+#if defined(OLD) || defined(HAS_OLD) || defined(HAS_NOTHING) || !HAS_EFFECT || COUNT != 2
+#error Commented pragmas were read
+#endif
+float4 Base() : SV_Target { return float4(AMOUNT, (A + 2 * B + 4 * C + 8 * D + 16 * E) / 32.0, 0, 1); }
+float4 Second() : SV_Target { return float4(0.5, TextureColor.Load(int3(0, 0, 0)).g, 0, 1); }
+float4 Add() : SV_Target { return TextureColor.Load(int3(0, 0, 0)) + float4(0.125, 0, 0, 0); }
+technique11 Blur <string UIName="Blur"; bool UIDefault=true;> { PASS(Base) }
+technique11 Blur1 { PASS(Add) }
+technique11 Blur2 <string UIName="Blur 2";> { PASS(Second) }
+technique11 Blur21 { PASS(Add) }
+technique11 Blur22 { PASS(Add) }
+)FX";
+		WritePreset("Syntax", "[GLOBAL]\nUseEffect=true\n", { { "enbeffect.fx", effect }, { "common.fxh", CommonFxh }, { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nA=TRUE\nB=yes\nD=Off\nE=on\n" } });
+		CHECK(Activate("Syntax"));
+		PrintLog("  load: ");
+		auto& stage = effects.enbEffect;
+		for (const auto& error : stage.GetErrors())
+			std::cout << "    " << error << '\n';
+		CHECK_MSG(effects.IsPresetLoaded(), "A commented pragma broke the shader.");
+		if (!effects.IsPresetLoaded())
+			return;
+		CHECK(!Labelled(stage, "Old") && Labelled(stage, "Count") && Labelled(stage, "Count")->intValue == 2);
+		for (const auto& [name, value] : { std::pair{ "A", true }, { "B", true }, { "C", true }, { "D", false }, { "E", true } })
+			CHECK_MSG(Labelled(stage, name) && Labelled(stage, name)->boolValue == value, name);
+
+		const auto scene = Flat(8);
+		auto pixel = First(Render(&scene));
+		std::cout << "  Blur draws " << Text(pixel) << '\n';
+		CHECK_MSG(Near(pixel.r, 0.375f) && Near(pixel.g, 23.0f / 32), "Bool words or a trailing comment gave the shader another value than the editor shows.");
+		CHECK(stage.techniques.size() == 2 && stage.techniques["Blur"].size() == 2 && stage.techniques["Blur2"].size() == 3);
+		stage.selectedTechniqueIndex = 1;
+		pixel = First(Render(&scene));
+		std::cout << "  Blur2 draws " << Text(pixel) << '\n';
+		CHECK_MSG(Near(pixel.r, 0.75f), "A selectable technique whose name ends in a number did not draw.");
+
+		// What Revert does before it reads the ini again: keys the ini leaves out go back to the shader's defaults.
+		Labelled(stage, "Amount")->floatValue = 0.9f;
+		Labelled(stage, "C")->boolValue = false;
+		stage.RestoreDefaultValues();
+		effects.Load();
+		TakeLog();
+		CHECK_MSG(stage.selectedTechniqueIndex == 0 && Labelled(stage, "Amount")->floatValue == 0.25f && Labelled(stage, "C")->boolValue && Labelled(stage, "A")->boolValue && !Labelled(stage, "D")->boolValue,
+			"Revert kept an edit the ini has no key for.");
+		RemovePreset("Syntax");
+		ResetWorld();
+	}
+
 	// What the two dithers do to a flat image: Skyrim's 1/1023 in the colour correction, and the output copy's under EnableDithering.
 	void TestDither()
 	{
@@ -2201,18 +2483,19 @@ int main(int a_argc, char** a_argv)
 		std::cerr << "usage: Effects11Tests <staged shader directory> [image folder]\n";
 		return 2;
 	}
+	// REACTOR is a third-party preset that the repository does not hold, so the tests that need it run only where it is installed.
 	const auto reactor = Environment(L"FO4CS_REACTOR");
-	if (reactor.empty() || !fs::is_directory(reactor / "enbseries")) {
-		std::cerr << "FO4CS_REACTOR does not name a REACTOR preset.\n";
-		return 2;
-	}
+	const bool hasReactor = !reactor.empty() && fs::is_directory(reactor / "enbseries");
+	if (!hasReactor)
+		std::cout << "FO4CS_REACTOR does not name a REACTOR preset: the REACTOR, preset switch and images tests are skipped.\n";
 	if (a_argc > 2)
 		renderFolder = a_argv[2];
 	else
 		renderFolder = Environment(L"FO4CS_E11_IMAGES");
 
+	const auto needsReactor = [&](std::function<void()> a_test) { return hasReactor ? std::move(a_test) : std::function<void()>(); };
 	const std::pair<const char*, std::function<void()>> tests[]{
-		{ "REACTOR", [&] { TestReactor(reactor); } },
+		{ "REACTOR", needsReactor([&] { TestReactor(reactor); }) },
 		{ "synthetic", [] { TestSynthetic(); } },
 		{ "weather list", [] { TestWeatherList(); } },
 		{ "tonemap inputs", [] { TestTonemapInputs(); } },
@@ -2226,8 +2509,12 @@ int main(int a_argc, char** a_argv)
 		{ "dither", [] { TestDither(); } },
 		{ "ini mapping", [] { TestIniMapping(); } },
 		{ "compiled groups", [] { TestCompiledGroups(); } },
-		{ "preset switch", [&] { TestSwitch(reactor); } },
-		{ "images", [] { RenderReactorImages(); } },
+		{ "ini reader", [&] { TestIniReader(hasReactor ? reactor : fs::path()); } },
+		{ "preset loading", [] { TestPresetLoading(); } },
+		{ "weather files", [] { TestWeatherFiles(); } },
+		{ "shader syntax", [] { TestShaderSyntax(); } },
+		{ "preset switch", needsReactor([&] { TestSwitch(reactor); }) },
+		{ "images", needsReactor([] { RenderReactorImages(); }) },
 	};
 
 	try {
@@ -2241,10 +2528,13 @@ int main(int a_argc, char** a_argv)
 		fs::copy(a_argv[1], data / "Shaders", fs::copy_options::recursive);
 		presetLibrary = data / "F4SE" / "Plugins" / "CommunityShaders" / "Effects11" / "Presets";
 		fs::create_directories(presetLibrary);
-		fs::copy(reactor, presetLibrary / "REACTOR", fs::copy_options::recursive);
+		if (hasReactor)
+			fs::copy(reactor, presetLibrary / "REACTOR", fs::copy_options::recursive);
 		fs::current_path(gameRoot);
 		GetWorld().userDirectory = user / "F4SE";
 		CreateEngine(1920, 1080);
+		if (!hasReactor)
+			EffectManager::GetSingleton().Initialize();
 		ENBHelper::Update();
 	} catch (const std::exception& error) {
 		std::cerr << "Setup failed: " << error.what() << '\n';
@@ -2252,6 +2542,8 @@ int main(int a_argc, char** a_argv)
 	}
 
 	for (const auto& [name, test] : tests) {
+		if (!test)
+			continue;
 		const int before = cs::tests::failures;
 		try {
 			test();
