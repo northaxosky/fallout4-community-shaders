@@ -17,6 +17,7 @@
 
 #include <DirectXTex.h>
 #include <REX/TScopeExit.h>
+#include <RenderDoc/include/renderdoc_app.h>
 #include <winioctl.h>
 
 #include <chrono>
@@ -3646,6 +3647,7 @@ technique11 Blur22 { PASS(Add) }
 	}
 
 #include "Effects11PassTests.h"
+#include "Effects11Replay.h"
 
 	void TestDepthInputs()
 	{
@@ -3914,12 +3916,36 @@ int main(int a_argc, char** a_argv)
 			fs::copy(reactor, presetLibrary / "REACTOR", fs::copy_options::recursive);
 		fs::current_path(gameRoot);
 		GetWorld().userDirectory = user / "F4SE";
+		if (const auto source = Environment(L"FO4CS_E11_REPLAY"); !source.empty()) {
+			const auto name = Environment(L"FO4CS_E11_PRESET").string();
+			const auto input = name == "Candy"    ? Environment(L"FO4CS_CANDY") :
+			                   name == "Spectrum" ? Environment(L"FO4CS_SPECTRUM") :
+			                   name == "DECENT"   ? Environment(L"FO4CS_DECENT") :
+			                   name == "REACTOR"  ? reactor :
+			                                        fs::path{};
+			if (input.empty() || !fs::is_regular_file(input / "enbseries.ini"))
+				throw std::runtime_error("No replay preset configured");
+			const auto before = HashTree(input);
+			if (name != "REACTOR")
+				fs::copy(input, presetLibrary / name, fs::copy_options::recursive);
+			if (HashTree(presetLibrary / name) != before)
+				throw std::runtime_error("Replay preset copy differs from the source");
+			RecordedFrame replay{ source };
+			replay.Initialize();
+			replay.Run(name);
+			CHECK(HashTree(input) == before);
+			WriteLog(gameRoot / "Effects11Tests.log");
+			return cs::tests::failures || !UnmappedIds().empty() ? 1 : 0;
+		}
 		CreateEngine(1920, 1080);
 		if (!hasReactor)
 			EffectManager::GetSingleton().Initialize();
 		ENBHelper::Update();
 	} catch (const std::exception& error) {
 		std::cerr << "Setup failed: " << error.what() << '\n';
+		return 2;
+	} catch (const winrt::hresult_error& error) {
+		std::cerr << "Setup failed: HRESULT 0x" << std::hex << static_cast<std::uint32_t>(error.code()) << '\n';
 		return 2;
 	}
 

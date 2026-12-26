@@ -89,6 +89,18 @@ namespace
 		return location;
 	}
 
+	RE::BGSLocation* CurrentLocation(const RE::TESObjectREFR* a_ref)
+	{
+		const auto* cell = a_ref->GetParentCell();
+		return cell ? CellLocation(cell) : nullptr;
+	}
+
+	RE::TESWorldSpace* CurrentWorldSpace(const RE::TESObjectREFR* a_ref)
+	{
+		const auto* cell = a_ref->GetParentCell();
+		return cell ? cell->worldSpace : nullptr;
+	}
+
 	void UpdatePlayerCell()
 	{
 		auto& world = GetWorld();
@@ -181,10 +193,10 @@ namespace cs::tests::effects11
 		return world;
 	}
 
-	void CreateEngine(std::uint32_t a_screenWidth, std::uint32_t a_screenHeight)
+	void CreateEngine(std::uint32_t a_screenWidth, std::uint32_t a_screenHeight, bool a_hardware)
 	{
 		auto& world = GetWorld();
-		winrt::check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+		winrt::check_hresult(D3D11CreateDevice(nullptr, a_hardware ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, world.device.put(), nullptr, world.context.put()));
 
 		rendererData = Zeroed<RE::BSGraphics::RendererData>();
@@ -207,6 +219,8 @@ namespace cs::tests::effects11
 		Map(RE::ID::Calendar::Singleton, &calendar);
 		Map(RE::ID::Sky::Singleton, &SkySingleton);
 		Map(RE::ID::TESObjectCELL::GetLocation, &CellLocation);
+		Map(RE::ID::TESObjectREFR::GetCurrentLocation, &CurrentLocation);
+		Map(RE::ID::TESObjectREFR::GetWorldSpace, &CurrentWorldSpace);
 	}
 
 	void SetEngineFrame(std::uint32_t a_frame)

@@ -47,8 +47,8 @@ namespace cs::tests::effects11
 
 	World& GetWorld();
 
-	// Creates the WARP device and publishes it, the screen size and the singletons through the engine structures.
-	void CreateEngine(std::uint32_t a_screenWidth, std::uint32_t a_screenHeight);
+	// Creates the test device (WARP by default) and publishes it, the screen size and the singletons through the engine structures.
+	void CreateEngine(std::uint32_t a_screenWidth, std::uint32_t a_screenHeight, bool a_hardware = false);
 	// BSGraphics::State::frameCount and FrameState::engineFrame.
 	void SetEngineFrame(std::uint32_t a_frame);
 	void SetFieldOfView(float a_fieldOfView);
