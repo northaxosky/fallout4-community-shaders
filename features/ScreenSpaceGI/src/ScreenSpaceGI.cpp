@@ -74,12 +74,59 @@ namespace cs::features
 		if (!_vanillaSSAOSnapshot)
 			_vanillaSSAOSnapshot = sao->saoToggleState;
 		// FO4: DrawModel and console commands rewrite both native AO bits.
-		const bool vanilla = !IsEnabled() || _settings.enableVanillaSSAO;
+		// A preset adds its own AO. Keep the game's configured AO state stable
+		// across preset switches instead of disabling it when the pass starts.
+		const bool vanilla = !IsEnabled() || Lighting().occlusion.value_or(false) || _settings.enableVanillaSSAO;
 		const bool applied = vanilla && *_vanillaSSAOSnapshot;
 		sao->saoToggleState = applied;
 		// Stays active: with applied clear, SAO_CS still builds the SSLR depth pyramid.
 		sao->isActive = sao->saoEnabled || applied;
 		_vanillaSSAOApplied = applied;
+	}
+
+	void ScreenSpaceGI::ResolveLighting()
+	{
+		const auto& pass = Lighting();
+		auto next = _settings;
+		const bool preset = pass.occlusion.value_or(false);
+		if (preset) {
+			next.aoPower *= pass.intensity;
+			// Preserve the configured AO to GI radius ratio at each working size.
+			next.aoRadius *= pass.samplingRange;
+			next.giRadius *= pass.samplingRange;
+			// Blend the reconstructed bounce at composite time. History stores unscaled radiance.
+			next.enableGI = pass.indirect > 0;
+			next.enableExperimentalSpecularGI = false;
+			if (pass.resolution >= 0)
+				next.resolutionMode = pass.resolution;
+			if (pass.samplingQuality >= 0) {
+				next.numSlices = 6 - 2 * pass.samplingQuality;
+				next.numSteps = 2 * next.numSlices;
+			}
+			if (pass.complexFilter)
+				next.enableBlur = *pass.complexFilter;
+			if (pass.blur >= 0)
+				next.blurRadius = 1.f + pass.blur;
+		}
+		if (preset != _presetGI || next.enableGI != _working.enableGI || next.resolutionMode != _working.resolutionMode ||
+			next.enableExperimentalSpecularGI != _working.enableExperimentalSpecularGI ||
+			next.enableTemporalDenoiser != _working.enableTemporalDenoiser)
+			_recompile = true;
+		const int sourceMip = preset ? pass.sourceMip : -1;
+		const bool complexAO = !preset || pass.complexOcclusion.value_or(true);
+		if (_sourceMip != sourceMip || _complexAO != complexAO ||
+			next.numSlices != _working.numSlices || next.numSteps != _working.numSteps ||
+			next.enableBlur != _working.enableBlur || next.blurRadius != _working.blurRadius ||
+			(preset && !pass.selfIntersecting) != _rejectSelf || next.aoPower != _working.aoPower || next.giStrength != _working.giStrength ||
+			next.aoRadius != _working.aoRadius || next.giRadius != _working.giRadius)
+			QueueReset("preset_lighting");
+		_rejectSelf = preset && !pass.selfIntersecting;
+		_sourceMip = sourceMip;
+		_complexAO = complexAO;
+		_presetGI = preset;
+		_working = next;
+		_bounce = next.enableGI;
+		_resolution = next.resolutionMode;
 	}
 
 	bool ScreenSpaceGI::CompileShaders()
@@ -89,15 +136,15 @@ namespace cs::features
 			L"prefilterNormal.cs.hlsl", L"gi.cs.hlsl", L"blur.cs.hlsl", L"upsample.cs.hlsl"
 		};
 		std::vector<std::pair<const char*, const char*>> defines;
-		if (_settings.resolutionMode == 1)
+		if (_working.resolutionMode == 1)
 			defines.emplace_back("HALF_RES", "");
-		if (_settings.resolutionMode == 2)
+		if (_working.resolutionMode == 2)
 			defines.emplace_back("QUARTER_RES", "");
-		if (_settings.enableTemporalDenoiser)
+		if (_working.enableTemporalDenoiser)
 			defines.emplace_back("TEMPORAL_DENOISER", "");
-		if (_settings.enableGI)
+		if (_working.enableGI)
 			defines.emplace_back("GI", "");
-		if (_settings.enableExperimentalSpecularGI)
+		if (_working.enableExperimentalSpecularGI)
 			defines.emplace_back("GI_SPECULAR", "");
 		_prepare = cs::util::CompileComputeShader("SSGI/Prepare.CS", L"Data\\Shaders\\FO4\\ScreenSpaceGI\\Prepare.cs.hlsl", defines);
 		bool ready = static_cast<bool>(_prepare);
@@ -105,7 +152,9 @@ namespace cs::features
 			auto passDefines = defines;
 			if (i == 0)
 				passDefines.emplace_back("LINEAR_FILTER", "");
-			const auto path = std::filesystem::path(L"Data\\Shaders\\ScreenSpaceGI") / files[i];
+			const auto path = i == 4 && _presetGI ?
+			                      std::filesystem::path(L"Data\\Shaders\\FO4\\ScreenSpaceGI\\Preset.cs.hlsl") :
+			                      std::filesystem::path(L"Data\\Shaders\\ScreenSpaceGI") / files[i];
 			_shaders[i] = cs::util::CompileComputeShader(std::format("SSGI/{}.CS", path.filename().string()), path.c_str(), passDefines);
 			ready &= static_cast<bool>(_shaders[i]);
 		}
@@ -136,6 +185,7 @@ namespace cs::features
 			DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(),
 				image.GetImageCount(), image.GetMetadata(), _noise.put()));
 			cs::render::annotation::SetName(_noise.get(), "SSGI/Noise.SRV");
+			ResolveLighting();
 			_failed = !CompileShaders() || !_prepare;
 			EnsureResources();
 		} catch (const std::exception& e) {
@@ -146,13 +196,13 @@ namespace cs::features
 
 	void ScreenSpaceGI::EnsurePrepareResources(Resources& a_resources, UINT a_width, UINT a_height)
 	{
-		const bool specular = _settings.enableExperimentalSpecularGI;
+		const bool specular = _working.enableExperimentalSpecularGI;
 		if (!a_resources.normalGloss || a_resources.normalGlossSpecular != specular) {
 			a_resources.normalGloss = CreateComputeTexture(a_width, a_height,
 				specular ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R16G16_FLOAT, "SSGI/NormalGloss");
 			a_resources.normalGlossSpecular = specular;
 		}
-		if (_settings.enableGI) {
+		if (_working.enableGI) {
 			if (!a_resources.diffuse)
 				a_resources.diffuse = CreateComputeTexture(a_width, a_height, DXGI_FORMAT_R11G11B10_FLOAT, "SSGI/Diffuse");
 		} else {
@@ -248,25 +298,26 @@ namespace cs::features
 		data.RcpTexDim = { 1.0f / _width, 1.0f / _height };
 		data.FrameDim = { static_cast<float>(a_width), static_cast<float>(a_height) };
 		data.RcpFrameDim = { 1.0f / a_width, 1.0f / a_height };
-		data.NumSlices = static_cast<UINT>(_settings.numSlices);
-		data.NumSteps = static_cast<UINT>(_settings.numSteps);
-		data.MinScreenRadius = _settings.minScreenRadius * a_width;
-		data.EffectRadius = (std::max)(_settings.aoRadius, _settings.giRadius);
-		data.AORadius = _settings.aoRadius / data.EffectRadius;
-		data.GIRadius = _settings.giRadius / data.EffectRadius;
-		data.Thickness = _settings.thickness;
-		data.DepthFadeRange = { _settings.depthFadeRange[0], _settings.depthFadeRange[1] };
+		data.NumSlices = static_cast<UINT>(_working.numSlices);
+		data.NumSteps = static_cast<UINT>(_working.numSteps);
+		// The preset kernel measures the footprint in working pixels.
+		data.MinScreenRadius = _working.minScreenRadius * (_presetGI ? a_width >> _working.resolutionMode : a_width);
+		data.EffectRadius = (std::max)({ 1.f, _working.aoRadius, _working.giRadius });
+		data.AORadius = _working.aoRadius / data.EffectRadius;
+		data.GIRadius = _working.giRadius / data.EffectRadius;
+		data.Thickness = _working.thickness;
+		data.DepthFadeRange = { _working.depthFadeRange[0], _working.depthFadeRange[1] };
 		data.DepthFadeScaleConst = 1.0f / (data.DepthFadeRange.y - data.DepthFadeRange.x);
-		data.GISaturation = _settings.giSaturation;
-		data.GIDistanceCompensation = _settings.giDistanceCompensation;
-		data.GICompensationMaxDist = _settings.aoRadius;
-		data.AOPower = _settings.aoPower;
-		data.GIStrength = _settings.giStrength;
-		data.DepthDisocclusion = _settings.depthDisocclusion;
-		data.NormalDisocclusion = _settings.normalDisocclusion;
-		data.MaxAccumFrames = static_cast<UINT>(_settings.maxAccumFrames);
-		data.BlurRadius = _settings.blurRadius;
-		data.DistanceNormalisation = _settings.distanceNormalisation;
+		data.GISaturation = _working.giSaturation;
+		data.GIDistanceCompensation = _working.giDistanceCompensation;
+		data.GICompensationMaxDist = _presetGI ? _working.giRadius : _working.aoRadius;
+		data.AOPower = _working.aoPower;
+		data.GIStrength = _working.giStrength;
+		data.DepthDisocclusion = _working.depthDisocclusion;
+		data.NormalDisocclusion = _working.normalDisocclusion;
+		data.MaxAccumFrames = static_cast<UINT>(_working.maxAccumFrames);
+		data.BlurRadius = _working.blurRadius;
+		data.DistanceNormalisation = _working.distanceNormalisation;
 		_constants->Update(data);
 	}
 
@@ -292,6 +343,7 @@ namespace cs::features
 			QueueReset(cs::render::ResetLabel(resets));
 		if (!IsEnabled())
 			return;
+		ResolveLighting();
 		if (_recompile && !CompileShaders()) {
 			_failed = true;
 			return;
@@ -316,7 +368,7 @@ namespace cs::features
 		_motionAvailable = motion != nullptr;
 		_tiledAvailable = diffuseB != nullptr;
 		if (!camera || !depth || !normals || !material || !motion ||
-			(_settings.enableGI && (!albedo || !emissive || !diffuse || !specular || (tiled && (!diffuseB || !specularB)))) ||
+			(_working.enableGI && (!albedo || !emissive || !diffuse || !specular || (tiled && (!diffuseB || !specularB)))) ||
 			!cs::render::IsSharedDataReady()) {
 			QueueReset("missing_inputs");
 			return;
@@ -333,8 +385,8 @@ namespace cs::features
 		const auto render = cs::render::GetRenderResolution().render;
 		const UINT width = render.width;
 		const UINT height = render.height;
-		const UINT internalWidth = width >> _settings.resolutionMode;
-		const UINT internalHeight = height >> _settings.resolutionMode;
+		const UINT internalWidth = width >> _working.resolutionMode;
+		const UINT internalHeight = height >> _working.resolutionMode;
 		if (!internalWidth || !internalHeight)
 			return;
 		// FO4: dynamic resolution keeps allocation size, so history layout shifts.
@@ -347,7 +399,7 @@ namespace cs::features
 			cs::engine::ComputeOMScope scope(context, 8, 2, 6, 2);
 			cs::render::ScopedComputeSharedDataBinding substrate(context);
 			const bool reset = _queuedReset.exchange(false);
-			_historyUsed = !reset && _settings.enableTemporalDenoiser;
+			_historyUsed = !reset && _working.enableTemporalDenoiser;
 			if (reset) {
 				cs::render::annotation::ScopedEvent timing("ScreenSpaceGI::ResetAccumulation");
 				const float clear[4]{};
@@ -366,7 +418,7 @@ namespace cs::features
 			auto& t = _textures;
 			const auto specularSRV = [&](UINT a_index) { return t.specular[a_index] ? t.specular[a_index]->srv.get() : nullptr; };
 			const auto specularUAV = [&](UINT a_index) { return t.specular[a_index] ? t.specular[a_index]->uav.get() : nullptr; };
-			// FO4: prepare native normals and current shaded diffuse before unchanged upstream kernels.
+			// FO4: prepare native normals and current shaded diffuse before the GI passes.
 			pass.Run(_prepare.get(), { normals, material, albedo, diffuse, tiled ? diffuseB : nullptr, emissive, specular, tiled ? specularB : nullptr },
 				{ t.normalGloss->uav.get(), t.diffuse ? t.diffuse->uav.get() : nullptr }, width, height, 8, "ScreenSpaceGI::Prepare");
 			const auto prefilter = [&](UINT a_shader, ID3D11ShaderResourceView* a_input, MipTexture& a_output, UINT a_width, UINT a_height, const char* a_name) {
@@ -379,7 +431,7 @@ namespace cs::features
 					t.luma[!gi]->uav.get(), t.chroma[!gi]->uav.get(), specularUAV(!ao) },
 				internalWidth, internalHeight, 8, "ScreenSpaceGI::RadianceDisocc");
 			// gi.cs reads the radiance mips only under GI.
-			if (_settings.enableGI)
+			if (_working.enableGI)
 				prefilter(2, t.radianceTemp->srv.get(), t.radiance, internalWidth, internalHeight, "ScreenSpaceGI::PrefilterRadiance");
 			ao = !ao;
 			gi = !gi;
@@ -393,7 +445,7 @@ namespace cs::features
 			gi = !gi;
 			_lastAO = ao;
 			_lastGI = gi;
-			if (_settings.enableBlur) {
+			if (_working.enableBlur) {
 				pass.Run(_shaders[5].get(), { t.depth.texture->srv.get(), t.normalGloss->srv.get(), t.accumulation[_lastAccum]->srv.get(), t.luma[gi]->srv.get(), t.chroma[gi]->srv.get() },
 					{ t.accumulation[!_lastAccum]->uav.get(), t.luma[!gi]->uav.get(), t.chroma[!gi]->uav.get() },
 					internalWidth, internalHeight, 8, "ScreenSpaceGI::Blur");
@@ -401,7 +453,7 @@ namespace cs::features
 				_lastGI = gi;
 				_lastAccum = !_lastAccum;
 			}
-			if (_settings.resolutionMode != 0) {
+			if (_working.resolutionMode != 0) {
 				pass.Run(_shaders[6].get(), { t.depth.texture->srv.get(), t.ao[ao]->srv.get(), t.luma[gi]->srv.get(), t.chroma[gi]->srv.get(), specularSRV(ao) },
 					{ t.aoOutput->uav.get(), t.luma[!gi]->uav.get(), t.chroma[!gi]->uav.get(), specularUAV(!ao) },
 					width, height, 8, "ScreenSpaceGI::Upsample");
@@ -426,7 +478,14 @@ namespace cs::features
 
 	void ScreenSpaceGI::UpdateConsumer(bool a_enabled, bool a_tiled)
 	{
-		const ConsumerCB data{ a_enabled, a_tiled, _settings.enableExperimentalSpecularGI, {} };
+		const auto& pass = Lighting();
+		const bool preset = pass.occlusion.value_or(false);
+		const auto taps = preset && (pass.complexFilter || pass.blur >= 0) ? (pass.complexFilter.value_or(false) ? 8u : 4u) : 0u;
+		const ConsumerCB data{ a_enabled, a_tiled, _working.enableExperimentalSpecularGI, preset ? pass.amount : 1.f,
+			preset ? pass.indirect : 1.f, preset, preset && pass.combined, preset && !pass.selfIntersecting,
+			_complexAO, static_cast<std::uint32_t>(_sourceMip >= 0 ? _sourceMip : _working.resolutionMode),
+			pass.blur < 0 ? 1.f : 1.f + pass.blur, taps };
+		_indirect = a_enabled && _working.enableGI ? data.Indirect : 0.f;
 		if (_consumerData == data)
 			return;
 		_consumer->Update(data);
@@ -481,7 +540,8 @@ namespace cs::features
 
 	void ScreenSpaceGI::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
-		a_sink.Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("ao_produced", _produced.load()).Field("ao_denoised", _produced && _settings.enableTemporalDenoiser).Field("vanilla_ssao_applied", _vanillaSSAOApplied.load()).Field("bounce_produced", _produced && _settings.enableGI).Field("bounce_denoised", _produced && _settings.enableGI && _settings.enableBlur).Field("normal_bound", _binds > 0 && _produced).Field("history_valid", _produced && _historyUsed).Field("motion_available", _motionAvailable.load()).Field("temporal_dispatches", static_cast<std::int64_t>(_produced && _settings.enableTemporalDenoiser ? 2 + _settings.enableBlur : 0)).Field("reset_count", static_cast<std::int64_t>(_resetCount.load())).Field("last_reset_reason", std::string_view(_resetReason.load())).Field("tiled_b_available", _tiledAvailable.load()).Field("tiled_lighting_active", _tiled.load()).Field("camera_ready", _cameraReady.load()).Field("camera_origin", std::format("{} {} {}", _origin[0].load(), _origin[1].load(), _origin[2].load())).Field("camera_previous_origin", std::format("{} {} {}", _previousOrigin[0].load(), _previousOrigin[1].load(), _previousOrigin[2].load())).Field("radiance_source_count", static_cast<std::int64_t>(_produced && _settings.enableGI ? (_tiled ? 2 : 1) : 0)).Field("composition_binds", static_cast<std::int64_t>(_binds.load())).Field("repeat_callbacks", static_cast<std::int64_t>(_repeats.load())).Field("resolution_mode", static_cast<std::int64_t>(_settings.resolutionMode)).Field("generation", static_cast<std::int64_t>(_generation)).Dimensions("working", _width, _height);
+		a_sink.Field("bounce_scale", _indirect.load());
+		a_sink.Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("ao_produced", _produced.load()).Field("ao_denoised", _produced && _settings.enableTemporalDenoiser).Field("vanilla_ssao_applied", _vanillaSSAOApplied.load()).Field("bounce_produced", _produced && _bounce.load()).Field("bounce_denoised", _produced && _bounce.load() && _settings.enableBlur).Field("normal_bound", _binds > 0 && _produced).Field("history_valid", _produced && _historyUsed).Field("motion_available", _motionAvailable.load()).Field("temporal_dispatches", static_cast<std::int64_t>(_produced && _settings.enableTemporalDenoiser ? 2 + _settings.enableBlur : 0)).Field("reset_count", static_cast<std::int64_t>(_resetCount.load())).Field("last_reset_reason", std::string_view(_resetReason.load())).Field("tiled_b_available", _tiledAvailable.load()).Field("tiled_lighting_active", _tiled.load()).Field("camera_ready", _cameraReady.load()).Field("camera_origin", std::format("{} {} {}", _origin[0].load(), _origin[1].load(), _origin[2].load())).Field("camera_previous_origin", std::format("{} {} {}", _previousOrigin[0].load(), _previousOrigin[1].load(), _previousOrigin[2].load())).Field("radiance_source_count", static_cast<std::int64_t>(_produced && _bounce.load() ? (_tiled ? 2 : 1) : 0)).Field("composition_binds", static_cast<std::int64_t>(_binds.load())).Field("repeat_callbacks", static_cast<std::int64_t>(_repeats.load())).Field("resolution_mode", static_cast<std::int64_t>(_resolution.load())).Field("generation", static_cast<std::int64_t>(_generation)).Dimensions("working", _width, _height);
 	}
 
 	void ScreenSpaceGI::DrawSettings()

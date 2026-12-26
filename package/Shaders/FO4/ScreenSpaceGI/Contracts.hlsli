@@ -11,7 +11,15 @@ namespace ScreenSpaceGI
 		bool Enabled;
 		bool Tiled;
 		bool Specular;
-		uint pad;
+		float Amount;
+		float Indirect;
+		bool Preset;
+		bool Combined;
+		bool RejectSelf;
+		bool ComplexAO;
+		uint SourceMip;
+		float FilterRadius;
+		uint FilterTaps;
 	};
 }
 #endif

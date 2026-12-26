@@ -30,6 +30,9 @@ RWTexture2D<float3> ShadedDiffuse : register(u1);
 	// FO4: native shadow offsets read MRT1, so hair's facing normal lands here.
 	[branch] if (hair)
 		normal = FO4Hair::AmbientNormal(FO4Hair::Tangent(material), ScreenToViewPosition((pixel + 0.5) * RcpFrameDim, 1.0));
+	// Face two-sided receivers towards the eye before averaging the normal mips.
+	else if (ScreenSpaceGI::Preset && dot(normal, ScreenToViewPosition((pixel + 0.5) * RcpFrameDim, 1.0)) > 0.0)
+		normal = -normal;
 	// FO4: spherical native normals become upstream's negated octahedral normal/gloss input.
 #ifdef GI_SPECULAR
 	NormalGloss[pixel] = float4(GBuffer::EncodeNormal(normal), ShaderFixes::VanillaMaterial(material).x, 0);

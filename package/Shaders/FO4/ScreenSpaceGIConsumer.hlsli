@@ -17,11 +17,44 @@ namespace ScreenSpaceGI
 	Texture2D<float4> NormalTexture : register(t29);
 	Texture2D<float4> SpecularTexture : register(t38);
 
+	float FilteredOcclusion(int3 texel)
+	{
+		float sum = OcclusionTexture.Load(texel);
+		[branch] if (FilterTaps == 0) return sum;
+
+		static const int2 offsets[8] = {
+			int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
+			int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1)
+		};
+		uint width, height;
+		OcclusionTexture.GetDimensions(width, height);
+		float3 normal = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
+		float total = 1.0;
+		[loop] for (uint i = 0; i < FilterTaps; ++i)
+		{
+			int2 xy = clamp(texel.xy + offsets[i] * int(FilterRadius), int2(0, 0), int2(width, height) - 1);
+			int3 neighbour = int3(xy, 0);
+			float3 other = GBuffer::DecodeNormal(NormalTexture.Load(neighbour).xy);
+			float weight = saturate(8.0 * dot(normal, other) - 7.0) * (i < 4 ? 0.5 : 0.25);
+			sum += OcclusionTexture.Load(neighbour) * weight;
+			total += weight;
+		}
+		return sum / total;
+	}
+
 	// FO4: the unoccluded fraction alone, without the vertex AO division.
 	float Visibility(float2 screenPosition)
 	{
 		[branch] if (!Enabled) return 1.0;
-		return 1 - OcclusionTexture.Load(int3(int2(screenPosition), 0));
+		return saturate(1 - Amount * FilteredOcclusion(int3(int2(screenPosition), 0)));
+	}
+
+	// Scale only the residual occlusion. Scaling before removing the baked
+	// vertex term also changes the point at which visibility saturates.
+	float SurfaceVisibility(int3 texel, float vertexAO)
+	{
+		float visibility = saturate((1 - FilteredOcclusion(texel)) / max(vertexAO, EPSILON_DIVISION));
+		return saturate(lerp(1.0, visibility, Amount));
 	}
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:46-56,123-180.
@@ -33,16 +66,29 @@ namespace ScreenSpaceGI
 		int3 texel = int3(int2(screenPosition), 0);
 		float3 normalVS = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
 		float3 normalWS = normalize(mul(viewToWorld, normalVS));
-		float ssgiAo = 1 - OcclusionTexture.Load(texel);
 		// FO4: the native emissive attachment alpha supplies upstream Masks2.x.
 		float vertexAO = 1.0 - vertexAOStore;
-		ssgiAo = saturate(ssgiAo / max(vertexAO, EPSILON_DIVISION));
+		float ssgiAo = SurfaceVisibility(texel, vertexAO);
 		float4 ssgiIlYSh = BounceLumaTexture.Load(texel);
-		float ssgiIlY = SphericalHarmonics::SHHallucinateZH3Irradiance(ssgiIlYSh, normalWS);
 		float2 ssgiIlCoCg = BounceChromaTexture.Load(texel);
-		float3 ssgiIl = max(0, Color::YCoCgToRGB(float3(ssgiIlY, ssgiIlCoCg)));
-		// FO4: native HDR/albedo are linear; convert once at the upstream colour boundary.
 		float3 linAlbedo = albedo;
+		float3 ssgiIl;
+		if (Preset) {
+			// PresetGI integrates the cosine before filtering all three channels.
+			ssgiIl = max(0, Color::YCoCgToRGB(float3(ssgiIlYSh.x, ssgiIlCoCg))) * Indirect;
+			if (Combined)
+				return diffuseColor * MultiBounceAO(linAlbedo, ssgiAo) + specularColor * ssgiAo + ssgiIl * linAlbedo;
+		} else {
+			// A uniform bounce has no axis for the zonal reconstruction.
+			float ssgiIlY = 0;
+			if (ssgiIlYSh.x > 0.0) {
+				if (any(ssgiIlYSh.yzw))
+					ssgiIlY = SphericalHarmonics::SHHallucinateZH3Irradiance(ssgiIlYSh, normalWS);
+				else
+					ssgiIlY = SphericalHarmonics::FuncProductIntegral(ssgiIlYSh, SphericalHarmonics::EvaluateCosineLobe(normalWS));
+			}
+			ssgiIl = max(0, Color::YCoCgToRGB(float3(ssgiIlY, ssgiIlCoCg)));
+		}
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
 		// FO4: native diffuse folds in powered DALC without an upstream Masks.z channel.
 		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalWS, albedo, vertexAO);
@@ -73,8 +119,11 @@ namespace ScreenSpaceGI
 		float3 viewWS = normalize(mul(viewToWorld, viewVS));
 		float roughness = 1.0 - glossiness;
 		sh2 lobe = SphericalHarmonics::FauxSpecularLobe(normalWS, viewWS, roughness);
-		float ao = saturate((1.0 - OcclusionTexture.Load(texel)) / max(1.0 - vertexAOStore, EPSILON_DIVISION));
+		float ao = SurfaceVisibility(texel, 1.0 - vertexAOStore);
 		ao = SpecularOcclusion(saturate(dot(normalWS, viewWS)), roughness * roughness, ao);
+		// SSIL supplies diffuse bounce only.
+		if (Preset)
+			return irradiance * ao;
 		float3 il;
 		// FO4: a consumer flag selects HQ specular; upstream uses SSGI_SPECULAR.
 		[branch] if (Specular)

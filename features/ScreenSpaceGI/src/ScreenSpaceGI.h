@@ -22,6 +22,7 @@ namespace cs::features
 		static ScreenSpaceGI* GetSingleton();
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
 		std::string_view GetName() const override { return "ScreenSpaceGI"; }
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::occlusion; }
 		std::string_view GetDisplayName() const override { return "Screen Space GI"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override { return "Screen-space ambient occlusion and indirect lighting."; }
@@ -39,12 +40,7 @@ namespace cs::features
 	private:
 		using SSGICB = ssgi::Constants;
 
-		struct alignas(16) ConsumerCB
-		{
-			std::uint32_t Enabled{}, Tiled{}, Specular{}, pad{};
-			bool operator==(const ConsumerCB&) const = default;
-		};
-		static_assert(sizeof(ConsumerCB) == 16);
+		using ConsumerCB = ssgi::ConsumerCB;
 		using Texture = std::unique_ptr<cs::buffer::Texture2D>;
 		using TexturePair = std::array<Texture, 2>;
 		struct MipTexture
@@ -74,6 +70,16 @@ namespace cs::features
 
 		settings::LiveSettings<ssgi_settings::kSchema> _live{ { .finalize = [this](const Settings& a_previous) { OnSettingsChanged(a_previous); } } };
 		const Settings& _settings = _live.Get();
+		// The preset must never mutate the live settings or their saved defaults.
+		Settings _working{};
+		bool _presetGI = false;
+		bool _rejectSelf = false;
+		bool _complexAO = true;
+		int _sourceMip = -1;
+		std::atomic<float> _indirect{ 0 };
+		std::atomic_bool _bounce{ false };
+		std::atomic_int _resolution{ 1 };
+		void ResolveLighting();
 		Resources _textures;
 		std::unique_ptr<cs::buffer::ConstantBuffer> _constants, _consumer;
 		std::optional<ConsumerCB> _consumerData;
