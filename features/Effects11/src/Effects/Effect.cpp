@@ -31,7 +31,7 @@ namespace
 	auto* L = cs::log::Get("cs.feature.effects11");
 
 	// Missing assignments inherit the previous pass. Explicit nulls clear the stage.
-	const char* CheckPassOutput(ID3DX11EffectPass* a_pass, bool& a_inherits)
+	const char* CheckPassOutput(ID3DX11EffectPass* a_pass, bool& a_inherits, bool& a_usesBlendState)
 	{
 		D3DX11_STATE_BLOCK_MASK mask{};
 		if (!a_pass || !a_pass->IsValid() || FAILED(a_pass->ComputeStateBlockMask(&mask)))
@@ -39,6 +39,7 @@ namespace
 		if (mask.GS || mask.HS || mask.DS || mask.CS)
 			return "Only vertex and pixel shader assignments are supported.";
 		if (mask.OMBlendState) {
+			a_usesBlendState = true;
 			D3DX11_PASS_DESC desc{};
 			if (FAILED(a_pass->GetDesc(&desc)) || !(desc.SampleMask & 1))
 				return "The sample mask blocks the single-sample output.";
@@ -1053,7 +1054,7 @@ void Effect::LoadTechniques()
 			// Cache failures at reflection time. Only active techniques need to draw.
 			for (UINT p = 0; p < info.passCount; ++p) {
 				bool inherits = false;
-				const auto reason = CheckPassOutput(technique->GetPassByIndex(p), inherits);
+				const auto reason = CheckPassOutput(technique->GetPassByIndex(p), inherits, usesBlendState);
 				const bool first = inherits && p == 0;
 				if (!reason && !first)
 					continue;
@@ -1497,6 +1498,7 @@ void Effect::ClearVariableCache()
 	rtvDimensionCache.clear();
 	positionLayoutCache.clear();
 	passChecks.clear();
+	usesBlendState = false;
 }
 
 bool Effect::SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource)
@@ -1753,6 +1755,21 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 		} };
 		if (FAILED(pass->Apply(0, context)))
 			return false;
+		// FX11 exposes the sample mask in the pass desc, but only the applied
+		// blend state tells us whether RTV 0 accepts any colour writes.
+		if (usesBlendState) {
+			winrt::com_ptr<ID3D11BlendState> blend;
+			UINT samples{};
+			context->OMGetBlendState(blend.put(), nullptr, &samples);
+			if (!(samples & 1))
+				return false;
+			if (blend) {
+				D3D11_BLEND_DESC desc{};
+				blend->GetDesc(&desc);
+				if (!desc.RenderTarget[0].RenderTargetWriteMask)
+					return false;
+			}
+		}
 		if (swapLayout)
 			context->IASetInputLayout(positionLayouts[p] ? positionLayouts[p].get() : sharedLayout.get());
 		context->Draw(4, 0);

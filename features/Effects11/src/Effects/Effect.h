@@ -348,6 +348,7 @@ private:
 		bool needsPrevious;
 	};
 	std::unordered_map<ID3DX11EffectTechnique*, PassCheck> passChecks;
+	bool usesBlendState = false;
 	bool passFailed = false;
 
 	void EnumerateAllVariables();
