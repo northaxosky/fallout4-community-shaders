@@ -2,6 +2,11 @@
 
 #include "ExtendedEffect.h"
 
+namespace cs::render
+{
+	struct ENBSettings;
+}
+
 class ENBAdaptation : public EffectBase
 {
 public:
@@ -9,6 +14,12 @@ public:
 
 	virtual void Execute() override;
 	virtual void UpdateEffectVariables() override;
+	void Unload() override;
+
+	// FO4: the frame upload supplies the disk radius. Only a matching replacement draw confirms it.
+	void SetSunMask(uint32_t a_frame, const cs::render::ENBSettings& a_settings) noexcept;
+	void ConfirmSunMask(uint32_t a_frame) noexcept;
+	void ClearSunMask() noexcept;
 
 	/** @brief The adaptation texture the latest Execute wrote, or nullptr if it did not write one. */
 	ID3D11ShaderResourceView* GetOutputSRV() const;
@@ -25,6 +36,21 @@ protected:
 private:
 	/** @brief Names of the adaptation ping-pong pair for this frame: (previous, output). */
 	std::pair<const char*, const char*> GetTextureNames() const;
+
+	bool EnsureSunMaskResources();
+	ID3D11ShaderResourceView* MaskProceduralSun(ID3D11ShaderResourceView* a_source);
+
+	struct SunMask
+	{
+		uint32_t frame = 0;
+		float diskCos = 0.0f;
+		bool confirmed = false;
+	} sunMask;
+	TextureManager::Texture textureSunMasked;
+	winrt::com_ptr<ID3D11PixelShader> sunMaskPS;
+	winrt::com_ptr<ID3D11Buffer> sunMaskCB;
+	winrt::com_ptr<ID3D11SamplerState> sunMaskSampler;
+	bool sunMaskFailed = false;
 
 	const char* outputTextureName = nullptr;  // literal from GetTextureNames
 
