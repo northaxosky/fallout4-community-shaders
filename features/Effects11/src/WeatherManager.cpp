@@ -31,7 +31,7 @@ void WeatherManager::Initialize()
 
 void WeatherManager::LoadWeatherList()
 {
-	std::filesystem::path weatherListPath = PresetManager::GetSingleton().GetENBSeriesPath() / "_weatherlist.ini";
+	const auto weatherListPath = PresetManager::GetSingleton().GetSeriesFile("_weatherlist.ini");
 	weatherEntries.clear();
 	weatherIDMap.clear();
 
@@ -82,7 +82,7 @@ void WeatherManager::LoadWeatherList()
 		std::erase_if(entry.weatherIDs, [&](uint32_t weatherID) { return weatherIDMap.contains(weatherID); });
 
 		// Load the weather file through SettingManager once for all associated IDs
-		SettingManager::GetSingleton().LoadWeatherSettings(entry.weatherIDs, PresetManager::GetSingleton().GetENBSeriesPath() / entry.fileName);
+		SettingManager::GetSingleton().LoadWeatherSettings(entry.weatherIDs, PresetManager::GetSingleton().GetSeriesFile(entry.fileName));
 
 		weatherEntries[sectionName] = std::move(entry);
 		for (uint32_t weatherID : weatherEntries[sectionName].weatherIDs) {
@@ -150,7 +150,7 @@ uint32_t WeatherManager::ParseHexID(const std::string& hexStr)
 
 void WeatherManager::LoadLocationWeather()
 {
-	std::filesystem::path locationWeatherPath = PresetManager::GetSingleton().GetENBSeriesPath() / "_locationweather.ini";
+	const auto locationWeatherPath = PresetManager::GetSingleton().GetSeriesFile("_locationweather.ini");
 	locationWeatherMap.clear();
 
 	if (!std::filesystem::exists(locationWeatherPath)) {
