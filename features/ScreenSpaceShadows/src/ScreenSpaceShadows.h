@@ -64,6 +64,7 @@ namespace cs::features
 		bool TryGetMaskExtents(
 			render::Extent& a_required,
 			render::Extent& a_allocation) const;
+		render::Extent PrepareFallback(ID3D11Device* a_device);
 		bool EnsureWhiteFallback(
 			ID3D11Device* a_device,
 			render::Extent a_required,

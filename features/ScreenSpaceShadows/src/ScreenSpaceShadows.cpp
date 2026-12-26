@@ -133,10 +133,13 @@ namespace cs::features
 			return;
 		}
 
-		cs::engine::RegisterPreDeferredLightsImpl(*this, [] {
-			ScreenSpaceShadows::GetSingleton()->OnPreDeferredLights();
-			ScreenSpaceShadows::GetSingleton()->Prepass();
-		});
+		if (!cs::engine::RegisterPreDeferredLightsImpl(*this, [this] {
+				OnPreDeferredLights();
+				Prepass();
+			})) {
+			FailLoad("Screen Space Shadows requires the deferred lights hook.");
+			return;
+		}
 		L->info(
 			"Registered deferred-lights callbacks (enabled={}).",
 			IsEnabled());
@@ -299,6 +302,15 @@ namespace cs::features
 		return ready;
 	}
 
+	render::Extent ScreenSpaceShadows::PrepareFallback(ID3D11Device* a_device)
+	{
+		render::Extent required, allocation;
+		if (a_device && TryGetMaskExtents(required, allocation))
+			(void)EnsureWhiteFallback(a_device, required, allocation);
+		PublishRequiredMaskExtent(required);
+		return allocation;
+	}
+
 	void ScreenSpaceShadows::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
 		if (!a_device)
@@ -307,6 +319,7 @@ namespace cs::features
 			_deviceIdentity = a_device;
 			_resourcesReady.store(false, std::memory_order_release);
 			_whiteFallbackReady.store(false, std::memory_order_release);
+			_maskBound.store(false, std::memory_order_relaxed);
 			_resourceInitFailed = false;
 			_realMaskReadyForDraw = false;
 			_raymarchCB.reset();
@@ -336,15 +349,9 @@ namespace cs::features
 				return output;
 			});
 		}
-		render::Extent required;
-		render::Extent allocation;
-		if (TryGetMaskExtents(required, allocation)) {
-			(void)EnsureWhiteFallback(
-				a_device,
-				required,
-				allocation);
-		}
-		PublishRequiredMaskExtent(required);
+		if (IsPresetOnly())
+			return;
+		PrepareFallback(a_device);
 		(void)EnsureResources();
 	}
 
@@ -465,23 +472,11 @@ namespace cs::features
 	{
 		_realMaskReadyForDraw = false;
 		_dispatchedLastFrame.store(0, std::memory_order_relaxed);
-		render::Extent required;
-		render::Extent allocation;
-		auto* device = cs::util::GetD3DDevice();
-		const bool extentsValid =
-			device && TryGetMaskExtents(required, allocation);
-		PublishRequiredMaskExtent(required);
-		if (extentsValid) {
-			(void)EnsureWhiteFallback(
-				device,
-				required,
-				allocation);
-		}
-		if (!extentsValid)
+		if (!IsEnabled())
 			return;
-		if (!EnsureResources()) {
+		const auto allocation = PrepareFallback(cs::util::GetD3DDevice());
+		if (!allocation.IsValid() || !EnsureResources())
 			return;
-		}
 
 		auto* rendererData = RE::BSGraphics::GetRendererData();
 		if (!rendererData) {
@@ -510,7 +505,7 @@ namespace cs::features
 			_allocWidth,
 			_allocHeight
 		};
-		if (_maskTexture && _maskTexture->uav && Covers(realExtent, required)) {
+		if (_maskTexture && _maskTexture->uav && Covers(realExtent, _requiredMaskExtent)) {
 			cs::render::annotation::ScopedEvent annotationScope(
 				"ScreenSpaceShadows::ClearMask");
 			context->ClearUnorderedAccessViewFloat(
@@ -521,9 +516,7 @@ namespace cs::features
 		if (!_realMaskReadyForDraw)
 			return;
 
-		auto* shader = (IsEnabled() && cs::engine::IsFullSky()) ?
-		                   GetComputeRaymarch() :
-		                   nullptr;
+		auto* shader = cs::engine::IsFullSky() ? GetComputeRaymarch() : nullptr;
 
 		float sx = 0.0f;
 		float sy = 0.0f;
@@ -624,8 +617,27 @@ namespace cs::features
 
 	void ScreenSpaceShadows::Prepass()
 	{
-		if (auto* context = cs::engine::GetImmediateContext())
-			BindShadowMask(context);
+		auto* context = cs::engine::GetImmediateContext();
+		if (!context || !IsEnabled()) {
+			_realMaskReadyForDraw = false;
+			_dispatchedLastFrame.store(0, std::memory_order_relaxed);
+			if (!_maskBound.exchange(false, std::memory_order_relaxed) || !context)
+				return;
+			// Leave another renderer's replacement alone when we release t45.
+			constexpr auto slot = cs::render::kScreenSpaceShadowsMaskSlot.first;
+			winrt::com_ptr<ID3D11ShaderResourceView> bound;
+			context->PSGetShaderResources(slot, 1, bound.put());
+			if (bound && (bound.get() == _whiteFallbackSRV.get() || (_maskTexture && bound.get() == _maskTexture->srv.get()))) {
+				ID3D11ShaderResourceView* empty = nullptr;
+				cs::engine::BindFrameShaderResources(context, cs::engine::ShaderStage::kPixel, slot, 1, &empty);
+			}
+			return;
+		}
+		// b7 is refreshed after the prepass, before the first raymarch can
+		// allocate the real mask. A disabled interval may also include a resize.
+		if (!_maskBound.load(std::memory_order_relaxed))
+			PrepareFallback(cs::util::GetD3DDevice());
+		BindShadowMask(context);
 	}
 
 	void ScreenSpaceShadows::BindShadowMask(
