@@ -248,7 +248,7 @@ float4 main(PS_INPUT input) : SV_Target0
 #		ifdef FO4_POST_PROCESSING
 	float meterTarget;
 	exposure = PostExposure(exposure, Param.xyz, meterTarget);
-	float3 exposed = PostComposite(scene, bloom, input.Position.xy, sceneUV, exposure, meterTarget, PostLensSampler);
+	float3 exposed = PostComposite(scene, bloom, input.Position.xy, input.TexCoord, sceneUV, exposure, meterTarget, PostLensSampler);
 #		else
 	float3 exposed = (scene + bloom) * exposure;
 #		endif
