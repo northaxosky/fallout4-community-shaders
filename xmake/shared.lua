@@ -93,14 +93,13 @@ function main(target)
             "features/Post Processing/Shaders/PostProcessing/LocalExposure/localexposure.cs.hlsl",
             "package/Shaders/Common/MotionBlur.hlsli",
             "features/Post Processing/Shaders/PostProcessing/MotionBlur",
-            -- The FO4 composite returns a signed correction to the cinematic draw.
+            -- FO4 pairs area-weighted extraction with a signed cinematic correction.
             "features/Post Processing/Shaders/PostProcessing/PhysicalGlare/aperture.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalGlare/fft.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalGlare/multiply.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalGlare/pack.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalGlare/psf.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalGlare/tearfilm.cs.hlsl",
-            "features/Post Processing/Shaders/PostProcessing/PhysicalGlare/threshold.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/ColorGrading",
             "features/Post Processing/Shaders/PostProcessing/fullscreen.hlsli",
             "features/Skylighting/Shaders/Skylighting/Skylighting.hlsli",
