@@ -175,7 +175,7 @@ namespace cs::features
 					passDefines.emplace_back(i == 1 ? "SSGI_HISTORY" : "SSGI_BLUR", "");
 				} else if (i == 4) {
 					path = local / "Preset.cs.hlsl";
-				} else if (scaled && i == 6) {
+				} else if (i == 6 && _working.resolutionMode != 0) {
 					path = local / "Resolve.cs.hlsl";
 				}
 			}
@@ -415,10 +415,10 @@ namespace cs::features
 		if (!internalWidth || !internalHeight)
 			return;
 		// FO4: dynamic resolution keeps allocation size, so history layout shifts.
-		if (_lastWorkingSize[0] && (internalWidth != _lastWorkingSize[0] || internalHeight != _lastWorkingSize[1]))
+		if (_lastFrameSize[0] && (width != _lastFrameSize[0] || height != _lastFrameSize[1]))
 			QueueReset("render_size_change");
-		_lastWorkingSize[0] = internalWidth;
-		_lastWorkingSize[1] = internalHeight;
+		_lastFrameSize[0] = width;
+		_lastFrameSize[1] = height;
 		_workingWidth = internalWidth;
 		_workingHeight = internalHeight;
 
@@ -512,7 +512,7 @@ namespace cs::features
 		const ConsumerCB data{ a_enabled, a_tiled, _working.enableExperimentalSpecularGI, preset ? pass.amount : 1.f,
 			preset ? pass.indirect : 1.f, preset, preset && pass.combined, preset && !pass.selfIntersecting,
 			_complexAO, static_cast<std::uint32_t>(_sourceMip >= 0 ? _sourceMip : defaultMip),
-			pass.blur < 0 ? 1.f : 1.f + pass.blur, taps };
+			pass.blur < 0 ? 1.f : 1.f + pass.blur, taps, _lastFrameSize[0], _lastFrameSize[1] };
 		_indirect = a_enabled && _working.enableGI ? data.Indirect : 0.f;
 		if (_consumerData == data)
 			return;

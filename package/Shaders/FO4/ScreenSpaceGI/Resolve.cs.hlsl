@@ -1,4 +1,8 @@
-#include "FO4/ScreenSpaceGI/Grid.hlsli"
+#ifdef THREE_QUARTER_RES
+#	include "FO4/ScreenSpaceGI/Grid.hlsli"
+#else
+#	include "ScreenSpaceGI/common.hlsli"
+#endif
 
 Texture2D<float> Depth : register(t0);
 Texture2D<float> Occlusion : register(t1);
@@ -15,7 +19,11 @@ RWTexture2D<float2> OutputCoCg : register(u2);
 	if (any(pixel >= uint2(FrameDim)))
 		return;
 
+#ifdef THREE_QUARTER_RES
 	float2 p = (pixel + 0.5) * RcpFrameDim * OUT_FRAME_DIM - 0.5;
+#else
+	float2 p = (pixel + 0.5) / (1u << RES_MIP) - 0.5;
+#endif
 	int2 base = int2(floor(p));
 	float2 t = frac(p);
 	float4 weights = float4(1.0 - t.x, t.x, 1.0 - t.x, t.x) * float4(1.0 - t.y, 1.0 - t.y, t.y, t.y);
@@ -31,7 +39,12 @@ RWTexture2D<float2> OutputCoCg : register(u2);
 	float farZ = max(max(depth.x, depth.y), max(depth.z, depth.w));
 	float nearZ = min(min(depth.x, depth.y), min(depth.z, depth.w));
 	if (farZ - nearZ >= 0.1 * dot(depth, 0.25.xxxx)) {
+#ifdef THREE_QUARTER_RES
 		weights /= abs(depth - Depth[pixel]) + 1e-5;
+#else
+		// Keep the integer-grid kernel's original depth-only edge weights.
+		weights = rcp(abs(depth - Depth[pixel]) + 1e-5);
+#endif
 		weights /= max(dot(weights, 1.0.xxxx), 1e-12);
 	}
 

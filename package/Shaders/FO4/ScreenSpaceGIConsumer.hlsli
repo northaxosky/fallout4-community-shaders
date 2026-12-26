@@ -26,13 +26,13 @@ namespace ScreenSpaceGI
 			int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
 			int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1)
 		};
-		uint width, height;
-		OcclusionTexture.GetDimensions(width, height);
+		// FO4 keeps the original allocation when the dynamic viewport shrinks.
+		const int2 last = max(int2(RenderSize), 1) - 1;
 		float3 normal = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
 		float total = 1.0;
 		[loop] for (uint i = 0; i < FilterTaps; ++i)
 		{
-			int2 xy = clamp(texel.xy + offsets[i] * int(FilterRadius), int2(0, 0), int2(width, height) - 1);
+			int2 xy = clamp(texel.xy + offsets[i] * int(FilterRadius), int2(0, 0), last);
 			int3 neighbour = int3(xy, 0);
 			float3 other = GBuffer::DecodeNormal(NormalTexture.Load(neighbour).xy);
 			float weight = saturate(8.0 * dot(normal, other) - 7.0) * (i < 4 ? 0.5 : 0.25);

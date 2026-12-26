@@ -37,7 +37,8 @@ namespace cs::features::ssgi
 		std::uint32_t ComplexAO{}, SourceMip{};
 		float FilterRadius{};
 		std::uint32_t FilterTaps{};
+		std::uint32_t RenderWidth{}, RenderHeight{}, pad[2]{};
 		bool operator==(const ConsumerCB&) const = default;
 	};
-	static_assert(sizeof(ConsumerCB) == 48 && offsetof(ConsumerCB, Indirect) == 16);
+	static_assert(sizeof(ConsumerCB) == 64 && offsetof(ConsumerCB, Indirect) == 16 && offsetof(ConsumerCB, RenderWidth) == 48);
 }

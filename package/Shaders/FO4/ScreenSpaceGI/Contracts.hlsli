@@ -20,6 +20,7 @@ namespace ScreenSpaceGI
 		uint SourceMip;
 		float FilterRadius;
 		uint FilterTaps;
+		uint2 RenderSize;
 	};
 }
 #endif
