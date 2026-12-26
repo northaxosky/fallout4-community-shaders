@@ -132,6 +132,7 @@ struct Setting
 };
 
 class PresetIni;
+struct PresetEdit;
 
 class SettingManager
 {
@@ -316,6 +317,6 @@ private:
 	float3 ComputeColorTimeOfDayInterpolation(const ColorTimeOfDayValue& value, bool hdrWeighting) const;
 	/** @return Bitmask of the periods the file set under any of its keys; scalars set every bit. */
 	uint8_t LoadSettingFromFile(const PresetIni& file, const std::string& section, const std::string& key, Setting& setting);
-	/** @brief Writes the setting; time-of-day types write only the periods in periodMask. @return False when a value write failed. */
-	bool SaveSettingToFile(const std::filesystem::path& filePath, const std::string& section, const std::string& key, const Setting& setting, uint8_t periodMask = AllPeriodsMask);
+	/** @brief Collect values for one override file, including only the specified time periods. */
+	static void AppendSetting(std::vector<PresetEdit>& edits, const std::string& section, const std::string& key, const Setting& setting, uint8_t periodMask = AllPeriodsMask);
 };

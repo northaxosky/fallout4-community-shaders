@@ -82,7 +82,6 @@ void PresetOverrides::Load(const std::filesystem::path& a_path, const std::files
 	sections.clear();
 	weatherSections.clear();
 	readable = ReadSections(sections);
-	dirty = false;
 	if (!readable) {
 		sections.clear();
 		L->error("[Effects11] Could not read the preset overrides '{}'; they are left untouched and nothing is saved over them", Util::PathHelpers::ToUtf8(path));
@@ -157,21 +156,6 @@ void PresetOverrides::CollectKeys(const std::filesystem::path& a_file, std::stri
 			a_keys.insert(Effect::NormalizeIniKey(key));
 }
 
-bool PresetOverrides::WriteString(const char* a_section, const char* a_key, const char* a_value, const std::filesystem::path& a_file)
-{
-	std::scoped_lock lock(mutex);
-	const auto section = SectionFor(a_file, a_section);
-	const auto key = NormaliseKey(a_key);
-	const std::string_view value = a_value;
-	if (section.empty() || key.empty() || section.find_first_of("[];\r\n") != std::string::npos ||
-		key.find_first_of("=;\r\n") != std::string::npos || key.starts_with('#') || key.starts_with("//") ||
-		value.find_first_of(";\r\n") != std::string_view::npos)
-		return false;
-	sections[section][key] = value;
-	dirty = true;
-	return true;
-}
-
 void PresetOverrides::Swap(PresetOverrides& a_other)
 {
 	std::scoped_lock lock(mutex, a_other.mutex);
@@ -180,7 +164,6 @@ void PresetOverrides::Swap(PresetOverrides& a_other)
 	sections.swap(a_other.sections);
 	weatherSections.swap(a_other.weatherSections);
 	std::swap(readable, a_other.readable);
-	std::swap(dirty, a_other.dirty);
 }
 
 std::optional<bool> PresetOverrides::GetSceneControl(E11Handoff::Feature a_feature) const
@@ -202,11 +185,10 @@ std::optional<bool> PresetOverrides::GetSceneControl(E11Handoff::Feature a_featu
 bool PresetOverrides::WriteSceneControl(E11Handoff::Feature a_feature, std::optional<bool> a_value)
 {
 	std::scoped_lock lock(mutex);
-	if (a_feature >= E11Handoff::Feature::Count || dirty || !readable || path.empty())
+	if (a_feature >= E11Handoff::Feature::Count || !readable || path.empty())
 		return false;
 
-	// FO4: this immediate save shares a file with manual edits. Never flush a pending save
-	// or overwrite changes made outside the editor since the preset was loaded.
+	// Refuse to replace a file changed outside the editor since the preset was loaded.
 	SectionTable updated;
 	if (!ReadSections(updated) || updated != sections)
 		return false;
@@ -224,14 +206,27 @@ bool PresetOverrides::WriteSceneControl(E11Handoff::Feature a_feature, std::opti
 	return true;
 }
 
-bool PresetOverrides::Save()
+bool PresetOverrides::Save(const std::filesystem::path& a_file, const std::vector<PresetEdit>& a_edits)
 {
-	std::scoped_lock lock(mutex);
-	if (!dirty)
+	if (a_edits.empty())
 		return true;
-	if (!WriteSections(sections))
+
+	std::scoped_lock lock(mutex);
+	auto updated = sections;
+	for (const auto& edit : a_edits) {
+		const auto section = SectionFor(a_file, edit.section);
+		const auto key = NormaliseKey(edit.key);
+		if (section.empty() || key.empty() || section.find_first_of("[];\r\n") != std::string::npos ||
+			key.find_first_of("=;\r\n") != std::string::npos || key.starts_with('#') || key.starts_with("//") ||
+			edit.value.find_first_of(";\r\n") != std::string::npos) {
+			L->warn("[Effects11] Invalid override [{}] {} in '{}'", section, key, Util::PathHelpers::ToUtf8(a_file));
+			return false;
+		}
+		updated[section][key] = edit.value;
+	}
+	if (!WriteSections(updated))
 		return false;
-	dirty = false;
+	sections.swap(updated);
 	return true;
 }
 
@@ -673,17 +668,22 @@ bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)
 		DiscoverPresets();
 	switchError.clear();
 
-	if (id == activePresetId) {
-		if (const auto* current = FindPreset(activePresetId); current && current->valid)
-			return true;
-	}
-
 	const auto* target = FindPreset(id);
 	if (!target || !target->valid) {
 		switchError = std::format("Preset '{}' is not available{}", FormatPresetIdForLog(id), target ? ": " + target->invalidReason : ".");
 		L->warn("[Effects11] {}", switchError);
 		return false;
 	}
+
+	// A preset can disappear between discovery and selection. Keep the live chain
+	// and any unsaved edits until the selected file has been checked.
+	std::error_code ec;
+	if (!target->isLegacy && !std::filesystem::is_regular_file(target->rootPath / kEnbSeriesIniName, ec)) {
+		switchError = std::format("Preset '{}' is missing {}.", FormatPresetIdForLog(id), kEnbSeriesIniName);
+		return false;
+	}
+	if (id == activePresetId)
+		return true;
 
 	auto& effectManager = EffectManager::GetSingleton();
 	if (saveCurrent && effectManager.HasPresetValues()) {

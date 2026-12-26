@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <tuple>
@@ -833,18 +834,11 @@ bool SettingManager::SaveWeatherSettings(const std::string& weatherKey, const st
 			writtenDefined = definedIt->second;
 	}
 
-	// Perform IO outside of lock to prevent deadlocks
-	bool ok = true;
-	for (const auto& [category, key, setting, definedMask] : settingsToWrite) {
-		ok &= SaveSettingToFile(absPath, category, key, setting, definedMask);
-	}
+	std::vector<PresetEdit> edits;
+	for (const auto& [category, key, setting, definedMask] : settingsToWrite)
+		AppendSetting(edits, category, key, setting, definedMask);
 
-	if (!settingsToWrite.empty()) {
-		// FO4: the values went to the preset overrides, so the flush is their atomic save and its result counts.
-		ok &= PresetManager::GetSingleton().GetOverrides().Save();
-	}
-
-	if (!ok) {
+	if (!PresetManager::GetSingleton().GetOverrides().Save(absPath, edits)) {
 		L->warn("[SettingManager] Failed to save weather file '{}'; the unsaved values are kept for the next save", Util::PathHelpers::ToUtf8(absPath));
 		return false;
 	}
@@ -903,10 +897,11 @@ void SettingManager::LoadFromFile(const std::filesystem::path& filePath)
 {
 	std::filesystem::path absPath = std::filesystem::absolute(filePath);
 
-	if (!std::filesystem::exists(absPath)) {
-		L->warn("[SettingManager] Settings file not found: {}, using defaults", Util::PathHelpers::ToUtf8(absPath));
-		return;
-	}
+	// Library presets require an INI. Hold it open while the profile API reads its
+	// sections. A legacy install without settings still needs a fresh set of defaults.
+	std::ifstream source(absPath);
+	if (!source && !PresetManager::GetSingleton().IsLegacyActive())
+		throw std::runtime_error(std::format("Could not read {}", Util::PathHelpers::ToUtf8(absPath)));
 
 	// Snapshot settings and identify weather categories under brief shared lock
 	std::vector<Setting> settingsCopy;
@@ -1027,24 +1022,16 @@ bool SettingManager::SaveToFile(const std::filesystem::path& filePath)
 		return true;
 	}
 
-	// Perform IO outside of lock
-	bool ok = true;
-	for (const auto& [category, key, setting] : settingsToWrite) {
-		ok &= SaveSettingToFile(absPath, category, key, setting);
-	}
+	std::vector<PresetEdit> edits;
+	for (const auto& [category, key, setting] : settingsToWrite)
+		AppendSetting(edits, category, key, setting);
 
-	// FO4: the author's enbseries.ini is never written; the values go to the preset overrides and the flush is their atomic save.
-	auto& overrides = PresetManager::GetSingleton().GetOverrides();
 	for (const auto& [category, ignoreOut, ignoreIn] : weatherSupportFlags) {
-		ok &= overrides.WriteString(category.c_str(), "IgnoreWeatherSystem",
-			ignoreOut ? "true" : "false", absPath);
-		ok &= overrides.WriteString(category.c_str(), "IgnoreWeatherSystemInterior",
-			ignoreIn ? "true" : "false", absPath);
+		edits.emplace_back(category, "IgnoreWeatherSystem", ignoreOut ? "true" : "false");
+		edits.emplace_back(category, "IgnoreWeatherSystemInterior", ignoreIn ? "true" : "false");
 	}
 
-	ok &= overrides.Save();
-
-	if (!ok) {
+	if (!PresetManager::GetSingleton().GetOverrides().Save(absPath, edits)) {
 		L->warn("[SettingManager] Failed to save '{}'; the unsaved values are kept for the next save", Util::PathHelpers::ToUtf8(absPath));
 		return false;
 	}
@@ -1255,15 +1242,10 @@ uint8_t SettingManager::LoadSettingFromFile(const PresetIni& file, const std::st
 	return foundMask;
 }
 
-bool SettingManager::SaveSettingToFile(const std::filesystem::path& filePath, const std::string& section, const std::string& key, const Setting& setting, uint8_t periodMask)
+void SettingManager::AppendSetting(std::vector<PresetEdit>& edits, const std::string& section, const std::string& key, const Setting& setting, uint8_t periodMask)
 {
-	bool ok = true;
 	const auto write = [&](const std::string& a_key, const char* a_value) {
-		// FO4: the author's file is never written; the value goes to the preset overrides, which the caller saves.
-		if (!PresetManager::GetSingleton().GetOverrides().WriteString(section.c_str(), a_key.c_str(), a_value, filePath)) {
-			L->warn("[SettingManager] Failed to write [{}] {} to '{}'", section, a_key, Util::PathHelpers::ToUtf8(filePath));
-			ok = false;
-		}
+		edits.emplace_back(section, a_key, a_value);
 	};
 	switch (setting.type) {
 	case SettingType::Bool:
@@ -1308,7 +1290,6 @@ bool SettingManager::SaveSettingToFile(const std::filesystem::path& filePath, co
 			break;
 		}
 	}
-	return ok;
 }
 
 void SettingManager::LoadWeatherIgnoreSettings(const std::filesystem::path& filePath)

@@ -13,10 +13,17 @@
 #include "PresetIni.h"
 #include "SceneHandoff.h"
 
+struct PresetEdit
+{
+	std::string section;
+	std::string key;
+	std::string value;
+};
+
 // FO4: a preset's files stay as its author shipped them, so what Skyrim writes into the preset is kept as overrides in one ini
 // per preset under Documents ([section] for enbseries.ini and <effect>.fx.ini keys, [weatherNNN.section] for the weather
 // file of that _weatherlist.ini section), and is read over the author's values.
-// ReadString, ReadInt and WriteString stand where Skyrim calls the Win32 profile functions on a preset file; Save stands for the flush.
+// Each save publishes one batch of changes after the override file has been replaced.
 class PresetOverrides
 {
 public:
@@ -30,8 +37,7 @@ public:
 	bool Has(const std::filesystem::path& a_file, std::string_view a_section) const;
 	void CollectKeys(const std::filesystem::path& a_file, std::string_view a_section, std::unordered_set<std::string>& a_keys) const;
 
-	bool WriteString(const char* a_section, const char* a_key, const char* a_value, const std::filesystem::path& a_file);
-	bool Save();
+	bool Save(const std::filesystem::path& a_file, const std::vector<PresetEdit>& a_edits);
 
 	/** @brief An explicit per-pack choice. A missing or unrecognised value leaves the pack in control. */
 	std::optional<bool> GetSceneControl(E11Handoff::Feature a_feature) const;
@@ -50,7 +56,6 @@ private:
 	SectionTable sections;
 	std::map<std::wstring, std::string> weatherSections;
 	bool readable = true;
-	bool dirty = false;
 };
 
 /** @brief Resolves the active ENBSeries root: the Legacy install, a library preset or a unified pack.
