@@ -1,11 +1,14 @@
+#include "../features/ScreenSpaceGI/src/ScreenSpaceGIConstants.h"
 #include "Render/ForwardDraw.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
-#include "ShaderTestCache.h"
+#include "ShaderPass.h"
 
+#include <DirectXPackedVector.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -173,6 +176,10 @@ namespace
 			++samples;
 		}
 
+		void CheckGIResolve();
+		void CheckGIPyramid();
+		void CheckGIHistory();
+
 		WorldInputs input;
 		Pixel technique{};
 		std::array<Pixel, 3> material{};
@@ -204,6 +211,349 @@ namespace
 		ComPtr<ID3D11Texture2D> target, staging;
 		ComPtr<ID3D11RenderTargetView> rtv;
 	};
+
+	// Compare the actual three-quarter pass with a double precision four-tap
+	// reconstruction. Only the top-left rectangle of each allocation is live.
+	void WorldFixture::CheckGIResolve()
+	{
+		using cs::shader_test::Surface;
+		using DirectX::PackedVector::XMConvertFloatToHalf;
+		using DirectX::PackedVector::XMConvertHalfToFloat;
+		using Luma = std::array<std::uint16_t, 4>;
+		using Chroma = std::array<std::uint16_t, 2>;
+		using Channels = std::array<double, 7>;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		const auto shader = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Resolve.cs.hlsl");
+		constexpr int pitch = 24, rows = 16;
+		const auto unpack = [](std::uint16_t ao, Luma y, Chroma c) -> Channels {
+			return { ao / 65535.0, XMConvertHalfToFloat(y[0]), XMConvertHalfToFloat(y[1]), XMConvertHalfToFloat(y[2]),
+				XMConvertHalfToFloat(y[3]), XMConvertHalfToFloat(c[0]), XMConvertHalfToFloat(c[1]) };
+		};
+		const auto run = [&](const char* label, int width, int height, int step, bool constant = false) {
+			const int w = std::max(1, width * 3 / 4), h = std::max(1, height * 3 / 4);
+			cs::features::ssgi::Constants data{};
+			data.TexDim = { float(pitch), float(rows) };
+			data.RcpTexDim = { 1.f / pitch, 1.f / rows };
+			data.FrameDim = { float(width), float(height) };
+			data.RcpFrameDim = { 1.f / width, 1.f / height };
+			data.AOPower = 2.25f;
+			passes.Constants(1, data);
+
+			std::array<std::uint16_t, pitch * rows> depth{}, ao{};
+			std::array<Luma, pitch * rows> luma{};
+			std::array<Chroma, pitch * rows> chroma{};
+			depth.fill(XMConvertFloatToHalf(4096.f));
+			ao.fill(65535);
+			for (int y = 0; y < height; ++y) {
+				for (int x = 0; x < width; ++x) {
+					const int slope = step > 2 ? (x + 3 * y) % 5 : 0;
+					depth[y * pitch + x] = XMConvertFloatToHalf(float(19 + (x < width / 2 ? 0 : step) + slope));
+					if (x >= w || y >= h)
+						continue;
+					const int i = y * pitch + x;
+					const float u = constant ? .375f : (x + 1) / 16.f;
+					const float v = constant ? .25f : (y + 1) / 16.f;
+					ao[i] = static_cast<std::uint16_t>(4096 + 32768 * u + 24576 * v);
+					luma[i] = { XMConvertFloatToHalf(u), XMConvertFloatToHalf(v), XMConvertFloatToHalf(u * v), XMConvertFloatToHalf(.5f - u) };
+					chroma[i] = { XMConvertFloatToHalf(v - u), XMConvertFloatToHalf(.5f * v - .375f) };
+				}
+			}
+
+			const auto source = [&](DXGI_FORMAT format, const auto& pixels) {
+				const D3D11_SUBRESOURCE_DATA initial{ pixels.data(), UINT(pitch * sizeof(pixels[0])) };
+				return Surface(device.Get(), pitch, rows, format, 0, &initial);
+			};
+			const auto z = source(DXGI_FORMAT_R16_FLOAT, depth);
+			const auto a = source(DXGI_FORMAT_R16_UNORM, ao);
+			const auto yIn = source(DXGI_FORMAT_R16G16B16A16_FLOAT, luma);
+			const auto cIn = source(DXGI_FORMAT_R16G16_FLOAT, chroma);
+			Surface aOut(device.Get(), pitch, rows, DXGI_FORMAT_R16_UNORM, D3D11_BIND_UNORDERED_ACCESS);
+			Surface yOut(device.Get(), pitch, rows, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+			Surface cOut(device.Get(), pitch, rows, DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+			ID3D11ShaderResourceView* inputs[]{ z.srv.Get(), a.srv.Get(), yIn.srv.Get(), cIn.srv.Get() };
+			ID3D11UnorderedAccessView* outputs[]{ aOut.uav.Get(), yOut.uav.Get(), cOut.uav.Get() };
+			constexpr Pixel guard{ 1, -2, 3, -4 };
+			for (auto* view : outputs)
+				context->ClearUnorderedAccessViewFloat(view, guard.data());
+			context->CSSetShaderResources(0, 4, inputs);
+			context->CSSetUnorderedAccessViews(0, 3, outputs, nullptr);
+			context->CSSetShader(shader.Get(), nullptr, 0);
+			context->Dispatch(pitch / 8, rows / 8, 1);
+			ID3D11ShaderResourceView* emptyInputs[4]{};
+			ID3D11UnorderedAccessView* emptyOutputs[3]{};
+			context->CSSetShaderResources(0, 4, emptyInputs);
+			context->CSSetUnorderedAccessViews(0, 3, emptyOutputs, nullptr);
+			context->CSSetShader(nullptr, nullptr, 0);
+			const auto raw = aOut.Read<std::uint16_t>(context.Get());
+			const auto colors = yOut.Read<Luma>(context.Get());
+			const auto hues = cOut.Read<Chroma>(context.Get());
+
+			const auto reference = [&](int x, int y) {
+				const double px = (x + .5) * w / width - .5, py = (y + .5) * h / height - .5;
+				const int left = int(std::floor(px)), top = int(std::floor(py));
+				std::array<int, 4> taps{};
+				std::array<double, 4> depths{}, weights{};
+				double average = 0;
+				for (int tap = 0; tap < 4; ++tap) {
+					const int tx = left + tap % 2, ty = top + tap / 2;
+					const int u = std::clamp(tx, 0, w - 1), v = std::clamp(ty, 0, h - 1);
+					taps[tap] = v * pitch + u;
+					weights[tap] = (1 - std::abs(px - tx)) * (1 - std::abs(py - ty));
+					// At an exact boundary, the centre belongs to the higher full-res texel.
+					const int sx = (2 * u + 1) * width / (2 * w), sy = (2 * v + 1) * height / (2 * h);
+					depths[tap] = XMConvertHalfToFloat(depth[sy * pitch + sx]);
+					average += .25 * depths[tap];
+				}
+				const auto [nearZ, farZ] = std::minmax_element(depths.begin(), depths.end());
+				const bool edge = *farZ - *nearZ >= .1 * average;
+				const double center = XMConvertHalfToFloat(depth[y * pitch + x]);
+				Channels result{};
+				double total = 0;
+				for (int tap = 0; tap < 4; ++tap) {
+					const double weight = edge ? weights[tap] / (std::abs(depths[tap] - center) + .00001) : weights[tap];
+					const int i = taps[tap];
+					const auto sample = unpack(ao[i], luma[i], chroma[i]);
+					for (std::size_t channel = 0; channel < result.size(); ++channel)
+						result[channel] += weight * sample[channel];
+					total += weight;
+				}
+				for (auto& channel : result)
+					channel /= total;
+				result[0] = 1 - std::pow(std::max(1 - result[0], 1e-6), data.AOPower);
+				return result;
+			};
+
+			for (int y = 0; y < rows; ++y) {
+				for (int x = 0; x < pitch; ++x) {
+					const int i = y * pitch + x;
+					const bool inside = x < width && y < height;
+					const auto expected = inside ? reference(x, y) : Channels{ 1, 1, -2, 3, -4, 1, -2 };
+					const auto actual = unpack(raw[i], colors[i], hues[i]);
+					for (std::size_t c = 0; c < expected.size(); ++c) {
+						const double quantisation = c == 0 ? 2.0 / 65535 : .001;
+						const double tolerance = inside ? quantisation : 0;
+						if (!std::isfinite(actual[c]) || std::abs(actual[c] - expected[c]) > tolerance)
+							throw std::runtime_error(std::string("SSGI resolve ") + label + " (" + std::to_string(x) + "," + std::to_string(y) +
+													 ") channel " + std::to_string(c) + " expected " + std::to_string(expected[c]) + " got " + std::to_string(actual[c]));
+					}
+					++samples;
+				}
+			}
+		};
+		run("constant", 16, 8, 0, true);
+		run("odd crop", 13, 11, 0);
+		run("odd edge", 13, 11, 50);
+		// At 20x12 the centre low texel lands at (10, 6). Depths 19 and
+		// 21 straddle the boundary with a range exactly 10% of their mean.
+		run("below threshold", 20, 12, 1);
+		run("ten percent edge", 20, 12, 2);
+		run("layered edge", 20, 12, 50);
+		run("single pixel", 1, 1, 0);
+	}
+
+	void WorldFixture::CheckGIPyramid()
+	{
+		using cs::shader_test::Surface;
+		using namespace DirectX::PackedVector;
+		using PackedNormal = std::array<std::uint16_t, 2>;
+		using Normal = std::array<std::uint8_t, 2>;
+		constexpr int pitch = 48, width = 39, height = 35;
+		constexpr int w = width * 3 / 4, h = height * 3 / 4;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		cs::features::ssgi::Constants data{};
+		data.TexDim = { float(pitch), float(pitch) };
+		data.RcpTexDim = { 1.f / pitch, 1.f / pitch };
+		data.FrameDim = { float(width), float(height) };
+		data.RcpFrameDim = { 1.f / width, 1.f / height };
+		passes.Constants(1, data);
+		render::SharedDataCB shared{};
+		shared.CameraData = { 12, 4, 8, 48 };
+		passes.Constants(render::kSharedDataSlot, shared);
+
+		const auto pyramid = [&](const cs::shader_test::Defines& flags, const auto& pixels, DXGI_FORMAT input, DXGI_FORMAT output, int activeWidth, int activeHeight) {
+			const auto shader = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Pyramid.cs.hlsl", "main", flags);
+			const D3D11_SUBRESOURCE_DATA initial{ pixels.data(), UINT(pitch * sizeof(pixels[0])) };
+			Surface source(device.Get(), pitch, pitch, input, 0, &initial);
+			std::vector<Surface> levels;
+			ID3D11UnorderedAccessView* targets[5]{};
+			for (int level = 0; level < 5; ++level) {
+				auto& mip = levels.emplace_back(device.Get(), pitch >> level, pitch >> level, output, D3D11_BIND_UNORDERED_ACCESS);
+				targets[level] = mip.uav.Get();
+			}
+			context->CSSetShader(shader.Get(), nullptr, 0);
+			context->CSSetShaderResources(0, 1, source.srv.GetAddressOf());
+			context->CSSetUnorderedAccessViews(0, 5, targets, nullptr);
+			context->Dispatch((activeWidth + 15) / 16, (activeHeight + 15) / 16, 1);
+			ID3D11ShaderResourceView* empty{};
+			ID3D11UnorderedAccessView* unbound[5]{};
+			context->CSSetShaderResources(0, 1, &empty);
+			context->CSSetUnorderedAccessViews(0, 5, unbound, nullptr);
+			context->CSSetShader(nullptr, nullptr, 0);
+			return levels;
+		};
+
+		// Radiance occupies 29x26. Normal and device depth occupy 39x35.
+		// Poison the remaining texels as if the previous frame filled the allocation.
+		const XMFLOAT3PK poison{ 1024, 512, 256 }, uniform{ 1.25f, 2.5f, .375f };
+		std::vector<XMFLOAT3PK> flat(pitch * pitch, poison), field(pitch * pitch, poison);
+		std::vector<PackedNormal> normals(pitch * pitch, { XMConvertFloatToHalf(.125f), XMConvertFloatToHalf(.875f) });
+		std::vector<float> depth(pitch * pitch, 1.f);
+		const auto light = [](int x, int y) -> Pixel {
+			return { float(1 + (x & 1) + x / 16), float(2 + (y & 1) + y / 16), .25f * (1 + x / 8 + y / 8), 0 };
+		};
+		for (int y = 0; y < height; ++y) {
+			for (int x = 0; x < width; ++x) {
+				const int i = y * pitch + x;
+				normals[i] = { XMConvertFloatToHalf(.75f), XMConvertFloatToHalf(.625f) };
+				depth[i] = ((x ^ y) & 1) ? .75f : 0.f;
+				if (x < w && y < h) {
+					flat[i] = uniform;
+					field[i] = XMFLOAT3PK(light(x, y).data());
+				}
+			}
+		}
+		constexpr auto rgb = DXGI_FORMAT_R11G11B10_FLOAT;
+		const auto constant = pyramid({ { "SSGI_RADIANCE", "" } }, flat, rgb, rgb, w, h);
+		const auto varied = pyramid({ { "SSGI_RADIANCE", "" } }, field, rgb, rgb, w, h);
+		const auto encoded = pyramid({ { "SSGI_NORMALS", "" } }, normals, DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8_UNORM, w, h);
+		const auto linear = pyramid({ { "SSGI_DEPTH", "" }, { "LINEAR_FILTER", "" } }, depth, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16_FLOAT, width, height);
+		for (int level = 0; level < 5; ++level) {
+			const int side = 1 << level;
+			const auto a = constant[level].Read<XMFLOAT3PK>(context.Get());
+			const auto b = varied[level].Read<XMFLOAT3PK>(context.Get());
+			const auto n = encoded[level].Read<Normal>(context.Get());
+			const auto z = linear[level].Read<std::uint16_t>(context.Get());
+			for (int y = 0; y < height; y += side) {
+				for (int x = 0; x < width; x += side) {
+					const auto fail = [&](const char* channel) {
+						throw std::runtime_error(std::string("SSGI pyramid ") + channel + " mip " + std::to_string(level) +
+												 " at (" + std::to_string(x / side) + "," + std::to_string(y / side) + ")");
+					};
+					// Average the original footprint, including duplicate edge taps. The
+					// last mip's bottom-right cell spans just 13x10 live radiance texels.
+					const int i = (y / side) * (pitch / side) + x / side;
+					Pixel expected{};
+					float viewDepth = 0;
+					for (int dy = 0; dy < side; ++dy) {
+						for (int dx = 0; dx < side; ++dx) {
+							const auto sample = light(std::min(x + dx, w - 1), std::min(y + dy, h - 1));
+							for (int c = 0; c < 3; ++c)
+								expected[c] += sample[c] / (side * side);
+							const int sx = std::min(x + dx, width - 1), sy = std::min(y + dy, height - 1);
+							viewDepth += (((sx ^ sy) & 1) ? 8.f : 4.f) / (side * side);
+						}
+					}
+					if (XMConvertHalfToFloat(z[i]) != viewDepth)
+						fail("view depth");
+					++samples;
+					if (x >= w || y >= h)
+						continue;
+					if (a[i].v != uniform.v)
+						fail("constant radiance");
+					if (b[i].v != XMFLOAT3PK(expected.data()).v)
+						fail("varying radiance");
+					if (n[i] != Normal{ 191, 159 })
+						fail("normal");
+					samples += 3;
+				}
+			}
+		}
+	}
+
+	void WorldFixture::CheckGIHistory()
+	{
+		using cs::shader_test::Surface;
+		using namespace DirectX::PackedVector;
+		constexpr int pitch = 16, width = 11, height = 9, w = 8, h = 6;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		cs::features::ssgi::Constants data{};
+		data.TexDim = { float(pitch), float(pitch) };
+		data.RcpTexDim = { 1.f / pitch, 1.f / pitch };
+		data.FrameDim = { float(width), float(height) };
+		data.RcpFrameDim = { 1.f / width, 1.f / height };
+		data.GIStrength = 2;
+		data.MaxAccumFrames = 16;
+		passes.Constants(1, data);
+		render::SharedDataCB shared{};
+		shared.RcpPreExposure = .25f;
+		passes.Constants(render::kSharedDataSlot, shared);
+
+		// Bright sky removes the top row, right column and one entire 2x2 footprint.
+		// The left stripe and bottom row retain their fractional coverage.
+		std::vector<XMFLOAT3PK> diffuse(pitch * pitch, XMFLOAT3PK(128, 128, 128));
+		std::vector<float> deviceDepth(pitch * pitch, .5f);
+		std::vector<std::uint16_t> viewDepth(pitch * pitch, XMConvertFloatToHalf(96));
+		for (int y = 0; y < height; ++y) {
+			for (int x = 0; x < width; ++x) {
+				if (y == 0 || x == width - 1 || ((x == 4 || x == 5) && (y == 3 || y == 4)))
+					deviceDepth[y * pitch + x] = 1;
+				else
+					diffuse[y * pitch + x] = XMFLOAT3PK(x == 0 ? 2.f : 0.f, x == 0 ? 0.f : 2.f, y == height - 1 ? 2.f : 0.f);
+			}
+		}
+		viewDepth[2 * pitch + 2] = XMConvertFloatToHalf(17);
+		viewDepth[2 * pitch + 3] = XMConvertFloatToHalf(18);
+		const auto source = [&](DXGI_FORMAT format, const auto& pixels) {
+			const D3D11_SUBRESOURCE_DATA initial{ pixels.data(), UINT(pitch * sizeof(pixels[0])) };
+			return Surface(device.Get(), pitch, pitch, format, 0, &initial);
+		};
+		constexpr auto rgb = DXGI_FORMAT_R11G11B10_FLOAT;
+		const auto scene = source(rgb, diffuse);
+		const auto z = source(DXGI_FORMAT_R16_FLOAT, viewDepth);
+		const auto ndc = source(DXGI_FORMAT_R32_FLOAT, deviceDepth);
+		const auto motion = source(DXGI_FORMAT_R16G16_FLOAT, std::array<std::uint32_t, pitch * pitch>{});
+		Surface radiance(device.Get(), pitch, pitch, rgb, D3D11_BIND_UNORDERED_ACCESS);
+		Surface frames(device.Get(), pitch, pitch, DXGI_FORMAT_R8_UNORM, D3D11_BIND_UNORDERED_ACCESS);
+		ID3D11ShaderResourceView* views[]{ scene.srv.Get(), z.srv.Get(), nullptr, nullptr, motion.srv.Get(), nullptr, nullptr, nullptr, nullptr, nullptr, ndc.srv.Get() };
+		ID3D11UnorderedAccessView* outputs[]{ radiance.uav.Get(), frames.uav.Get() };
+		D3D11_SAMPLER_DESC desc{ D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP };
+		desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		ComPtr<ID3D11SamplerState> point, linear;
+		Check(device->CreateSamplerState(&desc, &point));
+		desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		Check(device->CreateSamplerState(&desc, &linear));
+		ID3D11SamplerState* samplers[]{ point.Get(), linear.Get() };
+		context->CSSetSamplers(0, 2, samplers);
+		context->CSSetShaderResources(0, 11, views);
+		for (const bool temporal : { false, true }) {
+			cs::shader_test::Defines flags{ { "SSGI_HISTORY", "" }, { "GI", "" } };
+			if (temporal)
+				flags.emplace_back("TEMPORAL_DENOISER", "");
+			const auto shader = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Working.cs.hlsl", "main", flags);
+			constexpr Pixel guard{ 16, 32, 64, 1 };
+			for (auto* view : outputs)
+				context->ClearUnorderedAccessViewFloat(view, guard.data());
+			context->CSSetShader(shader.Get(), nullptr, 0);
+			context->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
+			context->Dispatch(2, 2, 1);
+			ID3D11UnorderedAccessView* unbound[2]{};
+			context->CSSetUnorderedAccessViews(0, 2, unbound, nullptr);
+			const auto colors = radiance.Read<XMFLOAT3PK>(context.Get());
+			const auto counts = frames.Read<std::uint8_t>(context.Get());
+			for (int y = 0; y < pitch; ++y) {
+				for (int x = 0; x < pitch; ++x) {
+					const bool active = x < w && y < h;
+					const bool firstPerson = x == 1 && y == 1;
+					const bool sky = x == 3 && y == 2;
+					const float red = x == 0 ? 13.f / 16 : 0;
+					XMFLOAT3PK expected(guard.data());
+					if (active)
+						expected = firstPerson || sky ? XMFLOAT3PK(0, 0, 0) : XMFLOAT3PK(red, 1 - red, y == h - 1 ? .75f : 0.f);
+					// DepthFadeRange is zero, so no previous surface is eligible.
+					const int count = (temporal && active) || firstPerson ? 1 : 255;
+					const int i = y * pitch + x;
+					if (colors[i].v != expected.v || counts[i] != count)
+						throw std::runtime_error(std::string(temporal ? "Temporal" : "Spatial") + " SSGI history mismatch at (" + std::to_string(x) + "," + std::to_string(y) + ")");
+					++samples;
+				}
+			}
+		}
+		ID3D11ShaderResourceView* empty[11]{};
+		ID3D11SamplerState* none[2]{};
+		context->CSSetShaderResources(0, 11, empty);
+		context->CSSetSamplers(0, 2, none);
+		context->CSSetShader(nullptr, nullptr, 0);
+	}
 
 	void CheckLighting(WorldFixture& test)
 	{
@@ -596,6 +946,9 @@ try {
 	CheckDome(test);
 	CheckClouds(test);
 	CheckVolumetricFog(test);
+	test.CheckGIResolve();
+	test.CheckGIPyramid();
+	test.CheckGIHistory();
 	CheckBorders(root);
 	CheckRays(root);
 	std::printf("World shader WARP checks passed (%d samples)\n", test.samples);
