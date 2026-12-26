@@ -37,6 +37,16 @@ namespace cs::features
 		using RT = RE::BSGraphics::RenderTargetID;
 		using cs::render::ComputePasses;
 		using cs::render::CreateComputeTexture;
+		constexpr auto kThreeQuarter = cs::render::PresetLighting::kThreeQuarter;
+
+		constexpr UINT WorkingPixels(UINT a_size, int a_mode)
+		{
+			if (a_mode == kThreeQuarter)
+				return a_size == 0 ? 0 : std::max(1u, a_size * 3 / 4);
+			return a_size >> a_mode;
+		}
+
+		static_assert(WorkingPixels(2560, kThreeQuarter) == 1920 && WorkingPixels(1439, kThreeQuarter) == 1079);
 	}
 
 	ScreenSpaceGI* ScreenSpaceGI::GetSingleton()
@@ -127,6 +137,8 @@ namespace cs::features
 		_working = next;
 		_bounce = next.enableGI;
 		_resolution = next.resolutionMode;
+		_blur = next.enableBlur;
+		_temporal = next.enableTemporalDenoiser;
 	}
 
 	bool ScreenSpaceGI::CompileShaders()
@@ -152,10 +164,26 @@ namespace cs::features
 			auto passDefines = defines;
 			if (i == 0)
 				passDefines.emplace_back("LINEAR_FILTER", "");
-			const auto path = i == 4 && _presetGI ?
-			                      std::filesystem::path(L"Data\\Shaders\\FO4\\ScreenSpaceGI\\Preset.cs.hlsl") :
-			                      std::filesystem::path(L"Data\\Shaders\\ScreenSpaceGI") / files[i];
-			_shaders[i] = cs::util::CompileComputeShader(std::format("SSGI/{}.CS", path.filename().string()), path.c_str(), passDefines);
+			const bool scaled = _presetGI && _working.resolutionMode == kThreeQuarter;
+			const std::filesystem::path local = L"Data\\Shaders\\FO4\\ScreenSpaceGI";
+			auto path = std::filesystem::path(L"Data\\Shaders\\ScreenSpaceGI") / files[i];
+			if (i == 4 && _presetGI) {
+				path = local / "Preset.cs.hlsl";
+				if (scaled)
+					passDefines.emplace_back("THREE_QUARTER_RES", "");
+			} else if (scaled && i == 6) {
+				path = local / "Resolve.cs.hlsl";
+			} else if (scaled && (i == 1 || i == 5)) {
+				path = local / "Working.cs.hlsl";
+				passDefines.emplace_back(i == 1 ? "SSGI_HISTORY" : "SSGI_BLUR", "");
+			} else if (scaled) {
+				path = local / "Pyramid.cs.hlsl";
+				passDefines.emplace_back(i == 0 ? "SSGI_DEPTH" : i == 2 ? "SSGI_RADIANCE" :
+																		  "SSGI_NORMALS",
+					"");
+			}
+			const auto label = scaled ? std::format("ThreeQuarter/{}", std::filesystem::path(files[i]).string()) : path.filename().string();
+			_shaders[i] = cs::util::CompileComputeShader(std::format("SSGI/{}.CS", label), path.c_str(), passDefines);
 			ready &= static_cast<bool>(_shaders[i]);
 		}
 		_recompile = false;
@@ -301,7 +329,7 @@ namespace cs::features
 		data.NumSlices = static_cast<UINT>(_working.numSlices);
 		data.NumSteps = static_cast<UINT>(_working.numSteps);
 		// The preset kernel measures the footprint in working pixels.
-		data.MinScreenRadius = _working.minScreenRadius * (_presetGI ? a_width >> _working.resolutionMode : a_width);
+		data.MinScreenRadius = _working.minScreenRadius * (_presetGI ? WorkingPixels(a_width, _working.resolutionMode) : a_width);
 		data.EffectRadius = (std::max)({ 1.f, _working.aoRadius, _working.giRadius });
 		data.AORadius = _working.aoRadius / data.EffectRadius;
 		data.GIRadius = _working.giRadius / data.EffectRadius;
@@ -385,8 +413,8 @@ namespace cs::features
 		const auto render = cs::render::GetRenderResolution().render;
 		const UINT width = render.width;
 		const UINT height = render.height;
-		const UINT internalWidth = width >> _working.resolutionMode;
-		const UINT internalHeight = height >> _working.resolutionMode;
+		const UINT internalWidth = WorkingPixels(width, _working.resolutionMode);
+		const UINT internalHeight = WorkingPixels(height, _working.resolutionMode);
 		if (!internalWidth || !internalHeight)
 			return;
 		// FO4: dynamic resolution keeps allocation size, so history layout shifts.
@@ -394,6 +422,8 @@ namespace cs::features
 			QueueReset("render_size_change");
 		_lastWorkingSize[0] = internalWidth;
 		_lastWorkingSize[1] = internalHeight;
+		_workingWidth = internalWidth;
+		_workingHeight = internalHeight;
 
 		try {
 			cs::engine::ComputeOMScope scope(context, 8, 2, 6, 2);
@@ -481,9 +511,10 @@ namespace cs::features
 		const auto& pass = Lighting();
 		const bool preset = pass.occlusion.value_or(false);
 		const auto taps = preset && (pass.complexFilter || pass.blur >= 0) ? (pass.complexFilter.value_or(false) ? 8u : 4u) : 0u;
+		const auto defaultMip = _working.resolutionMode == kThreeQuarter ? 0 : _working.resolutionMode;
 		const ConsumerCB data{ a_enabled, a_tiled, _working.enableExperimentalSpecularGI, preset ? pass.amount : 1.f,
 			preset ? pass.indirect : 1.f, preset, preset && pass.combined, preset && !pass.selfIntersecting,
-			_complexAO, static_cast<std::uint32_t>(_sourceMip >= 0 ? _sourceMip : _working.resolutionMode),
+			_complexAO, static_cast<std::uint32_t>(_sourceMip >= 0 ? _sourceMip : defaultMip),
 			pass.blur < 0 ? 1.f : 1.f + pass.blur, taps };
 		_indirect = a_enabled && _working.enableGI ? data.Indirect : 0.f;
 		if (_consumerData == data)
@@ -541,7 +572,31 @@ namespace cs::features
 	void ScreenSpaceGI::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
 		a_sink.Field("bounce_scale", _indirect.load());
-		a_sink.Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("ao_produced", _produced.load()).Field("ao_denoised", _produced && _settings.enableTemporalDenoiser).Field("vanilla_ssao_applied", _vanillaSSAOApplied.load()).Field("bounce_produced", _produced && _bounce.load()).Field("bounce_denoised", _produced && _bounce.load() && _settings.enableBlur).Field("normal_bound", _binds > 0 && _produced).Field("history_valid", _produced && _historyUsed).Field("motion_available", _motionAvailable.load()).Field("temporal_dispatches", static_cast<std::int64_t>(_produced && _settings.enableTemporalDenoiser ? 2 + _settings.enableBlur : 0)).Field("reset_count", static_cast<std::int64_t>(_resetCount.load())).Field("last_reset_reason", std::string_view(_resetReason.load())).Field("tiled_b_available", _tiledAvailable.load()).Field("tiled_lighting_active", _tiled.load()).Field("camera_ready", _cameraReady.load()).Field("camera_origin", std::format("{} {} {}", _origin[0].load(), _origin[1].load(), _origin[2].load())).Field("camera_previous_origin", std::format("{} {} {}", _previousOrigin[0].load(), _previousOrigin[1].load(), _previousOrigin[2].load())).Field("radiance_source_count", static_cast<std::int64_t>(_produced && _bounce.load() ? (_tiled ? 2 : 1) : 0)).Field("composition_binds", static_cast<std::int64_t>(_binds.load())).Field("repeat_callbacks", static_cast<std::int64_t>(_repeats.load())).Field("resolution_mode", static_cast<std::int64_t>(_resolution.load())).Field("generation", static_cast<std::int64_t>(_generation)).Dimensions("working", _width, _height);
+		a_sink.Field("resources_ready", _resourcesReady.load())
+			.Field("resource_init_failed", _failed.load())
+			.Field("ao_produced", _produced.load())
+			.Field("ao_denoised", _produced && _temporal.load())
+			.Field("vanilla_ssao_applied", _vanillaSSAOApplied.load())
+			.Field("bounce_produced", _produced && _bounce.load())
+			.Field("bounce_denoised", _produced && _bounce.load() && _blur.load())
+			.Field("normal_bound", _binds > 0 && _produced)
+			.Field("history_valid", _produced && _historyUsed)
+			.Field("motion_available", _motionAvailable.load())
+			.Field("temporal_dispatches", static_cast<std::int64_t>(_produced && _temporal.load() ? 2 + _blur.load() : 0))
+			.Field("reset_count", static_cast<std::int64_t>(_resetCount.load()))
+			.Field("last_reset_reason", std::string_view(_resetReason.load()))
+			.Field("tiled_b_available", _tiledAvailable.load())
+			.Field("tiled_lighting_active", _tiled.load())
+			.Field("camera_ready", _cameraReady.load())
+			.Field("camera_origin", std::format("{} {} {}", _origin[0].load(), _origin[1].load(), _origin[2].load()))
+			.Field("camera_previous_origin", std::format("{} {} {}", _previousOrigin[0].load(), _previousOrigin[1].load(), _previousOrigin[2].load()))
+			.Field("radiance_source_count", static_cast<std::int64_t>(_produced && _bounce.load() ? (_tiled ? 2 : 1) : 0))
+			.Field("composition_binds", static_cast<std::int64_t>(_binds.load()))
+			.Field("repeat_callbacks", static_cast<std::int64_t>(_repeats.load()))
+			.Field("resolution_mode", static_cast<std::int64_t>(_resolution.load()))
+			.Field("generation", static_cast<std::int64_t>(_generation))
+			.Dimensions("allocated", _width, _height)
+			.Dimensions("working", _produced ? _workingWidth.load() : 0, _produced ? _workingHeight.load() : 0);
 	}
 
 	void ScreenSpaceGI::DrawSettings()

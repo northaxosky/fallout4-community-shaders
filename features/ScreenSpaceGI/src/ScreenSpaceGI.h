@@ -77,7 +77,8 @@ namespace cs::features
 		bool _complexAO = true;
 		int _sourceMip = -1;
 		std::atomic<float> _indirect{ 0 };
-		std::atomic_bool _bounce{ false };
+		std::atomic_bool _bounce{ false }, _blur{ false }, _temporal{ false };
+		std::atomic_uint32_t _workingWidth{ 0 }, _workingHeight{ 0 };
 		std::atomic_int _resolution{ 1 };
 		void ResolveLighting();
 		Resources _textures;

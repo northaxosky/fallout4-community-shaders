@@ -1,5 +1,8 @@
 // Use the shared GI bindings, noise and horizon functions. The preset pass
 // weights each newly blocked sector by its distance from the receiver.
+#ifdef THREE_QUARTER_RES
+#	include "FO4/ScreenSpaceGI/Grid.hlsli"
+#endif
 #define main SharedGI
 #include "ScreenSpaceGI/gi.cs.hlsl"
 #undef main
@@ -21,6 +24,12 @@ namespace PresetGI
 		const float3 eye = normalize(-origin);
 		const float2 noise = SpatioTemporalNoise(pixel, SharedData::FrameCount);
 		const float2 frameScale = FrameDim * RcpTexDim;
+		// Depth starts at display resolution. Normals and radiance start on the working grid.
+#ifdef THREE_QUARTER_RES
+		const float depthBias = log2(FrameDim.x * RCP_OUT_FRAME_DIM.x);
+#else
+		const float depthBias = RES_MIP;
+#endif
 		const float radius = max(MinScreenRadius, EffectRadius / (z * NDCToViewMul.x * RCP_OUT_FRAME_DIM.x));
 		const float occlusionRadius = AORadius * EffectRadius;
 		const float invRadius = rcp(max(occlusionRadius, EPSILON_DIVISION));
@@ -67,7 +76,7 @@ namespace PresetGI
 						continue;
 					}
 					// The offset counts working pixels. Depth starts at display resolution.
-					float mip = clamp(log2(offset) + RES_MIP - 3.3, float(ScreenSpaceGI::SourceMip), 4.0);
+					float mip = clamp(log2(offset) + depthBias - 3.3, float(ScreenSpaceGI::SourceMip), 4.0);
 					float depth = srcWorkingDepth.SampleLevel(samplerPointClamp, sampleUV * frameScale, mip);
 					float3 delta = ScreenToViewPosition(sampleUV, depth) - origin;
 					float d2 = max(dot(delta, delta), EPSILON_LENGTH_SQ);
@@ -77,7 +86,7 @@ namespace PresetGI
 					if (occluder && ScreenSpaceGI::RejectSelf && dot(delta - eye * Thickness, normal) <= 0.0) {
 						// A wall can cross the receiver plane without belonging to the receiver.
 						// Only reject a crossing slab if its normal faces the same hemisphere.
-						float level = max(mip - RES_MIP, 0.0);
+						float level = max(mip - depthBias, 0.0);
 						float3 surface = GBuffer::DecodeNormal(srcNormal.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, level));
 						occluder = dot(surface, normal) <= 0.0;
 					}
@@ -104,7 +113,7 @@ namespace PresetGI
 					lit |= giMask;
 					if (hits) {
 						// Only the depth pyramid starts at display resolution.
-						float level = max(mip - RES_MIP, 0.0);
+						float level = max(mip - depthBias, 0.0);
 						float2 coords = sampleUV * OUT_FRAME_SCALE;
 						float3 source = GBuffer::DecodeNormal(srcNormal.SampleLevel(samplerPointClamp, coords, level));
 						if (dot(origin + delta, source) > 0.0)
