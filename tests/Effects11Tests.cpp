@@ -1353,19 +1353,19 @@ technique11 Draw { PASS(P) }
 		CHECK(Activate("Edits"));
 		auto log = TakeLog();
 		std::cout << "  include outside the preset folder: loaded " << effects.IsPresetLoaded() << '\n';
-		PORT_DIFFERS(effects.IsPresetLoaded(), "T-082 Include escaped the preset folder. Earlier: an include outside the preset folder fails the load. Port: it is skipped with a warning.");
+		CHECK_MSG(Logged(log, "Include path escapes base directory") && Logged(log, "outside.fxh"), "Rejected include has no diagnostic.");
+		PORT_DIFFERS(effects.IsPresetLoaded(), "T-082 The earlier host stopped when an include left the preset folder. Skyrim skips it with a warning.");
 		Write(root / "enbseries" / "enbeffect.fx", "#include \"missing.fxh\"\n" + effect);
 		CHECK(Activate("Edits"));
 		log = TakeLog();
 		std::cout << "  missing include: loaded " << effects.IsPresetLoaded() << '\n';
 		for (const auto& line : log)
 			std::cout << "    " << line.substr(0, 300) << '\n';
-		PORT_DIFFERS(effects.IsPresetLoaded() && std::ranges::none_of(log, [](const std::string& a_line) { return a_line.contains("missing.fxh") && !a_line.starts_with("debug"); }),
-			"T-083 A missing include was ignored. Earlier: a missing include in an active branch fails the load and is named. "
-			"Port: it is skipped with a debug-level log line only; the load fails only if the compiler then misses something.");
+		CHECK(std::ranges::count_if(log, [](const std::string& a_line) { return a_line.contains("Skipping missing include 'missing.fxh'"); }) == 1);
+		PORT_DIFFERS(effects.IsPresetLoaded(), "T-083 The earlier host stopped on a missing active include. The port warns and lets the compiler check the result, as required for REACTOR.");
 		Write(root / "enbseries" / "enbeffect.fx", "#if 0\n#include \"missing.fxh\"\n#endif\n" + effect);
 		CHECK(Activate("Edits"));
-		TakeLog();
+		CHECK(!Logged(TakeLog(), "missing.fxh"));
 		CHECK_MSG(effects.IsPresetLoaded(), "A missing include in an inactive branch stopped the preset.");
 
 		// Nested includes.
@@ -1742,6 +1742,12 @@ string UIGroup = "Options"; string UniqueName = "Profile"; string UIList = "Low,
 #if 0
 #include "absent.fxh"
 #pragma uidefine(int UNUSED < string UIName = "Inactive"; > = 1)
+#pragma uidefine(int PICK < string UIName = "Unused choice"; > = 8)
+#else
+#pragma uidefine(int PICK < string UIName = "Active choice"; > = 4)
+#endif
+#if PICK != 4
+#error Unexpected choice
 #endif
 #define LABEL(x) #x
 )FX";
@@ -1753,6 +1759,8 @@ float3 Tone < string UIName=LABEL(Tint); > = float3(0,0,0);
 string stop < bool UIGroupEnd=true; > = "";
 bool Toggle < string UIName="Toggle"; > = true;
 float Fixed < string UIName="Fixed"; bool UIReadOnly=true; > = 1;
+int Style < string UIName="Style"; string UIList="A, B, C"; > = 1;
+int Level < string UIName="Level"; string UIWidget="Quality"; string UIList="A, B"; > = 1;
 float Skip < string UIName="Skip"; string UIHidden="true"; > = 1;
 int Levels < string UIName="Steps"; int UIMin=0; int UIMax=8; > = 1;
 float3 Colour < string UIName="Colour"; string UIWidget="Color"; > = float3(0,0,0);
@@ -1791,15 +1799,19 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		auto* quality = Labelled(stage, "Quality");
 		auto* mode = Labelled(stage, "Mode");
 		CHECK_MSG(quality && quality->isDefine && Effect::GetVariableIniKey(*quality) == "Profile" && mode && mode->isDefine && mode->dropdownItems.size() == 3, "Missing define dropdown.");
-		PORT_DIFFERS(quality && quality->dropdownItems.empty(),
-			"T-059 Missing define dropdown. Earlier: a UIList alone makes a dropdown. Port: the list is used only with UIWidget=\"Dropdown\" "
-			"(or \"Quality\"), as ENB's documented syntax has it; without it the control is a plain number.");
+		CHECK_MSG(quality && quality->widgetType == Effect::UIWidgetType::Dropdown && quality->dropdownItems.size() == 2 &&
+					  quality->dropdownItems.front() == "Low" && quality->dropdownItems.back() == "High",
+			"An integer define with a list and no widget lost its choices.");
+		const auto* raw = Labelled(stage, "Style");
+		const auto* levels = Labelled(stage, "Level");
+		CHECK(raw && raw->widgetType == Effect::UIWidgetType::Dropdown && raw->dropdownItems.size() == 3);
+		CHECK(levels && levels->widgetType == Effect::UIWidgetType::Quality && levels->dropdownItems.size() == 5 && levels->intMin == -1);
 		auto* fixed = Labelled(stage, "Fixed");
 		auto* skip = Labelled(stage, "Skip");
 		CHECK_MSG(fixed && fixed->isReadOnly && (!skip || skip->isHidden), "Control flags lost.");
-		PORT_DIFFERS(Labelled(stage, "Inactive") != nullptr,
-			"T-061 Inactive branch produced a control. Earlier: a uidefine inside #if 0 is not a control. Port: the pragma scan does not "
-			"evaluate #if, so the control is listed; it has no effect on the compiled shader.");
+		CHECK(!Labelled(stage, "Inactive") && !Labelled(stage, "Unused choice"));
+		const auto* choice = Labelled(stage, "Active choice");
+		CHECK(choice && choice->isDefine && choice->name == "PICK" && choice->intValue == 4 && choice->defaultIntValue == 4);
 		auto* tone = Labelled(stage, "Tint");
 		CHECK_MSG(tone && Effect::GetVariableIniKey(*tone) == "Grade.Tint" && tone->vectorValue[1] == 0.25f, "Grouped component key not normalised.");
 		auto* toggle = Labelled(stage, "Toggle");
@@ -2149,9 +2161,12 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			"A UTF-8 preset with legacy switch words did not enable its effect and weather.");
 		CHECK(settings.GetIgnoreWeatherSystem("BLOOM") && !settings.GetIgnoreWeatherSystemInterior("BLOOM"));
 		CHECK(settings.GetValue<bool>("ForceMinMaxValues", "ADAPTATION"));
-		PORT_DIFFERS(effects.IsPresetLoaded() && !Labelled(effects.enbEffect, "Active") && effects.enbEffect.techniqueDropdown.name == "Technique",
-			"S-011 annotation names. Earlier: uiName, uiGroupBegin, uiDropdownName and uiDefault are read whatever their case. Port: only the documented spelling is read, so here "
-			"the define has no control, the group is not seen and the selector keeps its default name.");
+		const auto& mixed = effects.enbEffect;
+		const auto* enabled = Labelled(effects.enbEffect, "Active");
+		CHECK(effects.IsPresetLoaded() && enabled && enabled->isDefine && enabled->boolValue);
+		CHECK(mixed.techniqueDropdown.name == "Operator" && !mixed.techniqueDropdown.visible && mixed.selectedTechniqueIndex == 1);
+		CHECK(Effect::NormalizeIniKey("Grade  . Hue\t.  ToneY") == "GRADE.HUE.TONEY");
+		CHECK(Effect::NormalizeIniKey("Cloud  density") == "CLOUD  DENSITY");
 
 		// One form at a time, on a value the port registers.
 		struct Form
@@ -2232,9 +2247,10 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		CHECK(shade && other && mode && toggle);
 		if (!(shade && other && mode && toggle))
 			return;
-		PORT_DIFFERS(Effect::GetVariableIniKey(*shade) == "Tone" && Effect::GetVariableIniKey(*other) == "Tone",
-			"T-054 Grouped or mixed-case controls did not reach the shader. Earlier: the controls are keyed Grade.Hue.Tone and Grade.Tone and read 0.5 and 0.8. Port: the group "
-			"markers of this fixture (an annotation spread over three lines, and two declarations on one line) are not matched, so both are keyed Tone and read 0.9.");
+		const auto* root = Control(stage, "Root");
+		CHECK(Effect::GetVariableIniKey(*shade) == "Grade.Hue.Tone" && Near(shade->vectorValue[1], .5f));
+		CHECK(Effect::GetVariableIniKey(*other) == "Grade.Tone" && Near(other->vectorValue[1], .8f));
+		CHECK(root && Effect::GetVariableIniKey(*root) == "Tone" && Near(root->vectorValue[1], .9f));
 		CHECK_MSG(mode->intValue == 2, "Mode=3x should keep the integer default.");
 		CHECK_MSG(!toggle->boolValue, "Toggle=nO was not read as false.");
 		const auto* active = Labelled(stage, "Active");
@@ -2265,6 +2281,7 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		const auto draw = [&](float a_bloom, float a_lens, const char* a_case) {
 			const auto frame = Render(&scene);
 			std::cout << "  " << a_case << ": " << Text(First(frame)) << ", expected (" << a_bloom << ", " << a_lens << ")\n";
+			CHECK_MSG(Near(First(frame).b, .4f, .002f), "Grouped controls should produce 0.5 + 0.8 - 0.9 in blue.");
 			CHECK_MSG(frame.drawn && Near(First(frame).r, a_bloom, 0.002f) && Near(First(frame).g, a_lens, 0.002f), "Bloom and lens did not respect their weather switches.");
 		};
 		draw(0.1f, 0.4f, "exterior");
