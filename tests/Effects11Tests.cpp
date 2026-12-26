@@ -3,6 +3,7 @@
 
 #include "ENBExtender.h"
 #include "ENBHelper.h"
+#include "Editor/SettingAccess.h"
 #include "EffectManager.h"
 #include "LightingSettings.h"
 #include "MaterialSettings.h"
@@ -2658,6 +2659,8 @@ technique11 Draw { PASS(P) }
 		expect("pack:Bundle", 0.625f);
 		CHECK(presets.GetOverridesFolder() == overrideRoot / "Presets" / "Bundle");
 		CHECK(E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && E11Handoff::IsE11SettingHandedOff("EFFECT", "EnableCloudShadows"));
+		const auto* cloudToggle = SettingManager::GetSingleton().GetSettingInfo("EnableCloudShadows", "EFFECT");
+		CHECK(cloudToggle && !Effects11UI::GetSettingAccess(*cloudToggle).editable);
 		CHECK(!E11Handoff::IsE11SettingHandedOff("IMAGEBASEDLIGHTING") && E11Handoff::ToManifest().size() == 1);
 		CHECK(!presets.SwitchPreset("pack:Outside") && !presets.SwitchPreset("pack:Disabled"));
 		expect("pack:Bundle", 0.625f);
@@ -3572,6 +3575,45 @@ Amount=0.75
 		}
 	}
 
+	void TestRainEdits()
+	{
+		ResetWorld();
+		WritePreset("Rain", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableBloom=false\n[RAIN]\nEnable=false\nMotionStretch=0.25\n",
+			{ { "enbeffect.fx", ConstantEffect }, { "enbpresetoverlays/Test.ini", "[OVERLAYINFO]\nUIName=Test\nAmountMin=0\nAmountMax=1\n" } });
+		CHECK(Activate("Rain"));
+		auto& settings = SettingManager::GetSingleton();
+		auto& overlays = Overlays::Manager::GetSingleton();
+		const auto editable = [&](const char* key, const char* section = "RAIN") {
+			const auto* setting = settings.GetSettingInfo(key, section);
+			CHECK(setting);
+			return setting && Effects11UI::GetSettingAccess(*setting).editable;
+		};
+		CHECK(settings.IsCategoryExteriorOnly("RAIN"));
+		CHECK(editable("Enable") && editable("MotionStretch") && editable("MotionTransparency"));
+		CHECK(!editable("Amount", "BLOOM"));
+		CHECK(!E11Materials::Resolve(settings, false).drops);
+
+		settings.SetValue<bool>(settings.GetSettingID("Enable", "RAIN"), true);
+		TimeOfDayValue stretch;
+		std::ranges::fill(stretch.values, .65f);
+		settings.SetValue<TimeOfDayValue>(settings.GetSettingID("MotionStretch", "RAIN"), stretch);
+		CHECK(overlays.SavePreset());
+		CHECK(PresetManager::GetSingleton().ReloadActive());
+		const auto scene = Flat(8);
+		CHECK(Render(&scene).drawn);
+		const auto outside = E11Materials::Resolve(settings, false);
+		CHECK(outside.drops && Near(outside.stretch, .65f));
+		CHECK(!E11Materials::Resolve(settings, true).drops);
+		CHECK(overlays.FindOverlay("Test.ini") && overlays.FindOverlay("Test.ini")->HasAmountSlider());
+		overlays.SetEditTarget("Test.ini");
+		overlays.SetAmount("Test.ini", 0);
+		CHECK(overlays.AllRowsLocked() && !editable("Enable") && !editable("MotionStretch"));
+		overlays.SetEditTarget({});
+		CHECK(editable("Enable") && editable("MotionStretch"));
+		RemovePreset("Rain");
+		ResetWorld();
+	}
+
 	void TestWorldSettings()
 	{
 		std::cout << "World settings\n";
@@ -4049,6 +4091,7 @@ int main(int a_argc, char** a_argv)
 		{ "missing preset INI", [] { TestMissingPresetIni(); } },
 		{ "preset loading", [] { TestPresetLoading(); } },
 		{ "weather files", [] { TestWeatherFiles(); } },
+		{ "rain edits", [] { TestRainEdits(); } },
 		{ "world settings", [] { TestWorldSettings(); } },
 		{ "lighting settings", [] { TestLightingSettings(); } },
 		{ "shader syntax", [] { TestShaderSyntax(); } },
