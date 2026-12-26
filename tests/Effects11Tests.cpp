@@ -1324,7 +1324,87 @@ technique11 Draw { PASS(P) }
 		std::cout << "  postpass read bloom, lens, adaptation as " << Text(First(frame)) << '\n';
 		CHECK_MSG(frame.drawn && Near(First(frame).r, 0.25f) && Near(First(frame).g, 0.75f) && Near(First(frame).b, 0.125f),
 			"A postpass could not read bloom, lens or adaptation.");
+		effects.enbLens.selectedTechniqueIndex = 0;
+		const auto off = Render(&scene);
+		CHECK(off.drawn && Near(First(off).r, 0.25f) && Near(First(off).g, 0) && Near(First(off).b, 0.125f));
 		RemovePreset("Inputs");
+		ResetWorld();
+	}
+
+	// The lens has a no-draw selection independent of EnableLens. Read both bindings across live switches.
+	void TestLensTechnique()
+	{
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		auto& lens = effects.enbLens;
+		const std::string shader = std::string(CommonFxh) + R"(
+Texture2D TextureDepth;
+float4 ReadDepth() : SV_Target { return TextureDepth.Load(int3(0,0,0)).r; }
+float4 Tint() : SV_Target { return 0.75; }
+technique11 Focus <string UIName="Focus";> { PASS(ReadDepth) }
+technique11 Glow <string UIName="Glow"; bool UIDefault=true;> { PASS(Tint) }
+technique11 Invalid <string UIName="Invalid";> { pass Bad { SetPixelShader(NULL); } }
+)";
+		const std::string main = std::string(CommonFxh) + R"(
+Texture2D TextureLens;
+float4 ReadLens() : SV_Target { return float4(TextureLens.Load(int3(0,0,0)).r, 0, 0, 1); }
+technique11 Draw <string UIName="Draw";> { PASS(ReadLens) }
+)";
+		const std::string post = std::string(CommonFxh) + R"(
+Texture2D TextureLens;
+float4 ReadBoth() : SV_Target { return float4(TextureColor.Load(int3(0,0,0)).r, TextureLens.Load(int3(0,0,0)).r, 0.5, 1); }
+technique11 Draw { PASS(ReadBoth) }
+)";
+		WritePreset("LensSelection", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableLens=true\nEnablePostPassShader=true\n",
+			{ { "enblens.fx", shader }, { "enbeffect.fx", main }, { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nTECHNIQUE=0\n" }, { "enbeffectpostpass.fx", post } });
+		const auto root = PresetRoot("LensSelection");
+		const auto before = HashTree(root);
+		CHECK(Activate("LensSelection"));
+		PrintLog("  load: ");
+		CHECK(lens.GetSelectedTechnique() == "Glow" && effects.enbEffect.GetSelectedTechnique() == "Draw");
+		const auto scene = Flat(8);
+		const auto depth = MakeTexture(8, 4, DXGI_FORMAT_R32_FLOAT, [](std::uint32_t, std::uint32_t) { return Pixel{ 0.25f, 0, 0, 1 }; });
+		const auto draw = [&](float a_expected, bool a_depth = false) {
+			CHECK(SettingManager::GetSingleton().GetValue<bool>("EnableLens", "EFFECT"));
+			CHECK(effects.NeedsDepth() == a_depth);
+			const auto frame = Render(&scene, a_depth ? &depth : nullptr);
+			CHECK_MSG(frame.drawn && Near(First(frame).r, a_expected) && Near(First(frame).g, a_expected) && Near(First(frame).b, 0.5f),
+				"The main effect and postpass must see the current lens selection.");
+			CHECK(lens.HasOutput() == (a_expected != 0));
+		};
+		draw(0.75f);
+		lens.selectedTechniqueIndex = 1;
+		draw(0.25f, true);
+		lens.selectedTechniqueIndex = 0;
+		draw(0);
+		lens.selectedTechniqueIndex = 1;
+		draw(0.25f, true);
+		lens.selectedTechniqueIndex = 3;
+		CHECK(!Render(&scene).drawn);
+		lens.selectedTechniqueIndex = 0;
+		draw(0);
+		CHECK(Overlays::Manager::GetSingleton().SavePreset());
+		const auto overrides = UserOverrides("LensSelection");
+		CHECK(fs::exists(overrides) && ReadFile(overrides).contains("technique=0"));
+		CHECK(Activate("LensSelection"));
+		CHECK(lens.GetSelectedTechnique().empty());
+		draw(0);
+		lens.selectedTechniqueIndex = 1;
+		CHECK(PresetManager::GetSingleton().RevertActive() && lens.GetSelectedTechnique().empty());
+		lens.selectedTechniqueIndex = 1;
+		CHECK(Overlays::Manager::GetSingleton().SavePreset());
+		CHECK(fs::exists(overrides) && ReadFile(overrides).contains("technique=1"));
+		CHECK(Activate("LensSelection") && lens.GetSelectedTechnique() == "Focus");
+		const auto selection = [&](const char* a_value, const char* a_technique) {
+			Write(overrides, std::string("[enblens.fx]\r\ntechnique=") + a_value + "\r\n");
+			CHECK(Activate("LensSelection") && lens.GetSelectedTechnique() == a_technique);
+		};
+		selection("1.5", "Glow");
+		selection("-1", "Focus");
+		selection("0", "");
+		CHECK(HashTree(root) == before);
+		fs::remove(overrides);
+		RemovePreset("LensSelection");
 		ResetWorld();
 	}
 
@@ -4053,7 +4133,8 @@ technique11 Draw1 { PASS(Show) }
 			CHECK(effects.enbEffectPostPass.GetSelectedTechnique() == (a_name == "Candy" ? "Sharp" : "SweetFX"));
 			if (a_name == "DECENT") {
 				CHECK(effects.enbDepthOfField.GetImageTechnique() == "DOF" && effects.NeedsDepth());
-				CHECK(effects.enbBloom.GetSelectedTechnique() == "MultiPassBloom" && effects.enbBloom.HasOutput() && effects.enbLens.HasOutput());
+				CHECK(effects.enbBloom.GetSelectedTechnique() == "MultiPassBloom" && effects.enbBloom.HasOutput());
+				CHECK(settings.GetValue<bool>("EnableLens", "EFFECT") && effects.enbLens.GetSelectedTechnique().empty() && !effects.enbLens.HasOutput());
 			}
 			CHECK(settings.GetValue<bool>("EnablePostPassShader", "EFFECT"));
 			settings.SetValue<bool>(settings.GetSettingID("EnablePostPassShader", "EFFECT"), false);
@@ -4126,6 +4207,7 @@ int main(int a_argc, char** a_argv)
 		{ "depth and cursor", [] { TestDepthAndCursor(); } },
 		{ "bloom edges", [] { TestBloomEdges(); } },
 		{ "stage inputs", [] { TestStageInputs(); } },
+		{ "lens technique", [] { TestLensTechnique(); } },
 		{ "overrides", [] { TestOverrides(); } },
 		{ "histories", [] { TestHistory(); } },
 		{ "stage histories", [] { TestStageHistory(); } },
