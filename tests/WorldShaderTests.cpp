@@ -177,7 +177,7 @@ namespace
 		}
 
 		void CheckGIResolve();
-		void CheckGIPyramid();
+		void CheckGIPyramid(int quarters, const char* mode);
 		void CheckGIHistory();
 
 		WorldInputs input;
@@ -351,14 +351,14 @@ namespace
 		run("single pixel", 1, 1, 0);
 	}
 
-	void WorldFixture::CheckGIPyramid()
+	void WorldFixture::CheckGIPyramid(int quarters, const char* mode)
 	{
 		using cs::shader_test::Surface;
 		using namespace DirectX::PackedVector;
 		using PackedNormal = std::array<std::uint16_t, 2>;
 		using Normal = std::array<std::uint8_t, 2>;
 		constexpr int pitch = 48, width = 39, height = 35;
-		constexpr int w = width * 3 / 4, h = height * 3 / 4;
+		const int w = width * quarters / 4, h = height * quarters / 4;
 		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
 		cs::features::ssgi::Constants data{};
 		data.TexDim = { float(pitch), float(pitch) };
@@ -370,7 +370,9 @@ namespace
 		shared.CameraData = { 12, 4, 8, 48 };
 		passes.Constants(render::kSharedDataSlot, shared);
 
-		const auto pyramid = [&](const cs::shader_test::Defines& flags, const auto& pixels, DXGI_FORMAT input, DXGI_FORMAT output, int activeWidth, int activeHeight) {
+		const auto pyramid = [&](cs::shader_test::Defines flags, const auto& pixels, DXGI_FORMAT input, DXGI_FORMAT output, int activeWidth, int activeHeight) {
+			if (mode)
+				flags.emplace_back(mode, "");
 			const auto shader = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Pyramid.cs.hlsl", "main", flags);
 			const D3D11_SUBRESOURCE_DATA initial{ pixels.data(), UINT(pitch * sizeof(pixels[0])) };
 			Surface source(device.Get(), pitch, pitch, input, 0, &initial);
@@ -392,7 +394,7 @@ namespace
 			return levels;
 		};
 
-		// Radiance occupies 29x26. Normal and device depth occupy 39x35.
+		// Only radiance is already on the reduced grid.
 		// Poison the remaining texels as if the previous frame filled the allocation.
 		const XMFLOAT3PK poison{ 1024, 512, 256 }, uniform{ 1.25f, 2.5f, .375f };
 		std::vector<XMFLOAT3PK> flat(pitch * pitch, poison), field(pitch * pitch, poison);
@@ -430,7 +432,7 @@ namespace
 												 " at (" + std::to_string(x / side) + "," + std::to_string(y / side) + ")");
 					};
 					// Average the original footprint, including duplicate edge taps. The
-					// last mip's bottom-right cell spans just 13x10 live radiance texels.
+					// final mip contains a truncated source rectangle on both axes.
 					const int i = (y / side) * (pitch / side) + x / side;
 					Pixel expected{};
 					float viewDepth = 0;
@@ -1010,7 +1012,10 @@ try {
 	CheckClouds(test);
 	CheckVolumetricFog(test);
 	test.CheckGIResolve();
-	test.CheckGIPyramid();
+	test.CheckGIPyramid(4, nullptr);
+	test.CheckGIPyramid(3, "THREE_QUARTER_RES");
+	test.CheckGIPyramid(2, "HALF_RES");
+	test.CheckGIPyramid(1, "QUARTER_RES");
 	test.CheckGIHistory();
 	CheckBorders(root);
 	CheckRays(root);
