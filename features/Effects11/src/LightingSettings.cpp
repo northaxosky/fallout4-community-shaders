@@ -169,6 +169,7 @@ cs::render::PresetLighting E11Lighting::Resolve(SettingManager& a_settings, bool
 	pass.samplingQuality = Quality(a_settings.GetValue<float>("SamplingQuality", "SSAO_SSIL"));
 	pass.samplingRange = a_settings.GetValue<float>("SamplingRange", "SSAO_SSIL");
 	pass.sourceMip = Resolution(a_settings.GetValue<float>("SourceTexturesScale", "SSAO_SSIL"));
-	pass.resolution = Resolution(a_settings.GetValue<float>("ResolutionScale", "SSAO_SSIL"));
+	const float scale = a_settings.GetValue<float>("ResolutionScale", "SSAO_SSIL");
+	pass.resolution = scale == 0.75f ? cs::render::PresetLighting::kThreeQuarter : Resolution(scale);
 	return pass;
 }

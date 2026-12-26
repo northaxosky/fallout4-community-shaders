@@ -37,6 +37,8 @@ namespace cs::render
 		float samplingRange = 1;
 		bool combined = false;
 		bool selfIntersecting = true;
+		// Fractional preset scale. Unlike modes 0, 1 and 2, this is not a depth mip.
+		static constexpr int kThreeQuarter = 3;
 		int resolution = -1;
 		bool operator==(const PresetLighting&) const = default;
 	};
