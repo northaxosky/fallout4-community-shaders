@@ -10,7 +10,9 @@ public:
 	virtual void Execute() override;
 
 	virtual void UpdateEffectVariables() override;
-	bool HasOutput() const { return hasOutput; }
+	bool SupportsNoTechnique() const override { return true; }
+	bool IsDisabled() const { return !uiTechniques.empty() && selectedTechniqueIndex == 0; }
+	bool HasOutput() const { return hasOutput && !IsDisabled(); }
 
 private:
 	bool hasOutput = false;
