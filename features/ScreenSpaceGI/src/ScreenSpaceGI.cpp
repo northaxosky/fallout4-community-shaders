@@ -170,7 +170,7 @@ namespace cs::features
 					path = local / "Pyramid.cs.hlsl";
 					const auto* input = i == 0 ? "SSGI_DEPTH" : (i == 2 ? "SSGI_RADIANCE" : "SSGI_NORMALS");
 					passDefines.emplace_back(input, "");
-				} else if (i == 1 || (scaled && i == 5)) {
+				} else if (i == 1 || i == 5) {
 					path = local / "Working.cs.hlsl";
 					passDefines.emplace_back(i == 1 ? "SSGI_HISTORY" : "SSGI_BLUR", "");
 				} else if (i == 4) {

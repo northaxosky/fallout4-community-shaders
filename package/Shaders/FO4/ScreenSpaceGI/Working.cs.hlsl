@@ -60,8 +60,11 @@ void Reproject(uint2 pixel, float2 uv, float depth)
 		[unroll] for (uint i = 0; i < 4; ++i)
 		{
 			const int2 offset = int2(i & 1u, i >> 1u);
+			const int2 tap = base + offset;
+			if (any(tap < 0) || any(tap >= int2(OUT_FRAME_DIM)))
+				continue;
 			const float2 w = lerp(1.0 - f, f, float2(offset));
-			readHistory(depth, world, base + offset, w.x * w.y,
+			readHistory(depth, world, tap, w.x * w.y,
 				ao, y, coCg, ambient, frames, specular, weight);
 		}
 		if (weight > 1e-2) {
@@ -114,7 +117,59 @@ void Reproject(uint2 pixel, float2 uv, float depth)
 #	endif
 }
 #elif defined(SSGI_BLUR)
+#	define main SharedBlur
 #	include "ScreenSpaceGI/blur.cs.hlsl"
+#	undef main
+
+// Keep the shared Poisson kernel. Snap once on the active grid before
+// reading any surface, including the last partial row at odd resolutions.
+[numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {
+	const uint2 size = uint2(OUT_FRAME_DIM);
+	if (any(pixel >= size))
+		return;
+	const float2 frameScale = FrameDim * RcpTexDim;
+	const float2 uv = (pixel + 0.5) * RCP_OUT_FRAME_DIM;
+	const float depth = READ_DEPTH(srcDepth, pixel);
+	const float3 origin = ScreenToViewPosition(uv, depth);
+	const float3 normal = GBuffer::DecodeNormal(FULLRES_LOAD(srcNormalRoughness, pixel, uv * frameScale, samplerLinearClamp).xy);
+
+	float radius = BlurRadius;
+	float angle = Math::HALF_PI;
+#	ifdef TEMPORAL_DENOISER
+	float frames = srcAccumFrames[pixel];
+	radius = lerp(radius, 2.0, rcp(1.0 + frames * 255.0));
+	angle *= 1.0 - 0.8 * sqrt(saturate(frames * 255.0 / MaxAccumFrames));
+#	endif
+	const float2x3 basis = getKernelBasis(normal, normal) * (radius * depth * NDCToViewMul.x * RCP_OUT_FRAME_DIM.x);
+	float4 y = srcIlY[pixel];
+	float2 coCg = srcIlCoCg[pixel];
+	float sum = 1.0;
+	for (uint i = 0; i < 8; ++i) {
+		const float3 sampleView = origin + basis[0] * g_Poisson8[i].x + basis[1] * g_Poisson8[i].y;
+		const float2 projected = FrameBuffer::ViewToUV(sampleView);
+		if (any(projected < 0.0) || any(projected > 1.0))
+			continue;
+		const uint2 tap = min(uint2(projected * OUT_FRAME_DIM), size - 1u);
+		const float2 centre = (tap + 0.5) * RCP_OUT_FRAME_DIM;
+		const float3 position = ScreenToViewPosition(projected, READ_DEPTH(srcDepth, tap));
+		const float3 other = GBuffer::DecodeNormal(FULLRES_LOAD(srcNormalRoughness, tap, centre * frameScale, samplerPointClamp).xy);
+		float weight = GaussianWeight(g_Poisson8[i].z);
+		weight *= saturate(1.0 - abs(dot(normal, position - origin)) * DistanceNormalisation);
+		weight *= 1.0 - saturate(FastMath::acosFast4(saturate(dot(other, normal))) / angle);
+		weight = max(weight, 0.01);
+		y += srcIlY[tap] * weight;
+		coCg += srcIlCoCg[tap] * weight;
+#	ifdef TEMPORAL_DENOISER
+		frames += srcAccumFrames[tap] * weight;
+#	endif
+		sum += weight;
+	}
+	outIlY[pixel] = y / sum;
+	outIlCoCg[pixel] = coCg / sum;
+#	ifdef TEMPORAL_DENOISER
+	outAccumFrames[pixel] = frames / sum;
+#	endif
+}
 #else
 #	error Missing preset GI pass
 #endif
