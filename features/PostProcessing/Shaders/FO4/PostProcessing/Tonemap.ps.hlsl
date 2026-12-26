@@ -134,9 +134,18 @@ float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 texCoor
 	uint glareWidth, glareHeight;
 	PostGlare.GetDimensions(glareWidth, glareHeight);
 	if (glareWidth && glareHeight) {
-		// Local exposure and the camera can leave less light under the source.
-		// A negative correction must not subtract unrelated bloom or flare.
-		highlights += max(PostGlare.Load(int3(position, 0)).rgb, -max(0, scene * localExposure));
+		// Follow the scene's per-band coordinates and transmission. The wave
+		// tail has already been added to the scene and must not be added twice.
+		uint mapWidth, mapHeight, mapBands;
+		PostLens.GetDimensions(mapWidth, mapHeight, mapBands);
+		float3 correction;
+		[branch] if (mapBands == 3 && DiffractionEnabled != 1) {
+			float2 unused;
+			correction = SamplePhysicalLensImage(PostGlare, PostLens, linearClamp, texCoord, unused);
+		} else
+			correction = PostGlare.Load(int3(position, 0)).rgb;
+		// Only the available scene light can be removed, never bloom or flare.
+		highlights += max(correction, -max(0, scene * localExposure));
 	}
 	uint ghostWidth, ghostHeight, bands;
 	TexPhysicalFlare.GetDimensions(ghostWidth, ghostHeight, bands);
