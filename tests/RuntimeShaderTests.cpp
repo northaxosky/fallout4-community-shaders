@@ -146,6 +146,7 @@ namespace
 			{ "PostProcessing/PhysicalLensImaging/diffraction_tail.cs.hlsl", "cs_5_0", {}, {}, "BuildWaveTail" },
 			{ "PostProcessing/PhysicalLensImaging/trace.cs.hlsl", "cs_5_0", {}, {}, "BuildCameraMaps" },
 			{ "PostProcessing/Border/border_clear_mv.cs.hlsl" },
+			{ "FO4/PostProcessing/BorderMotion.cs.hlsl" },
 			{ "PostProcessing/Camera/camera.ps.hlsl", "ps_5_0" },
 			{ "PostProcessing/Camera/camera_finish.ps.hlsl", "ps_5_0" },
 			{ "PostProcessing/CODBloom/bloom.cs.hlsl", "cs_5_0", {}, {}, "CS_Threshold" },
