@@ -177,6 +177,8 @@ namespace
 			++samples;
 		}
 
+		void CheckContactShadow();
+		void CheckGIPrepare();
 		void CheckGIResolve(int mip, const char* mode);
 		void CheckGIFilter();
 		void CheckGIPyramid(int quarters, const char* mode);
@@ -214,6 +216,107 @@ namespace
 		ComPtr<ID3D11Texture2D> target, staging;
 		ComPtr<ID3D11RenderTargetView> rtv;
 	};
+
+	void WorldFixture::CheckContactShadow()
+	{
+		using cs::shader_test::Surface;
+		using Pair = std::array<float, 2>;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		const auto shader = passes.Pixel(shaderRoot, std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "ContactShadow.hlsl", "main",
+			{ { "PSHADER", "1" }, { "FO4CS_SUBSTRATE", "1" } });
+		passes.Triangle(shaderRoot);
+		// The centre is lit with one third transmission. Neighbours carry the opposite signal.
+		std::array<std::array<std::uint8_t, 2>, 81> masks{};
+		masks.fill({ 0, 255 });
+		masks[40] = { 255, 85 };
+		const D3D11_SUBRESOURCE_DATA initial{ masks.data(), 9 * 2 };
+		Surface mask(device.Get(), 9, 9, DXGI_FORMAT_R8G8_UNORM, 0, &initial);
+		Surface result(device.Get(), 1, 1, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_RENDER_TARGET);
+		context->PSSetShaderResources(render::kScreenSpaceShadowsMaskSlot.first, 1, mask.srv.GetAddressOf());
+		const auto run = [&](float centre, float tap, UINT bits, float angle, float visibility, float transmission) {
+			std::array<Pair, 81> depths{};
+			depths.fill({ tap, angle });
+			depths[40][0] = centre;
+			const D3D11_SUBRESOURCE_DATA z{ depths.data(), UINT(9 * sizeof(Pair)) };
+			Surface depth(device.Get(), 9, 9, DXGI_FORMAT_R32G32_FLOAT, 0, &z);
+			render::FO4SharedDataCB shared{};
+			shared.EnabledScreenSpaceShadows = bits;
+			passes.Constants(render::kFO4SharedDataSlot, shared);
+			passes.Draw(shader.Get(), result, depth.srv.Get());
+			const auto pixel = result.Read<Pair>(context.Get()).front();
+			std::printf("Contact depth %.6f/%.6f, flags %u, angle %.3f, received %.6f/%.6f\n", centre, tap, bits, angle, pixel[0], pixel[1]);
+			if (!(std::abs(pixel[0] - visibility) < .0001f && std::abs(pixel[1] - transmission) < .0001f))
+				throw std::runtime_error("Unexpected contact shadow visibility or transmission");
+			++samples;
+		};
+		run(.009f, .009f, 6, 1, .25f, 5.f / 6);
+		run(.99f, .99f, 2, 1, .25f, 5.f / 6);
+		run(.009f, .009f, 0, 1, 1, 1);
+		run(.009f, .009f, 2, 1, 1, 1);
+		run(.009f, .009f, 6, 0, 1, 1);
+		run(.009f, .009f, 6, -.125f, .625f, 11.f / 12);
+		run(.9f, .99f, 2, 1, 1, 1.f / 3);
+		run(.009f, .0099f, 6, 1, 1, 1.f / 3);
+		run(.0099f, .0101f, 6, 1, 1, 1.f / 3);
+		run(.0101f, .0099f, 6, 1, 1, 1.f / 3);
+		run(.01f, .010001f, 6, 1, 1, 1.f / 3);
+		ID3D11ShaderResourceView* empty{};
+		context->PSSetShaderResources(render::kScreenSpaceShadowsMaskSlot.first, 1, &empty);
+	}
+
+	// A tangent-space bump can cross the view horizon on a front-facing primitive.
+	// Test the shipped sphere decode and octahedral output, including hair's distinct path.
+	void WorldFixture::CheckGIPrepare()
+	{
+		using cs::shader_test::Surface;
+		using DirectX::PackedVector::XMConvertHalfToFloat;
+		using Pair = std::array<float, 2>;
+		using Packed = std::array<std::uint16_t, 2>;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		const auto shader = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Prepare.cs.hlsl", "main", { { "FO4CS_SUBSTRATE", "1" }, { "SSGI", "1" } });
+		constexpr std::array slopes{ .49f, .51f, .3f, .4f, .6f, .7f, .8f, .9f, -.75f, 1.f };
+		constexpr UINT count = UINT(slopes.size());
+		std::array<Pair, count> normals{};
+		std::array<Pixel, count> materials{};
+		for (UINT i = 0; i < count; ++i) {
+			const float x = 1.f / std::sqrt(1.f + slopes[i] * slopes[i]);
+			normals[i] = { .5f + x / std::sqrt(8.f * (1.f + slopes[i] * x)), .5f };
+		}
+		materials.back() = { 0, 1, 0, 1.f / 255 };
+		const D3D11_SUBRESOURCE_DATA n{ normals.data(), sizeof(normals) };
+		const D3D11_SUBRESOURCE_DATA m{ materials.data(), sizeof(materials) };
+		Surface normal(device.Get(), count, 1, DXGI_FORMAT_R32G32_FLOAT, 0, &n);
+		Surface surface(device.Get(), count, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, &m);
+		Surface result(device.Get(), count, 1, DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+		cs::features::ssgi::Constants data{};
+		data.NDCToViewAdd = { .5f, 0, 0, 0 };
+		data.TexDim = data.FrameDim = { float(count), 1.f };
+		data.RcpTexDim = data.RcpFrameDim = { 1.f / count, 1.f };
+		passes.Constants(1, data);
+		passes.Constants(render::kFO4SharedDataSlot, render::FO4SharedDataCB{});
+		render::SharedFeatureDataCB settings{};
+		settings.hairSpecularSettings.Enabled = 1;
+		passes.Constants(render::kFeatureDataSlot, settings);
+		for (UINT preset : { 0u, 1u }) {
+			cs::features::ssgi::ConsumerCB consumer{};
+			consumer.Enabled = 1;
+			consumer.Preset = preset;
+			passes.Constants(render::kSsgiConsumerSlot.first, consumer);
+			passes.Dispatch(shader.Get(), result, 8, normal.srv.Get(), surface.srv.Get());
+			const auto values = result.Read<Packed>(context.Get());
+			std::printf("AO preset %u, grazing pair U %.6f/%.6f, hair U %.6f\n", preset, XMConvertHalfToFloat(values[0][0]),
+				XMConvertHalfToFloat(values[1][0]), XMConvertHalfToFloat(values.back()[0]));
+			for (UINT i = 0; i < count; ++i) {
+				// Octahedral packing negates the normal. A vertical strand faces the eye.
+				// The penultimate normal is in the opposite hemisphere, as for an already oriented back face.
+				const float expected = i + 1 == count ? 2.f / 3 : slopes[i] < 0 ? 0.f : .5f - .5f / (1.f + slopes[i]);
+				const float v = slopes[i] < 0 ? 5.f / 7 : .5f;
+				if (!(std::abs(XMConvertHalfToFloat(values[i][0]) - expected) < .001f && std::abs(XMConvertHalfToFloat(values[i][1]) - v) < .001f))
+					throw std::runtime_error("Unexpected prepared AO normal at sample " + std::to_string(i));
+				++samples;
+			}
+		}
+	}
 
 	// Compare the preset resolves with a double precision four-tap
 	// reconstruction. Only the top-left rectangle of each allocation is live.
@@ -1284,6 +1387,8 @@ try {
 	CheckDome(test);
 	CheckClouds(test);
 	CheckVolumetricFog(test);
+	test.CheckContactShadow();
+	test.CheckGIPrepare();
 	test.CheckGIResolve(0, "THREE_QUARTER_RES");
 	test.CheckGIResolve(1, "HALF_RES");
 	test.CheckGIResolve(2, "QUARTER_RES");
