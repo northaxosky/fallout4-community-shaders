@@ -19,17 +19,34 @@ namespace
 	auto* L = cs::log::Get("cs.feature.effects11");
 }
 
+/** @brief Reads a preset setting, including any user override. */
+static bool ReadIniValue(const PresetIni& file, const std::string& section, const std::string& key, std::string& a_out, const char* a_default = "")
+{
+	char buffer[256];
+	const auto length = PresetManager::GetSingleton().GetOverrides().ReadString(section.c_str(), key.c_str(), a_default, buffer, sizeof(buffer), file);
+	if (length == 0)
+		return false;
+	a_out.assign(buffer, length);
+
+	// FO4: older presets put comments after numbers and switches, including quoted values.
+	PresetIni::StripComment(a_out);
+	if (a_out.size() != length && a_out.size() > 1 && (a_out.front() == '"' || a_out.front() == '\'') && a_out.front() == a_out.back())
+		a_out = a_out.substr(1, a_out.size() - 2);
+	return !a_out.empty();
+}
+
 static bool TryParseBool(const std::string& a_value, bool& a_out)
 {
 	std::string s = a_value;
 	s.erase(0, s.find_first_not_of(" \t\r\n"));
 	s.erase(s.find_last_not_of(" \t\r\n") + 1);
-	std::transform(s.begin(), s.end(), s.begin(), ::tolower);
-	if (s == "true" || s == "1") {
+	std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	// FO4: accept the same switch words as the FX controls.
+	if (s == "true" || s == "1" || s == "yes" || s == "on") {
 		a_out = true;
 		return true;
 	}
-	if (s == "false" || s == "0") {
+	if (s == "false" || s == "0" || s == "no" || s == "off") {
 		a_out = false;
 		return true;
 	}
@@ -931,23 +948,16 @@ void SettingManager::LoadFromFile(const std::filesystem::path& filePath)
 		WeatherIgnoreData data;
 		data.category = category;
 
-		// FO4: the user's overrides are read over the author's file.
-		const auto& overrides = PresetManager::GetSingleton().GetOverrides();
-		char buffer[256];
 		// FO4: skin settings opt into weather. A separate interior inherits the exterior switch by default.
 		const bool skin = category == "SUBSURFACESCATTERING";
 		data.ignoreWeatherSystem = skin;
-		overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "", buffer, sizeof(buffer), file);
-		bool parsed;
-		if (TryParseBool(buffer, parsed)) {
-			data.ignoreWeatherSystem = parsed;
-		}
+		std::string value;
+		if (ReadIniValue(file, category, "IgnoreWeatherSystem", value))
+			TryParseBool(value, data.ignoreWeatherSystem);
 
 		data.ignoreWeatherSystemInterior = !skin || data.ignoreWeatherSystem;
-		overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "", buffer, sizeof(buffer), file);
-		if (TryParseBool(buffer, parsed)) {
-			data.ignoreWeatherSystemInterior = parsed;
-		}
+		if (ReadIniValue(file, category, "IgnoreWeatherSystemInterior", value))
+			TryParseBool(value, data.ignoreWeatherSystemInterior);
 
 		weatherIgnoreResults.push_back(std::move(data));
 	}
@@ -1112,18 +1122,6 @@ float3 SettingManager::ComputeColorTimeOfDayInterpolation(const ColorTimeOfDayVa
 	}
 	// Brighter filters take a larger share of the transition, so a dim tinted period fades out sooner
 	return hdrWeighting && weightSum > 0.0f ? blended / weightSum : blended;
-}
-
-/** @brief Reads a raw ini value; returns false if the key is missing or empty. */
-static bool ReadIniValue(const PresetIni& file, const std::string& section, const std::string& key, std::string& a_out)
-{
-	char buffer[256];
-	// FO4: the user's overrides are read over the author's file.
-	DWORD length = PresetManager::GetSingleton().GetOverrides().ReadString(section.c_str(), key.c_str(), "", buffer, sizeof(buffer), file);
-	if (length == 0)
-		return false;
-	a_out.assign(buffer, length);
-	return true;
 }
 
 // FO4: a valid scalar, including a saved slider edit, supersedes the older period keys.
@@ -1327,20 +1325,11 @@ void SettingManager::LoadWeatherIgnoreSettings(const std::filesystem::path& file
 		}
 
 		if (hasWeatherSupport) {
-			// FO4: the user's overrides are read over the author's file.
-			const auto& overrides = PresetManager::GetSingleton().GetOverrides();
-			char buffer1[256];
-			overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "false", buffer1, sizeof(buffer1), file);
-			bool parsed;
-			if (TryParseBool(buffer1, parsed)) {
-				categoryData.ignoreWeatherSystem = parsed;
-			}
-
-			char buffer2[256];
-			overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer2, sizeof(buffer2), file);
-			if (TryParseBool(buffer2, parsed)) {
-				categoryData.ignoreWeatherSystemInterior = parsed;
-			}
+			std::string value;
+			if (ReadIniValue(file, category, "IgnoreWeatherSystem", value, "false"))
+				TryParseBool(value, categoryData.ignoreWeatherSystem);
+			if (ReadIniValue(file, category, "IgnoreWeatherSystemInterior", value, "true"))
+				TryParseBool(value, categoryData.ignoreWeatherSystemInterior);
 		}
 
 		categoryData.lastSavedIgnoreWeatherSystem = categoryData.ignoreWeatherSystem;
