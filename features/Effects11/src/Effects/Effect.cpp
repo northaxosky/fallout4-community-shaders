@@ -150,7 +150,7 @@ std::filesystem::path Effect::GetFilePath() const
 
 bool Effect::Load()
 {
-	std::filesystem::path iniPath = PresetManager::GetSingleton().GetENBSeriesPath() / (GetName() + ".ini");
+	const auto iniPath = PresetManager::GetSingleton().GetSeriesFile(GetName() + ".ini");
 	// FO4: the user's overrides are read over the author's ini, and count when the author shipped none.
 	const auto& overrides = PresetManager::GetSingleton().GetOverrides();
 
@@ -530,7 +530,7 @@ void Effect::Unload()
 
 bool Effect::LoadFXFile()
 {
-	auto filePath = GetFilePath();
+	const auto filePath = PresetManager::GetSingleton().ResolvePresetFile(GetFilePath());
 
 	if (!std::filesystem::exists(filePath)) {
 		filePresent = false;
@@ -558,7 +558,7 @@ bool Effect::LoadFXFile()
 	mainFile.close();
 
 	// FO4: the per-stage settings stay in enbseries even for FX at the preset root.
-	const auto iniFilePath = PresetManager::GetSingleton().GetENBSeriesPath() / (GetName() + ".ini");
+	const auto iniFilePath = PresetManager::GetSingleton().GetSeriesFile(GetName() + ".ini");
 	if (ENBExtender::IsEncryptedSource(sourceCode)) {
 		uiDefines.clear();
 		std::string error;
