@@ -5,6 +5,7 @@
 #include "PhysicalGlare.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
+#include "ShaderPass.h"
 #include "ShaderTestCache.h"
 
 #include <DirectXPackedVector.h>
@@ -1495,6 +1496,60 @@ void main(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : T
 		context->ClearState();
 	}
 
+	// Compare with the active piece of the curve in double precision. The
+	// reference must not evaluate the exponential below the shoulder.
+	void CheckUchimura(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& root)
+	{
+		using cs::shader_test::Surface;
+		using Pixel = std::array<float, 4>;
+		const cs::shader_test::Passes passes{ device, context };
+		const auto shader = passes.Pixel(root, std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "Tonemap.hlsl");
+		passes.Triangle(root);
+		constexpr UINT count = 260;
+		Surface result(device, count, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET);
+		for (auto [start, length] : { std::pair{ .22f, .4f }, { .98f, .5f }, { .99f, .5f }, { .22f, .99f }, { .999f, .99f } }) {
+			for (const bool hdr : { false, true }) {
+				Settings s;
+				s.currentTonemapper = CurveId::kUchimura;
+				s.tonemapParams = { 1, 1, 1, start, length, 1.33f, 0, 0 };
+				Normalize(s);
+				const auto data = MakeGrade(s, hdr ? 203.f : 0.f, 1000.f);
+				passes.Constants(1, data);
+				const double peak = hdr ? 1000. / 203. : 1.;
+				const double cut = start + (peak - start) * length;
+				const auto reference = [&](double x) {
+					if (x >= cut)
+						return peak - (peak - cut) * std::exp((cut - x) / (peak - cut));
+					if (x >= start)
+						return x;
+					const double t = x / start;
+					return std::lerp(start * std::pow(t, 1.33), x, t * t * (3 - 2 * t));
+				};
+				std::array<Pixel, count> inputs{};
+				for (UINT i = 0; i <= 256; ++i)
+					inputs[i].fill(float(i * peak * 2. / 256.));
+				inputs[257] = { .18f, .5f, .9f, 1 };
+				inputs[258] = { float(cut - .0001), float(cut), float(cut + .0001), 1 };
+				inputs[259] = { start - .0001f, start, start + .0001f, 1 };
+				const D3D11_SUBRESOURCE_DATA pixels{ inputs.data(), sizeof(inputs) };
+				const Surface source(device, count, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, &pixels);
+				passes.Draw(shader.Get(), result, source.srv.Get());
+				const auto actual = result.Read<Pixel>(context);
+				std::printf("Uchimura %s start %.3f length %.3f, output %.6f %.6f %.6f\n", hdr ? "HDR" : "SDR", start, length, actual[257][0], actual[257][1], actual[257][2]);
+				for (UINT i = 0; i < count; ++i) {
+					for (int channel = 0; channel < 3; ++channel) {
+						const double value = actual[i][channel];
+						if (!(std::abs(value - reference(inputs[i][channel])) < 4e-6 * peak))
+							throw std::runtime_error("Uchimura reference mismatch at " + std::to_string(inputs[i][channel]));
+						if (i && i <= 256 && value < actual[i - 1][channel])
+							throw std::runtime_error("Uchimura ramp reversed");
+					}
+				}
+			}
+		}
+		context->ClearState();
+	}
+
 	// Point FO4CS_SKYRIM_SHADER_ROOT at a separate upstream Shaders tree containing Common and PostProcessing.
 	// Run the original CSLUTGen specialisations with the same constants and target as FO4's dynamic curve selector.
 	void CompareSkyrimGrades(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11ComputeShader* port,
@@ -1724,6 +1779,7 @@ try {
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
 	Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
+	CheckUchimura(device.Get(), context.Get(), root);
 	std::string error;
 	const auto blob = cs::shader_test::CompileToBlob(root / "FO4/PostProcessing/GradingLUT.cs.hlsl", {}, "cs_5_0", &error, root);
 	if (!blob)

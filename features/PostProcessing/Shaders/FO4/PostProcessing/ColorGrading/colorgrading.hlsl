@@ -364,9 +364,10 @@ float3 UchimuraFilmic(float3 val)
 		   w2 = step(m + l0, val),
 		   w1 = 1.0 - w0 - w2;
 
+	// Below S0 the shoulder has zero weight, but exp can overflow before blending.
 	float3 T = m * pow(val / m, c) + b,           // toe
 		L = m + a * (val - m),                    // linear
-		S = P - (P - S1) * exp(CP * (val - S0));  // shoulder
+		S = P - (P - S1) * exp(min(0.0, CP * (val - S0)));  // shoulder
 
 	val = T * w0 + L * w1 + S * w2;
 
