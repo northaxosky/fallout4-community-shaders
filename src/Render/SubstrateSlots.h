@@ -91,7 +91,24 @@ namespace cs::render
 	inline constexpr SlotBlock kSkyDepthSlot{ SlotKind::kTexture, kSlotPixel, true, 17, { "TexDepthSampler" } };
 
 	// Pixel, by owner.
+	inline constexpr SlotBlock kDropSceneSlot{ SlotKind::kTexture, kSlotPixel, true, 112, { "DropScene" } };
 	inline constexpr SlotBlock kEffectOutputSlot{ SlotKind::kTexture, kSlotPixel, true, 83, { "EffectOutput" } };
+	inline constexpr SlotBlock kGradingLutSlot{ SlotKind::kTexture, kSlotPixel, true, 62, { "GradingLUT" } };
+	inline constexpr SlotBlock kExternalLutSlot{ SlotKind::kTexture, kSlotPixel, true, 78, { "PostLut2D", "PostLut3D" } };
+	inline constexpr SlotBlock kDisplayLutSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 104, { "TexDisplayLut0", "TexDisplayLut1", "TexDisplayLut2", "TexDisplayLut3" } };
+	inline constexpr SlotBlock kFinishingLutSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 108, { "TexFinishingLut0", "TexFinishingLut1", "TexFinishingLut2", "TexFinishingLut3" } };
+	inline constexpr SlotBlock kGradeCurveSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 1, { "ColorCB" } };
+	inline constexpr SlotBlock kPostGradeSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 11, { "PostGradeData" } };
+	inline constexpr SlotBlock kPostInputsSlot{ SlotKind::kTexture, kSlotPixel, true, 63, { "PostBloom", "PostAdaptation" } };
+	inline constexpr SlotBlock kGhostSlot{ SlotKind::kTexture, kSlotPixel, true, 90, { "TexPhysicalFlare", "TexWaveTiles" } };
+	inline constexpr SlotBlock kDiffractionSlot{ SlotKind::kTexture, kSlotPixel, true, 92, { "TexWaveKernel", "TexWaveRegions", "TexWaveSources", "TexWaveTail" } };
+	inline constexpr SlotBlock kDiffractionConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 9, { "DiffractionParameters" } };
+	inline constexpr SlotBlock kPostSceneSlot{ SlotKind::kTexture, kSlotPixel, true, 86, { "PostScene", "PostFlare", "PostLens", "PostGlare" } };
+	inline constexpr SlotBlock kOpticsSlot{ SlotKind::kTexture, kSlotPixel, true, 84, { "PostCamera", "PostDepth" } };
+	inline constexpr SlotBlock kOpticsConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 12, { "PostOptics" } };
+	inline constexpr SlotBlock kPostCompositeSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 3, { "PostCompositeData" } };
+	inline constexpr SlotBlock kLocalExposureSlot{ SlotKind::kTexture, kSlotPixel, true, 80, { "TexLocalExposureLog", "TexLuminanceGrid", "TexBlurredLuminance" } };
+	inline constexpr SlotBlock kLocalExposureConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8, { "LocalExposureCB" } };
 	inline constexpr SlotBlock kCloudShadowsSlot{ SlotKind::kTexture, kSlotPixel, true, 25, { "CloudShadowsTexture" } };
 	inline constexpr SlotBlock kCloudLayerCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 26, { "CloudLayerTexture" } };
 	inline constexpr SlotBlock kHairTangentShiftSlot{ SlotKind::kTexture, kSlotPixel, true, 73, { "TexTangentShift" } };
@@ -152,7 +169,10 @@ namespace cs::render
 		{ "EnvironmentGBufferTexture" } };
 
 	// Compute, by owner.
+	// Far gather borrows CS t17 for a CoC mip. ComputePasses saves and restores t8 to t19.
+	inline constexpr SlotBlock kDofGatherSlot{ SlotKind::kTexture, kSlotCompute, true, 17, { "TexGatherCoC3" } };
 	inline constexpr SlotBlock kLlfTiledSlot{ SlotKind::kTexture, kSlotCompute, false, 8, { "LightLimitFixLights" } };
+	inline constexpr SlotBlock kSssLayersSlot{ SlotKind::kConstantBuffer, kSlotCompute, 0 };
 	inline constexpr SlotBlock kSssConstantsSlot{ SlotKind::kConstantBuffer, kSlotCompute, 1 };
 
 	// Render targets, by owner.
@@ -163,14 +183,16 @@ namespace cs::render
 	// Every named run; ValidateSubstrateSlots checks reflected names against it.
 	inline constexpr std::array kSlotTable{
 		&kSubstrateBuffers, &kCanonicalDepthSlot, &kFullscreenDebugTextureSlot, &kForwardDrawSlot,
-		&kLinearClampSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
+		&kLinearClampSamplerSlot, &kSkyDepthSlot, &kGradingLutSlot, &kExternalLutSlot, &kDisplayLutSlot, &kFinishingLutSlot, &kGradeCurveSlot, &kPostGradeSlot, &kPostInputsSlot, &kPostCompositeSlot, &kLocalExposureSlot, &kLocalExposureConstantsSlot,
+		&kCloudShadowsSlot, &kCloudLayerCubeSlot,
 		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
+		&kOpticsSlot, &kOpticsConstantsSlot, &kPostSceneSlot, &kGhostSlot, &kDiffractionSlot, &kDiffractionConstantsSlot,
 		&kParallaxShadowSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kGBufferViewSlot, &kIblSHSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot, &kVanillaPbrEnvironmentSlot,
-		&kEffectOutputSlot, &kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
+		&kEffectOutputSlot, &kDropSceneSlot, &kDofGatherSlot, &kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
 	};
 }
