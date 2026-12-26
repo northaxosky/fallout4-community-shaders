@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -110,6 +111,9 @@ namespace cs::features
 		bool _queuedThisFrame = false;
 		std::unique_ptr<buffer::Texture2D> _scene;
 		bool _sceneKept = false;
+		// The capture targets are screen size, so idle ones are freed.
+		static constexpr std::uint32_t kIdleFrames = 600;
+		std::optional<std::uint32_t> _captureFrame;
 		std::vector<Readback> _readbacks;
 		std::atomic<RequestId> _requested{ 0 };
 		std::mutex _completionMutex;

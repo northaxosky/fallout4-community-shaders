@@ -25,11 +25,14 @@ namespace cs::buffer
 
 	[[nodiscard]] inline D3D11_BUFFER_DESC ConstantBufferDesc(uint32_t a_size, bool a_dynamic = true)
 	{
+		// UpdateSubresource reads ByteWidth bytes, so a default size is exact.
+		if (!a_dynamic && (a_size == 0 || a_size % 16 != 0))
+			DX::ThrowIfFailed(E_INVALIDARG);
 		D3D11_BUFFER_DESC desc{};
 		desc.Usage = a_dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT;
 		desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 		desc.CPUAccessFlags = a_dynamic ? D3D11_CPU_ACCESS_WRITE : 0;
-		desc.ByteWidth = GetCBufferSize(a_size);
+		desc.ByteWidth = a_dynamic ? GetCBufferSize(a_size) : a_size;
 		return desc;
 	}
 
@@ -57,8 +60,11 @@ namespace cs::buffer
 
 		void Update(void const* a_srcData, size_t a_dataSize)
 		{
+			const bool dynamic = desc.Usage & D3D11_USAGE_DYNAMIC;
+			if (a_dataSize > desc.ByteWidth || (!dynamic && a_dataSize != desc.ByteWidth))
+				DX::ThrowIfFailed(E_INVALIDARG);
 			auto* ctx = reinterpret_cast<ID3D11DeviceContext*>(RE::BSGraphics::GetRendererData()->context);
-			if (desc.Usage & D3D11_USAGE_DYNAMIC) {
+			if (dynamic) {
 				DX::ThrowIfFailed(cs::engine::WriteDiscard(ctx, resource.get(), a_srcData, a_dataSize));
 			} else {
 				ctx->UpdateSubresource(resource.get(), 0, nullptr, a_srcData, 0, 0);

@@ -106,6 +106,40 @@
 #		define DISMEMBERMENT_MEATCUFF 0
 #	endif
 
+// FO4: upstream's mesh exclusions; LOD terrain is LODLANDSCAPE.
+#	if defined(WETNESS_EFFECTS) && !EYE && !TREE_ANIM && !(LOD_LANDSCAPE && !BONE_TINTING) && !PIPBOY_SCREEN && !MENU_SCREEN
+#		define FO4_WETNESS
+// FO4: meat-cuff pixel cells may omit the skinned bit their vertex cell has.
+#		if SKINNED || DISMEMBERMENT_MEATCUFF
+#			define FO4_WETNESS_SKINNED 1
+#		else
+#			define FO4_WETNESS_SKINNED 0
+#		endif
+#		if FO4_WETNESS_SKINNED || GRASS
+#			define FO4_WETNESS_PUDDLES false
+#		else
+#			define FO4_WETNESS_PUDDLES true
+#		endif
+// FO4: hull and domain stay native, so tessellated skins lack a bind pose.
+#		if GRASS || (FO4_WETNESS_SKINNED && TESSELLATE_DISP_HEIGHT)
+#			define FO4_WETNESS_RAIN_FLOW false
+#		else
+#			define FO4_WETNESS_RAIN_FLOW true
+#		endif
+#		if SKIN_TINT || FACE || HAIR
+#			define FO4_WETNESS_SKIN true
+#		else
+#			define FO4_WETNESS_SKIN false
+#		endif
+#		if BLEND && !(HAIR || EYE || SKIN_TINT || INSTANCED || LANDSCAPE || DISMEMBERMENT_MEATCUFF)
+#			define FO4_WETNESS_DECAL
+#		endif
+#	endif
+// FO4: every pair carries the lane, since the PS may omit the skinned bit.
+#	if defined(WETNESS_EFFECTS) && !TESSELLATE_DISP_HEIGHT
+#		define FO4_WETNESS_MODEL_POSITION
+#	endif
+
 // MRT4 alpha carries 1 - vertexAO for SSGI and Skylighting (upstream Masks2.x).
 #	if defined(SSGI) || defined(SKYLIGHTING)
 #		define FO4_PREPASS_VERTEX_AO 1
@@ -137,6 +171,7 @@
 #	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/ShaderFixes.hlsli"
 #	include "FO4/HairSpecularConsumer.hlsli"
+#	include "FO4/WetnessEffectsConsumer.hlsli"
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || DISMEMBERMENT_MEATCUFF)
@@ -144,11 +179,7 @@
 #	endif
 
 // FO4: the engine never draws instanced terrain, so it stays stock.
-#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && LAND_LOD_BLEND && !INSTANCED) || (LOD_LANDSCAPE && !BONE_TINTING))
-#		define TERRAIN_VARIATION_LOD
-#	endif
-
-#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && !INSTANCED) || defined(TERRAIN_VARIATION_LOD) || defined(TERRAIN_VARIATION_MESH))
+#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && !INSTANCED) || defined(TERRAIN_VARIATION_MESH))
 #		include "Common/Random.hlsli"
 #		include "TerrainVariation/TerrainVariation.hlsli"
 #	endif
@@ -448,6 +479,11 @@ float HeightScaleOf(Texture2D<float4> a_texture, SamplerState a_sampler)
 		return 0.0;
 	return a_texture.SampleLevel(a_sampler, 0.5, mips - 1).a < 254.5 / 255.0 ? FO4DepthScale : 0.0;
 }
+// FO4: the host binds the draw's slice alone at t24.
+namespace Permutation
+{
+	static const uint4 HeightPyramidSlices = 0;
+}
 #	endif
 #	if defined(EMAT_OBJECT)
 // FO4: LANDSCAPE is always defined as 0/1; the kernel tests defined().
@@ -460,6 +496,7 @@ struct EMLandscapeInput
 {
 	float4 LandBlendWeights1;
 	float4 LandBlendWeights2;
+	float4 WorldPosition;
 };
 // FO4: no Terrain Helper displacement layers.
 namespace Permutation
@@ -491,6 +528,7 @@ namespace Permutation
 #		define TexLandTHDisp5Sampler g_tLandMaterial[3]
 #		define SampTerrainParallaxSampler g_sLandMaterial[0]
 #		include "ExtendedMaterials/ExtendedMaterials.hlsli"
+#		include "FO4/TerrainParallax.hlsli"
 #		undef PS_INPUT
 #		undef TexColorSampler
 #		undef TexLandColor2Sampler
@@ -541,6 +579,10 @@ struct PS_INPUT
 	float3 normal: TEXCOORD2;
 	float4 curr_pos_u: TEXCOORD3;
 	float4 prev_pos_v: TEXCOORD4;
+#		if defined(FO4_WETNESS_MODEL_POSITION)
+	// Right after the shared prefix, so it keeps the paired VS register.
+	float3 wetModelPosition: TEXCOORD10;
+#		endif
 #		if VC
 	float4 vertexColor: COLOR0;
 #		endif
@@ -634,7 +676,7 @@ struct PS_OUTPUT
 #	if defined(EXTENDED_MATERIALS)
 		float parallaxShadow = 1.0;
 #	endif
-#	if defined(TERRAIN_VARIATION_LOD) || defined(EMAT)
+#	if defined(EMAT)
 		float screenNoise = Random::InterleavedGradientNoise(input.position.xy, SharedData::FrameCount);
 #	endif
 #	if defined(LOD_BLENDING) && (LANDSCAPE || GRASS) && VC
@@ -728,7 +770,12 @@ struct PS_OUTPUT
 		tbnTr[1] = normalize(tbnTr[1]);
 		tbnTr[2] = normalize(tbnTr[2]);
 
-		float2 surfaceHeight = 0;
+#		if defined(FO4_WETNESS)
+		float2 wetnessUv = uv;
+#		endif
+		const float parallaxFarFade = smoothstep(0.75 * ExtendedMaterials::ParallaxCheapDistance, ExtendedMaterials::ParallaxCheapDistance, viewPosition.z);
+		const float parallaxShadowQuality = lerp(ExtendedMaterials::ParallaxNearShadowQuality, ExtendedMaterials::ParallaxFarShadowQuality, parallaxFarFade);
+		float2 surfaceHeight = float2(0.5, 0.0);
 #		if defined(EMAT_LANDSCAPE)
 		DisplacementParams displacementParams[6];
 		displacementParams[0].DisplacementScale = 1.f;
@@ -788,9 +835,8 @@ struct PS_OUTPUT
 			[branch] if (displacementParams.HeightScale > 0.0)
 			{
 				mipLevel = ExtendedMaterials::GetMipLevel(uv, g_tMaterial);
-				uv = ExtendedMaterials::GetParallaxCoords(viewPosition.z, uv, mipLevel, viewDirection, tbnTr, screenNoise, g_tMaterial, g_sMaterial, 3, displacementParams, applyMeshTV, meshOffset, surfaceHeight);
-				const float parallaxShadowQuality = viewPosition.z < ExtendedMaterials::ParallaxCheapDistance ? ExtendedMaterials::ParallaxNearShadowQuality : ExtendedMaterials::ParallaxFarShadowQuality;
-				[branch] if (SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0)
+				uv = ExtendedMaterials::GetParallaxCoords(viewPosition.z, uv, mipLevel, viewDirection, tbnTr, screenNoise, g_tMaterial, g_sMaterial, 3, ExtendedMaterials::HeightSourceMeshParallax, displacementParams, applyMeshTV, meshOffset, surfaceHeight);
+				[branch] if (SharedData::extendedMaterialSettings.EnableShadows)
 				{
 					float sh0;
 #		if defined(TERRAIN_VARIATION_MESH)
@@ -800,7 +846,7 @@ struct PS_OUTPUT
 					sh0 = g_tMaterial.SampleLevel(g_sMaterial, uv, mipLevel).a;
 #		endif
 					const float3 dirLightDirectionTS = mul(tbnTr, SharedData::DirLightDirection.xyz);
-					parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, g_tMaterial, g_sMaterial, 3, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);
+					parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, g_tMaterial, g_sMaterial, 3, ExtendedMaterials::HeightSourceMeshParallax, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);
 				}
 			}
 		}
@@ -811,10 +857,10 @@ struct PS_OUTPUT
 		int landSlices[12] = g_bLandInstances[input.instanceIndex].layerSlices;
 #		endif
 #		if defined(TERRAIN_VARIATION) && !INSTANCED
-		// FO4: lodAlbedoUV is layerUV/48, Skyrim's zw is /96.
+		// FO4: a landscape tile spans 341.33 units, twice Skyrim's.
 		StochasticOffsets sharedOffset = (StochasticOffsets)0;
 		[branch] if (FO4SharedData::EnabledTerrainVariation != 0)
-			sharedOffset = ComputeStochasticOffsets(input.lodAlbedoUV * 0.5, input.position.xy);
+			sharedOffset = ComputeStochasticOffsets((input.curr_pos_u.xy + FrameBuffer::CameraPosAdjust.xy) * 0.5, input.position.xy);
 #		elif defined(EMAT_LANDSCAPE)
 		StochasticOffsets sharedOffset = (StochasticOffsets)0;
 #		endif
@@ -824,6 +870,7 @@ struct PS_OUTPUT
 		EMLandscapeInput landInput;
 		landInput.LandBlendWeights1 = landWeightSum > 0.0 ? input.layerWeights / landWeightSum : input.layerWeights;
 		landInput.LandBlendWeights2 = 0.0;
+		landInput.WorldPosition = input.curr_pos_u;
 		[branch] if (SharedData::extendedMaterialSettings.EnableTerrainParallax)
 		{
 			float mipLevels[6];
@@ -840,43 +887,32 @@ struct PS_OUTPUT
 					.HeightScale *= HeightScaleOf(g_tLandMaterial[heightLayer], g_sLandMaterial[heightLayer]);
 
 			float weights[6];
-			weights[0] = weights[1] = weights[2] = weights[3] = weights[4] = weights[5] = 0.0;
+			weights[0] = landInput.LandBlendWeights1.x;
+			weights[1] = landInput.LandBlendWeights1.y;
+			weights[2] = landInput.LandBlendWeights1.z;
+			weights[3] = landInput.LandBlendWeights1.w;
+			weights[4] = weights[5] = 0.0;
 
 			const bool doTerrainPom = ExtendedMaterials::TerrainHasAnyDisplacement() &&
 		                              ExtendedMaterials::TerrainMaxWeightedHeightScale(landInput, displacementParams) > 0.01;
 			[branch] if (doTerrainPom)
 			{
-				uv = ExtendedMaterials::GetParallaxCoords(landInput, viewPosition.z, uv, mipLevels, terrainMaxTexDim, viewDirection, tbnTr, screenNoise, displacementParams, sharedOffset, surfaceHeight, weights);
-			}
-			else if (SharedData::extendedMaterialSettings.EnableHeightBlending)
-			{
-				float unusedHeight;
-				unusedHeight = ExtendedMaterials::GetTerrainHeight(screenNoise, landInput, uv, mipLevels, displacementParams, 1.0, landInput.LandBlendWeights1, landInput.LandBlendWeights2.xy, sharedOffset, weights);
-			}
-
-			if (SharedData::extendedMaterialSettings.EnableHeightBlending) {
-				input.layerWeights = float4(weights[0], weights[1], weights[2], weights[3]);
-				landInput.LandBlendWeights1 = input.layerWeights;
-			}
-
-			const float terrainDirectionalShadowQuality = viewPosition.z < ExtendedMaterials::ParallaxCheapDistance ? ExtendedMaterials::ParallaxNearShadowQuality : ExtendedMaterials::ParallaxFarShadowQuality;
-			const bool hasTerrainParallaxShadow =
-				viewPosition.z < ExtendedMaterials::ParallaxCheapDistance &&
-				ExtendedMaterials::TerrainHasAnyDisplacement() &&
-				ExtendedMaterials::TerrainMaxWeightedHeightScale(landInput, displacementParams) > 0.01;
-			// FO4: no G-buffer normal yet, so the geometric normal gates the sun angle.
-			const bool sunFacing = dot(tbnTr[2], SharedData::DirLightDirection.xyz) > 0.0;
-			[branch] if ((doTerrainPom || hasTerrainParallaxShadow) && sunFacing && SharedData::extendedMaterialSettings.EnableShadows && terrainDirectionalShadowQuality > 0.0)
-			{
-				float terrainShadowMipLevels[6];
-				[unroll] for (uint terrainMipIndex = 0; terrainMipIndex < 6; terrainMipIndex++)
-					terrainShadowMipLevels[terrainMipIndex] = min(mipLevels[terrainMipIndex], ExtendedMaterials::TerrainParallaxShadowMaxMipLevel);
-				float sh0;
-				if (ExtendedMaterials::ComputeTerrainParallaxShadowBaseHeight(landInput, uv, terrainShadowMipLevels, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, sh0)) {
-					const float3 dirLightDirectionTS = mul(tbnTr, SharedData::DirLightDirection.xyz);
-					parallaxShadow = ExtendedMaterials::EvaluateTerrainDirectionalParallaxShadowMultiplier(landInput, uv, terrainShadowMipLevels, dirLightDirectionTS, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, sh0);
+				ExtendedMaterials::FO4Terrain::Surface surface;
+				uv = ExtendedMaterials::FO4Terrain::GetParallaxCoords(landInput, viewPosition.z, uv, mipLevels, terrainMaxTexDim, viewDirection, tbnTr, screenNoise, displacementParams, sharedOffset, surface, surfaceHeight, weights);
+				// FO4: no G-buffer normal yet, so the geometric normal gates the sun angle.
+				[branch] if (SharedData::extendedMaterialSettings.EnableShadows && dot(tbnTr[2], SharedData::DirLightDirection.xyz) > 0.0)
+				{
+					parallaxShadow = ExtendedMaterials::FO4Terrain::GetDirectionalShadow(surface, uv, mul(tbnTr, SharedData::DirLightDirection.xyz), parallaxShadowQuality, screenNoise);
 				}
 			}
+			else if (SharedData::extendedMaterialSettings.EnableHeightBlending && viewPosition.z < 2048.0)
+			{
+				const float nearBlendToFar = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, viewPosition.z * viewPosition.z);
+				ExtendedMaterials::GetTerrainHeight(screenNoise, landInput, uv, mipLevels, displacementParams, sqrt(saturate(1.0 - nearBlendToFar)), landInput.LandBlendWeights1, landInput.LandBlendWeights2.xy, sharedOffset, weights);
+			}
+
+			if (SharedData::extendedMaterialSettings.EnableHeightBlending)
+				input.layerWeights = float4(weights[0], weights[1], weights[2], weights[3]);
 		}
 #		endif
 #		if defined(TERRAIN_VARIATION) && !INSTANCED
@@ -921,22 +957,8 @@ struct PS_OUTPUT
 		float3 landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, float3(input.lodAlbedoUV, g_bLandInstances[input.instanceIndex].lodSlice))
 	                               .xyz;
 #		elif LAND_LOD_BLEND
-#			if defined(TERRAIN_VARIATION)
-		float3 landLodAlbedo;
-		[branch] if (FO4SharedData::EnabledTerrainVariation == 0)
-			landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, input.lodAlbedoUV).xyz;
-		else[branch] if (SharedData::terrainVariationSettings.enableLODTerrainTilingFix)
-		{
-			// FO4: prepass albedo is raw, so the DiffuseToWorking result is unused.
-			float4 sampledLodLandColor;
-			StochasticSampleLOD(screenNoise, g_tLandLodAlbedo, g_sLandLodAlbedo, input.lodAlbedoUV, sampledLodLandColor);
-			landLodAlbedo = sampledLodLandColor.xyz;
-		}
-		else landLodAlbedo = g_tLandLodAlbedo.SampleBias(g_sLandLodAlbedo, input.lodAlbedoUV, SharedData::MipBias).xyz;
-#			else
 		float3 landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, input.lodAlbedoUV)
 	                               .xyz;
-#			endif
 #		endif
 #		if defined(LOD_BLENDING) && LAND_LOD_BLEND
 		// FO4: applied to the raw sampled LOD albedo; there is no ColorToLinear*VanillaDiffuseColorMult step here.
@@ -981,15 +1003,6 @@ struct PS_OUTPUT
 	MESH_TV_SAMPLE(albedoSample, g_tAlbedo, g_sAlbedo, uv);
 #	else
 	float4 albedoSample = 1.0;
-#	endif
-#	if defined(TERRAIN_VARIATION) && LOD_LANDSCAPE && !BONE_TINTING
-		// FO4: prepass albedo is raw, so the DiffuseToWorking result is unused.
-		[branch] if (FO4SharedData::EnabledTerrainVariation != 0 && SharedData::terrainVariationSettings.enableLODTerrainTilingFix)
-		{
-			float4 sampledLodColor;
-			StochasticSampleLOD(screenNoise, g_tAlbedo, g_sAlbedo, uv, sampledLodColor);
-			albedoSample.xyz = sampledLodColor.rgb;
-		}
 #	endif
 #	if defined(LOD_BLENDING)
 #		if LOD_LANDSCAPE && !BONE_TINTING
@@ -1326,13 +1339,63 @@ struct PS_OUTPUT
 			axisZ = dot(WetnessControl_Spec3_row0.xyz, cutNts);
 		}
 #	endif
+#	if defined(FO4_WETNESS)
+	// FO4: tessellated rows hold the view-projection basis, others the view's.
+#		if TESSELLATE_DISP_HEIGHT
+		float3x3 worldToWet = (float3x3)WorldToClip;
+		float3x3 wetToWorld = FO4Wetness::InverseBasis(worldToWet);
+#		else
+		float3x3 worldToWet = (float3x3)WorldToView;
+		float3x3 wetToWorld = (float3x3)ViewToWorld;
+#		endif
+		FO4Wetness::Inputs wetInputs;
+		// FO4: menu item previews run this shader with their own camera.
+		wetInputs.inWorld = all(WorldToClip[3].xyz == FrameBuffer::CameraViewProj[3].xyz);
+		wetInputs.wetness = WorldWetnessAndRainTransition.x;
+#		if TESSELLATE_DISP_HEIGHT && !PREPASS_MOTION_VECTOR
+		wetInputs.worldPosition = FO4Forward::WorldPosition(input.position.xyz);
+#		else
+		wetInputs.worldPosition = input.curr_pos_u.xyz;
+#		endif
+		wetInputs.viewDepth = input.position.w;
+		wetInputs.shadingNormal = normalize(mul(wetToWorld, float3(axisX, axisY, axisZ)));
+#		if MODELSPACENORMALS
+		wetInputs.vertexNormal = wetInputs.shadingNormal;
+#		else
+		// Basis column 2 is the geometric normal; back faces flip it as nts.z.
+		float3 wetVertexNormal = normalize(mul(wetToWorld, float3(input.tangent.z, input.bitangent.z, input.normal.z)));
+		wetInputs.vertexNormal = input.isFrontFace != 0 ? wetVertexNormal : -wetVertexNormal;
+#		endif
+		wetInputs.firstPerson = FO4Depth::IsFirstPerson(input.position.z);
+#		if defined(FO4_WETNESS_MODEL_POSITION)
+		// FO4: rigid gun parts move with the view, so their beads ride the model too.
+		wetInputs.attachToModel = FO4_WETNESS_SKINNED || wetInputs.firstPerson;
+		wetInputs.modelPosition = wetInputs.attachToModel ? input.wetModelPosition : wetInputs.worldPosition;
+#		else
+		wetInputs.modelPosition = wetInputs.worldPosition;
+		wetInputs.attachToModel = false;
+#		endif
+		wetInputs.skin = FO4_WETNESS_SKIN;
+		wetInputs.puddles = FO4_WETNESS_PUDDLES && !wetInputs.firstPerson;
+		wetInputs.rainFlow = FO4_WETNESS_RAIN_FLOW;
+#		if defined(EMAT)
+		wetInputs.parallaxOffset = WetnessEffects::GetParallaxSampleOffset(uv - wetnessUv, ddx(wetnessUv), ddy(wetnessUv), surfaceHeight.y);
+		wetInputs.surfaceHeight = surfaceHeight;
+#		else
+		wetInputs.parallaxOffset = 0.0;
+		wetInputs.surfaceHeight = float2(0.5, 0.0);
+#		endif
+		FO4Wetness::Surface wet = FO4Wetness::Resolve(wetInputs);
+#	else
+	FO4Wetness::Surface wet = FO4Wetness::Native(WorldWetnessAndRainTransition.x);
+#	endif
 #	if LANDSCAPE
 		float4 landFlags = max(WetnessControl_Spec, 0.0) * input.layerWeights.x + max(WetnessControl_Spec1, 0.0) * input.layerWeights.y;
 		landFlags += max(WetnessControl_Spec2, 0.0) * input.layerWeights.z;
 		landFlags += max(WetnessControl_Spec3, 0.0) * input.layerWeights.w;
-		float fadeScale = WorldWetnessAndRainTransition.x * landFlags.w;
+		float fadeScale = wet.albedo * landFlags.w;
 #	elif !(EYE && COMBINED)
-	float fadeScale = WetnessControl_Spec.w * WorldWetnessAndRainTransition.x;
+	float fadeScale = WetnessControl_Spec.w * wet.albedo;
 #	endif
 
 #	if !HAIR || BLEND
@@ -1343,30 +1406,30 @@ struct PS_OUTPUT
 		float2 target = SpecularParam2_row0.xy;
 		bool2 svScrolls = (target >= 0.0);
 		float2 delta = target - anchor;
-		float2 svRaw = WorldWetnessAndRainTransition.xx * delta + anchor;
+		float2 svRaw = wet.specular.xx * delta + anchor;
 		float2 sval = svScrolls ? (svRaw * anchor) : anchor;
 #		endif
 
 #		if LANDSCAPE
 		float landZ = saturate(landFlags.z);
-		float matZxFade = landZ * WorldWetnessAndRainTransition.x;
+		float matZxFade = landZ * wet.specular;
 		float2 landAux = float2(landFlags.y, landFlags.x);
 		bool2 landAuxPinned = (landAux == -1.0);
-		float2 landAuxGate = landAuxPinned ? 0.0 : WorldWetnessAndRainTransition.xx;
+		float2 landAuxGate = landAuxPinned ? 0.0 : wet.specular.xx;
 		float matZxComp = mad(
-			-WorldWetnessAndRainTransition.x,
+			-wet.specular,
 			landZ,
 			1.0);
 		float lerpedMatX = landMaterial.x * matZxComp + matZxFade;
 		float2 landSval = lerp(sval, landAux, landAuxGate);
 #		elif EYE && COMBINED
 		float eyeZ = saturate(eyeParams.w);
-		float matZxFade = eyeZ * WorldWetnessAndRainTransition.x;
+		float matZxFade = eyeZ * wet.specular;
 		float2 eyeAux = float2(eyeParams.z, eyeParams.y);
 		bool2 eyeAuxPinned = (eyeAux == -1.0);
-		float2 eyeAuxGate = eyeAuxPinned ? 0.0 : WorldWetnessAndRainTransition.xx;
+		float2 eyeAuxGate = eyeAuxPinned ? 0.0 : wet.specular.xx;
 		float matZxComp = mad(
-			-WorldWetnessAndRainTransition.x,
+			-wet.specular,
 			eyeZ,
 			1.0);
 #			if DISMEMBERMENT_MEATCUFF
@@ -1377,10 +1440,10 @@ struct PS_OUTPUT
 		float4 eyeScroll = g_bEyeInstances[input.instanceIndex].scroll;
 		float2 eyeSval = lerp(eyeScroll.xy, eyeAux, eyeAuxGate);
 #		else
-		float matZxFade = WorldWetnessAndRainTransition.x * WetnessControl_Spec.z;
+		float matZxFade = wet.specular * WetnessControl_Spec.z;
 		float matZxComp = mad(
 			-WetnessControl_Spec.z,
-			WorldWetnessAndRainTransition.x,
+			wet.specular,
 			1.0);
 #			if DISMEMBERMENT_MEATCUFF
 		float lerpedMatX = materialX * matZxComp + matZxFade;
@@ -1405,6 +1468,9 @@ struct PS_OUTPUT
 #	endif
 
 		float3 nWorldFromTBN = normalize(float3(axisX, axisY, min(axisZ, 0.0)));
+#	if defined(FO4_WETNESS) && (!HAIR || BLEND)
+		FO4Wetness::ApplyFilmNormal(wet, worldToWet, nWorldFromTBN);
+#	endif
 #	if BLEND
 		output.normalOct.z = -nWorldFromTBN.z;
 #	endif
@@ -1425,19 +1491,24 @@ struct PS_OUTPUT
 		output.material.z = sqrt(
 			g_bEyeInstances[input.instanceIndex].smoothness * 0.02);
 #	else
-	float matGate = (cb2_material_id_and_smoothness.w < 0.0) ? 0.0 : WorldWetnessAndRainTransition.x;
+	float matGate = (cb2_material_id_and_smoothness.w < 0.0) ? 0.0 : wet.specular;
 	bool matUseSpan = cb2_material_id_and_smoothness.y;
 	float matSpan = cb2_material_id_and_smoothness.w - cb2_material_id_and_smoothness.z;
 	float matVal = matUseSpan ? (matGate * matSpan + cb2_material_id_and_smoothness.z) : (matGate * cb2_material_id_and_smoothness.w);
+#		if defined(FO4_WETNESS) && (!HAIR || BLEND)
+	FO4Wetness::ApplyFilm(wet, matVal, output.auxA.x, output.auxA.y);
+#		endif
 	output.material.z = sqrt(matVal * 0.02);
 #	endif
 
 #	if LANDSCAPE
-		output.material.x = (WorldWetnessAndRainTransition.x != 0.0) ? WetnessControl_Reflect.x : 0.0;
+		output.material.x = wet.standingWater ? FO4GBufferViews::StandingWaterMask : (wet.specular != 0.0) ? WetnessControl_Reflect.x :
+	                                                                                                         0.0;
 #	else
 	bool bitB = WetnessControl_Spec.x;
-	bool bitA = WetnessControl_Spec.y && WorldWetnessAndRainTransition.x;
-	output.material.x = (bitB || bitA) ? 1.0 : 0.0;
+	bool bitA = WetnessControl_Spec.y && wet.specular;
+	output.material.x = wet.standingWater ? FO4GBufferViews::StandingWaterMask : (bitB || bitA) ? 1.0 :
+	                                                                                              0.0;
 #	endif
 
 #	if EYE && COMBINED
@@ -1446,6 +1517,10 @@ struct PS_OUTPUT
 #	else
 	output.material.y = cb2_material_id_and_smoothness.x * (1.0 / 255.0);
 	output.material.w = saturate(cb2_material_id_and_smoothness.x);
+#	endif
+#	if defined(WETNESS_EFFECTS) && !BLEND
+		// FO4: MRT2.w has no reader; blends keep it as their blend factor.
+		output.material.w = wet.lightScale;
 #	endif
 
 #	if HAIR && !BLEND
@@ -1516,6 +1591,14 @@ struct PS_OUTPUT
 		output.auxA.w = blendAlpha;
 #		endif
 		output.specTint.w = blendAlpha;
+#		if defined(FO4_WETNESS_DECAL)
+		// FO4: authored values identify liquids, since wetness lowers their spec.
+		float liquid = wet.water ? FO4Wetness::Liquid(auxRoughness * SpecularParam.x, materialSample.x * SpecularParam.y) : 0.0;
+		FO4Wetness::Decal decal = FO4Wetness::ResolveDecal(matVal, liquid, output.auxA.xy, output.auxA.w, wet.filmFacing, input.position.xy);
+		output.material.z = decal.strength;
+		output.material.w *= decal.ownership;
+		output.material.x = FO4Wetness::LiquidMask(liquid, wetInputs.vertexNormal, output.material.x);
+#		endif
 #	else
 #		ifdef FO4_PREPASS_VERTEX_AO
 	// 1 - vertexAO as upstream's Masks2; SSGI composite and Skylighting read it.
@@ -1558,7 +1641,7 @@ struct PS_OUTPUT
 	float eyeFadeFlag = g_bEyeInstances[input.instanceIndex].fadeFlag;
 	bool eyeFadeApplies = (eyeFadeFlag != -1.0);
 	float alphaFade = saturate(
-		1.0 - WorldWetnessAndRainTransition.x * eyeFadeFlag);
+		1.0 - wet.albedo * eyeFadeFlag);
 #	elif !PIPBOY_SCREEN || !ADDITIONAL_ALPHA_MASK
 	bool bypassFade = (WetnessControl_Spec.w == -1.0);
 	float alphaFade = bypassFade ? 1.0 : (1.0 - fadeScale);
@@ -1641,6 +1724,11 @@ struct PS_OUTPUT
 		}
 #		endif
 		output.albedo.xyz *= (WetnessControl_Spec.w == -1.0) ? 1.0 : (1.0 - fadeScale);
+#	endif
+#	if defined(FO4_WETNESS) && (!HAIR || BLEND)
+		output.albedo.xyz = FO4Wetness::WetAlbedo(output.albedo.xyz, wet);
+		// Without an envmap slot the composite adds no cube lobe back.
+		output.albedo.xyz *= output.material.y > 0.5 / 255.0 ? 1.0 - wet.filmReflection : 1.0;
 #	endif
 
 #	if !BLEND
@@ -1751,10 +1839,13 @@ struct PS_OUTPUT
 #		define TREE_PREVIOUS_DISTANCE treeDistance
 #	endif
 
+#	if defined(WETNESS_EFFECTS) && !TESSELLATE_DISP_HEIGHT
+// FO4: skinned rain flow rides the bind pose, upstream's ModelPosition.
+#		define FO4_WETNESS_MODEL_POSITION
+#	endif
+
 #	if defined(GRASS_COLLISION) && GRASS && VC
 #		include "FO4/FO4ShaderData.hlsli"
-// FO4: b5 holds the shared substrate, so the field constants bind at b11.
-#		define GRASS_COLLISION_CBUFFER_REGISTER b11
 #		include "GrassCollision/GrassCollision.hlsli"
 #	endif
 
@@ -2221,6 +2312,9 @@ struct VertexOutput
 	float3 tangentRow2: TEXCOORD2;
 	float4 currentPositionAndU: TEXCOORD3;
 	float4 previousPositionAndV: TEXCOORD4;
+#		if defined(FO4_WETNESS_MODEL_POSITION)
+	float3 wetModelPosition: TEXCOORD10;
+#		endif
 #		if VC
 	float4 color: COLOR0;
 #		endif
@@ -2520,6 +2614,9 @@ VertexOutput main(VertexInput input)
 	float4 position = float4(PlaceMerged(merged, mergedPosition.xyz), 1.0);
 #	else
 	float4 position = float4(input.position.xyz, 1.0);
+#	endif
+#	if defined(FO4_WETNESS_MODEL_POSITION)
+	float3 wetModelPosition = position.xyz;
 #	endif
 
 #	if STRUCTURED_TERRAIN
@@ -2949,6 +3046,9 @@ VertexOutput main(VertexInput input)
 #		endif
 #		if FACE
 	output.eyeIndexSquare = INPUT_EYE_INDEX * INPUT_EYE_INDEX;
+#		endif
+#		if defined(FO4_WETNESS_MODEL_POSITION)
+	output.wetModelPosition = wetModelPosition;
 #		endif
 #		if SKINNED
 	output.tangentRow0 = ProjectBasis(WorldToView_row0.xyz, worldTangent, worldBinormal,

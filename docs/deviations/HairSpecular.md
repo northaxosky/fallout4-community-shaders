@@ -7,6 +7,8 @@
 | Forced | Tangent shift sampled with the mesh UV during lighting | `DFPrepass` reorients the strand to the normal, shifts it and stores it | Deferred lighting has no mesh UV |
 | Forced | Strand direction from the vertex tangent | Strand direction always from FO4's hair flow map in MRT3 | FO4 hair stores its flow direction in the G-buffer |
 | Forced | Base color multiplied by the hair tint color | No tint multiply | FO4's G-buffer albedo is already tinted by the gradient remap |
+| N/A | Vertex color multiplies the hair base color (`GetTintWeight`) | | FO4 gradient hair uses vertex red as the palette row |
+| N/A | Normal and flow read from one map | | FO4 hair has a separate flow map |
 | Divergence | Marschner light ignores the hair texture beyond the base color | Direct and ambient Marschner light scale by MRT0 alpha; hair without a gradient stores 1 there | Gradient-remapped hair keeps its grayscale texel there and FO4's primary hair lobe clamps by it; unmasked, the uncolored R lobe lit each hair card as one sheet |
 | Divergence | Every light evaluates the full Marschner lobes | Lights without FO4's specular flag keep only the scattered diffuse term | FO4 authors which lights cast specular |
 | Divergence | Blended hair shaded with Marschner | Blended hair (soft hairlines, stubble, beards) keeps FO4's non-hair lighting | Its draws alpha-blend MRT3, which holds the hair class and strand direction; the main hair is opaque |

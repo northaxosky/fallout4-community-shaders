@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <type_traits>
 
 namespace cs::engine
@@ -26,7 +27,13 @@ namespace cs::engine
 		DirectX::XMFLOAT4X4 InvShadowProj[N];
 		Splits EndSplitDistances;
 		Splits StartSplitDistances;
+		// Upstream's far cascade for interior windows; FO4 leaves it zero.
+		float DistantEndSplit;
+		std::uint32_t pad0[3];
+		DirectX::XMFLOAT4X4 DistantShadowProj;
 	};
+	static_assert(sizeof(DirectionalShadowLightData<2>) == 352);
+	static_assert(sizeof(DirectionalShadowLightData<3>) == 496);
 
 	// Keeps the upstream cascade blend divide away from a zero-width band.
 	inline constexpr float kMinSunCascadeBlendHalfWidth = 0.5f;

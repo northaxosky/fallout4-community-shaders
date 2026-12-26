@@ -28,7 +28,8 @@ namespace cs::render::forward_draw
 	enum ExtraFlags : std::uint32_t
 	{
 		kInWorld = 1u << 0,
-		kIsSun = 1u << 4
+		kIsSun = 1u << 4,
+		kSourceAlphaBlend = 1u << 8
 	};
 
 	// Mirrors cbuffer PerShader in FO4\Permutation.hlsli.
@@ -59,6 +60,8 @@ namespace cs::render::forward_draw
 		bool inWorld = false;
 		// Sky sun or sun glare, as upstream's IsSun.
 		bool sun = false;
+		// Alpha 0 leaves the target unchanged.
+		bool sourceAlphaBlend = false;
 		float effectRadius = 0.0f;
 	};
 

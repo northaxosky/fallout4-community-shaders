@@ -8,7 +8,7 @@
 
 inline unsigned ParallelThreadCount()
 {
-	return std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+	return std::max(std::thread::hardware_concurrency(), 1u);
 }
 
 // Runs a_body(index) for every index in [0, a_count) across worker threads.

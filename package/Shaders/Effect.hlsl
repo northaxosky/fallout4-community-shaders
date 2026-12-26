@@ -786,6 +786,18 @@ PSOutput main(PSInput input)
 	// Light only pixels that survive the alpha test.
 	FO4_EFFECT_ALPHA_TEST_REF
 	FO4_EFFECT_ALPHA_TEST_TEXTURE
+#			if !defined(PIPBOY_SCREEN)
+	float opacity = baseColor.w;
+#				if !defined(GRAYSCALE_TO_ALPHA)
+	opacity *= PropertyColor.w;
+#				endif
+	// Zero opacity contributes nothing; return keeps any depth write.
+	[branch] if (opacity == 0.0 && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SourceAlphaBlend))
+	{
+		output.Color = 0.0;
+		return output;
+	}
+#			endif
 #		endif
 
 #		if defined(MEMBRANE)

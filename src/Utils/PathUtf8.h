@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace cs::util
 {
@@ -9,5 +10,10 @@ namespace cs::util
 	{
 		const auto encoded = a_path.u8string();
 		return { encoded.begin(), encoded.end() };
+	}
+
+	[[nodiscard]] inline std::filesystem::path PathFromUtf8(std::string_view a_text)
+	{
+		return std::u8string(a_text.begin(), a_text.end());
 	}
 }

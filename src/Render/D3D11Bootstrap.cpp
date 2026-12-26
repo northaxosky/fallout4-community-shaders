@@ -18,6 +18,7 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Utils/CSUtil.h"
+#include "Utils/PathUtf8.h"
 #include "Utils/ShaderCache/CacheStorage.h"
 #include "Utils/ShaderCache/CompilerIdentity.h"
 #include "Utils/ShaderCache/ShaderCache.h"
@@ -80,7 +81,7 @@ namespace cs::d3d11
 				shader_cache::DescribeCompilerIdentityMechanism(
 					identity.mechanism),
 				identity.moduleLength,
-				identity.modulePath.string());
+				util::PathToUtf8(identity.modulePath));
 			// Wine's builtin compiler cannot parse the feature HLSL.
 			auto* ntdll = GetModuleHandleW(L"ntdll.dll");
 			if (ntdll && GetProcAddress(ntdll, "wine_get_version") && identity.fileVersion.major < 10) {
@@ -121,7 +122,7 @@ namespace cs::d3d11
 				counters.stale,
 				counters.rejected,
 				counters.written,
-				shader_cache::DefaultCacheRoot().string(),
+				util::PathToUtf8(shader_cache::DefaultCacheRoot()),
 				shader_cache::DescribeCompilerIdentity(
 					shader_cache::GetD3DCompilerIdentity()));
 		}

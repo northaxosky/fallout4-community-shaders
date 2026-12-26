@@ -106,7 +106,7 @@ namespace cs
 		// Fills the b5 frame block the host built; the b6 and b8 writers cannot reach it.
 		virtual void WriteSharedFrameData(render::SharedDataCB&) {}
 		virtual void OnRuntimeQuarantined(std::string_view, std::string_view) noexcept {}
-		// Fires after IsEnabled() flips; resources stay alive while disabled.
+		// Fires after IsEnabled() flips; resources outlive the flip.
 		virtual void OnEnabledChanged(bool) noexcept {}
 
 		// Defer wrappers until every feature loads.

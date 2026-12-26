@@ -126,7 +126,16 @@ namespace cs::features
 
 	void Screenshot::OnSceneFinal()
 	{
-		if (!_queuedThisFrame || !_settings.captureWithoutInterface)
+		if (!_queuedThisFrame) {
+			if (_captureFrame && engine::GetFrameCount() - *_captureFrame > kIdleFrames) {
+				_captureFrame.reset();
+				_scene.reset();
+				HDRDisplay::GetSingleton()->ReleaseCapture();
+			}
+			return;
+		}
+		_captureFrame = engine::GetFrameCount();
+		if (!_settings.captureWithoutInterface)
 			return;
 		auto* frame = engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
 		auto* context = engine::GetImmediateContext();

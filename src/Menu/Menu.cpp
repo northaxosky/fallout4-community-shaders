@@ -10,6 +10,7 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Utils/CSUtil.h"
+#include "Utils/PathUtf8.h"
 
 #include <format>
 
@@ -172,14 +173,14 @@ namespace cs
 	{
 		const auto cleared = engine::ClearShaderCache(engine::ShaderCacheScope::kMemoryAndDisk);
 		if (!cleared.succeeded) {
-			L->warn("Failed to clear shader cache at '{}': {}", cleared.root.string(), cleared.error);
+			L->warn("Failed to clear shader cache at '{}': {}", util::PathToUtf8(cleared.root), cleared.error);
 			ShowToast(
 				"Failed to clear the shader cache (see log)",
 				4.0,
 				DMUI_STATUS_SEVERITY_ERROR);
 			return;
 		}
-		L->info("Cleared {} shader cache entries from '{}'", cleared.removed, cleared.root.string());
+		L->info("Cleared {} shader cache entries from '{}'", cleared.removed, util::PathToUtf8(cleared.root));
 		ShowToast("Shader cache cleared", 2.5);
 	}
 

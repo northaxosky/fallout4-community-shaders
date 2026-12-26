@@ -86,6 +86,9 @@ namespace cs::features
 		CaptureState CaptureReadiness() const;
 		void CreateOcclusionResources(ID3D11Device* a_device);
 		void CreateProbeResources(ID3D11Device* a_device);
+		// The five probe volumes exist together or not at all.
+		[[nodiscard]] bool EnsureProbeVolumes();
+		void ReleaseProbeVolumes();
 		void CreateDebugResources();
 		FeatureDebugTexture GetOcclusionDebugTexture() const;
 		void LogCaptureSummary(CaptureState a_state, spdlog::level::level_enum a_level = spdlog::level::info);
@@ -120,6 +123,7 @@ namespace cs::features
 		void ResetSkylighting(ID3D11DeviceContext* a_context);
 		// Zenith depth is a DSV in capture; coverage is a UAV in the update.
 		static void UnbindCoverage(ID3D11DeviceContext* a_context);
+		static void UnbindProbes(ID3D11DeviceContext* a_context);
 
 		enum class ProbeState : std::uint8_t
 		{
@@ -153,10 +157,11 @@ namespace cs::features
 		void OnSunShadowRender();
 		CascadeSkip AcquireSunCascades(ProbeCascades& a_cascades);
 		void RenderDebug(ID3D11DeviceContext* a_context);
-		// Healthy with probes created, whether or not the feature is enabled.
+		// Healthy with probe volumes, whether or not the feature is enabled.
 		ID3D11ShaderResourceView* GetBindableProbeArraySRV() const noexcept;
 		enum class Consumer : std::uint8_t
 		{
+			kPrepass,
 			kWater,
 			kEffect,
 			kComposite,
@@ -188,6 +193,10 @@ namespace cs::features
 		std::unique_ptr<cs::buffer::Texture3D> _texProbeCoverage;
 		std::unique_ptr<cs::buffer::Texture3D> _texShadowBitmask;
 		std::unique_ptr<cs::buffer::Texture3D> _texShadowVisibility;
+		static constexpr std::uint32_t kReleaseInteriorFrames = 60;
+		static constexpr std::uint32_t kProbeVolumeRetryFrames = 300;
+		std::uint32_t _interiorFrames = 0;
+		std::optional<std::uint32_t> _probeVolumesFailFrame;
 		winrt::com_ptr<ID3D11SamplerState> _comparisonSampler;
 		winrt::com_ptr<ID3D11ComputeShader> _probeUpdateCompute;
 		std::atomic_bool _probesReady{ false };
@@ -288,6 +297,7 @@ namespace cs::features
 			std::atomic<std::uint64_t> resetsEnable{ 0 };
 			std::atomic<std::uint64_t> resetsTeleport{ 0 };
 			std::atomic<std::uint64_t> debugFrames{ 0 };
+			std::atomic<std::uint64_t> prepassDraws{ 0 };
 			std::atomic<std::uint64_t> waterDraws{ 0 };
 			std::atomic<std::uint64_t> effectDraws{ 0 };
 			std::atomic<std::uint64_t> compositeDraws{ 0 };

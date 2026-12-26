@@ -215,6 +215,9 @@ namespace cs::features
 		std::chrono::steady_clock::time_point _shadowStatsLastDispatch{};
 
 		std::unique_ptr<cs::buffer::Texture2D> _heightTexture;
+		// A long interior stay frees the textures; the way out reloads them.
+		static constexpr std::uint32_t kReleaseFrames = 3600;
+		std::uint32_t _framesWithoutWorldspace = 0;
 		std::unique_ptr<cs::buffer::Texture2D> _shadowTexture;
 		// RendererData has no device during bootstrap.
 		winrt::com_ptr<ID3D11Buffer> _shadowUpdateCB;

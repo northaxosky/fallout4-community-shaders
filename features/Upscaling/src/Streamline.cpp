@@ -19,6 +19,7 @@
 #include "LogThrottle.h"
 #include "Render/Engine.h"
 #include "Render/RendererContext.h"
+#include "Utils/PathUtf8.h"
 
 namespace cs::features
 {
@@ -427,7 +428,7 @@ namespace cs::features
 		pluginPaths[0] = pluginDirAbsoluteW.c_str();
 		pref.pathsToPlugins = pluginPaths;
 		pref.numPathsToPlugins = 1;
-		L->info("Plugin search path: {}", pluginDirAbsolute.string());
+		L->info("Plugin search path: {}", util::PathToUtf8(pluginDirAbsolute));
 
 		pref.engine = sl::EngineType::eCustom;
 		pref.engineVersion = "1.0.0";

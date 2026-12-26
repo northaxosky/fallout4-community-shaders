@@ -58,6 +58,8 @@ namespace
 			{ "DynamicCubemaps/SpecularIrradianceCS.hlsl" },
 			{ "FO4/CubemapPreviewCS.hlsl", "cs_5_0", {}, { Toggle("SINGLE_CHANNEL") } },
 
+			{ "ExtendedMaterials/HeightPyramid.cs.hlsl", "cs_5_0", {}, { { { { "PASS", "0" } }, { { "PASS", "1" } }, { { "PASS", "2" } } } } },
+
 			{ "HDRDisplay/HDROutputCS.hlsl" },
 			{ "HDRDisplay/PqToScRgbCS.hlsl" },
 			{ "HDRDisplay/ScalePS.hlsl", "ps_5_0" },

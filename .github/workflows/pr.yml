@@ -143,7 +143,10 @@ jobs:
           key: ${{ runner.os }}-shader-tests-${{ github.sha }}
           restore-keys: ${{ runner.os }}-shader-tests-
 
-      # Each suite uses every core; overlap only pushes both toward the timeout.
+      # -j 1 serializes compilation too, so build in parallel first.
+      - name: Build shader tests
+        run: xmake build -g shaders
+
       - name: Compile stock and feature shaders
         run: xmake test -g shaders -j 1 --output-on-failure
 

@@ -3,6 +3,7 @@
 #include "ExtendedMaterialsSettings.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "HeightPyramidCache.h"
 #include "ShaderDefines.h"
 
 #include <atomic>
@@ -22,6 +23,7 @@ namespace cs::features
 		std::string GetFeatureSummary() const override { return "Parallax occlusion mapping for objects and terrain."; }
 
 		void Load() override;
+		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		void DrawSettings() override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
@@ -36,8 +38,10 @@ namespace cs::features
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		[[nodiscard]] bool ShadowsActive() const noexcept;
+		void BindHeightPyramid(ID3D11DeviceContext* a_context);
 
 		settings::LiveSettings<extended_materials::kSchema> _live;
 		const Settings& _settings = _live.Get();
+		extended_materials::HeightPyramidCache _heightPyramids;
 	};
 }

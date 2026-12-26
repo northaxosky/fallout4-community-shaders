@@ -4,6 +4,11 @@
 #include "FO4/SphereMapNormal.hlsli"
 
 #ifdef PSHADER
+#	ifdef DYNAMIC_CUBEMAPS
+#		include "FO4/FO4ShaderData.hlsli"
+#		include "FO4/GBufferViews.hlsli"
+#	endif
+
 cbuffer PerFrame : register(b12)
 {
 	row_major float4x4 WorldToView;
@@ -69,6 +74,15 @@ PS_OUTPUT main(PS_INPUT input)
 	bool facing = dot(normal, viewDirection) >= 0;
 
 	float3 worldNormal = mul((float3x3)ViewToWorld, normal);
+#	ifdef DYNAMIC_CUBEMAPS
+	// FO4: puddles share water's flat march; view depth tells them apart there.
+	[branch] if (FO4SharedData::EnabledDynamicCubemaps != 0 && FO4GBufferViews::IsStandingWater(input.TexCoord))
+	{
+		psout.RayStart = 0.0;
+		psout.Depth = -viewPosition.z;
+		return psout;
+	}
+#	endif
 	worldNormal.z *= SSLRParams1.x;
 	normal = normalize(mul((float3x3)WorldToView, normalize(worldNormal)));
 	float3 reflection = reflect(-viewDirection, normal);

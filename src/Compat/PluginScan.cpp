@@ -8,6 +8,7 @@
 #include <Windows.h>
 
 #include "F4SE/Interfaces.h"
+#include "Utils/DirectoryScan.h"
 
 namespace cs::compat
 {
@@ -89,13 +90,14 @@ namespace cs::compat
 	{
 		std::vector<ScannedPlugin> plugins;
 		std::error_code ec;
-		for (std::filesystem::directory_iterator it(a_directory, ec), end; !ec && it != end; it.increment(ec)) {
-			if (!it->is_regular_file(ec) || _wcsicmp(it->path().extension().c_str(), L".dll") != 0)
-				continue;
+		util::ForEachDirectoryEntry(a_directory, ec, [&](const std::filesystem::directory_entry& a_entry) {
+			std::error_code entryEc;
+			if (!a_entry.is_regular_file(entryEc) || _wcsicmp(a_entry.path().extension().c_str(), L".dll") != 0)
+				return;
 			ScannedPlugin plugin;
-			if (Read(it->path(), plugin))
+			if (Read(a_entry.path(), plugin))
 				plugins.push_back(std::move(plugin));
-		}
+		});
 		return plugins;
 	}
 }

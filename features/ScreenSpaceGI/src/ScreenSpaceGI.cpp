@@ -137,7 +137,6 @@ namespace cs::features
 				image.GetImageCount(), image.GetMetadata(), _noise.put()));
 			cs::render::annotation::SetName(_noise.get(), "SSGI/Noise.SRV");
 			_failed = !CompileShaders() || !_prepare;
-			EnsureResources();
 		} catch (const std::exception& e) {
 			_failed = true;
 			L->error("SSGI initialization failed: {}", e.what());
@@ -290,8 +289,14 @@ namespace cs::features
 		_motionAvailable = false;
 		if (const auto resets = cs::render::GetFrameState().resets)
 			QueueReset(cs::render::ResetLabel(resets));
-		if (!IsEnabled())
+		if (!IsEnabled()) {
+			if (_resourcesReady && ++_idleFrames > kReleaseIdleFrames) {
+				_resourcesReady = false;
+				_textures = {};
+			}
 			return;
+		}
+		_idleFrames = 0;
 		if (_recompile && !CompileShaders()) {
 			_failed = true;
 			return;

@@ -31,7 +31,14 @@ function main(target)
             "features/Dynamic Cubemaps/Shaders/DynamicCubemaps/SpecularIrradianceCS.hlsl",
             "features/Dynamic Cubemaps/Shaders/DynamicCubemaps/UpdateCubemapCS.hlsl",
             "features/Dynamic Cubemaps/Shaders/DynamicCubemaps/defaultcubemap.dds",
-            "features/Extended Materials/Shaders/ExtendedMaterials",
+            "features/Extended Materials/Shaders/ExtendedMaterials/ExtendedMaterials.hlsli",
+            "features/Extended Materials/Shaders/ExtendedMaterials/ExtendedMaterialsHeightPyramid.hlsli",
+            "features/Extended Materials/Shaders/ExtendedMaterials/ExtendedMaterialsHeightPyramidLayout.hlsli",
+            "features/Extended Materials/Shaders/ExtendedMaterials/ExtendedMaterialsHeightTrace.hlsli",
+            "features/Extended Materials/Shaders/ExtendedMaterials/ExtendedMaterialsParallaxCore.hlsli",
+            "features/Extended Materials/Shaders/ExtendedMaterials/ExtendedMaterialsTerrain.hlsli",
+            "features/Extended Materials/Shaders/ExtendedMaterials/ExtendedMaterialsTerrainBlend.hlsli",
+            "features/Extended Materials/Shaders/ExtendedMaterials/HeightPyramid.cs.hlsl",
             "features/Grass Collision/Shaders/GrassCollision/CollisionUpdateCS.hlsl",
             "features/Grass Collision/Shaders/GrassCollision/GrassCollision.hlsli",
             "features/HDR Display/Shaders/HDRDisplay/HDROutputCS.hlsl",
@@ -62,7 +69,9 @@ function main(target)
             "features/Volumetric Shadows/Shaders/VolumetricShadows/VolumetricShadows.hlsli",
             "features/Water Effects/Shaders/WaterEffects/watercaustics.dds",
             "features/Water Effects/Shaders/WaterEffects/WaterCaustics.hlsli",
-            "features/Water Effects/Shaders/WaterEffects/WaterParallax.hlsli"
+            "features/Water Effects/Shaders/WaterEffects/WaterParallax.hlsli",
+            "features/Wetness Effects/Shaders/WetnessEffects/optimized-ggx.hlsli",
+            "features/Wetness Effects/Shaders/WetnessEffects/WetnessEffects.hlsli"
         },
         sources = {
             "src/Profiler.h",

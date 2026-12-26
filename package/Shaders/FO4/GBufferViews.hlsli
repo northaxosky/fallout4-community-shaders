@@ -8,5 +8,29 @@ namespace FO4GBufferViews
 	Texture2D<float4> Normal : register(t70);
 	Texture2D<float4> Material : register(t71);
 	Texture2D<float4> Emissive : register(t72);
+	// Prepass MRT2: .x reflection mask, .y envmap slot id, .w wetness light scale.
+	Texture2D<float4> Environment : register(t43);
+
+	// FO4: native masks are zero or one, so a value between marks level water.
+	static const float StandingWaterMask = 0.5;
+
+	bool IsStandingWater(float reflectionMask)
+	{
+		return reflectionMask > 0.1 && reflectionMask < 0.9;
+	}
+
+	// Light passes address the G-buffer by uv; dynamic resolution scales it.
+	int2 Texel(float2 uv)
+	{
+		uint width, height;
+		Environment.GetDimensions(width, height);
+		return int2(uv * float2(width, height));
+	}
+
+	// One texel: filtering native mask edges would read as water.
+	bool IsStandingWater(float2 uv)
+	{
+		return IsStandingWater(Environment.Load(int3(Texel(uv), 0)).x);
+	}
 }
 #endif

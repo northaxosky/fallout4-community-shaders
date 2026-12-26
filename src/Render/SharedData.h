@@ -23,6 +23,8 @@ namespace cs::render
 {
 	void InitializeSharedData(ID3D11Device* a_device, ID3D11DeviceContext* a_context);
 	bool IsSharedDataReady() noexcept;
+	// Real seconds since the last frame; the shared Timer advances by it.
+	[[nodiscard]] float GetRealTimeDelta() noexcept;
 	// Host-owned linear clamp sampler; null until the substrate is initialized.
 	[[nodiscard]] ID3D11SamplerState* GetLinearClampSampler() noexcept;
 	// Host-owned point clamp sampler; null until the substrate is initialized.

@@ -14,7 +14,9 @@
 #include "RE/B/BSRenderPass.h"
 #include "RE/B/BSShaderAccumulator.h"
 #include "RE/B/BSShaderManager.h"
+#include "RE/B/BSShaderProperty.h"
 #include "RE/B/BSSkyShaderProperty.h"
+#include "RE/N/NiAlphaProperty.h"
 
 #include <algorithm>
 #include <utility>
@@ -45,6 +47,19 @@ namespace cs::render::forward_draw
 			return property && (property->skyObjectType == kSun || property->skyObjectType == kSunGlare);
 		}
 
+		bool BlendsBySourceAlpha(RE::BSRenderPass* a_pass) noexcept
+		{
+			using enum RE::NiAlphaProperty::AlphaFunction;
+			const auto* property = a_pass ? a_pass->GetShaderProperty() : nullptr;
+			const auto* geometry = a_pass ? a_pass->GetGeometry() : nullptr;
+			const auto* alpha = geometry ? geometry->GetAlphaProperty() : nullptr;
+			if (!alpha || !property || property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kPremultAlpha))
+				return false;
+			const auto destination = alpha->GetDestBlendMode();
+			return alpha->GetAlphaBlending() && alpha->GetSrcBlendMode() == kSrcAlpha &&
+			       (destination == kInvSrcAlpha || destination == kOne);
+		}
+
 		template <engine::ShaderInjectionTarget Target>
 		void SetupGeometry(RE::BSShader*, RE::BSRenderPass* a_pass) noexcept
 		{
@@ -55,6 +70,7 @@ namespace cs::render::forward_draw
 				.target = Target,
 				.inWorld = engine::IsWorldAccumulator(accumulator),
 				.sun = Target == engine::ShaderInjectionTarget::kBsSky && IsSunDraw(geometry),
+				.sourceAlphaBlend = Target == engine::ShaderInjectionTarget::kEffect && BlendsBySourceAlpha(a_pass),
 				.effectRadius = geometry ? geometry->worldBound.fRadius : 0.0f
 			};
 			t_active = true;
@@ -102,6 +118,8 @@ namespace cs::render::forward_draw
 					next.ExtraShaderDescriptor |= kInWorld;
 				if (t_draw.sun)
 					next.ExtraShaderDescriptor |= kIsSun;
+				if (t_draw.sourceAlphaBlend)
+					next.ExtraShaderDescriptor |= kSourceAlphaBlend;
 				next.EffectRadius = t_draw.effectRadius;
 			}
 			bound = g_buffer.Update(next);
