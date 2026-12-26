@@ -8,6 +8,7 @@
 #include "MaterialSettings.h"
 #include "Overlays/PresetOverlays.h"
 #include "PresetManager.h"
+#include "SceneHandoff.h"
 #include "SettingManager.h"
 #include "TextureManager.h"
 #include "Utils/FileSystem.h"
@@ -15,6 +16,8 @@
 #include "WorldSettings.h"
 
 #include <DirectXTex.h>
+#include <REX/TScopeExit.h>
+#include <winioctl.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -2503,8 +2506,8 @@ technique11 Draw { PASS(P) }
 		payload(pack, "0.375");
 		payload(pack / "effects11", "0.5");
 		payload(pack / "Custom" / "Loose", "0.625", true);
-		Write(pack / "preset.json", R"({"name":"Older name","effects11":{"path":false}})");
-		Write(pack / "Bundle.json", R"({"name":"Selected backend","effects11":{"path":"Custom/Loose"}})");
+		Write(pack / "preset.json", R"({"name":"Older name","effects11":{"path":false},"sceneControl":{"CloudShadows":true,"ImageBasedLighting":true}})");
+		Write(pack / "Bundle.json", R"({"name":"Selected backend","effects11":{"path":"Custom/Loose"},"sceneControl":{"CloudShadows":true,"ImageBasedLighting":"true","PhysicalSky":true}})");
 		payload(packs / "Disabled", "0.75");
 		Write(packs / "Disabled" / "preset.json", R"({"backends":{"effects11":false}})");
 		Write(packs / "Other" / "Other.json", R"({"name":"Other","backends":{"effects11":true}})");
@@ -2556,34 +2559,253 @@ technique11 Draw { PASS(P) }
 		CHECK(presets.SwitchPreset("pack:Bundle"));
 		expect("pack:Bundle", 0.625f);
 		CHECK(presets.GetOverridesFolder() == overrideRoot / "Presets" / "Bundle");
+		CHECK(E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && E11Handoff::IsE11SettingHandedOff("EFFECT", "EnableCloudShadows"));
+		CHECK(!E11Handoff::IsE11SettingHandedOff("IMAGEBASEDLIGHTING") && E11Handoff::ToManifest().size() == 1);
 		CHECK(!presets.SwitchPreset("pack:Outside") && !presets.SwitchPreset("pack:Disabled"));
 		expect("pack:Bundle", 0.625f);
 		CHECK(HashTree(packs) == before && HashTree(PresetRoot("Twin")) == libraryBefore);
 
+		// A scene-only edit is visible without recompiling the active shader or losing the user's unsaved value.
+		const auto original = effects.enbEffect.effect;
+		edit(0.6875f);
+		Write(pack / "Bundle.json", R"({"effects11":{"path":"Custom/Loose"},"sceneControl":{"ImageBasedLighting":true,"CloudShadows":false}})");
+		CHECK(!presets.Rescan() && presets.GetSwitchError().empty() && effects.enbEffect.effect == original);
+		CHECK(!E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && E11Handoff::IsE11SettingHandedOff("EFFECT", "EnableImageBasedLighting"));
+		CHECK(!fs::exists(overrideRoot / "Presets" / "Bundle.ini"));
+		expect("pack:Bundle", 0.6875f);
+		edit(0.625f);
+
 		// Missing or unsafe manifest paths fall back only to a valid payload inside the same pack.
-		Write(pack / "Bundle.json", R"({"effects11":{"path":"Missing"}})");
+		Write(pack / "Bundle.json", R"({"effects11":{"path":"Missing"},"sceneControl":{"CloudShadows":true}})");
 		const auto standard = pack / "effects11" / "enbseries" / "enbeffect.fx";
 		Write(standard, "#error Bad replacement shader\n");
 		CHECK(!presets.Rescan() && !presets.GetSwitchError().empty());
 		expect("pack:Bundle", 0.625f);
 		CHECK(presets.GetActivePresetRoot() == pack / "Custom" / "Loose");
+		CHECK(!E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && E11Handoff::IsE11SettingHandedOff("IMAGEBASEDLIGHTING"));
 		Write(standard, ConstantEffect);
 		CHECK(presets.Rescan());
 		expect("pack:Bundle", 0.5f);
+		CHECK(E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && !E11Handoff::IsE11SettingHandedOff("IMAGEBASEDLIGHTING"));
 		Write(pack / "Bundle.json", R"({"effects11":{"path":"../Twin"}})");
 		fs::remove(standard);
 		CHECK(presets.Rescan());
 		expect("pack:Bundle", 0.375f);
+		CHECK(E11Handoff::ToManifest().empty());
 		fs::remove(pack / "Bundle.json");
-		presets.DiscoverPresets();
+		WritePreset("", ini, { { "enbeffect.fx", ConstantEffect } });
+		CHECK(!presets.Rescan() && E11Handoff::ToManifest().size() == 2);
 		const auto legacy = find("pack:Bundle");
 		CHECK(legacy != found.end() && legacy->displayName == "Older name");
 
-		CHECK(presets.SwitchPreset("Twin"));
+		CHECK(presets.SwitchPreset("") && E11Handoff::ToManifest().empty());
+		expect("", 0.5f);
+		CHECK(presets.SwitchPreset("pack:Bundle") && E11Handoff::ToManifest().size() == 2);
+		CHECK(presets.SwitchPreset("Twin") && E11Handoff::ToManifest().empty());
+		RemovePreset("");
 		fs::remove_all(packs);
 		fs::remove(overrideRoot / "Presets" / "Twin.ini");
 		fs::remove(UserOverrides("Twin"));
 		RemovePreset("Twin");
+		TakeLog();
+		ResetWorld();
+	}
+
+	void TestPackRescan()
+	{
+		ResetWorld();
+		auto& presets = PresetManager::GetSingleton();
+		auto& effects = EffectManager::GetSingleton();
+		const auto scene = Flat(8);
+		const auto packs = presetLibrary.parent_path().parent_path() / "Presets";
+		const auto source = packs / "Current";
+		const auto broken = packs / "A";
+		const auto other = packs / "B";
+		const auto writePack = [](const fs::path& folder, const std::string& shader) {
+			Write(folder / "enbseries.ini", "[GLOBAL]\nUseEffect=true\n");
+			Write(folder / "enbseries" / "enbeffect.fx", shader);
+		};
+
+		// Hide only the WARP fixture's standalone copies so no stock preset can mask a broken fallback.
+		const auto parked = presetLibrary.parent_path() / "_Standalone";
+		fs::rename(presetLibrary, parked);
+		const REX::TScopeExit restore{ [&] {
+			std::error_code ec;
+			fs::remove(presetLibrary, ec);
+			fs::rename(parked, presetLibrary, ec);
+			CHECK(!ec);
+		} };
+		writePack(source, ConstantEffect);
+		Write(source / "Current.json", R"({"sceneControl":{"CloudShadows":true}})");
+		writePack(broken, "#error Broken fallback\n");
+		Write(broken / "A.json", R"({"sceneControl":{"ImageBasedLighting":true}})");
+		CHECK(Activate("pack:Current"));
+		const auto original = effects.enbEffect.effect;
+		auto* level = Control(effects.enbEffect, "Level");
+		CHECK(level != nullptr);
+		if (level) {
+			level->floatValue = 0.75f;
+			effects.enbEffect.UpdateUIVariables();
+		}
+		auto saved = presets.GetOverridesFolder();
+		saved += ".ini";
+		fs::remove_all(source);
+		CHECK(!presets.Rescan() && presets.GetSwitchError().contains("Broken fallback"));
+		CHECK(presets.GetActivePresetId() == "pack:Current" && effects.IsPresetLoaded() && effects.enbEffect.effect == original);
+		CHECK(E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && !E11Handoff::IsE11SettingHandedOff("IMAGEBASEDLIGHTING"));
+		CHECK(Near(First(Render(&scene)).r, 0.75f) && ReadFile(saved).contains("level=0.75"));
+
+		// The first replacement still cannot compile. B must be tried before Legacy.
+		writePack(other, ConstantEffect);
+		Write(other / "enbseries" / "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.25\n");
+		Write(other / "B.json", R"({"sceneControl":{"ImageBasedLighting":true}})");
+		WritePreset("", "[GLOBAL]\nUseEffect=true\n", { { "enbeffect.fx", ConstantEffect } });
+		CHECK(presets.Rescan() && presets.GetActivePresetId() == "pack:B" && presets.GetSwitchError().empty());
+		CHECK(!E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && E11Handoff::IsE11SettingHandedOff("IMAGEBASEDLIGHTING"));
+		CHECK(Near(First(Render(&scene)).r, 0.25f));
+		Write(other / "B.json", R"({"backends":{"effects11":false}})");
+		CHECK(presets.Rescan() && presets.IsLegacyActive() && E11Handoff::ToManifest().empty());
+		CHECK(Near(First(Render(&scene)).r, 0.5f));
+		fs::remove_all(broken);
+		fs::remove_all(other);
+		fs::remove(saved);
+		RemovePreset("");
+		TakeLog();
+		ResetWorld();
+	}
+
+	void TestPackPaths()
+	{
+		ResetWorld();
+		auto& presets = PresetManager::GetSingleton();
+		auto& effects = EffectManager::GetSingleton();
+		const auto scene = Flat(8);
+		const auto packs = presetLibrary.parent_path().parent_path() / "Presets";
+		const auto pack = packs / "Guard";
+		const auto root = pack / "effects11";
+		const auto series = root / "enbseries";
+		const auto outside = packs / "_External";
+		const std::string ini = "[GLOBAL]\nUseEffect=true\n";
+		Write(outside / "enbseries.ini", ini);
+		Write(outside / "enbseries" / "enbeffect.fx", ConstantEffect);
+		Write(outside / "enbseries" / "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.875\n");
+		Write(outside / "Wet.ini", "[BLOOM]\nAmountDay=0.125\n");
+		const auto before = HashTree(outside);
+		Write(pack / "Guard.json", R"({"sceneControl":{"CloudShadows":true}})");
+		Write(root / "enbseries.ini", ini);
+		Write(series / "enbeffect.fx", ConstantEffect);
+		Write(series / "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.25\n");
+		CHECK(Activate("pack:Guard"));
+		const auto original = effects.enbEffect.effect;
+		const auto reject = [&] {
+			CHECK(!presets.ReloadActive() && presets.GetSwitchError().contains("outside its pack"));
+			CHECK(presets.GetActivePresetId() == "pack:Guard" && effects.enbEffect.effect == original);
+			CHECK(E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && Near(First(Render(&scene)).r, 0.25f));
+		};
+
+		// A changed weather list is checked before it can redirect either the settings or FX weather readers.
+		Write(series / "_weatherlist.ini", "[WEATHER001]\nFileName=../../../_External/enbseries.ini\nWeatherIDs=AA\n");
+		reject();
+		Write(series / "_weatherlist.ini", "[WEATHER001]\nFileName=Weathers/Wet.ini\nWeatherIDs=AA\n");
+
+		// Some Windows accounts cannot create symbolic links. Report that separately from the traversal check.
+		const auto supported = [](const std::error_code& ec) {
+			if (!ec)
+				return true;
+			std::cout << "  symbolic link check skipped: " << ec.message() << '\n';
+			CHECK(ec.value() == ERROR_PRIVILEGE_NOT_HELD || ec.value() == ERROR_ACCESS_DENIED || ec.value() == ERROR_NOT_SUPPORTED);
+			return false;
+		};
+		std::error_code ec;
+		unsigned checked = 0;
+		for (const auto& path : { root / "enbseries.ini", series / "enbeffect.fx", series / "enbbloom.fx", series / "enbeffect.fx.ini",
+				 series / "_weatherlist.ini", series / "_locationweather.ini", series / "Weathers" / "Wet.ini",
+				 series / "enbpresetoverlays.ini", series / "enbpresetoverlays" / "Wet.ini" }) {
+			fs::create_directories(path.parent_path());
+			const bool present = fs::exists(path);
+			if (present)
+				fs::rename(path, pack / "Local");
+			fs::create_symlink(outside / "enbseries.ini", path, ec);
+			if (!ec) {
+				reject();
+				++checked;
+				fs::remove(path);
+			}
+			if (present)
+				fs::rename(pack / "Local", path);
+			if (!supported(ec))
+				break;
+		}
+
+		// Replacing the backend itself must not replace the root used by the path checks.
+		fs::rename(root, pack / "Local");
+		fs::create_directory_symlink(outside, root, ec);
+		if (supported(ec)) {
+			reject();
+			++checked;
+			fs::remove(root);
+		}
+		fs::rename(pack / "Local", root);
+		std::cout << "  checked " << checked << " symbolic links changed after discovery\n";
+
+		// NTFS directory junctions need no symbolic link privilege. Both ends are disposable WARP fixtures.
+		// FSCTL_SET_REPARSE_POINT takes byte offsets into the two UTF-16 names after its mount point header.
+		struct MountPoint
+		{
+			DWORD tag = IO_REPARSE_TAG_MOUNT_POINT;
+			WORD length = 0, reserved = 0;
+			WORD targetOffset = 0, targetLength = 0, displayOffset = 0, displayLength = 0;
+			wchar_t names[MAX_PATH * 2 + 6]{};
+		} point;
+		static_assert(offsetof(MountPoint, names) == 16);
+		const auto target = L"\\??\\" + outside.native();
+		const auto names = target + L'\0' + outside.native() + L'\0';
+		if (names.size() > std::size(point.names)) {
+			FAIL("The WARP junction path is too long.");
+			return;
+		}
+		std::ranges::copy(names, point.names);
+		point.targetLength = static_cast<WORD>(target.size() * sizeof(wchar_t));
+		point.displayOffset = static_cast<WORD>(point.targetLength + sizeof(wchar_t));
+		point.displayLength = static_cast<WORD>(outside.native().size() * sizeof(wchar_t));
+		point.length = static_cast<WORD>(8 + names.size() * sizeof(wchar_t));
+		unsigned junctions = 0;
+		for (const auto& folder : { series / "Weathers", series / "enbpresetoverlays", series, root }) {
+			fs::create_directories(folder);
+			fs::rename(folder, pack / "Local");
+			fs::create_directory(folder);
+			const REX::TScopeExit restoreFolder{ [&] {
+				// RemoveDirectory unlinks only the junction. The destination must survive with its original bytes.
+				CHECK(RemoveDirectoryW(folder.c_str()));
+				std::error_code error;
+				fs::rename(pack / "Local", folder, error);
+				CHECK(!error);
+			} };
+			const auto directory = CreateFileW(folder.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+				nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (directory == INVALID_HANDLE_VALUE) {
+				FAIL("Could not open a new WARP directory for a junction.");
+				return;
+			}
+			DWORD bytes = 0;
+			const auto linked = DeviceIoControl(directory, FSCTL_SET_REPARSE_POINT, &point, 8u + point.length, nullptr, 0, &bytes, nullptr);
+			const auto error = GetLastError();
+			CloseHandle(directory);
+			if (!linked) {
+				FAIL(std::format("Could not create the WARP directory junction (Windows error {}).", error));
+				return;
+			}
+			CHECK(fs::equivalent(folder, outside));
+			reject();
+			++junctions;
+		}
+		std::cout << "  checked " << junctions << " NTFS junctions changed after discovery\n";
+
+		CHECK(presets.ReloadActive() && Near(First(Render(&scene)).r, 0.25f));
+		CHECK(HashTree(outside) == before);
+		fs::remove_all(pack);
+		fs::remove_all(outside);
+		presets.DiscoverPresets();
 		TakeLog();
 		ResetWorld();
 	}
@@ -3513,6 +3735,8 @@ int main(int a_argc, char** a_argv)
 		{ "ini reader", [&] { TestIniReader(hasReactor ? reactor : fs::path()); } },
 		{ "root FX", [] { TestRootEffects(); } },
 		{ "unified presets", [] { TestUnifiedPresets(); } },
+		{ "pack rescan", [] { TestPackRescan(); } },
+		{ "pack paths", [] { TestPackPaths(); } },
 		{ "preset loading", [] { TestPresetLoading(); } },
 		{ "weather files", [] { TestWeatherFiles(); } },
 		{ "world settings", [] { TestWorldSettings(); } },

@@ -1,7 +1,6 @@
 #include "Effects11TestEngine.h"
 
 #include "Editor/Effects11Editor.h"
-#include "SceneHandoff.h"
 
 #include "RE/B/BGSLightingTemplate.h"
 #include "RE/B/BGSLocation.h"
@@ -425,10 +424,4 @@ Effects11Editor& Effects11Editor::GetSingleton()
 {
 	static Effects11Editor editor;
 	return editor;
-}
-
-// Nothing in F4CS sets a handoff flag, so every setting stays with Effects11, as SceneHandoff.cpp answers in the plugin.
-bool E11Handoff::IsE11SettingHandedOff(std::string_view, std::string_view)
-{
-	return false;
 }
