@@ -1483,6 +1483,23 @@ technique11 Draw { PASS(P) }
 		CHECK_MSG(frame.drawn && Near(First(frame).r, .75f) && Near(First(frame).g, .375f) && Near(First(frame).b, .625f),
 			"Reload did not use the new shader and both game inputs.");
 		CHECK(!Render(&scene).drawn);
+		// Both broken helpers were optional while the game supplied their textures.
+		Write(root / "enbseries.ini", initial);
+		CHECK_MSG(!presets.ReloadActive(), "Broken custom stages replaced the game inputs.");
+		CHECK(Render(&scene, nullptr, &bloom, &adaptation).output == frame.output);
+		Write(root / "enbseries/enbbloom.fx", helper);
+		CHECK(!presets.ReloadActive());
+		CHECK(Render(&scene, nullptr, &bloom, &adaptation).output == frame.output);
+		Write(root / "enbseries/enbadaptation.fx", helper);
+		CHECK(presets.ReloadActive() && effects.enbBloom.IsCompiled() && effects.enbAdaptation.IsCompiled());
+		const auto custom = Render(&scene);
+		CHECK(custom.drawn && Near(First(custom).g, .5f) && Near(First(custom).b, .5f));
+
+		// A disabled helper and an absent optional file are not compile failures.
+		Write(root / "enbseries.ini", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableBloom=false\nEnableAdaptation=true\n");
+		Write(root / "enbseries/enbbloom.fx", "broken");
+		fs::remove(root / "enbseries/enbadaptation.fx");
+		CHECK(presets.ReloadActive() && Render(&scene).drawn);
 		TakeLog();
 		RemovePreset("InputSwitch");
 		ResetWorld();
@@ -2720,7 +2737,7 @@ technique11 Draw { PASS(P) }
 			CHECK(!presets.SetSceneControl(clouds, true) && presets.HasSceneControlError(clouds));
 			CHECK(!E11Handoff::IsHandedOff(clouds) && overrides.GetSceneControl(clouds) == false);
 		}
-		CHECK(overrides.Save() && ReadFile(file) == saved);
+		CHECK(overrides.Save(file, {}) && ReadFile(file) == saved);
 		CHECK(presets.SetActivePreset("pack:Peer") && !presets.IsUnifiedPackActive() && !presets.SetSceneControl(ibl, false));
 		CHECK(presets.SetActivePreset("pack:Owner") && presets.SwitchPreset("pack:Peer", false));
 		CHECK(E11Handoff::IsHandedOff(clouds) && !E11Handoff::IsHandedOff(ibl) && !fs::exists(user / "Peer.ini"));
@@ -2957,6 +2974,110 @@ technique11 Draw { PASS(P) }
 		fs::remove_all(outside);
 		presets.DiscoverPresets();
 		TakeLog();
+		ResetWorld();
+	}
+
+	void TestOverrideRetry()
+	{
+		ResetWorld();
+		auto& presets = PresetManager::GetSingleton();
+		auto& effects = EffectManager::GetSingleton();
+		auto& settings = SettingManager::GetSingleton();
+		const auto save = [] { return Overlays::Manager::GetSingleton().SavePreset(); };
+		const auto scene = Flat(8);
+		WritePreset("Retry", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableBloom=true\n", { { "enbeffect.fx", ConstantEffect } });
+		const auto author = HashTree(PresetRoot("Retry"));
+		const auto file = UserOverrides("Retry");
+		Write(file, "[ENBEFFECT.FX]\nLevel=0.375\n");
+		CHECK(Activate("Retry"));
+		const auto bloom = settings.GetSettingID("EnableBloom", "EFFECT");
+		const auto reject = [&] {
+			const auto original = ReadFile(file);
+			const auto handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+			CHECK(handle != INVALID_HANDLE_VALUE);
+			if (handle != INVALID_HANDLE_VALUE) {
+				const REX::TScopeExit close{ [&] { CloseHandle(handle); } };
+				CHECK(!save());
+				CHECK(ReadFile(file) == original);
+			}
+		};
+		const auto setLevel = [&](float value) {
+			auto* level = Control(effects.enbEffect, "Level");
+			CHECK(level != nullptr);
+			if (level) {
+				level->floatValue = value;
+				effects.enbEffect.UpdateUIVariables();
+			}
+		};
+
+		// Reverting a rejected edit must leave nothing for the next FX save to flush.
+		settings.SetValue<bool>(bloom, false);
+		reject();
+		CHECK(!settings.GetValue<bool>(bloom));
+		settings.SetValue<bool>(bloom, true);
+		CHECK(save());
+		CHECK(!ReadFile(file).contains("enablebloom=false"));
+		CHECK(presets.ReloadActive() && settings.GetValue<bool>(bloom));
+
+		settings.SetValue<bool>(bloom, false);
+		reject();
+		CHECK(save() && presets.ReloadActive() && !settings.GetValue<bool>(bloom));
+		setLevel(.75f);
+		reject();
+		reject();
+		CHECK(Near(First(Render(&scene)).r, .75f));
+		CHECK(save() && presets.ReloadActive() && Near(First(Render(&scene)).r, .75f));
+		setLevel(.25f);
+		reject();
+		setLevel(.75f);
+		settings.SetValue<bool>(bloom, true);
+		CHECK(save() && presets.ReloadActive() && Near(First(Render(&scene)).r, .75f));
+		CHECK(settings.GetValue<bool>(bloom) && HashTree(PresetRoot("Retry")) == author);
+		const auto saved = ReadFile(file);
+		auto& overrides = presets.GetOverrides();
+		CHECK(!overrides.Save(file, { { "EFFECT", "EnableBloom", "false" }, { "EFFECT", "Invalid=Key", "3" } }));
+		CHECK(overrides.Save(file, {}) && ReadFile(file) == saved);
+		const PresetIni base(PresetRoot("Retry") / "enbseries.ini");
+		char value[16]{};
+		overrides.ReadString("EFFECT", "EnableBloom", "", value, sizeof(value), base);
+		CHECK(std::string_view(value) == "true");
+		RemovePreset("Retry");
+		ResetWorld();
+	}
+
+	void TestMissingPresetIni()
+	{
+		ResetWorld();
+		auto& presets = PresetManager::GetSingleton();
+		auto& settings = SettingManager::GetSingleton();
+		auto& effects = EffectManager::GetSingleton();
+		const auto scene = Flat(8);
+		const std::string sparse = "[GLOBAL]\nUseEffect=true\n";
+		WritePreset("First", sparse + "[EFFECT]\nEnableBloom=true\n[BLOOM]\nIgnoreWeatherSystem=true\n",
+			{ { "enbeffect.fx", ConstantEffect }, { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.25\n" } });
+		WritePreset("Second", sparse, { { "enbeffect.fx", ConstantEffect } });
+		CHECK(Activate("First"));
+		CHECK(settings.GetValue<bool>("EnableBloom", "EFFECT") && settings.GetIgnoreWeatherSystem("BLOOM"));
+		const auto original = effects.enbEffect.effect;
+		const auto ini = PresetRoot("Second") / "enbseries.ini";
+		fs::remove(ini);
+		CHECK(!presets.SwitchPreset("Second") && !presets.GetSwitchError().empty());
+		CHECK(presets.GetActivePresetId() == "First" && effects.enbEffect.effect == original);
+		CHECK(Near(First(Render(&scene)).r, .25f));
+		CHECK(!presets.Rescan() && !presets.SwitchPreset("Second"));
+		CHECK(!fs::exists(UserOverrides("Second")));
+
+		Write(ini, sparse);
+		presets.Rescan();
+		CHECK(presets.SwitchPreset("Second") && Near(First(Render(&scene)).r, .5f));
+		CHECK(!settings.GetValue<bool>("EnableBloom", "EFFECT") && !settings.GetIgnoreWeatherSystem("BLOOM"));
+		fs::remove(ini);
+		CHECK(!presets.ReloadActive() && effects.IsPresetLoaded());
+		CHECK(Near(First(Render(&scene)).r, .5f) && !fs::exists(UserOverrides("Second")));
+		Write(ini, sparse);
+		CHECK(presets.ReloadActive());
+		RemovePreset("First");
+		RemovePreset("Second");
 		ResetWorld();
 	}
 
@@ -3889,6 +4010,8 @@ int main(int a_argc, char** a_argv)
 		{ "scene control", [] { TestSceneControl(); } },
 		{ "pack rescan", [] { TestPackRescan(); } },
 		{ "pack paths", [] { TestPackPaths(); } },
+		{ "override retry", [] { TestOverrideRetry(); } },
+		{ "missing preset INI", [] { TestMissingPresetIni(); } },
 		{ "preset loading", [] { TestPresetLoading(); } },
 		{ "weather files", [] { TestWeatherFiles(); } },
 		{ "world settings", [] { TestWorldSettings(); } },
