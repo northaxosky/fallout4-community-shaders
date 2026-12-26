@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.
 - File handling: presets, plugins, light files and heightmaps with names outside the Windows language setting no longer break loading.
 - Performance Overlay: the frame generation graph starts empty after frame generation turns back on.
 - Unified Water: a cache build that gets cut short now runs again on the next launch, so its worldspaces no longer stay on vanilla distant water.

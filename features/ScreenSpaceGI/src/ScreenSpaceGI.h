@@ -92,6 +92,9 @@ namespace cs::features
 		std::atomic_uint32_t _resetCount{ 0 }, _binds{ 0 }, _repeats{ 0 };
 		UINT _width{}, _height{}, _generation{}, _lastFrame{};
 		UINT _lastWorkingSize[2]{};
+		// Off this long frees the textures; the next enabled frame rebuilds them.
+		static constexpr std::uint32_t kReleaseIdleFrames = 600;
+		std::uint32_t _idleFrames = 0;
 		UINT _lastAO{}, _lastGI{}, _lastAccum{}, _outputAO{}, _outputGI{};
 		bool _hasFrame = false;
 	};
