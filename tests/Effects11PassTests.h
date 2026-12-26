@@ -1,6 +1,113 @@
 #pragma once
 
 // Included beside the synthetic preset helpers in Effects11Tests.cpp.
+void TestPassOutputs()
+{
+	ResetWorld();
+	auto& presets = PresetManager::GetSingleton();
+	auto* context = GetWorld().context.get();
+	const auto scene = Flat(8, .125f);
+	const std::string common = std::string(CommonFxh) + R"(
+float4 Colour() : SV_Target0 { return .75; }
+float4 Other() : SV_Target1 { return .5; }
+struct VertexOut { float4 p : SV_Position; };
+[maxvertexcount(3)]
+void Hide(triangle VertexOut v[3], inout TriangleStream<VertexOut> outStream)
+{
+	if (v[0].p.w < 0)
+		for (int i = 0; i < 3; ++i)
+			outStream.Append(v[i]);
+}
+)";
+	const std::string valid = common + R"(
+technique11 Draw {
+	PASS(Colour)
+	pass Inherited { SetVertexShader(CompileShader(vs_5_0, Vertex())); }
+}
+technique11 Draw1 { pass Next { SetVertexShader(CompileShader(vs_5_0, Vertex())); } }
+)";
+	WritePreset("PassOutputs", "[GLOBAL]\nUseEffect=true\n", { { "enbeffect.fx", valid } });
+	CHECK(Activate("PassOutputs"));
+	const auto original = Render(&scene);
+	CHECK(original.drawn && Near(First(original).r, .75f));
+	const auto file = PresetRoot("PassOutputs") / "enbseries/enbeffect.fx";
+	for (const auto* shader : {
+			 "SetPixelShader(NULL);",
+			 "SetPixelShader(CompileShader(ps_5_0, Other()));",
+			 "SetGeometryShader(CompileShader(gs_5_0, Hide())); SetPixelShader(CompileShader(ps_5_0, Colour()));",
+			 "" }) {
+		Write(file, common + "technique11 Draw { pass Bad { SetVertexShader(CompileShader(vs_5_0, Vertex())); " + shader + " } }");
+		const bool accepted = presets.ReloadActive();
+		const auto frame = Render(&scene);
+		CHECK_MSG(!accepted && presets.GetSwitchError().contains("pass 0"), "Accepted an unsupported pass or failed for the wrong reason.");
+		CHECK(frame.drawn && Near(First(frame).r, .75f));
+		winrt::com_ptr<ID3D11GeometryShader> leaked;
+		context->GSGetShader(leaked.put(), nullptr, nullptr);
+		CHECK_MSG(!leaked, "The effect left a geometry shader on the engine context.");
+		// A following engine-style VS/PS draw does not set GS. It must overwrite
+		// the entire output even after a rejected pass with a geometry shader.
+		auto& effects = EffectManager::GetSingleton();
+		CHECK(effects.CopyTexture(scene.view.get(), effects.textureOutput.rtv.get(), false));
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		const auto copied = Read(&effects.textureOutput);
+		CHECK(!copied.pixels.empty() && std::ranges::all_of(copied.pixels, [](const auto& pixel) { return Near(pixel.r, .125f); }));
+		if (leaked)
+			context->GSSetShader(nullptr, nullptr, 0);
+
+		Write(file, valid);
+		CHECK(presets.ReloadActive());
+		CHECK(Near(First(Render(&scene)).r, .75f));
+	}
+
+	// Inheritance belongs to the current sequence, even after a binding changes.
+	Write(file, common + R"(
+bool Seed <string UIName="Seed";> = true;
+technique11 Draw <string UIBinding0="Seed";> { PASS(Colour) }
+technique11 Draw1 { pass Inherit { SetVertexShader(CompileShader(vs_5_0, Vertex())); } }
+)");
+	CHECK(presets.ReloadActive() && Near(First(Render(&scene)).r, .75f));
+	auto* seed = Control(EffectManager::GetSingleton().enbEffect, "Seed");
+	CHECK(seed != nullptr);
+	if (seed) {
+		seed->boolValue = false;
+		const auto missing = Render(&scene);
+		CHECK(!missing.drawn && !missing.threw);
+		seed->boolValue = true;
+		CHECK(Near(First(Render(&scene)).r, .75f));
+	}
+	// An invalid, disabled follow-up must not reject a usable preset.
+	Write(file, common + R"(
+bool Extra <string UIName="Extra";> = false;
+technique11 Draw { PASS(Colour) }
+technique11 Draw1 <string UIBinding0="Extra";> { PASS(Other) }
+)");
+	CHECK(presets.ReloadActive() && Near(First(Render(&scene)).r, .75f));
+	auto* extra = Control(EffectManager::GetSingleton().enbEffect, "Extra");
+	CHECK(extra != nullptr);
+	if (extra) {
+		extra->boolValue = true;
+		const auto invalid = Render(&scene);
+		CHECK(!invalid.drawn && !invalid.threw);
+		extra->boolValue = false;
+		CHECK(Near(First(Render(&scene)).r, .75f));
+	}
+	for (const auto* assignment : {
+			 "SetVertexShader(NULL); SetPixelShader(CompileShader(ps_5_0, Colour()));",
+			 "SetVertexShader(CompileShader(vs_5_0, Vertex())); SetPixelShader(CompileShader(ps_5_0, Colour())); SetBlendState(NULL, float4(1,1,1,1), 0);",
+			 "SetVertexShader(CompileShader(vs_5_0, Vertex())); SetPixelShader(NULL);" }) {
+		Write(file, common + "bool Live <string UIName=\"Live\";> = true;\ntechnique11 Draw <string UIBinding0=\"Live\";> { pass Bad { " + assignment + " } }");
+		CHECK(!presets.ReloadActive() && presets.GetSwitchError().contains("pass 0"));
+		CHECK(Near(First(Render(&scene)).r, .75f));
+	}
+	Write(file, common + R"(
+technique11 Draw <string UIName="Output";> { PASS(Colour) }
+technique11 Unused { PASS(Other) }
+)");
+	CHECK(presets.ReloadActive() && Near(First(Render(&scene)).r, .75f));
+	RemovePreset("PassOutputs");
+	ResetWorld();
+}
+
 void TestAdaptationMask()
 {
 	ResetWorld();

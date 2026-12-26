@@ -1483,6 +1483,14 @@ technique11 Draw { PASS(P) }
 		CHECK_MSG(frame.drawn && Near(First(frame).r, .75f) && Near(First(frame).g, .375f) && Near(First(frame).b, .625f),
 			"Reload did not use the new shader and both game inputs.");
 		CHECK(!Render(&scene).drawn);
+		auto& settings = SettingManager::GetSingleton();
+		for (const auto id : { effects.ids.useOriginalBloom, effects.ids.useOriginalAdaptation }) {
+			settings.SetValue<bool>(id, false);
+			const auto invalid = Render(&scene, nullptr, &bloom, &adaptation);
+			CHECK(!invalid.threw && !invalid.drawn && effects.IsPresetLoaded());
+			settings.SetValue<bool>(id, true);
+			CHECK(Render(&scene, nullptr, &bloom, &adaptation).output == frame.output);
+		}
 		// Both broken helpers were optional while the game supplied their textures.
 		Write(root / "enbseries.ini", initial);
 		CHECK_MSG(!presets.ReloadActive(), "Broken custom stages replaced the game inputs.");
@@ -1500,6 +1508,16 @@ technique11 Draw { PASS(P) }
 		Write(root / "enbseries/enbbloom.fx", "broken");
 		fs::remove(root / "enbseries/enbadaptation.fx");
 		CHECK(presets.ReloadActive() && Render(&scene).drawn);
+		settings.SetValue<bool>(effects.ids.useBloom, true);
+		CHECK(!Render(&scene).drawn);
+		settings.SetValue<bool>(effects.ids.useBloom, false);
+		CHECK(Render(&scene).drawn);
+
+		WritePreset("InvalidSwitch", initial, { { "enbeffect.fx", main(".5") }, { "enbbloom.fx", "broken" } });
+		presets.DiscoverPresets();
+		CHECK(!presets.SwitchPreset("InvalidSwitch", false) && presets.GetActivePresetId() == "InputSwitch");
+		CHECK(effects.IsPresetLoaded() && Near(First(Render(&scene)).r, .75f));
+		RemovePreset("InvalidSwitch");
 		TakeLog();
 		RemovePreset("InputSwitch");
 		ResetWorld();
@@ -3987,6 +4005,7 @@ int main(int a_argc, char** a_argv)
 	const std::pair<const char*, std::function<void()>> tests[]{
 		{ "REACTOR", needsReactor([&] { TestReactor(reactor); }) },
 		{ "synthetic", [] { TestSynthetic(); } },
+		{ "pass outputs", [] { TestPassOutputs(); } },
 		{ "weather list", [] { TestWeatherList(); } },
 		{ "tonemap inputs", [] { TestTonemapInputs(); } },
 		{ "depth and cursor", [] { TestDepthAndCursor(); } },
