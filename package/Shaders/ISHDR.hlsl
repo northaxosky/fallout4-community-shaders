@@ -235,7 +235,7 @@ float4 main(PS_INPUT input) : SV_Target0
 #		endif
 #		ifdef FO4_POST_PROCESSING
 	if (PostRadius > 0.0)
-		bloom = PostMix > 0.0 ? SamplePostBloom(BloomSampler, sceneUV) : 0;
+		bloom = PostMix > 0.0 ? SamplePostBloom(sceneUV, fwidth(input.TexCoord), PostRadius, PostMix) : 0;
 	else
 #		endif
 		bloom = BloomTexture.Sample(BloomSampler, sceneUV * BloomUvScale).xyz;
