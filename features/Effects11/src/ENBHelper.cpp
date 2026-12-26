@@ -68,7 +68,7 @@ namespace ENBHelper
 		// FO4: CommonLibF4's Calendar has no GetHour or GetDay, so the hour and day globals are read directly.
 		if (const auto* calendar = RE::Calendar::GetSingleton(); calendar && calendar->gameHour && calendar->gameDay) {
 			cachedTime.gameHour = calendar->gameHour->value;
-			cachedTime.dayOfYear = calendar->gameDay->value + (calendar->GetMonth() - 1) * 30.0f;
+			cachedTime.dayOfYear = calendar->gameDay->value + static_cast<float>(calendar->GetMonth()) * 30.0f;
 		} else {
 			cachedTime.gameHour = 12.0f;
 			cachedTime.dayOfYear = 0.0f;

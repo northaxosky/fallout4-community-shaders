@@ -5,6 +5,7 @@
 #include "World/WeatherProfiles.h"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <map>
 #include <mutex>
@@ -50,6 +51,7 @@ namespace cs::weather
 			const std::scoped_lock lock(_mutex);
 			_overrides = std::move(candidate);
 			_initialized = false;
+			++_revision;
 			return true;
 		}
 
@@ -72,7 +74,7 @@ namespace cs::weather
 			if (begin)
 				_start = _initialized ? _live : a_base;
 			Settings result = a_base;
-			std::apply([&](const auto&... fields) {
+			_schema.Apply([&](const auto&... fields) {
 				const auto apply = [&](const auto& field) {
 					const bool hasFrom = from && from->keys.contains(field.key);
 					const bool hasTo = to && to->keys.contains(field.key);
@@ -94,8 +96,7 @@ namespace cs::weather
 					}
 				};
 				(apply(fields), ...);
-			},
-				_schema.fields);
+			});
 			_previous = a_previous;
 			_current = a_current;
 			_factor = a_factor;
@@ -150,8 +151,11 @@ namespace cs::weather
 				_overrides.insert_or_assign(identity, std::move(*value));
 			else
 				_overrides.erase(identity);
+			++_revision;
 			return true;
 		}
+
+		std::uint64_t Revision() const noexcept { return _revision.load(); }
 
 		toml::table Serialize() const override
 		{
@@ -208,14 +212,13 @@ namespace cs::weather
 		{
 			toml::table table;
 			table.insert(kEnabledKey, a_value.enabled);
-			std::apply([&](const auto&... fields) {
+			_schema.Apply([&](const auto&... fields) {
 				const auto write = [&](const auto& field) {
 					if (a_value.keys.contains(field.key))
 						field.Write(table, a_value.values);
 				};
 				(write(fields), ...);
-			},
-				_schema.fields);
+			});
 			return table;
 		}
 
@@ -228,6 +231,7 @@ namespace cs::weather
 		const Schema& _schema;
 		std::span<const std::string_view> _keys;
 		mutable std::mutex _mutex;
+		std::atomic_uint64_t _revision{};
 		std::map<std::string, Override, std::less<>> _overrides;
 		Settings _start{}, _live{};
 		std::string _previous, _current, _enginePrevious;
