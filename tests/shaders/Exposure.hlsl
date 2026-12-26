@@ -19,3 +19,14 @@ float4 PSMeter(FullscreenTriangleVSOutput input) : SV_Target
 	float gain = PostExposure(sampleData.x, sampleData.yzw, target);
 	return float4(gain, target, 0, 1);
 }
+
+// Hold the game adaptation at its real one-texel size. Exercise the
+// linear cinematic draw before grading and tonemapping.
+float4 PSLensMeter(FullscreenTriangleVSOutput input) : SV_Target
+{
+	float3 scene = Image.Load(int3(input.Position.xy, 0)).rgb;
+	float exposure = CinematicExposure(Avg.Load(int3(0, 0, 0)).x, Param.xyz);
+	float target;
+	exposure = PostExposure(exposure, Param.xyz, target);
+	return float4(PostComposite(scene, 0, input.Position.xy, input.TexCoord, input.TexCoord, exposure, target, ImageSampler), 1);
+}
