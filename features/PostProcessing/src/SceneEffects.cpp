@@ -134,10 +134,12 @@ namespace cs::features::post_processing
 			_focusSamples = 0;
 		if (!lens)
 			_lensMetres = 0;
-		const bool glare = a_settings.physical_glare && a_settings.GlareIntensity > 0 && !_glareUnavailable;
-		if (!glare && _glare) {
+		const bool glare = a_settings.physical_glare && !_glareUnavailable &&
+		                   (a_settings.GlareIntensity > 0 || PhysicalGlare::AnimatedPupil(a_settings));
+		if ((!glare || a_settings.GlareIntensity <= 0) && _glare && _glare->Packed()) {
 			_frame.reset();
-			_glare.reset();
+			_sceneViews[3] = nullptr;
+			_glare->ReleaseTargets();
 		}
 		const bool flare = _flare && a_settings.lens_flare && a_settings.Intensity > 0;
 		if (!flare && _flare) {
@@ -272,7 +274,7 @@ namespace cs::features::post_processing
 				try {
 					if (!_glare)
 						_glare = std::make_unique<PhysicalGlare>();
-					_sceneViews[3] = _glare->Draw(a_context, _sceneViews[0] ? _sceneViews[0] : input, a_settings, camera, _width, _height);
+					_sceneViews[3] = _glare->Draw(a_context, _sceneViews[0] ? _sceneViews[0] : input, a_settings, camera, _width, _height, dt);
 				} catch (const std::exception& e) {
 					cs::log::Get("cs.feature.postprocessing")->error("Disabling physical glare for this session. {}", e.what());
 					_glare.reset();
