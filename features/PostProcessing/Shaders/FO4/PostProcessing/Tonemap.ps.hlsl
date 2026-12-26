@@ -99,7 +99,7 @@ float PostExposure(float exposure, float3 params, out float meterTarget)
 	return exposure;
 }
 
-float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 sceneUV, float exposure, float meterTarget, SamplerState linearClamp)
+float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 texCoord, float2 sceneUV, float exposure, float meterTarget, SamplerState linearClamp)
 {
 	// FO4 mixes the game and histogram exposures before resolving the local base.
 	float localExposure = 1.0;
@@ -138,12 +138,12 @@ float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 sceneUV
 	uint ghostWidth, ghostHeight, bands;
 	TexPhysicalFlare.GetDimensions(ghostWidth, ghostHeight, bands);
 	[branch] if (bands == 3)
-		highlights += SamplePhysicalFlare(linearClamp, position * SharedData::BufferDim.zw, float2(ghostWidth, ghostHeight));
+		highlights += SamplePhysicalFlare(linearClamp, texCoord, float2(ghostWidth, ghostHeight));
 
 	// Match PSComposite's resolve order. Only the scene gets local exposure.
 	float3 color = PostTarget > 0.0 ?
-		scene * exposure * localExposure + highlights * exposure :
-		(scene * localExposure + highlights) * exposure;
+	                   scene * exposure * localExposure + highlights * exposure :
+	                   (scene * localExposure + highlights) * exposure;
 	color *= grade.x;
 	[branch] if (PostTarget > 0.0 && PurkinjeStrength > 1e-3)
 	{
