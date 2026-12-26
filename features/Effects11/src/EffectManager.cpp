@@ -180,11 +180,8 @@ bool EffectManager::Reload(const std::function<void()>& a_load, std::string& a_e
 	const auto previousFrame = lastFrame;
 	const bool loaded = RunLoad([&] {
 		a_load();
-		const auto current = AllEffects();
-		const auto old = previous.AllEffects();
-		for (size_t i = 0; i < current.size(); ++i) {
-			const auto* effect = current[i];
-			if (!effect->IsCompiled() && (effect->IsRequired() || (effect->IsFilePresent() && old[i]->IsCompiled() && !UsesGameInput(*effect)))) {
+		for (const auto& [effect, enableSettingID] : Stages()) {
+			if (!effect->IsCompiled() && (effect->IsRequired() || (effect->IsFilePresent() && StageRequested(*effect, enableSettingID)))) {
 				const auto& errors = effect->GetErrors();
 				throw std::runtime_error(effect->GetName() + ": " + (errors.empty() ? "could not load the effect" : errors.back()));
 			}
@@ -1352,9 +1349,14 @@ bool EffectManager::UsesGameInput(const EffectBase& a_effect) const
 	       (&a_effect == &enbAdaptation && SettingManager::GetSingleton().GetValue<bool>(ids.useOriginalAdaptation));
 }
 
+bool EffectManager::StageRequested(const EffectBase& a_effect, uint32_t enableSettingID) const
+{
+	return !UsesGameInput(a_effect) && (enableSettingID == 0xFFFFFFFF || SettingManager::GetSingleton().GetValue<bool>(enableSettingID));
+}
+
 bool EffectManager::WillEffectRun(EffectBase& a_effect, uint32_t enableSettingID)
 {
-	return a_effect.IsCompiled() && !UsesGameInput(a_effect) && (enableSettingID == 0xFFFFFFFF || SettingManager::GetSingleton().GetValue<bool>(enableSettingID));
+	return a_effect.IsCompiled() && StageRequested(a_effect, enableSettingID);
 }
 
 EffectManager::StageList EffectManager::Stages()
