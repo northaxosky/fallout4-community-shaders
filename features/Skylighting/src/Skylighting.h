@@ -36,6 +36,7 @@ namespace cs::features
 		static Skylighting* GetSingleton();
 
 		std::string_view GetName() const override { return "Skylighting"; }
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::skylighting; }
 		std::string_view GetDisplayName() const override { return "Skylighting"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override

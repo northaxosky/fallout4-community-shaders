@@ -746,7 +746,7 @@ namespace cs::features
 		// FO4: packs repeat within a frame and the advance must happen once.
 		if (_grid.frame == graphics->frameCount) {
 			a_feature.skylightingSettings = _grid.block;
-			a_fo4.EnabledSkylighting = 1u;
+			a_fo4.EnabledSkylighting = Lighting().skylighting.value_or(false) ? 3u : 1u;
 			return;
 		}
 		// FO4: the captured world camera replaces Util::GetEyePosition.
@@ -785,13 +785,13 @@ namespace cs::features
 			.ValidMargin = { static_cast<int>(cellIDDiff.x), static_cast<int>(cellIDDiff.y), static_cast<int>(cellIDDiff.z), 0 },
 			.ZenithOffset = { anchor.x - _zenithAnchor.x, anchor.y - _zenithAnchor.y, anchor.z - _zenithAnchor.z },
 			.ZenithValid = _counters.zenithValid.load(std::memory_order_relaxed) ? 1u : 0u,
-			.MinDiffuseVisibility = _settings.MinDiffuseVisibility,
-			.MinSpecularVisibility = _settings.MinSpecularVisibility,
+			.MinDiffuseVisibility = Lighting().skylighting.value_or(false) ? Lighting().minimum : _settings.MinDiffuseVisibility,
+			.MinSpecularVisibility = Lighting().skylighting.value_or(false) ? Lighting().minimum : _settings.MinSpecularVisibility,
 			.AccumulateOcclusion = _accumulateCapture ? 1u : 0u
 		};
 		_grid.frame = graphics->frameCount;
 		a_feature.skylightingSettings = _grid.block;
-		a_fo4.EnabledSkylighting = 1u;
+		a_fo4.EnabledSkylighting = Lighting().skylighting.value_or(false) ? 3u : 1u;
 	}
 
 	void Skylighting::ApplyQueuedReset()

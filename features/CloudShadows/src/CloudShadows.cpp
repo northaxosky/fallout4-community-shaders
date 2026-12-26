@@ -630,7 +630,7 @@ namespace cs::features
 
 	void CloudShadows::WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB&)
 	{
-		a_feature.cloudShadowsSettings = { .Opacity = _settings.Opacity };
+		a_feature.cloudShadowsSettings = { .Opacity = Lighting().cloudOpacity.value_or(_settings.Opacity) };
 	}
 
 	std::span<const FeatureDebugView> CloudShadows::GetDebugViews() const noexcept
