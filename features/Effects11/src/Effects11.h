@@ -1,10 +1,12 @@
 #pragma once
 
+#include "DropScene.h"
 #include "Effects11Settings.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
 #include "SceneHandoff.h"
 #include "Settings/LiveSettings.h"
+#include "ShaderDefines.h"
 
 #include <array>
 #include <atomic>
@@ -38,10 +40,14 @@ public:
 
 	void DrawSettings() override;
 	void Load() override;
+	void OnEnabledChanged(bool a_enabled) noexcept override;
+	bool PrepareInjectionVariants(std::string& a_error) override;
 	// FO4: F4CS creates feature resources here; it has no SetupResources or PostSetupResources.
 	void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 	// FO4: F4CS calls this once per world frame on the render thread, where Skyrim called Reset.
 	void Prepass() override;
+	void WriteSharedFrameData(cs::render::SharedDataCB& a_frame) override;
+	cs::render::PresetLighting* LightingSource() noexcept override { return &lighting; }
 	void WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB& a_fo4) override;
 	cs::settings::LiveSettingsAccess* GetLiveSettings() override { return &live; }
 	bool ProducesTelemetry() const override { return true; }
@@ -88,9 +94,24 @@ private:
 	void SyncPresetActive();
 	/** @brief Clears the main targets of a skyless interior, where the game leaves uncovered pixels untouched. */
 	void ClearInteriorBackground();
+	void CaptureDrops();
+	void WriteMaterialData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB& a_fo4, const struct WorldSettings& a_settings);
 
 	bool presetActive = false;
 	bool resourcesReady = false;
+	cs::render::PresetLighting lighting;
+	bool environmentReady = false;
+	bool cloudsReady = false;
+	bool flareReady = false, wetReady = false, waterReady = false, materialsReady = false;
+	cs::features::effects::DropScene dropScene;
+	std::uint64_t dropRequest = UINT64_MAX;
+	std::atomic_uint64_t dropCopies{ 0 }, dropSkips{ 0 };
+	cs::engine::OwnedShaderDefineProvider ambientDefines{ cs::features::effects::kAmbientDefines, *this };
+	cs::engine::OwnedShaderDefineProvider cloudDefines{ cs::features::effects::kCloudDefines, *this };
+	cs::engine::OwnedShaderDefineProvider flareDefines{ cs::features::effects::kFlareDefines, *this };
+	cs::engine::OwnedShaderDefineProvider wetDefines{ cs::features::effects::kWetDefines, *this };
+	cs::engine::OwnedShaderDefineProvider waterDefines{ cs::features::effects::kWaterDefines, *this };
+	cs::engine::OwnedShaderDefineProvider materialDefines{ cs::features::effects::kMaterialDefines, *this };
 
 	std::array<bool, static_cast<size_t>(E11Handoff::Feature::Count)> handedOff{};
 

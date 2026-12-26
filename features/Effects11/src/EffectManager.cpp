@@ -3,6 +3,8 @@
 #include "D3D11StateBackup.h"
 #include "Editor/Effects11Editor.h"
 #include "Effects11.h"
+#include "LightingSettings.h"
+#include "MaterialSettings.h"
 #include "Overlays/PresetOverlays.h"
 
 #include "PresetManager.h"
@@ -35,7 +37,6 @@
 
 #include <REX/TScopeExit.h>
 #include <chrono>
-#include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <fstream>
@@ -66,26 +67,8 @@ namespace
 			return true;
 
 		for (UINT p = 0; p < techDesc.Passes; p++) {
-			auto* pass = a_technique->GetPassByIndex(p);
-			D3DX11_PASS_SHADER_DESC shaders[2]{};
-			if (FAILED(pass->GetVertexShaderDesc(&shaders[0])) || FAILED(pass->GetPixelShaderDesc(&shaders[1])))
+			if (Effect::PassReadsResource(a_technique->GetPassByIndex(p), "TextureDepth"))
 				return true;
-
-			for (const auto& shader : shaders) {
-				if (!shader.pShaderVariable || !shader.pShaderVariable->IsValid())
-					continue;
-				D3DX11_EFFECT_SHADER_DESC shaderDesc{};
-				if (FAILED(shader.pShaderVariable->GetShaderDesc(shader.ShaderIndex, &shaderDesc)))
-					return true;
-				if (!shaderDesc.pBytecode)
-					continue;
-				winrt::com_ptr<ID3D11ShaderReflection> reflection;
-				if (FAILED(D3DReflect(shaderDesc.pBytecode, shaderDesc.BytecodeLength, IID_PPV_ARGS(reflection.put()))))
-					return true;
-				D3D11_SHADER_INPUT_BIND_DESC input{};
-				if (SUCCEEDED(reflection->GetResourceBindingDescByName("TextureDepth", &input)))
-					return true;
-			}
 		}
 		return false;
 	}
@@ -183,7 +166,7 @@ void EffectManager::Initialize()
 		{ blendState.get(), "blendState" },
 		{ copyVertexShader.get(), "copyVertexShader" },
 		{ copyPixelShader.get(), "copyPixelShader" },
-		{ colorCorrectionComputeShader.get(), "colorCorrectionComputeShader" },
+		{ colorCorrectionComputeShader ? static_cast<const void*>(colorCorrectionComputeShader.get()) : colorCorrectionPixelShader.get(), "colorCorrectionShader" },
 		{ colorCorrectionConstantBuffer.get(), "colorCorrectionConstantBuffer" },
 		{ ditherConstantBuffer.get(), "ditherConstantBuffer" },
 		{ padBloomPixelShader.get(), "padBloomPixelShader" },
@@ -212,7 +195,7 @@ void EffectManager::LogPresetStatus() const
 
 	if (IsPresetLoaded()) {
 		L->info("[EFFECTS11] Preset loaded from '{}', settings from '{}'",
-			Util::PathHelpers::ToUtf8(presetManager.GetENBSeriesPath()),
+			Util::PathHelpers::ToUtf8(presetManager.GetEffectDirectory()),
 			Util::PathHelpers::ToUtf8(presetManager.GetENBSeriesIniPath()));
 		return;
 	}
@@ -369,6 +352,17 @@ void EffectManager::RegisterSettings()
 	settingManager.RegisterTimeOfDaySetting("FogColorFilterAmount", "ENVIRONMENT", 0.0f, 0.0f, 1.0f, 0.01f, true);
 	settingManager.RegisterTimeOfDaySetting("ColorPow", "ENVIRONMENT", 1.0f, 1.0f, 2.2f, 0.01f, true);
 
+	// FO4 presets control the two fog layers and their sun glare separately.
+	settingManager.RegisterTimeOfDaySetting("DistanceFade", "FOG", 1.0f, 0.0f, 10.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("VerticalFade", "FOG", 1.0f, 0.0f, 10.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("DistanceColorMultiplier", "FOG", 1.0f, 0.0f, 100.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("VerticalColorMultiplier", "FOG", 1.0f, 0.0f, 100.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("SunIntensity", "FOG", 1.0f, 0.0f, 100.0f, 0.01f, true);
+	settingManager.RegisterTimeOfDaySetting("SunDesaturation", "FOG", 0.0f, -1.0f, 1.0f, 0.01f, true);
+	settingManager.RegisterColorTimeOfDaySetting("SunColorFilter", "FOG", { 1.0f, 1.0f, 1.0f }, true);
+
+	settingManager.RegisterBoolSetting("Enable", "SKY", true, false);
+	settingManager.RegisterBoolSetting("ApplyFilter", "GAMEVOLUMETRICRAYS", true, false);
 	settingManager.RegisterBoolSetting("DisableWrongSkyMath", "SKY", false, false);
 	settingManager.RegisterBoolSetting("FixBlackCrush", "SKY", false, false);
 	settingManager.RegisterTimeOfDaySetting("GradientIntensity", "SKY", 1.0f, 0.0f, 30000.0f, 0.01f, true);
@@ -486,6 +480,9 @@ void EffectManager::RegisterSettings()
 	settingManager.RegisterTimeOfDaySetting("MoonRaysMultiplier", "RAYS", 1.0f, 0.0f, 30000.0f, 0.01f, true);
 	settingManager.RegisterTimeOfDaySetting("SkyColorAmount", "RAYS", 0.0f, 0.0f, 100.0f, 0.01f, true);
 
+	E11Lighting::Register(settingManager);
+	E11Materials::Register(settingManager);
+
 	settingManager.SetCategoryDependency("BLOOM", "EnableBloom", "EFFECT");
 	settingManager.SetCategoryDependency("LENS", "EnableLens", "EFFECT");
 	settingManager.SetCategoryDependency("ADAPTATION", "EnableAdaptation", "EFFECT");
@@ -543,8 +540,6 @@ void EffectManager::ExecuteEffect(EffectBase& a_effect, uint32_t enableSettingID
 	if (!WillEffectRun(a_effect, enableSettingID))
 		return;
 
-	// FO4: F4CS owns the pass profiler.
-	a_effect.profiler = &cs::render::profiling::GetProfiler();
 #ifdef ENABLE_ENB_EXTENDER
 	const float weatherBlend = Effects11Editor::GetSingleton().IsOpen() ? (commonData.weather[2] > 0.5f ? 1.0f : 0.0f) : commonData.weather[2];
 	a_effect.ApplyWeatherBlending(weatherBlend, currentWeatherID, previousWeatherID);
@@ -554,7 +549,6 @@ void EffectManager::ExecuteEffect(EffectBase& a_effect, uint32_t enableSettingID
 	a_effect.UpdateExternBindings();
 	a_effect.UpdateEffectVariables();
 	a_effect.Execute();
-	a_effect.profiler = nullptr;
 }
 
 bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11ShaderResourceView* a_depth, ID3D11ShaderResourceView* a_bloom, ID3D11ShaderResourceView* a_adaptation)
@@ -603,6 +597,8 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 
 	// FO4: a resize, a game reset, the first frame and a skipped frame all leave histories that describe another image.
 	const bool historyReset = resized || frameState.HasReset() || !lastFrame || *lastFrame + 1 != frameState.engineFrame;
+	// Only a completed output may be reused or advance the histories, even on a second draw in this frame.
+	lastFrame.reset();
 
 	// FO4: an effect's own textures can be sized from the common ones (the postpass scratch copy), so they are made again when the scene size changes.
 	if (resized) {
@@ -612,10 +608,14 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 		}
 	}
 
-	// Effects sample textureOriginal as TextureOriginal, so mirror the input into it
+	// FO4: both correction paths read the same FP16 scene. The pixel path borrows the
+	// prepass scratch before its first use so the scene never aliases the output RTV.
+	auto& textureManager = TextureManager::GetSingleton();
+	auto* scene = colorCorrectionComputeShader ? &textureOriginal : textureManager.GetCommonTexture("TextureHDRTemp");
 	winrt::com_ptr<ID3D11Resource> inputResource;
 	a_input->GetResource(inputResource.put());
-	CopyToTarget(inputResource.try_as<ID3D11Texture2D>().get(), a_input, textureOriginal.texture.get(), textureOriginal.rtv.get());
+	if (!scene || !CopyToTarget(inputResource.try_as<ID3D11Texture2D>().get(), a_input, scene->texture.get(), scene->rtv.get()))
+		return false;
 
 	// Set our render state
 	context->RSSetState(rasterizerState.get());
@@ -631,11 +631,11 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 
 	// FO4: passes go through the nest-aware frame profiler, which reports whether it opened one.
 	bool profiled = cs::render::profiling::BeginPass("Effects11::ColorCorrection");
-	ApplyColorCorrection(textureOriginalUAV.get());
+	const bool corrected = ApplyColorCorrection(scene->srv.get());
 	if (profiled)
 		cs::render::profiling::EndPass();
-
-	auto& textureManager = TextureManager::GetSingleton();
+	if (!corrected)
+		return false;
 
 	textureDepth = a_depth;
 	textureGameBloom = originalBloom ? PadGameBloom(a_bloom) : nullptr;
@@ -648,13 +648,17 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	ExecuteEffect(enbEffectPrePass, ids.usePrePass);
 	ExecuteEffect(enbDepthOfField, ids.useDepthOfField);
 
-	if (WillEffectRun(enbBloom, ids.useBloom) || WillEffectRun(enbLens, ids.useLens) || WillEffectRun(enbAdaptation, ids.useAdaptation))
-		textureManager.UpdateDownsampledTexture(textureOriginal.srv.get());
+	if ((WillEffectRun(enbBloom, ids.useBloom) || WillEffectRun(enbLens, ids.useLens) || WillEffectRun(enbAdaptation, ids.useAdaptation)) &&
+		!textureManager.UpdateDownsampledTexture(textureOriginal.srv.get()))
+		return false;
 
 	ExecuteEffect(enbBloom, ids.useBloom);
 	ExecuteEffect(enbLens, ids.useLens);
 	ExecuteEffect(enbAdaptation, ids.useAdaptation);
 	ExecuteEffect(enbEffect);
+	// A side target is not a tone-mapped image. Leave the linear scene for ISHDR, including on a failed draw.
+	if (!enbEffect.IsCompiled() || !enbEffect.WroteImage())
+		return false;
 	ExecuteEffect(enbEffectPostPass, ids.usePostPass);
 
 	auto* textureSDRTemp = textureManager.GetCommonTexture("TextureSDRTemp");
@@ -693,7 +697,8 @@ bool EffectManager::CreateSceneTextures(ID3D11ShaderResourceView* a_input, bool&
 	// FO4: Fallout 4 can render the scene at another resolution than the output, so the common textures follow the scene texture before any effect asks for one.
 	TextureManager::GetSingleton().SetSceneSize(sceneDesc.Width, sceneDesc.Height);
 
-	if (textureOriginal.texture) {
+	if (textureOriginal.texture && textureOriginal.rtv && textureOriginal.srv && (!colorCorrectionComputeShader || textureOriginalUAV) &&
+		textureOutput.texture && textureOutput.rtv && textureOutput.srv) {
 		D3D11_TEXTURE2D_DESC texDesc{};
 		textureOriginal.texture->GetDesc(&texDesc);
 		if (texDesc.Width == sceneDesc.Width && texDesc.Height == sceneDesc.Height)
@@ -713,13 +718,25 @@ bool EffectManager::CreateSceneTextures(ID3D11ShaderResourceView* a_input, bool&
 	texDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	texDesc.SampleDesc.Count = 1;
 	texDesc.Usage = D3D11_USAGE_DEFAULT;
-	texDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+	texDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
 
 	auto device = cs::engine::GetDevice();
-	DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, textureOriginal.texture.put()));
+	if (colorCorrectionComputeShader) {
+		texDesc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+		if (FAILED(device->CreateTexture2D(&texDesc, nullptr, textureOriginal.texture.put())) ||
+			FAILED(device->CreateUnorderedAccessView(textureOriginal.texture.get(), nullptr, textureOriginalUAV.put()))) {
+			if (!colorCorrectionPixelShader)
+				return false;
+			L->warn("[EFFECTS11] Failed to create FP16 UAV, using pixel colour correction");
+			colorCorrectionComputeShader = nullptr;
+			textureOriginal.texture = nullptr;
+			texDesc.BindFlags &= ~D3D11_BIND_UNORDERED_ACCESS;
+		}
+	}
+	if (!textureOriginal.texture)
+		DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, textureOriginal.texture.put()));
 	DX::ThrowIfFailed(device->CreateRenderTargetView(textureOriginal.texture.get(), nullptr, textureOriginal.rtv.put()));
 	DX::ThrowIfFailed(device->CreateShaderResourceView(textureOriginal.texture.get(), nullptr, textureOriginal.srv.put()));
-	DX::ThrowIfFailed(device->CreateUnorderedAccessView(textureOriginal.texture.get(), nullptr, textureOriginalUAV.put()));
 	cs::render::annotation::SetName(textureOriginal.texture.get(), "EffectManager::TextureOriginal");
 
 	textureOutput = TextureManager::CreateTexture(sceneDesc.Width, sceneDesc.Height, DXGI_FORMAT_R10G10B10A2_UNORM, "EffectManager::TextureOutput");
@@ -898,43 +915,34 @@ void EffectManager::CreateCopyShaders()
 
 void EffectManager::CreateColorCorrectionShader()
 {
-	auto computeShaderSource = LoadShaderFile("Data\\Shaders\\Effects11\\ColorCorrectionCS.hlsl");
-	if (computeShaderSource.empty())
-		return;
+	auto* device = cs::engine::GetDevice();
+	// UAV creation alone does not guarantee that an FP16 vector can be read back in the shader.
+	D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{ DXGI_FORMAT_R16G16B16A16_FLOAT, 0 };
+	constexpr UINT required = D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD | D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+	if (SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) &&
+		(support.OutFormatSupport2 & required) == required)
+		colorCorrectionComputeShader = cs::util::CompileComputeShader("EffectManager::ColorCorrectionCS", L"Data\\Shaders\\Effects11\\ColorCorrectionCS.hlsl");
 
-	winrt::com_ptr<ID3DBlob> csBlob, errorBlob;
-	HRESULT hr = D3DCompile(computeShaderSource.data(), computeShaderSource.size(), "ColorCorrectionCS.hlsl", nullptr, nullptr,
-		"main", "cs_5_0", 0, 0, csBlob.put(), errorBlob.put());
-
-	if (FAILED(hr)) {
-		if (errorBlob) {
-			L->error("[EFFECTS11] Failed to compile color correction compute shader: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
-		}
+	// Keep the fallback available if resource creation fails at a later resize.
+	colorCorrectionPixelShader = cs::util::CompilePixelShader("EffectManager::ColorCorrectionPS", L"Data\\Shaders\\FO4\\Effects11\\ColorCorrection.ps.hlsl");
+	if (!colorCorrectionComputeShader && !colorCorrectionPixelShader)
 		return;
-	}
-
-	hr = cs::engine::GetDevice()->CreateComputeShader(csBlob->GetBufferPointer(), csBlob->GetBufferSize(), nullptr, colorCorrectionComputeShader.put());
-	if (FAILED(hr)) {
-		L->error("[EFFECTS11] Failed to create color correction compute shader");
-		return;
-	}
-	cs::render::annotation::SetName(colorCorrectionComputeShader.get(), "EffectManager::ColorCorrectionCS");
 
 	// Create constant buffer
 	D3D11_BUFFER_DESC cbDesc = {};
 	cbDesc.Usage = D3D11_USAGE_DYNAMIC;
-	cbDesc.ByteWidth = sizeof(float) * 4;  // Brightness, GammaCurve, padding[2]
+	cbDesc.ByteWidth = sizeof(float) * 4;  // Brightness, gamma, frame count and padding
 	cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 
-	hr = cs::engine::GetDevice()->CreateBuffer(&cbDesc, nullptr, colorCorrectionConstantBuffer.put());
+	const HRESULT hr = device->CreateBuffer(&cbDesc, nullptr, colorCorrectionConstantBuffer.put());
 	if (FAILED(hr)) {
 		L->error("[EFFECTS11] Failed to create color correction constant buffer");
 		return;
 	}
 	cs::render::annotation::SetName(colorCorrectionConstantBuffer.get(), "EffectManager::ColorCorrectionCB");
 
-	L->info("[EFFECTS11] Created color correction compute shader successfully");
+	L->info("[EFFECTS11] Colour correction uses {}", colorCorrectionComputeShader ? "typed FP16 UAV" : "separate SRV and RTV");
 }
 
 void EffectManager::UpdateCommonData()
@@ -1306,7 +1314,7 @@ bool EffectManager::NeedsDepth()
 			return it != effect->techniques.end() &&
 			       std::ranges::any_of(it->second, [&](auto& a_info) { return effect->IsTechniqueEnabled(a_info) && technique(a_info.technique.get()); });
 		};
-		const auto helper = [&](const char* a_name) { return technique(effect->GetEffect()->GetTechniqueByName(a_name)); };
+		const auto helper = [&](const char* a_name) { return technique(effect->GetEnabledHelper(a_name)); };
 
 		if (effect == &enbDepthOfField) {
 			if (helper("Aperture") || helper("ReadFocus") || helper("Focus") || sequence(enbDepthOfField.GetImageTechnique()))
@@ -1454,7 +1462,7 @@ void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
 	effect.SetShaderResourceVariable("TextureAdaptation", textureGameAdaptation ? textureGameAdaptation : adaptation);
 }
 
-void EffectManager::CopyToTarget(ID3D11Texture2D* a_source, ID3D11ShaderResourceView* a_sourceSRV, ID3D11Texture2D* a_dest, ID3D11RenderTargetView* a_destRTV)
+bool EffectManager::CopyToTarget(ID3D11Texture2D* a_source, ID3D11ShaderResourceView* a_sourceSRV, ID3D11Texture2D* a_dest, ID3D11RenderTargetView* a_destRTV)
 {
 	auto context = cs::engine::GetImmediateContext();
 
@@ -1467,16 +1475,18 @@ void EffectManager::CopyToTarget(ID3D11Texture2D* a_source, ID3D11ShaderResource
 	const bool layoutsMatch = srcDesc.Format == dstDesc.Format && srcDesc.Width == dstDesc.Width && srcDesc.Height == dstDesc.Height &&
 	                          srcDesc.MipLevels == dstDesc.MipLevels && srcDesc.ArraySize == dstDesc.ArraySize &&
 	                          srcDesc.SampleDesc.Count == dstDesc.SampleDesc.Count && srcDesc.SampleDesc.Quality == dstDesc.SampleDesc.Quality;
+	bool copied = true;
 	if (distinct && layoutsMatch)
 		context->CopyResource(a_dest, a_source);
 	else
-		CopyTexture(a_sourceSRV, a_destRTV, false);
+		copied = CopyTexture(a_sourceSRV, a_destRTV, false);
 
-	ID3D11RenderTargetView* nullRTV = nullptr;
-	context->OMSetRenderTargets(1, &nullRTV, nullptr);
+	context->OMSetRenderTargets(0, nullptr, nullptr);
+	return copied;
 }
 
-bool EffectManager::CopyTexture(ID3D11ShaderResourceView* a_source, ID3D11RenderTargetView* a_dest, bool a_dither, ID3D11PixelShader* a_pixelShader)
+bool EffectManager::CopyTexture(ID3D11ShaderResourceView* a_source, ID3D11RenderTargetView* a_dest, bool a_dither,
+	ID3D11PixelShader* a_pixelShader, ID3D11Buffer* a_constants)
 {
 	if (!a_source || !a_dest || !copyPixelShader || !copyVertexShader) {
 		static Util::OnceFlag logged;
@@ -1525,8 +1535,9 @@ bool EffectManager::CopyTexture(ID3D11ShaderResourceView* a_source, ID3D11Render
 	context->VSSetShader(copyVertexShader.get(), nullptr, 0);
 	context->PSSetShader(a_pixelShader ? a_pixelShader : copyPixelShader.get(), nullptr, 0);
 
-	// Update dither frame count
-	if (ditherConstantBuffer) {
+	if (a_constants) {
+		context->PSSetConstantBuffers(0, 1, &a_constants);
+	} else if (ditherConstantBuffer) {
 		const float ditherAmplitude = a_dither ? 1.0f / 255.0f : 0.0f;
 
 		D3D11_MAPPED_SUBRESOURCE mapped;
@@ -1556,12 +1567,10 @@ bool EffectManager::CopyTexture(ID3D11ShaderResourceView* a_source, ID3D11Render
 	return true;
 }
 
-void EffectManager::ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV)
+bool EffectManager::ApplyColorCorrection(ID3D11ShaderResourceView* a_input)
 {
-	if (!textureUAV || !colorCorrectionComputeShader || !colorCorrectionConstantBuffer) {
-		L->warn("[EFFECTS11] Invalid parameters or shaders not initialized for color correction");
-		return;
-	}
+	if (!a_input || !colorCorrectionConstantBuffer || (colorCorrectionComputeShader ? !textureOriginalUAV : !colorCorrectionPixelShader))
+		return false;
 
 	auto& settingManager = SettingManager::GetSingleton();
 
@@ -1575,7 +1584,7 @@ void EffectManager::ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV)
 	HRESULT hr = context->Map(colorCorrectionConstantBuffer.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
 	if (FAILED(hr)) {
 		L->warn("[EFFECTS11] Failed to map color correction constant buffer");
-		return;
+		return false;
 	}
 	{
 		struct ColorCorrectionCB
@@ -1589,37 +1598,34 @@ void EffectManager::ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV)
 		cbData->brightness = brightness;
 		cbData->gammaCurve = gammaCurve;
 		cbData->frameCount = frameCount;
+		cbData->pad = 0;
 		context->Unmap(colorCorrectionConstantBuffer.get(), 0);
 	}
 
-	// Set compute shader and resources
-	context->CSSetShader(colorCorrectionComputeShader.get(), nullptr, 0);
-	ID3D11Buffer* bufferArray[] = { colorCorrectionConstantBuffer.get() };
-	context->CSSetConstantBuffers(0, 1, bufferArray);
-	context->CSSetUnorderedAccessViews(0, 1, &textureUAV, nullptr);
-
-	// Get texture dimensions for dispatch
-	winrt::com_ptr<ID3D11Resource> resource;
-	textureUAV->GetResource(resource.put());
-	winrt::com_ptr<ID3D11Texture2D> texture;
-	if (!resource || !resource.try_as(texture) || !texture) {
-		L->error("[EFFECTS11] Failed to get Texture2D from UAV in ApplyColorCorrection");
-	} else {
-		D3D11_TEXTURE2D_DESC texDesc;
-		texture->GetDesc(&texDesc);
-
-		// Dispatch compute shader (8x8 thread groups)
-		UINT dispatchX = (texDesc.Width + 7) / 8;
-		UINT dispatchY = (texDesc.Height + 7) / 8;
-		context->Dispatch(dispatchX, dispatchY, 1);
+	ID3D11Buffer* constants = colorCorrectionConstantBuffer.get();
+	ID3D11Buffer* nullCB = nullptr;
+	if (!colorCorrectionComputeShader) {
+		// CopyTexture owns b0. The fallback reads the same correction constants at b1.
+		context->PSSetConstantBuffers(1, 1, &constants);
+		const bool drawn = CopyTexture(a_input, textureOriginal.rtv.get(), false, colorCorrectionPixelShader.get());
+		context->PSSetConstantBuffers(1, 1, &nullCB);
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		return drawn;
 	}
 
-	// Clear bindings
+	D3D11_TEXTURE2D_DESC texDesc{};
+	textureOriginal.texture->GetDesc(&texDesc);
+	auto* textureUAV = textureOriginalUAV.get();
+	context->CSSetShader(colorCorrectionComputeShader.get(), nullptr, 0);
+	context->CSSetConstantBuffers(0, 1, &constants);
+	context->CSSetUnorderedAccessViews(0, 1, &textureUAV, nullptr);
+	context->Dispatch((texDesc.Width + 7) / 8, (texDesc.Height + 7) / 8, 1);
+
 	ID3D11UnorderedAccessView* nullUAV = nullptr;
-	ID3D11Buffer* nullCB = nullptr;
 	context->CSSetShader(nullptr, nullptr, 0);
 	context->CSSetConstantBuffers(0, 1, &nullCB);
 	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
+	return true;
 }
 
 void EffectManager::SetPointer(const DMUI_PointerState& a_pointer)

@@ -108,8 +108,9 @@ public:
 	winrt::com_ptr<ID3D11PixelShader> padBloomPixelShader;
 	winrt::com_ptr<ID3D11Buffer> padBloomConstantBuffer;
 
-	// Color correction compute shader resources
+	// In-place colour correction is available only with typed FP16 UAV loads and stores.
 	winrt::com_ptr<ID3D11ComputeShader> colorCorrectionComputeShader;
+	winrt::com_ptr<ID3D11PixelShader> colorCorrectionPixelShader;
 	winrt::com_ptr<ID3D11Buffer> colorCorrectionConstantBuffer;
 
 	// FO4: the chain works on its own copy of the cinematic scene, where Skyrim used kMAIN.
@@ -212,14 +213,15 @@ public:
 	void ExecuteEffect(EffectBase& effect, uint32_t enableSettingID = 0xFFFFFFFF);
 
 	// Texture copy using pixel shader
-	/** @return false if nothing was drawn (missing shaders or invalid views). pixelShader overrides the plain copy shader. */
-	bool CopyTexture(ID3D11ShaderResourceView* source, ID3D11RenderTargetView* destination, bool dither = true, ID3D11PixelShader* pixelShader = nullptr);
+	/** @return false if nothing was drawn. A custom shader can supply its own b0 in place of the dither parameters. */
+	bool CopyTexture(ID3D11ShaderResourceView* source, ID3D11RenderTargetView* destination, bool dither = true,
+		ID3D11PixelShader* pixelShader = nullptr, ID3D11Buffer* a_constants = nullptr);
 
 	/** @brief Copies source into distinct destination with CopyResource when full layouts match, else via CopyTexture, leaving no RTV bound. */
-	void CopyToTarget(ID3D11Texture2D* source, ID3D11ShaderResourceView* sourceSRV, ID3D11Texture2D* destination, ID3D11RenderTargetView* destinationRTV);
+	bool CopyToTarget(ID3D11Texture2D* source, ID3D11ShaderResourceView* sourceSRV, ID3D11Texture2D* destination, ID3D11RenderTargetView* destinationRTV);
 
-	// Color correction using compute shader
-	void ApplyColorCorrection(ID3D11UnorderedAccessView* textureUAV);
+	/** @brief Corrects the FP16 scene in place or from prepass scratch into textureOriginal. */
+	bool ApplyColorCorrection(ID3D11ShaderResourceView* a_input);
 
 	// FO4: the cursor comes from DearModdingUI on the UI thread.
 	void SetPointer(const DMUI_PointerState& a_pointer);

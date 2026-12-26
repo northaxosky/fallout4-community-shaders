@@ -5,24 +5,57 @@
 #include "EffectManager.h"
 #include "PresetManager.h"
 #include "SettingManager.h"
+#include "SkySync.h"
 #include "WorldSettings.h"
+
+#include "RE/I/ImageSpaceManager.h"
+#include "RE/P/PowerArmor.h"
+#include "RE/S/Sky.h"
+#include "RE/S/Sun.h"
+#include "RE/T/TESWeather.h"
 
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/CinematicPass.h"
 #include "Render/Engine.h"
+#include "Render/FeatureShaderBindings.h"
+#include "Render/ForwardDraw.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/FrameState.h"
+#include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
+#include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
+#include "Settings/FeatureConfig.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
+#include "World/Moon.h"
 #include "World/Sky.h"
 #include "World/SkyHooks.h"
+#include "World/Weather.h"
+
+#include <cmath>
 
 namespace
 {
+	float Precipitation()
+	{
+		if (cs::engine::IsSkylessInterior())
+			return 0;
+		const auto weather = cs::engine::SnapshotWeather();
+		const auto wet = [](const RE::TESWeather* w) {
+			using Weather = RE::TESWeather;
+			if (!w)
+				return false;
+			const auto flags = w->weatherData[static_cast<unsigned>(Weather::WeatherData::kFlags)];
+			return (flags & static_cast<int>(Weather::WeatherDataFlags::kRainy)) ||
+			       (w->precipitationData && !(flags & static_cast<int>(Weather::WeatherDataFlags::kSnow)));
+		};
+		const float now = wet(weather.current) ? 1.f : 0.f;
+		return weather.previous ? std::lerp(wet(weather.previous) ? 1.f : 0.f, now, std::clamp(weather.transitionPct, 0.f, 1.f)) : now;
+	}
+
 	auto* L = cs::log::Get("cs.feature.effects11");
 
 	cs::AutoRegister<Effects11> autoRegister;
@@ -114,10 +147,86 @@ void Effects11::Load()
 	// Between Sky Sync's moonlight rebuild and its dim: a color filter lifts zero, so the dim comes last.
 	if (!cs::engine::RegisterPostSkyUpdateColors(*this, [](RE::Sky* a_sky) { GetSingleton()->OnSkyUpdateColors(a_sky); }))
 		L->warn("Could not follow the sky color update.");
+
+	const auto godrays = [](RE::Sky*, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_post) {
+		const auto settings = WorldSettings::Get();
+		if (!GetSingleton()->IsEnabled() || !GetSingleton()->IsInjectionOperational() || !settings->enableEffect || settings->originalObjects)
+			return;
+		if (!settings->interior || settings->godrayIntensity > 0.0f)
+			a_post.intensity *= settings->godrayIntensity;
+		if (!settings->filterGodrays || settings->interior)
+			return;
+		// The FO4 atmospheric pass takes three scattering coefficients rather than Skyrim's ray colour.
+		const auto& data = settings->perFrame;
+		const auto& tint = data.VolumetricRaysColorFilter;
+		const auto filter = [&](RE::NiPoint3& v) {
+			const float mean = (v.x + v.y + v.z) / 3.0f;
+			const auto channel = [&](float c, float t) { return std::max(0.0f, std::lerp(c, mean, data.VolumetricRaysDesaturation) * t); };
+			v = { channel(v.x, tint[0]), channel(v.y, tint[1]), channel(v.z, tint[2]) };
+		};
+		filter(a_medium.airScatter);
+		filter(a_medium.forwardScatter);
+		filter(a_medium.backScatter);
+	};
+	if (!cs::engine::RegisterPostGodraySettings(*this, godrays))
+		L->warn("Could not follow the godray settings update.");
+
+	environmentReady = cs::engine::RegisterFeatureShaderBindings(cs::features::effects::kEnvironmentName, ambientDefines);
+	cloudsReady = cs::engine::RegisterFeatureShaderBindings(cs::features::effects::kCloudName, cloudDefines,
+		[](cs::engine::ShaderReplacementRegistration& a_registration) {
+			a_registration.bind = [](ID3D11DeviceContext*) {
+				if (cs::render::forward_draw::IsWorldSunDisc() &&
+					cs::engine::ActiveShaderInjectionVariantHasDefine(cs::engine::ShaderInjectionTarget::kBsSky, "EFFECTS11_CLOUDS"))
+					EffectManager::GetSingleton().enbAdaptation.ConfirmSunMask(cs::engine::GetFrameCount());
+			};
+		});
+	flareReady = cs::engine::RegisterFeatureShaderBindings(cs::features::effects::kFlareName, flareDefines);
+	wetReady = cs::engine::RegisterFeatureShaderBindings(cs::features::effects::kWetName, wetDefines);
+	waterReady = cs::engine::RegisterFeatureShaderBindings(cs::features::effects::kWaterName, waterDefines);
+	materialsReady = cs::engine::RegisterFeatureShaderBindings(cs::features::effects::kMaterialName, materialDefines,
+		[this](cs::engine::ShaderReplacementRegistration& a_registration) {
+			a_registration.bind = [this](ID3D11DeviceContext* a_context) {
+				auto* view = dropScene.Get(cs::render::GetFrameState().engineFrame);
+				cs::engine::BindInjectionShaderResources(a_context, cs::render::kDropSceneSlot.first, 1, &view);
+			};
+		});
+	if (materialsReady && !cs::engine::RegisterPostForwardSky(*this, [this] { CaptureDrops(); }))
+		L->warn("Could not register the rain background.");
+	if (!environmentReady || !cloudsReady)
+		L->warn("Preset shader registration incomplete. Environment {}, sky {}.", environmentReady, cloudsReady);
+}
+
+bool Effects11::PrepareInjectionVariants(std::string&)
+{
+	// Missing optional targets must not disable a working cinematic route.
+	const auto check = [&](bool& a_ready, std::string_view a_name) {
+		std::string error;
+		if (!a_ready || !RequireSharedData(error) || !cs::engine::ValidateShaderInjectionRoutes(a_name, error)) {
+			a_ready = false;
+			L->warn("{} unavailable. {}", a_name, error);
+		}
+	};
+	check(cloudsReady, cs::features::effects::kCloudName);
+	check(environmentReady, cs::features::effects::kEnvironmentName);
+	check(flareReady, cs::features::effects::kFlareName);
+	check(wetReady, cs::features::effects::kWetName);
+	check(waterReady, cs::features::effects::kWaterName);
+	check(materialsReady, cs::features::effects::kMaterialName);
+	return true;
+}
+
+void Effects11::OnEnabledChanged(bool a_enabled) noexcept
+{
+	if (!a_enabled) {
+		tonemapWanted.store(false, std::memory_order_release);
+		WorldSettings::Clear();
+	}
 }
 
 void Effects11::OnD3D11Ready(IDXGIAdapter*, ID3D11Device*)
 {
+	dropScene = {};
+	dropRequest = UINT64_MAX;
 	// FO4: F4CS has no preset packs, so the feature's own setting names the preset; without one the default stays.
 	auto& presetManager = PresetManager::GetSingleton();
 	presetManager.DiscoverPresets();
@@ -148,8 +257,7 @@ void Effects11::OnD3D11Ready(IDXGIAdapter*, ID3D11Device*)
 				.skipLut = []() noexcept { return GetSingleton()->unfilteredFrame.load(std::memory_order_acquire) == cs::render::GetFrameState().engineFrame && !cs::render::IsAnyMenuOpen({ cs::render::TrackedMenu::kPipboy }); },
 				.bindGamma = [](ID3D11DeviceContext*) noexcept {
 					if (++GetSingleton()->gammaDraws == 1)
-						L->info("Bypassing the Fallout 4 image-space LUT for the preset.");
-				},
+						L->info("Bypassing the Fallout 4 image-space LUT for the preset."); },
 				// FO4: a preset with DisableGameDepthOfField drops the game's blur on a frame that got a preset image.
 				.skipDof = []() noexcept { return cs::engine::CanOverrideGameDof(GetSingleton()->focusFrame.load(std::memory_order_acquire)); },
 				.bindDof = [](ID3D11DeviceContext*) noexcept { bindDof(0); },
@@ -193,21 +301,153 @@ void Effects11::Prepass()
 	tonemapWanted.store(WantsTonemapOwnership(), std::memory_order_release);
 }
 
-void Effects11::WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB&)
+void Effects11::WriteSharedFrameData(cs::render::SharedDataCB& a_frame)
+{
+	const auto settings = WorldSettings::Get();
+	if (!cloudsReady || !settings->enableEffect || settings->originalObjects || !settings->skyEnabled || !cs::engine::IsFullSky())
+		return;
+	const auto* sky = RE::Sky::GetSingleton();
+	if (!sky || !sky->root)
+		return;
+
+	// Sky scatter uses the disc's blend colour and fade. Directional light may come from a different caster.
+	if (const auto* disc = sky->sun ? cs::engine::GetSkyShaderProperty(sky->sun->sunBase.get()) : nullptr) {
+		const auto& c = disc->kBlendColor;
+		const float fade = cs::engine::SunDiscVisibility();
+		a_frame.SunColor = { c.r * fade, c.g * fade, c.b * fade, fade };
+	}
+
+	const auto& phase = cs::features::SkySync::GetSingleton()->GetMoonSettings();
+	const auto moon = [&](const RE::Moon* body, const cs::engine::moon::LightColor& base, DirectX::XMFLOAT4& direction, DirectX::XMFLOAT4& color) {
+		if (!body || !body->root || body->root->GetAppCulled() || body->root->local.translate.SqrLength() <= 1e-8f)
+			return;
+		const auto dir = cs::engine::moon::GetDirection(*body);
+		direction = { dir.x, dir.y, dir.z, 0.0f };
+		color = cs::engine::moon::GetLightColor(*sky, body, base, phase.NewMoonIntensity, phase.CrescentMoonIntensity, phase.FullMoonIntensity).GetColor();
+	};
+	moon(sky->masser, cs::engine::moon::kMasserBaseColor, a_frame.MasserDirection, a_frame.MasserColor);
+	moon(sky->secunda, cs::engine::moon::kSecundaBaseColor, a_frame.SecundaDirection, a_frame.SecundaColor);
+}
+
+void Effects11::WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB& a_fo4)
 {
 	// FO4: an error here would leave every feature without its shared data, so it only turns this feature off.
 	cs::FeatureManager::Get().RunRuntimeCallback(*this, "WriteSharedData", [&] {
 		CheckCommonData();
-		a_feature.enbSettings = WorldSettings::Get()->perFrame;
+		const auto settings = WorldSettings::Get();
+		if (!settings->enableEffect || settings->originalObjects)
+			return;
+		lighting = settings->lighting;
+		if (IsHandedOff(E11Handoff::Feature::CloudShadows)) {
+			lighting.cloudShadows.reset();
+			lighting.cloudOpacity.reset();
+		}
+		if (IsHandedOff(E11Handoff::Feature::IBL))
+			lighting.imageBased.reset();
+		a_feature.enbSettings = settings->perFrame;
+		WriteMaterialData(a_feature, a_fo4, *settings);
+		const auto ownership = cs::engine::GetShaderOwnershipConfig();
+		const auto enabled = [&](auto target) { return ownership.targets[target]; };
+		if (environmentReady && std::ranges::all_of(cs::features::effects::kAmbientDefines.targets, enabled)) {
+			// Fallout 4 raises the encoded weather gradient to 2.2 before applying this scale.
+			a_fo4.PresetAmbient = std::pow(std::max(0.0f, settings->ambient), 2.2f);
+			const auto& light = settings->materials;
+			a_fo4.PresetSpecular = light.specular;
+			a_fo4.PresetPower = light.power;
+			a_fo4.PresetReflections = light.reflections;
+			a_fo4.PresetCaustics = light.caustics;
+			if (light.skyTop > 0 || light.skyBottom > 0) {
+				if (const auto* sky = RE::Sky::GetSingleton(); sky && cs::engine::IsFullSky() && !cs::engine::IsSkyHidden()) {
+					const auto radiance = [&](std::size_t index, float intensity) {
+						const auto& color = sky->skyColor[index];
+						const auto linear = [intensity](float channel) { return std::pow(std::max(0.f, channel), 2.2f) * intensity; };
+						return DirectX::XMFLOAT4{ linear(color.r), linear(color.g), linear(color.b), 0 };
+					};
+					a_fo4.PresetSkyTop = radiance(RE::TESWeather::kSkyUpper, light.skyTop);
+					a_fo4.PresetSkyBottom = radiance(RE::TESWeather::kSkyLower, light.skyBottom);
+				}
+			}
+			const auto& point = settings->pointLighting;
+			a_fo4.PresetLight = { point.curve, point.desaturation, point.intensity, settings->ambientDesaturation };
+			a_fo4.PresetFog = { settings->fogAmount, settings->fogPower, settings->fogDistanceFade, settings->fogVerticalFade };
+			a_fo4.PresetFogColor = { settings->fogDistanceColor, settings->fogVerticalColor, settings->fogSunIntensity, settings->fogSunDesaturation };
+			const auto& tint = settings->fogSunFilter;
+			a_fo4.PresetFogSun = { tint.x, tint.y, tint.z, 0.0f };
+		}
+		if (cloudsReady && settings->skyEnabled && enabled(cs::engine::ShaderInjectionTarget::kBsSky)) {
+			a_fo4.PresetSky = 1;
+			EffectManager::GetSingleton().enbAdaptation.SetSunMask(settings->frame, settings->perFrame);
+			a_fo4.PresetCloudOpacity = settings->cloudOpacity;
+		}
 	});
+}
+
+void Effects11::WriteMaterialData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB& a_fo4, const WorldSettings& a_settings)
+{
+	using Target = cs::engine::ShaderInjectionTarget;
+	const auto& targets = cs::engine::GetShaderOwnershipConfig().targets;
+	const auto& material = a_settings.materials;
+	if (wetReady && targets[Target::kDeferredPrepass]) {
+		a_fo4.PresetPuddles = material.puddles;
+		if (lighting.complexParallax.value_or(false))
+			a_fo4.PresetParallax = lighting.parallaxQuality < 0 ? 1 : lighting.parallaxQuality;
+	}
+	if (flareReady && targets[Target::kImageSpace])
+		a_fo4.PresetFlare = material.flare;
+	if (waterReady && targets[Target::kBsWater] && a_feature.enbSettings.EnableWater) {
+		a_fo4.PresetWater = material.water;
+		a_fo4.PresetFlatness = material.flatness;
+		a_fo4.PresetDispersion = material.dispersion;
+		a_fo4.PresetDisplacement = material.displacement;
+		a_fo4.PresetWaterSSR = material.selfReflection;
+	}
+	if (!materialsReady || !targets[Target::kEffect])
+		return;
+	a_fo4.PresetMaterials = 1;
+	if (!material.drops)
+		return;
+	auto& drops = a_feature.rainRefractionSettings;
+	drops.Enable = 1;
+	drops.MotionStretch = material.stretch;
+	drops.MotionTransparency = material.transparency;
+	a_fo4.PresetDrops = material.tint;
+	a_fo4.PresetDropSamples = material.supersample ? 4u : 1u;
+	a_fo4.PresetDropTexture = material.originalTexture;
+	a_fo4.PresetMotionBlur = material.blur;
+	const float strength = Precipitation();
+	a_fo4.PresetSplash = material.splash * strength;
+	if (strength > 0 && material.refraction > 0) {
+		dropRequest = cs::render::GetFrameState().engineFrame;
+		a_fo4.PresetRefraction = material.refraction;
+		if (material.visor && RE::PowerArmor::PlayerInPowerArmor())
+			a_fo4.PresetVisor = strength * material.refraction;
+	}
+}
+
+void Effects11::CaptureDrops()
+{
+	const auto frame = cs::render::GetFrameState().engineFrame;
+	if (dropRequest != frame || !IsEnabled() || !cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kEffects11))
+		return;
+	dropRequest = UINT64_MAX;
+	const cs::render::annotation::ScopedEvent event{ "Effects11::DropScene" };
+	const auto size = cs::render::GetRenderResolution().render;
+	auto* scene = cs::engine::GetRenderTargetSRV(RE::BSGraphics::RenderTargetID::kMain);
+	if (dropScene.Capture(cs::engine::GetImmediateContext(), scene, size.width, size.height, frame))
+		++dropCopies;
+	else
+		++dropSkips;
 }
 
 void Effects11::SyncPresetActive()
 {
-	// FO4: no game shader compiles against the preset state and the framework arbitrates tonemap owners, so it changes at once.
+	// Preset changes only affect constants. The registered variants remain available across switches.
 	if (toggledUseEffect == static_cast<int>(!SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL")))
 		toggledUseEffect = -1;
-	presetActive = IsPresetEnabled();
+	const bool active = IsPresetEnabled();
+	if (active != presetActive)
+		checkedFrame = UINT32_MAX;
+	presetActive = active;
 	// CheckCommonData only clears this when a hook calls it, which may not happen outside the world.
 	if (!presetActive)
 		enableEffect = false;
@@ -221,6 +461,7 @@ void Effects11::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 		.Field("depth_fog", blurPasses[1].load(std::memory_order_relaxed))
 		.Field("bokeh", blurPasses[2].load(std::memory_order_relaxed))
 		.Field("bokeh_fog", blurPasses[3].load(std::memory_order_relaxed));
+	a_sink.Field("drop_copies", dropCopies.load(std::memory_order_relaxed)).Field("drop_skips", dropSkips.load(std::memory_order_relaxed));
 	a_sink.Field("handover_clears", handoverClears.load(std::memory_order_relaxed));
 	a_sink.Field("lighting_template", lightingTemplate.load(std::memory_order_relaxed)).Field("room_template", roomTemplate.load(std::memory_order_relaxed));
 	a_sink.Field("weather_id", currentWeather.load(std::memory_order_relaxed))
@@ -238,9 +479,16 @@ void Effects11::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 		.Field("unfiltered_gamma_draws", gammaDraws.load(std::memory_order_relaxed));
 }
 
-void Effects11::OnSkyUpdateColors(RE::Sky*)
+void Effects11::OnSkyUpdateColors(RE::Sky* a_sky)
 {
-	skySettingsFrame.store(WorldSettings::Get()->frame, std::memory_order_relaxed);
+	const auto settings = WorldSettings::Get();
+	if (a_sky && IsEnabled() && IsInjectionOperational() && settings->enableEffect && !settings->originalObjects) {
+		const auto* imageSpace = RE::ImageSpaceManager::GetSingleton();
+		const float scale = imageSpace ? imageSpace->currentEOFData.baseData.hdrData.sunlightScale : 1.0f;
+		const auto* sync = cs::features::SkySync::GetSingleton();
+		settings->ApplySky(*a_sky, scale, sync->UsesNightLight(*a_sky), sync->MoonColorWeight(*a_sky));
+	}
+	skySettingsFrame.store(settings->frame, std::memory_order_relaxed);
 	++skyUpdates;
 	if (::GetCurrentThreadId() != renderThread.load(std::memory_order_relaxed))
 		++skyUpdatesOffRenderThread;
@@ -248,7 +496,9 @@ void Effects11::OnSkyUpdateColors(RE::Sky*)
 
 void Effects11::CheckCommonData()
 {
-	if (!IsPresetActive()) {
+	if (!IsPresetActive() || !IsEnabled() || !IsInjectionOperational() || cs::render::GetFrameState().mainOrLoading ||
+		cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kPostProcessing)) {
+		checkedFrame = UINT32_MAX;
 		enableEffect = false;
 		WorldSettings::Clear();
 		return;
@@ -264,7 +514,7 @@ void Effects11::CheckCommonData()
 		auto& effectManager = EffectManager::GetSingleton();
 
 		// FO4: the main and loading menus are the full-screen menus F4CS tracks, and the feature switch with shader ownership stands for the shader cache.
-		enableEffect = !cs::render::GetFrameState().mainOrLoading && IsEnabled() && IsInjectionOperational() && effectManager.IsPresetLoaded();
+		enableEffect = cs::engine::GetShaderOwnershipConfig().enableShaders && effectManager.IsPresetLoaded();
 
 		effectManager.UpdateCommonData();
 
@@ -329,6 +579,8 @@ bool Effects11::RenderTonemap(ID3D11DeviceContext* a_context)
 		ID3D11ShaderResourceView* depth = effectManager.NeedsDepth() ? cs::render::GetCinematicDepth(a_context) : nullptr;
 
 		// Only report replacement after the effect chain actually wrote the output.
+		if (!cloudsReady || !IsInjectionOperational() || !cs::engine::GetShaderOwnershipConfig().targets[cs::engine::ShaderInjectionTarget::kBsSky])
+			effectManager.enbAdaptation.ClearSunMask();
 		if (effectManager.ExecuteEffects(scene.get(), depth, bloom.get(), adaptation.get())) {
 			output = effectManager.textureOutput.srv.get();
 			cs::engine::BindInjectionShaderResources(a_context, cs::render::kEffectOutputSlot.first, 1, &output);
