@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Unified Water: a cache build that gets cut short now runs again on the next launch, so its worldspaces no longer stay on vanilla distant water.
 - Skylighting: about a second in any interior frees about 120 MiB of video memory.
 - Skylighting: with Volumetric Shadows on, sunlight through foliage and skin edges follows the soft shadow, so shadow edges on leaves flicker less.
 - Screen Space GI: bounce light keeps an even brightness across surface angles, shows less noise during camera turns and has the right color strength.

@@ -67,6 +67,11 @@ namespace cs::features::unified_water
 		return std::filesystem::path("Data/F4SE/Plugins/FO4CommunityShaders/UnifiedWater");
 	}
 
+	std::filesystem::path WaterCache::HashPath()
+	{
+		return Path() / "UWLoadOrder.hash";
+	}
+
 	const RE::TESWorldSpace* WaterCache::Root(const RE::TESWorldSpace* a_world)
 	{
 		while (a_world && a_world->parentWorld && a_world->parentUseFlags.all(RE::TESWorldSpace::PARENT_USE_FLAG::kWater))
@@ -85,7 +90,7 @@ namespace cs::features::unified_water
 		return worlds;
 	}
 
-	bool WaterCache::LoadOrderChanged()
+	std::uint64_t WaterCache::LoadOrderHash()
 	{
 		std::uint64_t hash = 14695981039346656037ull;
 		const auto add = [&](std::string_view text) {
@@ -103,16 +108,7 @@ namespace cs::features::unified_water
 			if (file)
 				add(file->GetFilename());
 		add(Plugin::VERSION.string());
-		std::error_code ec;
-		std::filesystem::create_directories(Path(), ec);
-		const auto path = Path() / "UWLoadOrder.hash";
-		std::uint64_t previous = 0;
-		AccessHashFile(path, previous, false);
-		if (previous == hash)
-			return false;
-		if (!AccessHashFile(path, hash, true))
-			L->warn("Could not persist load-order hash; caches will regenerate next launch");
-		return true;
+		return hash;
 	}
 
 	bool WaterCache::ReadCache(const std::string& a_name, Header& a_header, std::vector<Instruction>& a_instructions)
@@ -281,21 +277,27 @@ namespace cs::features::unified_water
 		}
 	}
 
-	void WaterCache::LoadOrGenerateCaches(bool a_changed)
+	void WaterCache::LoadOrGenerateCaches()
 	{
-		if (!a_changed && LoadCaches())
+		auto hash = LoadOrderHash();
+		std::uint64_t previous = 0;
+		AccessHashFile(HashPath(), previous, false);
+		if (previous == hash && LoadCaches())
 			return;
 		ReadSnapshots();
 		RegenerateCaches();
 		while (_running.load(std::memory_order_acquire))
 			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		// The hash vouches for a complete set, so an unfinished build reruns.
+		if (_ready.load(std::memory_order_acquire) && !_failed.load() && !AccessHashFile(HashPath(), hash, true))
+			L->warn("Could not persist load-order hash; caches will regenerate next launch");
 	}
 
 	void WaterCache::ScheduleRegeneration()
 	{
 		// FO4: cell reads are startup-only, so a rebuild waits for the next launch.
 		std::error_code ec;
-		std::filesystem::remove(Path() / "UWLoadOrder.hash", ec);
+		std::filesystem::remove(HashPath(), ec);
 		if (ec)
 			L->warn("Could not schedule cache regeneration: {}", ec.message());
 	}
@@ -312,6 +314,7 @@ namespace cs::features::unified_water
 		_total.store(static_cast<std::uint32_t>(_snapshots.size()));
 		_completed.store(0);
 		_failed.store(0);
+		ScheduleRegeneration();
 		LoadWatchdog::SetStep("clearing old worldspace caches", "file access to the water cache folder is blocked (mod manager virtual file system or antivirus)");
 		std::error_code ec;
 		std::filesystem::create_directories(Path(), ec);
