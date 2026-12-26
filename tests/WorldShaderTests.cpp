@@ -249,17 +249,22 @@ namespace
 				throw std::runtime_error("Unexpected contact shadow visibility or transmission");
 			++samples;
 		};
-		run(.009f, .009f, 6, 1, .25f, 5.f / 6);
-		run(.99f, .99f, 2, 1, .25f, 5.f / 6);
+		run(.009f, .009f, 7, 1, .25f, 5.f / 6);
+		run(.99f, .99f, 3, 1, .25f, 5.f / 6);
 		run(.009f, .009f, 0, 1, 1, 1);
-		run(.009f, .009f, 2, 1, 1, 1);
-		run(.009f, .009f, 6, 0, 1, 1);
-		run(.009f, .009f, 6, -.125f, .625f, 11.f / 12);
-		run(.9f, .99f, 2, 1, 1, 1.f / 3);
-		run(.009f, .0099f, 6, 1, 1, 1.f / 3);
-		run(.0099f, .0101f, 6, 1, 1, 1.f / 3);
-		run(.0101f, .0099f, 6, 1, 1, 1.f / 3);
-		run(.01f, .010001f, 6, 1, 1, 1.f / 3);
+		run(.009f, .009f, 3, 1, 1, 1);
+		run(.009f, .009f, 7, 0, 1, 1);
+		run(.009f, .009f, 7, -.125f, .625f, 11.f / 12);
+		run(.9f, .99f, 3, 1, 1, 1.f / 3);
+		run(.009f, .0099f, 7, 1, 1, 1.f / 3);
+		run(.0099f, .0101f, 7, 1, 1, 1.f / 3);
+		run(.0101f, .0099f, 7, 1, 1, 1.f / 3);
+		run(.01f, .010001f, 7, 1, 1, 1.f / 3);
+		run(.99f, .99f, 1, 1, 1, 1.f / 3);
+		run(.009f, .0090078125f, 7, 1, .4f, 11.f / 15);
+		// Equal projection depths on different cameras must never be merged.
+		run(.009f, .91f / 1.01f, 7, 1, 1, 1.f / 3);
+		run(.91f / 1.01f, .009f, 7, 1, 1, 1.f / 3);
 		ID3D11ShaderResourceView* empty{};
 		context->PSSetShaderResources(render::kScreenSpaceShadowsMaskSlot.first, 1, &empty);
 	}
@@ -302,14 +307,16 @@ namespace
 			consumer.Enabled = 1;
 			consumer.Preset = preset;
 			passes.Constants(render::kSsgiConsumerSlot.first, consumer);
+			context->ClearUnorderedAccessViewFloat(result.uav.Get(), Pixel{ -1, -1 }.data());
 			passes.Dispatch(shader.Get(), result, 8, normal.srv.Get(), surface.srv.Get());
 			const auto values = result.Read<Packed>(context.Get());
 			std::printf("AO preset %u, grazing pair U %.6f/%.6f, hair U %.6f\n", preset, XMConvertHalfToFloat(values[0][0]),
 				XMConvertHalfToFloat(values[1][0]), XMConvertHalfToFloat(values.back()[0]));
 			for (UINT i = 0; i < count; ++i) {
 				// Octahedral packing negates the normal. A vertical strand faces the eye.
-				// The penultimate normal is in the opposite hemisphere, as for an already oriented back face.
-				const float expected = i + 1 == count ? 2.f / 3 : slopes[i] < 0 ? 0.f : .5f - .5f / (1.f + slopes[i]);
+				// The penultimate normal exercises the octahedral fold outside the prepass range.
+				const float expected = i + 1 == count ? 2.f / 3 : slopes[i] < 0 ? 0.f :
+				                                                                  .5f - .5f / (1.f + slopes[i]);
 				const float v = slopes[i] < 0 ? 5.f / 7 : .5f;
 				if (!(std::abs(XMConvertHalfToFloat(values[i][0]) - expected) < .001f && std::abs(XMConvertHalfToFloat(values[i][1]) - v) < .001f))
 					throw std::runtime_error("Unexpected prepared AO normal at sample " + std::to_string(i));
