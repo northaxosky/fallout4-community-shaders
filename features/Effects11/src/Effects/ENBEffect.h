@@ -15,6 +15,8 @@ public:
 
 	/** @brief The technique that draws the image; UseOriginalPostProcessing changes it without touching the selection. */
 	std::string GetImageTechnique() const;
+	/** @brief Index for history tracking, including an original technique hidden from the menu. */
+	uint32_t GetImageTechniqueIndex() const;
 	/** @brief True when UseOriginalPostProcessing is on and the preset has no technique for it, so the game draws the frame. */
 	bool LeavesFrameToGame() const;
 

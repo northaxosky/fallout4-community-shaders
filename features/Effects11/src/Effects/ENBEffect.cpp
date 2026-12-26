@@ -20,6 +20,16 @@ std::string ENBEffect::GetImageTechnique() const
 	return UseOriginalPostProcessing() && techniques.contains(OriginalTechnique) ? OriginalTechnique : GetSelectedTechnique();
 }
 
+uint32_t ENBEffect::GetImageTechniqueIndex() const
+{
+	if (!UseOriginalPostProcessing() || !techniques.contains(OriginalTechnique))
+		return selectedTechniqueIndex;
+
+	// The end index distinguishes an unlisted override from any selectable technique.
+	const auto original = std::ranges::find(uiTechniques, OriginalTechnique, &UITechnique::techniqueName);
+	return static_cast<uint32_t>(original - uiTechniques.begin());
+}
+
 bool ENBEffect::LeavesFrameToGame() const
 {
 	return UseOriginalPostProcessing() && !techniques.contains(OriginalTechnique);
