@@ -57,7 +57,19 @@ namespace FO4EffectLighting
 #		endif
 	}
 
-	// FO4: with every consumer off effects keep DLightColor, as if unloaded.
+	bool PresetSkyOnly()
+	{
+#		if defined(SKYLIGHTING)
+#			if defined(IBL)
+		if (SharedData::iblSettings.EnableIBL)
+			return false;
+#			endif
+		return (FO4SharedData::EnabledSkylighting & 2u) != 0 && !SunShadowEnabled();
+#		else
+		return false;
+#		endif
+	}
+
 	bool SceneLightingEnabled()
 	{
 		bool enabled = SkylightingEnabled() || SunShadowEnabled();
@@ -69,11 +81,26 @@ namespace FO4EffectLighting
 
 	float GetUnlitScale(float3 light)
 	{
-		return SceneLightingEnabled() ? GetAuthoredColorScale(light) : 1.0;
+		return SceneLightingEnabled() && !PresetSkyOnly() ? GetAuthoredColorScale(light) : 1.0;
 	}
+
+#		if defined(SKYLIGHTING)
+	// A visibility change should preserve the material's lighting at full exposure.
+	// Bound the estimated ambient share per channel before applying occlusion.
+	float3 ApplySkyVisibility(float3 authored, float3 sceneAmbient, float visibility)
+	{
+		float3 direct, ambient;
+		ShadowSampling::ExtractLightingWithAmbient(authored, sceneAmbient, direct, ambient);
+		return direct + ColorManagement::SceneColor::ScaleByLinear(min(ambient, authored), saturate(visibility));
+	}
+#		endif
 
 	float3 GetLightingColor(float3 dLightColor, float3 screenPosition)
 	{
+#		ifdef FO4_PRESET_PARTICLE
+		if (FO4SharedData::PresetMaterials)
+			dLightColor *= SharedData::enbSettings.ParticleLightingInfluence;
+#		endif
 		[branch] if (!SceneLightingEnabled()) return dLightColor;
 		float3 viewPosition = FO4Forward::ViewPosition(screenPosition);
 		float3 worldPosition = FrameBuffer::ViewToWorld(viewPosition);
@@ -89,12 +116,20 @@ namespace FO4EffectLighting
 			sh2 skylightingSH = Skylighting::SampleNoBias(positionMSSkylight);
 			skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, float3(0, 0, 1), Skylighting::GetFadeOutFactor(positionMSSkylight));
 		}
+		if (PresetSkyOnly())
+			return ApplySkyVisibility(dLightColor, sceneAmbientColor, skylightingDiffuse);
 #		endif
 
-		// Scene light, not DLightColor, so sun and ambient features reach effects.
+		// The other lighting features use the scene sun and ambient terms.
 		// FO4: effectLightingMult is 1, so SuppressExternalEmittance changes nothing.
 		float3 dirColor = ShadowSampling::GetDirectionalLighting() * Color::EffectLightingScale;
 		float3 ambientColor = sceneAmbientColor * Color::EffectLightingScale;
+#		ifdef FO4_PRESET_PARTICLE
+		if (FO4SharedData::PresetMaterials) {
+			dirColor *= SharedData::enbSettings.ParticleLightingInfluence;
+			ambientColor *= SharedData::enbSettings.ParticleAmbientInfluence;
+		}
+#		endif
 
 		float3 viewDirection = normalize(worldPosition.xyz);
 
