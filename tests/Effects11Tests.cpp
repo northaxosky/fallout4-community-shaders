@@ -1446,6 +1446,84 @@ technique11 Draw { PASS(P) }
 		ResetWorld();
 	}
 
+	void TestStageHistory()
+	{
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		auto& settings = SettingManager::GetSingleton();
+		// The focus helper and a side target both have to forget a cut made while
+		// the entire stage was off. A disabled Draw helper is tested separately.
+		const std::string focus = std::string(CommonFxh) + R"(
+Texture2D TextureDepth, TexturePrevious, TextureCurrent, TextureFocus, RenderTargetR32F;
+float4 DofParameters;
+float4 DepthPS() : SV_Target { return TextureDepth.Load(int3(0,0,0)).rrrr; }
+float4 FocusPS() : SV_Target {
+	return lerp(TexturePrevious.Load(int3(0,0,0)).r, TextureCurrent.Load(int3(0,0,0)).r, DofParameters.w);
+}
+float4 ShowPS() : SV_Target {
+	return float4(TextureFocus.Load(int3(0,0,0)).r, RenderTargetR32F.Load(int3(0,0,0)).r, 0, 1);
+}
+technique11 ReadFocus { PASS(DepthPS) }
+technique11 Focus { PASS(FocusPS) }
+technique11 Draw { PASS(ShowPS) }
+technique11 Draw1 <string RenderTarget="RenderTargetR32F";> { PASS(DepthPS) }
+)";
+		const std::string adaptation = std::string(CommonFxh) + R"(
+Texture2D TexturePrevious, TextureCurrent;
+float4 AdaptationParameters;
+float4 Meter() : SV_Target {
+	return lerp(TexturePrevious.Load(int3(0,0,0)).r, TextureCurrent.Load(int3(0,0,0)).r, AdaptationParameters.w);
+}
+technique11 Draw { PASS(Meter) }
+)";
+		const std::string main = std::string(CommonFxh) + R"(
+float4 Result() : SV_Target { return float4(TextureColor.Load(int3(0,0,0)).rg, TextureAdaptation.Load(int3(0,0,0)).r, 1); }
+technique11 Draw { PASS(Result) }
+)";
+		WritePreset("StageHistory", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableAdaptation=true\nEnableDepthOfField=true\n[ADAPTATION]\nAdaptationTime=1\n",
+			{ { "enbdepthoffield.fx", focus }, { "enbadaptation.fx", adaptation }, { "enbeffect.fx", main } });
+		CHECK(Activate("StageHistory"));
+		PrintLog("  load: ");
+		const auto id = [&](const char* key) { return settings.GetSettingID(key, "EFFECT"); };
+		const auto focusID = id("EnableDepthOfField"), meterID = id("EnableAdaptation"), originalID = id("UseOriginalAdaptation");
+		timer[3] = 0.25f;
+		const auto depth = [](float z) {
+			return MakeTexture(8, 4, DXGI_FORMAT_R32_FLOAT, [z](std::uint32_t, std::uint32_t) { return Pixel{ z, 0, 0, 1 }; });
+		};
+		const auto distant = depth(.125f), close = depth(.875f), bright = Flat(8, .875f), dark = Flat(8, .125f), game = Flat(1, .3f);
+		const auto first = Render(&dark, &distant);
+		CHECK(first.drawn);
+		const auto second = Render(&dark, &distant);
+		CHECK_MSG(Near(First(first).r, .125f) && Near(First(first).g, 0) && Near(First(second).g, .125f),
+			"The focus fixture did not read the previous side target.");
+		settings.SetValue<bool>(focusID, false);
+		for (int i = 0; i < 30; ++i)
+			CHECK(Render(&bright, &close).drawn);
+		settings.SetValue<bool>(focusID, true);
+		const auto resumed = Render(&bright, &close);
+		std::cout << "  focus after a gap " << Text(First(resumed)) << '\n';
+		CHECK_MSG(resumed.drawn && Near(First(resumed).r, .875f) && Near(First(resumed).g, 0), "Depth of field used old focus or a stale side target.");
+		CHECK_MSG(Near(Variable(effects.enbAdaptation, "AdaptationParameters")[3], .25f), "Focus reset an uninterrupted meter.");
+		for (bool original : { false, true }) {
+			settings.SetValue<bool>(original ? originalID : meterID, original);
+			for (int i = 0; i < 30; ++i)
+				CHECK(Render(&dark, &distant, nullptr, original ? &game : nullptr).drawn);
+			settings.SetValue<bool>(original ? originalID : meterID, !original);
+			const auto restarted = Render(&dark, &distant);
+			std::cout << "  meter after a gap, game " << original << " " << Text(First(restarted)) << '\n';
+			CHECK_MSG(Near(Variable(effects.enbDepthOfField, "DofParameters")[3], .25f) && Near(First(restarted).g, .125f),
+				"Meter reset an uninterrupted focus or side target.");
+			CHECK_MSG(restarted.drawn && Near(Variable(effects.enbAdaptation, "AdaptationParameters")[3], 1) &&
+						  Near(First(restarted).b, First(first).b, .001f),
+				"Adaptation continued from the pre-gap exposure.");
+			Render(&bright, &close);
+			Render(&bright, &close);
+		}
+		timer = FixedTimer;
+		RemovePreset("StageHistory");
+		ResetWorld();
+	}
+
 	// Histories after a cut or a resize, and what the chain does when enbeffect.fx draws nothing.
 	void TestHistory()
 	{
@@ -3218,6 +3296,7 @@ int main(int a_argc, char** a_argv)
 		{ "stage inputs", [] { TestStageInputs(); } },
 		{ "overrides", [] { TestOverrides(); } },
 		{ "histories", [] { TestHistory(); } },
+		{ "stage histories", [] { TestStageHistory(); } },
 		{ "controls", [] { TestControls(); } },
 		{ "climate", [] { TestClimate(); } },
 		{ "dither", [] { TestDither(); } },
