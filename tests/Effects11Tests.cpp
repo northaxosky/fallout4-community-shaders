@@ -1432,14 +1432,19 @@ technique11 Draw { PASS(P) }
 		CHECK_MSG(HashTree(PresetRoot("REACTOR")) == stockBefore && HashTree(second) == secondBefore, "Switching presets wrote to a preset folder.");
 		CHECK_MSG(!fs::exists(UserOverrides("REACTOR")) && !fs::exists(UserOverrides("REACTOR Dark")), "Switching presets saved edits nobody made.");
 
-		// A preset folder directly under CommunityShaders\Presets, which the earlier host also listed.
+		// P-008. Move the test copy into a unified pack. Its second frame must be identical under the new id.
 		const auto unified = presetLibrary.parent_path().parent_path() / "Presets" / "Unified";
-		Write(unified / "enbseries.ini", "[GLOBAL]\nUseEffect=true\n");
-		Write(unified / "enbseries" / "enbeffect.fx", "x");
+		fs::create_directories(unified);
+		fs::rename(second, unified / "effects11");
 		presets.DiscoverPresets();
-		PORT_DIFFERS(std::ranges::none_of(presets.GetPresets(), [](const auto& a_preset) { return a_preset.id == "Unified"; }),
-			"P-008 discovery. Earlier: folders under CommunityShaders\\Presets are listed as well as those under CommunityShaders\\Effects11\\Presets. Port: only the latter.");
-		fs::remove_all(unified.parent_path());
+		CHECK(presets.SwitchPreset("pack:Unified"));
+		CHECK(presets.GetActivePresetId() == "pack:Unified" && Near(settings.GetValue<float>("Brightness", "COLORCORRECTION"), 0.5f, 1e-6f));
+		Render(&scene, &depth);
+		const auto packed = Render(&scene, &depth);
+		CHECK_MSG(packed.drawn && packed.output == dark.output, "The same shaders rendered differently in the unified pack.");
+		CHECK(presets.SwitchPreset("REACTOR"));
+		CHECK(HashTree(unified / "effects11") == secondBefore);
+		fs::remove_all(unified);
 
 		fs::remove_all(second);
 		presets.DiscoverPresets();
@@ -2432,6 +2437,111 @@ technique11 Draw { PASS(P) }
 		ResetWorld();
 	}
 
+	void TestUnifiedPresets()
+	{
+		ResetWorld();
+		auto& presets = PresetManager::GetSingleton();
+		auto& effects = EffectManager::GetSingleton();
+		const auto scene = Flat(8);
+		const std::string ini = "[GLOBAL]\nUseEffect=true\n";
+		const auto packs = presetLibrary.parent_path().parent_path() / "Presets";
+		const auto pack = packs / "Bundle";
+		const auto payload = [&](const fs::path& root, std::string_view level, bool loose = false) {
+			Write(root / "enbseries.ini", ini);
+			Write((loose ? root : root / "enbseries") / "enbeffect.fx", ConstantEffect);
+			Write(root / "enbseries" / "enbeffect.fx.ini", std::format("[ENBEFFECT.FX]\nLevel={}\n", level));
+		};
+
+		// Both libraries can contain the same folder name. A pack needs no manifest for a classic ENB layout.
+		WritePreset("Twin", ini, { { "enbeffect.fx", ConstantEffect }, { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.125\n" } });
+		payload(packs / "Twin", "0.25");
+		payload(pack, "0.375");
+		payload(pack / "effects11", "0.5");
+		payload(pack / "Custom" / "Loose", "0.625", true);
+		Write(pack / "preset.json", R"({"name":"Older name","effects11":{"path":false}})");
+		Write(pack / "Bundle.json", R"({"name":"Selected backend","effects11":{"path":"Custom/Loose"}})");
+		payload(packs / "Disabled", "0.75");
+		Write(packs / "Disabled" / "preset.json", R"({"backends":{"effects11":false}})");
+		Write(packs / "Other" / "Other.json", R"({"name":"Other","backends":{"effects11":true}})");
+		Write(packs / "Other" / "enbseries.ini", ini);
+		Write(packs / "Outside" / "preset.json", R"({"effects11":{"path":"../Twin"}})");
+		Write(packs / "Absolute" / "preset.json", nlohmann::json{ { "effects11", { { "path", Util::PathHelpers::ToUtf8(packs / "Twin") } } } }.dump());
+		Write(packs / "Broken" / "preset.json", R"({"effects11":{"path":"Missing"}})");
+
+		const auto before = HashTree(packs);
+		const auto libraryBefore = HashTree(PresetRoot("Twin"));
+		presets.DiscoverPresets();
+		const auto& found = presets.GetPresets();
+		const auto find = [&](std::string_view id) { return std::ranges::find(found, id, &PresetManager::PresetInfo::id); };
+		const auto library = find("Twin");
+		const auto unified = find("pack:Twin");
+		const auto bundle = find("pack:Bundle");
+		CHECK(library != found.end() && !library->isUnifiedPack && library->valid);
+		CHECK(unified != found.end() && unified->isUnifiedPack && unified->valid && unified->displayName != "Twin");
+		CHECK(bundle != found.end() && bundle->displayName == "Selected backend" && find("Bundle") == found.end());
+		CHECK(find("pack:Disabled") == found.end() && find("pack:Other") == found.end());
+		CHECK(find("pack:Outside") == found.end() && find("pack:Absolute") == found.end() && find("pack:Broken") == found.end());
+
+		const auto expect = [&](const std::string& id, float expected) {
+			CHECK(presets.GetActivePresetId() == id && effects.IsPresetLoaded());
+			const auto frame = Render(&scene);
+			CHECK_MSG(frame.drawn && Near(First(frame).r, expected), "The selected preset did not supply the rendered level.");
+		};
+		const auto edit = [&](float value) {
+			auto* level = Control(effects.enbEffect, "Level");
+			CHECK(level != nullptr);
+			if (level) {
+				level->floatValue = value;
+				effects.enbEffect.UpdateUIVariables();
+			}
+		};
+		CHECK(Activate("Twin"));
+		expect("Twin", 0.125f);
+		edit(0.75f);
+		CHECK(presets.SwitchPreset("pack:Twin"));
+		expect("pack:Twin", 0.25f);
+		edit(0.875f);
+		CHECK(presets.SwitchPreset("Twin"));
+		expect("Twin", 0.75f);
+		CHECK(presets.SwitchPreset("pack:Twin"));
+		expect("pack:Twin", 0.875f);
+		const auto overrideRoot = UserOverrides("Twin").parent_path().parent_path();
+		CHECK(ReadFile(UserOverrides("Twin")).contains("level=0.75"));
+		CHECK(ReadFile(overrideRoot / "Presets" / "Twin.ini").contains("level=0.875"));
+		CHECK(presets.SwitchPreset("pack:Bundle"));
+		expect("pack:Bundle", 0.625f);
+		CHECK(presets.GetOverridesFolder() == overrideRoot / "Presets" / "Bundle");
+		CHECK(!presets.SwitchPreset("pack:Outside") && !presets.SwitchPreset("pack:Disabled"));
+		expect("pack:Bundle", 0.625f);
+		CHECK(HashTree(packs) == before && HashTree(PresetRoot("Twin")) == libraryBefore);
+
+		// Missing or unsafe manifest paths fall back only to a valid payload inside the same pack.
+		Write(pack / "Bundle.json", R"({"effects11":{"path":"Missing"}})");
+		const auto standard = pack / "effects11" / "enbseries" / "enbeffect.fx";
+		Write(standard, "#error Bad replacement shader\n");
+		CHECK(!presets.Rescan() && !presets.GetSwitchError().empty());
+		expect("pack:Bundle", 0.625f);
+		CHECK(presets.GetActivePresetRoot() == pack / "Custom" / "Loose");
+		Write(standard, ConstantEffect);
+		CHECK(presets.Rescan());
+		expect("pack:Bundle", 0.5f);
+		Write(pack / "Bundle.json", R"({"effects11":{"path":"../Twin"}})");
+		fs::remove(standard);
+		CHECK(presets.Rescan());
+		expect("pack:Bundle", 0.375f);
+		fs::remove(pack / "Bundle.json");
+		presets.DiscoverPresets();
+		const auto legacy = find("pack:Bundle");
+		CHECK(legacy != found.end() && legacy->displayName == "Older name");
+
+		CHECK(presets.SwitchPreset("Twin"));
+		fs::remove_all(packs);
+		fs::remove(overrideRoot / "Presets" / "Twin.ini");
+		fs::remove(UserOverrides("Twin"));
+		RemovePreset("Twin");
+		ResetWorld();
+	}
+
 	void TestPresetLoading()
 	{
 		std::cout << "Preset loading\n";
@@ -3355,6 +3465,7 @@ int main(int a_argc, char** a_argv)
 		{ "compiled groups", [] { TestCompiledGroups(); } },
 		{ "ini reader", [&] { TestIniReader(hasReactor ? reactor : fs::path()); } },
 		{ "root FX", [] { TestRootEffects(); } },
+		{ "unified presets", [] { TestUnifiedPresets(); } },
 		{ "preset loading", [] { TestPresetLoading(); } },
 		{ "weather files", [] { TestWeatherFiles(); } },
 		{ "world settings", [] { TestWorldSettings(); } },
