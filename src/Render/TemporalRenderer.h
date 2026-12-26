@@ -107,6 +107,8 @@ namespace cs::render
 		void QuarantineAfterException(const char* a_where) noexcept;
 		// One record per world frame decides frame generation.
 		[[nodiscard]] bool GeneratesThisFrame() noexcept;
+		// Render thread only, after motion capture and before the pre-UI handoff.
+		[[nodiscard]] bool HasPendingFrameGenerationInputs() const noexcept { return _hudlessCapturePending; }
 		// Present takes the record once; captured inputs never made ready fail it.
 		[[nodiscard]] bool TakeFrameGenerationFrame() noexcept;
 		[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> GetRenderSize() const noexcept;
