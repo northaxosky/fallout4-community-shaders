@@ -1568,18 +1568,11 @@ void Effects11Editor::RefreshPresetPaths()
 bool Effects11Editor::Revert()
 {
 	RefreshPresetPaths();
-	const bool loaded = EffectManager::GetSingleton().RunLoad([] {
-		SettingManager::GetSingleton().Load();
-		// Load only overwrites keys present in the ini, so edits to omitted keys must be reset first
-		for (const auto& file : GetEffectFiles())
-			file.effect->RestoreDefaultValues();
-		EffectManager::GetSingleton().Load();
-	});
-	if (loaded)
-		PresetManager::GetSingleton().LoadSceneControl();
+	if (!PresetManager::GetSingleton().RevertActive())
+		return false;
 	dirty = false;
 	shaderReloadNeeded = false;
-	return loaded;
+	return true;
 }
 
 void Effects11Editor::ReloadShaders()
