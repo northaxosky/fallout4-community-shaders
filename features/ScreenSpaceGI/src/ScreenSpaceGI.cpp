@@ -167,24 +167,23 @@ namespace cs::features
 			const bool scaled = _presetGI && _working.resolutionMode == kThreeQuarter;
 			const std::filesystem::path local = L"Data\\Shaders\\FO4\\ScreenSpaceGI";
 			auto path = std::filesystem::path(L"Data\\Shaders\\ScreenSpaceGI") / files[i];
-			if (i == 4 && _presetGI) {
-				path = local / "Preset.cs.hlsl";
+			if (_presetGI) {
 				if (scaled)
 					passDefines.emplace_back("THREE_QUARTER_RES", "");
-			} else if (scaled && i == 6) {
-				path = local / "Resolve.cs.hlsl";
-			} else if ((_presetGI && i == 1) || (scaled && i == 5)) {
-				path = local / "Working.cs.hlsl";
-				passDefines.emplace_back(i == 1 ? "SSGI_HISTORY" : "SSGI_BLUR", "");
-				if (scaled)
-					passDefines.emplace_back("THREE_QUARTER_RES", "");
-			} else if (scaled) {
-				path = local / "Pyramid.cs.hlsl";
-				passDefines.emplace_back(i == 0 ? "SSGI_DEPTH" : i == 2 ? "SSGI_RADIANCE" :
-																		  "SSGI_NORMALS",
-					"");
+				if (i == 0 || i == 2 || i == 3) {
+					path = local / "Pyramid.cs.hlsl";
+					const auto* input = i == 0 ? "SSGI_DEPTH" : (i == 2 ? "SSGI_RADIANCE" : "SSGI_NORMALS");
+					passDefines.emplace_back(input, "");
+				} else if (i == 1 || (scaled && i == 5)) {
+					path = local / "Working.cs.hlsl";
+					passDefines.emplace_back(i == 1 ? "SSGI_HISTORY" : "SSGI_BLUR", "");
+				} else if (i == 4) {
+					path = local / "Preset.cs.hlsl";
+				} else if (scaled && i == 6) {
+					path = local / "Resolve.cs.hlsl";
+				}
 			}
-			const auto label = scaled ? std::format("ThreeQuarter/{}", std::filesystem::path(files[i]).string()) : path.filename().string();
+			const auto label = std::format("{}{}", _presetGI ? "Preset/" : "", std::filesystem::path(files[i]).string());
 			_shaders[i] = cs::util::CompileComputeShader(std::format("SSGI/{}.CS", label), path.c_str(), passDefines);
 			ready &= static_cast<bool>(_shaders[i]);
 		}

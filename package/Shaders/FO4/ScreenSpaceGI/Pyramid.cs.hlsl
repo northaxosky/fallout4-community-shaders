@@ -1,7 +1,11 @@
 // Keep the shared 16 x 16 footprint and five UAVs. A partial group must
 // extend the active rectangle, even if the allocation still holds a larger
 // render from the last frame. Every lane reaches all three barriers.
-#include "FO4/ScreenSpaceGI/Grid.hlsli"
+#ifdef THREE_QUARTER_RES
+#	include "FO4/ScreenSpaceGI/Grid.hlsli"
+#else
+#	include "ScreenSpaceGI/common.hlsli"
+#endif
 
 #if defined(SSGI_NORMALS)
 #	include "Common/GBuffer.hlsli"
@@ -15,14 +19,26 @@ float2 EncodeSum(float3 sum, float2 fallback)
 
 float2 ReadPixel(uint2 pixel)
 {
-	float2 position = (min(pixel, uint2(OUT_FRAME_DIM) - 1u) + 0.5) * RCP_OUT_FRAME_DIM * FrameDim - 0.5;
+	pixel = min(pixel, uint2(OUT_FRAME_DIM) - 1u);
+#	if defined(THREE_QUARTER_RES)
+	float2 position = (pixel + 0.5) * RCP_OUT_FRAME_DIM * FrameDim - 0.5;
 	uint2 a = (uint2)max(floor(position), 0.0);
 	uint2 b = min(a + 1u, uint2(FrameDim) - 1u);
 	float2 f = frac(position);
+#	elif defined(HALF_RES) || defined(QUARTER_RES)
+	// Integer reductions use the four full-resolution taps around the centre.
+	uint2 a = (pixel << RES_MIP) + ((1u << RES_MIP) / 2u - 1u);
+	uint2 b = a + 1u;
+	float2 f = 0.5;
+#	else
+	return Source[pixel];
+#	endif
+#	if defined(HALF_RES) || defined(QUARTER_RES)
 	float2 first = Source[a];
 	float3 top = lerp(GBuffer::DecodeNormal(first), GBuffer::DecodeNormal(Source[uint2(b.x, a.y)]), f.x);
 	float3 bottom = lerp(GBuffer::DecodeNormal(Source[uint2(a.x, b.y)]), GBuffer::DecodeNormal(Source[b]), f.x);
 	return EncodeSum(lerp(top, bottom, f.y), first);
+#	endif
 }
 
 float2 Reduce(float2 a, float2 b, float2 c, float2 d)
