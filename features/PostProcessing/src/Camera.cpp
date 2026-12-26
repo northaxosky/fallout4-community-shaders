@@ -190,10 +190,12 @@ namespace cs::features::post_processing
 			ctx->Draw(3, 0);
 			ctx->OMSetRenderTargets(0, nullptr, nullptr);
 		};
-		winrt::com_ptr<ID3D11SamplerState> bloom;
-		a_context->PSGetSamplers(render::kBloomSamplerSlot.first, 1, bloom.put());
-		auto* border = bloom.get();
-		ctx->PSSetSamplers(render::kBloomSamplerSlot.first, 1, &border);
+		for (const auto slot : { render::kLensSamplerSlot.first, render::kBloomSamplerSlot.first }) {
+			winrt::com_ptr<ID3D11SamplerState> state;
+			a_context->PSGetSamplers(slot, 1, state.put());
+			auto* value = state.get();
+			ctx->PSSetSamplers(slot, 1, &value);
+		}
 		auto* sampler = render::GetLinearClampSampler();
 		ctx->PSSetSamplers(render::kLinearClampSamplerSlot.first, 1, &sampler);
 		draw(_tonemap.get(), _color->rtv.get());
