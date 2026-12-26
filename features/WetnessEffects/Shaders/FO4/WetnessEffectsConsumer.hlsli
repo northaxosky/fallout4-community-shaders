@@ -249,13 +249,32 @@ namespace FO4Wetness
 		return saturate(dot(normalize(view + reflected), view));
 	}
 
+	// Upstream Lighting.hlsl EvaluateWallRain, with the occlusion already known.
+	WetnessEffects::WallRainState ResolveRainFlow(Inputs input, float3 rainPosition, float3 worldDx, float3 worldDy, float3 rainDx, float3 rainDy, float occlusion, float nearFactor, bool splashes)
+	{
+		WetnessEffects::WallRainState flow = (WetnessEffects::WallRainState)0;
+		[branch] if (input.rainFlow && WetnessEffects::GetWallRainFlowBlend(input.worldPosition, input.vertexNormal, occlusion, nearFactor) > 0.0 &&
+					 !(splashes && WetnessEffects::GetSplashCoverage(input.vertexNormal, occlusion) >= 1.0))
+		{
+			rainPosition += rainDx * input.parallaxOffset.x + rainDy * input.parallaxOffset.y;
+			flow = WetnessEffects::GetWallRainState(rainPosition, normalize(input.vertexNormal), worldDx, worldDy, rainDx, rainDy, input.attachToModel);
+		}
+		return flow;
+	}
+
 	Surface Resolve(Inputs input)
 	{
+		float modelDensity = input.firstPerson ? HeldBeadDensity : 1.0;
+		// Differentiate before any branch and before the camera offset costs detail.
+		float3 worldDx = ddx(input.worldPosition);
+		float3 worldDy = ddy(input.worldPosition);
+		float3 rainDx = input.attachToModel ? ddx(input.modelPosition) * modelDensity : worldDx;
+		float3 rainDy = input.attachToModel ? ddy(input.modelPosition) * modelDensity : worldDy;
 		Surface surface = Native(input.wetness);
 		[branch] if (!Enabled() || !input.inWorld) return surface;
 		surface.water = true;
 		float3 puddlePosition = input.worldPosition + FrameBuffer::CameraPosAdjust.xyz;
-		float3 ripplePosition = input.attachToModel ? input.modelPosition * (input.firstPerson ? HeldBeadDensity : 1.0) : puddlePosition;
+		float3 ripplePosition = input.attachToModel ? input.modelPosition * modelDensity : puddlePosition;
 		float occlusion = Occlusion(input.worldPosition, input.shadingNormal);
 		float nearFactor = smoothstep(4096.0 * 2.5, 0.0, input.viewDepth);
 		float waterHeight = SharedData::GetWaterData(input.worldPosition).w;
@@ -263,9 +282,10 @@ namespace FO4Wetness
 		                            input.skin          ? SharedData::wetnessEffectsSettings.SkinWetness * SharedData::wetnessEffectsSettings.Wetness :
 		                            input.attachToModel ? ClothWetness * SharedData::wetnessEffectsSettings.Wetness * SharedData::wetnessEffectsSettings.MaxRainWetness :
 		                                                  -1.0;
+		WetnessEffects::WallRainState rainFlow = ResolveRainFlow(input, ripplePosition, worldDx, worldDy, rainDx, rainDy, occlusion, nearFactor, rainWetnessOverride < 0.0);
 		WetnessEffects::SurfaceWetnessState state = WetnessEffects::GetSurfaceWetnessState(input.worldPosition, ripplePosition, puddlePosition,
 			input.shadingNormal, input.vertexNormal, waterHeight, occlusion, nearFactor, rainWetnessOverride, SkinWetnessAdd(),
-			input.puddles, input.rainFlow, input.attachToModel, input.parallaxOffset, input.surfaceHeight);
+			input.puddles, input.rainFlow, rainFlow, input.surfaceHeight);
 		float reach = Shelter(occlusion) * smoothstep(-0.35, 0.0, input.vertexNormal.z);
 		// FO4: the film replaces the native wet shine; past its range LOD still has it.
 		surface.specular = input.wetness * (1.0 - nearFactor);

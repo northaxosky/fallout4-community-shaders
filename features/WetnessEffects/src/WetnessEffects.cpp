@@ -16,6 +16,9 @@
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 
+#include "RE/G/GridCellArray.h"
+#include "RE/T/TES.h"
+
 namespace cs::features
 {
 	namespace
@@ -50,6 +53,19 @@ namespace cs::features
 			// Old rain keeps falling while the engine fades to a clear weather.
 			const float density = sky ? std::max(RainDensity(sky->currentWeather), RainDensity(sky->lastWeather)) : 0.0f;
 			return { scene->wetness, std::clamp(density / kFullRainDensity, 0.0f, 1.0f) * scene->rainTransition };
+		}
+
+		// Center xy and half size of the loaded cells; interiors never fade.
+		DirectX::XMFLOAT4 LoadedArea() noexcept
+		{
+			constexpr float kCellSize = 4096.0f;
+			const auto* tes = RE::TES::GetSingleton();
+			const auto* grid = tes && !tes->interiorCell ? tes->gridCells : nullptr;
+			if (!grid)
+				return { 0.0f, 0.0f, 1e9f, 0.0f };
+			const float halfSize = static_cast<float>(grid->dimension) * 0.5f;
+			const float offset = halfSize - static_cast<float>(grid->dimension / 2);
+			return { (static_cast<float>(tes->currentGridX) + offset) * kCellSize, (static_cast<float>(tes->currentGridY) + offset) * kCellSize, halfSize * kCellSize, 0.0f };
 		}
 	}
 
@@ -146,7 +162,8 @@ namespace cs::features
 			.WallRainWetness = _settings.WallRainWetness,
 			.WallRainDarkening = _settings.WallRainDarkening,
 			.EnableWallRain = _settings.EnableWallRain ? 1u : 0u,
-			.WallRainTrailLength = _settings.WallRainTrailLength
+			.WallRainTrailLength = _settings.WallRainTrailLength,
+			.LoadedArea = LoadedArea()
 		};
 	}
 
