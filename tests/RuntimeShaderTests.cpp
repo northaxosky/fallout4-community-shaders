@@ -310,12 +310,22 @@ namespace
 	}
 }
 
+void CheckCamera(const std::filesystem::path& root);
 int TestGrading(const std::filesystem::path& a_root);
 int TestWorldShaders(const std::filesystem::path& a_root);
 int main(int a_argc, char** a_argv)
 {
 	if (a_argc == 3 && std::string_view(a_argv[1]) == "--grading")
 		return TestGrading(a_argv[2]);
+	if (a_argc == 3 && std::string_view(a_argv[1]) == "--camera") {
+		try {
+			CheckCamera(a_argv[2]);
+			return 0;
+		} catch (const std::exception& e) {
+			std::fprintf(stderr, "%s\n", e.what());
+			return 1;
+		}
+	}
 	if (a_argc == 3 && std::string_view(a_argv[1]) == "--world")
 		return TestWorldShaders(a_argv[2]);
 	if (a_argc != 2) {
