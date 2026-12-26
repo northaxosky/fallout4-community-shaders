@@ -802,7 +802,7 @@ namespace
 				const float l = 2.f * (i + 1);
 				pixels[lights[i]] = { l, l, l, 1 };
 			}
-			const Pixel avg{ .5f };
+			Pixel avg{ .5f }, params{ .25f, .1f, .18f };
 			const D3D11_SUBRESOURCE_DATA sceneData{ pixels.data(), width * sizeof(Pixel) }, avgData{ &avg, sizeof(Pixel) };
 			const Surface scene(device, width, height, rgba, 0, &sceneData);
 			const Surface average(device, 1, 1, rgba, 0, &avgData);
@@ -844,7 +844,9 @@ namespace
 				meter[3] = { strength, float(outdoor) };
 				commands.Constants(3, meter);
 				std::array<Pixel, 5> cinematic{};
-				cinematic[1] = { .25f, badLimits ? .5f : .1f, .18f };
+				cinematic[1] = params;
+				if (badLimits)
+					cinematic[1][1] = .5f;
 				commands.Constants(2, cinematic);
 				std::array<Pixel, 5> local{};
 				if (manual >= 0) {
@@ -926,6 +928,14 @@ namespace
 			check("black", 0, 0, false, 0, 0);
 			check("no game meter", key, .35f, false, full, -1, false, false);
 			check("no game manual", 0, 0, false, .5f, .5f, false, false);
+			// Recorded AE average and image-space bounds. The raw gain sits
+			// inside both limits, so reading a zero texel cannot pass.
+			avg[0] = .072265625f;
+			params = { 3.25f, 1.6f, .18f };
+			ctx->UpdateSubresource(average.texture.Get(), 0, nullptr, &avg, sizeof(Pixel), 0);
+			const float unclamped = key / (avg[0] + .001f);
+			check("unclamped game", 0, 0, false, unclamped);
+			check("unclamped mix", key, .35f, false, unclamped * std::pow(full / unclamped, .35f));
 			ID3D11ShaderResourceView* none{};
 			ctx->PSSetShaderResources(2, 1, &none);
 			ctx->PSSetShaderResources(64, 1, &none);
