@@ -1,5 +1,6 @@
 #include "SceneEffects.h"
 
+#include "Bloom.h"
 #include "Camera.h"
 #include "Log.h"
 #include "Render/FrameState.h"
@@ -44,6 +45,7 @@ namespace cs::features::post_processing
 		constexpr auto bloom = L"Data\\Shaders\\PostProcessing\\CODBloom\\bloom.cs.hlsl";
 		_histogram = Compile(a_device, histogram, "CS_Histogram", "PostProcessing/Histogram");
 		_average = Compile(a_device, histogram, "CS_Average", "PostProcessing/Average");
+		DX::ThrowIfFailed(a_device->CreateSamplerState(&kBloomSampler, _bloomSampler.put()));
 		_threshold = Compile(a_device, bloom, "CS_Threshold", "PostProcessing/Threshold");
 		_first = Compile(a_device, bloom, "CS_Downsample", "PostProcessing/FirstMip", true);
 		_downsample = Compile(a_device, bloom, "CS_Downsample", "PostProcessing/Downsample");
@@ -286,6 +288,10 @@ namespace cs::features::post_processing
 		engine::BindInjectionConstantBuffers(a_context, render::kPostCompositeSlot, 1, &constants);
 		engine::BindInjectionShaderResources(a_context, render::kPostSceneSlot, render::kPostSceneSlot.count, _sceneViews);
 		engine::BindInjectionShaderResources(a_context, render::kPostInputsSlot, 2, _inputs);
+		if (_inputs[0]) {
+			auto* sampler = _bloomSampler.get();
+			engine::BindInjectionSamplers(a_context, render::kBloomSamplerSlot.first, 1, &sampler);
+		}
 		return _focusApplied;
 	}
 
@@ -431,7 +437,7 @@ namespace cs::features::post_processing
 	void SceneEffects::Blur(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, UINT a_levels)
 	{
 		const render::annotation::ScopedEvent event{ "PostProcessing::Bloom" };
-		auto* sampler = render::GetLinearClampSampler();
+		auto* sampler = _bloomSampler.get();
 		a_context->CSSetSamplers(0, 1, &sampler);
 		const auto level = [&](auto& texture, UINT i, const char* name) -> buffer::Texture2D& {
 			if (!texture)

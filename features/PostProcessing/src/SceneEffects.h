@@ -180,6 +180,7 @@ namespace cs::features::post_processing
 		void Blur(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, UINT a_levels);
 		void ReadMeter(ID3D11DeviceContext* a_context, bool a_requested);
 
+		winrt::com_ptr<ID3D11SamplerState> _bloomSampler;
 		winrt::com_ptr<ID3D11ComputeShader> _histogram, _average, _threshold, _first, _downsample, _accumulate;
 		buffer::CachedConstantBuffer<Meter> _meter;
 		buffer::CachedConstantBuffer<Bloom> _bloom;
