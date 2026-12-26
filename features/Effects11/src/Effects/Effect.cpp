@@ -459,28 +459,20 @@ bool Effect::Save()
 	std::string section = GetName();
 	std::transform(section.begin(), section.end(), section.begin(), ::toupper);
 
-	// FO4: the author's ini is never written; changed values go to the preset overrides and the flush is their atomic save.
-	auto& overrides = PresetManager::GetSingleton().GetOverrides();
-	bool ok = true;
-	size_t written = 0;
+	std::vector<PresetEdit> edits;
 	for (auto& [key, value] : SerializeValues()) {
 		if (const auto saved = savedValues.find(key); saved != savedValues.end() && saved->second == value)
 			continue;
-		if (!overrides.WriteString(section.c_str(), key.c_str(), value.c_str(), iniPath)) {
-			L->warn("[EFFECTS11] Failed to write key '{}' to ini file '{}'", key, Util::PathHelpers::ToUtf8(iniPath));
-			ok = false;
-			continue;
-		}
-		savedValues.insert_or_assign(std::move(key), std::move(value));
-		++written;
+		edits.emplace_back(section, std::move(key), std::move(value));
 	}
+	if (!PresetManager::GetSingleton().GetOverrides().Save(iniPath, edits))
+		return false;
+	for (auto& edit : edits)
+		savedValues.insert_or_assign(std::move(edit.key), std::move(edit.value));
+	if (!edits.empty())
+		L->info("[EFFECTS11] Saved {} setting(s) to '{}' for effect '{}'", edits.size(), Util::PathHelpers::ToUtf8(iniPath), GetName());
 
-	ok &= overrides.Save();
-	if (written > 0)
-		L->info("[EFFECTS11] Saved {} setting(s) to '{}' for effect '{}'", written, Util::PathHelpers::ToUtf8(iniPath), GetName());
-
-	ok &= SaveWeatherOverrides();
-	return ok;
+	return SaveWeatherOverrides();
 }
 
 bool Effect::Apply()
