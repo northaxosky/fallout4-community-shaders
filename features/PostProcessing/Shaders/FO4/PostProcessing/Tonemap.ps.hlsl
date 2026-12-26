@@ -8,6 +8,7 @@
 #include "FO4/FO4SharedData.hlsli"
 #include "FO4/PostProcessing/Border.hlsli"
 #include "FO4/PostProcessing/Diffraction.hlsli"
+#include "FO4/PostProcessing/Exposure.hlsli"
 #include "FO4/PostProcessing/GradeCurve.hlsli"
 #include "FO4/PostProcessing/Grading.hlsli"
 #include "FO4/PostProcessing/LocalExposure.hlsli"
@@ -77,25 +78,10 @@ float3 SampleBicubicCatmullRom(Texture2D<float4> tex, SamplerState samp, float2 
 
 float PostExposure(float exposure, float3 params, out float meterTarget)
 {
+	if (PostTarget > 0.0)
+		return MeterExposure(exposure, params, PostAdaptation[0], PostRange, PostTarget,
+		                     PostCompensation, PostStrength, PostImageSpace, meterTarget);
 	meterTarget = PostTarget;
-	if (PostTarget > 0.0) {
-		// Fallout 4 has already blended the current weather and image-space modifiers.
-		// FXC can optimise away isfinite under the game's shader flags.
-		bool valid = all((asuint(params.xyz) & 0x7F800000u) != 0x7F800000u) && params.x > 0.0 && params.y >= 0.0 && params.x >= params.y && params.z > 0.0;
-		float luminance = clamp(PostAdaptation[0], PostRange.x, PostRange.y);
-		if (PostStrength >= 1.0 && (PostImageSpace <= 0.0 || !valid))
-			return PostTarget * PostCompensation / luminance;
-
-		float metered = PostTarget / luminance;
-		if (PostImageSpace > 0.0 && valid) {
-			meterTarget = params.z;
-			metered = clamp(meterTarget / (PostAdaptation[0] + 0.001), params.y, params.x);
-		}
-		// Mix in stops. Invalid game exposure must not leak into the fallback.
-		if (PostStrength < 1.0 && (PostImageSpace <= 0.0 || valid) && (asuint(exposure) & 0x7F800000u) != 0x7F800000u)
-			metered = exp2(lerp(log2(max(exposure, 1e-6)), log2(metered), PostStrength));
-		exposure = PostCompensation * metered;
-	}
 	return exposure;
 }
 
