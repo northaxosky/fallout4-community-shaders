@@ -173,9 +173,11 @@ namespace cs::features
 					passDefines.emplace_back("THREE_QUARTER_RES", "");
 			} else if (scaled && i == 6) {
 				path = local / "Resolve.cs.hlsl";
-			} else if (scaled && (i == 1 || i == 5)) {
+			} else if ((_presetGI && i == 1) || (scaled && i == 5)) {
 				path = local / "Working.cs.hlsl";
 				passDefines.emplace_back(i == 1 ? "SSGI_HISTORY" : "SSGI_BLUR", "");
+				if (scaled)
+					passDefines.emplace_back("THREE_QUARTER_RES", "");
 			} else if (scaled) {
 				path = local / "Pyramid.cs.hlsl";
 				passDefines.emplace_back(i == 0 ? "SSGI_DEPTH" : i == 2 ? "SSGI_RADIANCE" :

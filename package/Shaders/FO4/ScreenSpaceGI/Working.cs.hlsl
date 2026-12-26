@@ -1,18 +1,15 @@
-#include "FO4/ScreenSpaceGI/Grid.hlsli"
+#ifdef THREE_QUARTER_RES
+#	include "FO4/ScreenSpaceGI/Grid.hlsli"
+#endif
 
 #if defined(SSGI_HISTORY)
-// Keep the shared history rejection. Its 2x2 sky mask assumes the gather
-// is centred on a texel corner, which is only true at integer reductions.
-#	ifdef GI
-#		define SSGI_SURFACE
-#		undef GI
-#	endif
-#	define main Reproject
+// Use the shared bindings, surface rejection and history taps. The pinned
+// shared pass predates Skyrim's camera compensation in radianceDisocc.
+#	define main SharedHistory
 #	include "ScreenSpaceGI/radianceDisocc.cs.hlsl"
 #	undef main
-#	ifdef SSGI_SURFACE
-#		define GI
 
+#	if defined(GI) && defined(THREE_QUARTER_RES)
 float3 SurfaceRadiance(uint2 pixel)
 {
 	const uint2 size = uint2(FrameDim);
@@ -37,19 +34,87 @@ float3 SurfaceRadiance(uint2 pixel)
 }
 #	endif
 
+#	ifdef TEMPORAL_DENOISER
+void Reproject(uint2 pixel, float2 uv, float depth)
+{
+	const float2 prev = uv + FULLRES_LOAD(srcMotionVec, pixel, uv * (FrameDim * RcpTexDim), samplerLinearClamp).xy;
+	float2 stationary = uv;
+	float weight = 0.0, frames = 0.0;
+	half ao = 0.0;
+	half4 y = 0.0, specular = 0.0;
+	half2 coCg = 0.0;
+	half3 ambient = 0.0;
+	if (depth >= FP_Z && depth <= DepthFadeRange.y && all(prev >= 0.0) && all(prev <= 1.0)) {
+		const float3 view = ScreenToViewPosition(uv, depth);
+		const float3 world = ViewToWorldPosition(view, FrameBuffer::CameraViewInverse) + FrameBuffer::CameraPosAdjust.xyz;
+		const float3 relative = world - FrameBuffer::CameraPreviousPosAdjust.xyz;
+		const float4 clip = mul(FrameBuffer::CameraPreviousViewProjUnjittered, float4(relative, 1.0));
+		if (clip.w > 0.0) {
+			const float2 projected = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+			if (all(projected >= 0.0) && all(projected < 1.0))
+				stationary = projected;
+		}
+		const float2 position = prev * OUT_FRAME_DIM - 0.5;
+		const int2 base = int2(floor(position));
+		const float2 f = frac(position);
+		[unroll] for (uint i = 0; i < 4; ++i)
+		{
+			const int2 offset = int2(i & 1u, i >> 1u);
+			const float2 w = lerp(1.0 - f, f, float2(offset));
+			readHistory(depth, world, base + offset, w.x * w.y,
+				ao, y, coCg, ambient, frames, specular, weight);
+		}
+		if (weight > 1e-2) {
+			const float scale = rcp(weight + EPSILON_WEIGHT_SUM);
+			frames *= scale;
+			ao *= scale;
+			y *= scale;
+			coCg *= scale;
+		}
+	}
+
+	// Limit lag to 16 pixels at 2160p, excluding the camera's own motion.
+	const float2 motion = (prev - stationary) * float2(FrameDim.x * RcpFrameDim.y, 1.0);
+	const float cap = min(max((16.0 / 2160.0) / max(length(motion), 1e-6), 2.0), MaxAccumFrames);
+	const float previous = frames * 255.0 * (weight < 1e-2 ? 0.5 : 1.0);
+	outAccumFrames[pixel] = max(1.0, min(previous + 1.0, cap)) / 255.0;
+	outRemappedAo[pixel] = ao;
+	outRemappedIlY[pixel] = y;
+	outRemappedIlCoCg[pixel] = coCg;
+}
+#	endif
+
 [numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {
 	if (any(pixel >= uint2(OUT_FRAME_DIM)))
 		return;
-	Reproject(pixel);
-#	ifdef SSGI_SURFACE
-	if (READ_DEPTH(srcCurrDepth, pixel) >= FP_Z) {
-		const float3 scene = PreExposure::Decode(SurfaceRadiance(pixel)) * GIStrength;
-		outRadianceDisocc[pixel] = filterInf(filterNaN(ColorManagement::SceneToLinear(scene)));
+	const float depth = READ_DEPTH(srcCurrDepth, pixel);
+	const float2 uv = (pixel + 0.5) * RCP_OUT_FRAME_DIM;
+#	ifdef TEMPORAL_DENOISER
+	Reproject(pixel, uv, depth);
+#	else
+	if (depth < FP_Z) {
+		outAccumFrames[pixel] = 1.0 / 255.0;
+		outRemappedAo[pixel] = 0.0;
+		outRemappedIlY[pixel] = 0.0;
+		outRemappedIlCoCg[pixel] = 0.0;
 	}
+#	endif
+#	ifdef GI
+	float3 radiance = 0.0;
+	if (depth >= FP_Z) {
+#		ifdef THREE_QUARTER_RES
+		const float3 source = SurfaceRadiance(pixel);
+#		else
+		const float3 source = LoadSurfaceRadiance(pixel, uv * (FrameDim * RcpTexDim));
+#		endif
+		const float3 scene = PreExposure::Decode(source) * GIStrength;
+		radiance = filterInf(filterNaN(ColorManagement::SceneToLinear(scene)));
+	}
+	outRadianceDisocc[pixel] = radiance;
 #	endif
 }
 #elif defined(SSGI_BLUR)
 #	include "ScreenSpaceGI/blur.cs.hlsl"
 #else
-#	error Missing three-quarter GI pass
+#	error Missing preset GI pass
 #endif

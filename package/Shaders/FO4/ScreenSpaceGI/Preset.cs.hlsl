@@ -22,7 +22,11 @@ namespace PresetGI
 	{
 		const float3 origin = ScreenToViewPosition(uv, z);
 		const float3 eye = normalize(-origin);
+#ifdef TEMPORAL_DENOISER
+		const float2 noise = SpatioTemporalNoise(pixel, SharedData::FrameCountAlwaysActive);
+#else
 		const float2 noise = SpatioTemporalNoise(pixel, SharedData::FrameCount);
+#endif
 		const float2 frameScale = FrameDim * RcpTexDim;
 		// Depth starts at display resolution. Normals and radiance start on the working grid.
 #ifdef THREE_QUARTER_RES
