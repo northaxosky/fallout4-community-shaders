@@ -1,11 +1,13 @@
 #include "Effects11.h"
 
+#include "CloudShadows.h"
 #include "ENBHelper.h"
 #include "Editor/Effects11Editor.h"
 #include "EffectManager.h"
 #include "PresetManager.h"
 #include "SettingManager.h"
 #include "SkySync.h"
+#include "TerrainShadows.h"
 #include "WorldSettings.h"
 
 #include "RE/I/ImageSpaceManager.h"
@@ -20,12 +22,16 @@
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ForwardDraw.h"
+#include "Render/FrameBindings.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/FrameState.h"
 #include "Render/RenderExtents.h"
 #include "Render/RenderHooks.h"
+#include "Render/ScopedContextState.h"
 #include "Render/ShaderInjection.h"
+#include "Render/SharedData.h"
 #include "Render/SharedDataLayout.h"
+#include "Render/SkyReflectionCube.h"
 #include "Render/SubstrateSlots.h"
 #include "Settings/FeatureConfig.h"
 #include "Telemetry/Telemetry.h"
@@ -35,6 +41,8 @@
 #include "World/SkyHooks.h"
 #include "World/Weather.h"
 
+#include <REX/TScopeExit.h>
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -63,6 +71,83 @@ namespace
 	std::string StoredPresetId(const std::string& a_stored)
 	{
 		return a_stored == cs::features::effects::kLegacyPreset ? std::string(PresetManager::kLegacyPresetId) : a_stored;
+	}
+
+	float MoonVisibility(const RE::Moon* moon)
+	{
+		if (!moon || !moon->root || !moon->moonNode || !moon->moonMesh ||
+		    moon->root->GetAppCulled() || moon->moonNode->GetAppCulled())
+			return 0.0f;
+		const auto* property = cs::engine::GetSkyShaderProperty(moon->moonMesh.get());
+		return property ? property->kBlendColor.a : 0.0f;
+	}
+
+	const RE::Moon* SelectRayMoon(const RE::Sky& sky, const cs::features::SkySync& sync)
+	{
+		using cs::features::sky_sync::MoonSource;
+		using NightCaster = cs::features::SkySync::NightCaster;
+		const auto night = sync.GetNightCaster();
+		const auto first = MoonVisibility(sky.masser);
+		const auto second = MoonVisibility(sky.secunda);
+		if (night == NightCaster::kNone)
+			return nullptr;
+		auto source = sync.GetMoonSettings().MoonLightSource;
+		if (night == NightCaster::kMasser)
+			source = MoonSource::kMasser;
+		else if (night == NightCaster::kSecunda)
+			source = MoonSource::kSecunda;
+		if (source == MoonSource::kSecunda || (source == MoonSource::kBrightest && second > first))
+			return second > 0.0f ? sky.secunda : nullptr;
+		return first > 0.0f ? sky.masser : nullptr;
+	}
+
+	// Both shafts start from the authored disc tint. The final shader owns the sRGB transfer.
+	cs::features::effects::RayLight SelectRayLight(const RE::Sky& sky, const WorldSettings& settings, float visibility)
+	{
+		cs::features::effects::RayLight light;
+		const auto& data = settings.perFrame;
+		if (settings.sunRays && visibility > 0.0f && sky.sun) {
+			const auto* prop = cs::engine::GetSkyShaderProperty(sky.sun->sunBase.get());
+			if (!prop || !cs::engine::TryGetSunDiscDirectionWS(light.direction[0], light.direction[1], light.direction[2]))
+				return {};
+			const auto& tint = prop->kBlendColor;
+			light.color = { tint.r * visibility, tint.g * visibility, tint.b * visibility };
+			light.billboardTan = data.SunBillboardTan;
+		} else if (settings.moonRays) {
+			const auto& sync = *cs::features::SkySync::GetSingleton();
+			const auto* moon = SelectRayMoon(sky, sync);
+			if (!moon)
+				return {};
+			const bool masser = moon == sky.masser;
+			const auto& phase = sync.GetMoonSettings();
+			const auto& base = masser ? cs::engine::moon::kMasserBaseColor : cs::engine::moon::kSecundaBaseColor;
+			const auto color = cs::engine::moon::GetLightColor(sky, moon, base,
+				phase.NewMoonIntensity, phase.CrescentMoonIntensity, phase.FullMoonIntensity).GetColor();
+			auto dir = moon->root->world.translate - sky.root->world.translate;
+			if (dir.SqrLength() <= 1e-8f)
+				dir = cs::engine::moon::GetDirection(*moon);
+			light.direction = { dir.x, dir.y, dir.z };
+			light.color = { color.x, color.y, color.z };
+			light.sun = false;
+			light.billboardTan = masser ? data.MasserBillboardTan : data.SecundaBillboardTan;
+		} else {
+			return {};
+		}
+
+		auto& manager = SettingManager::GetSingleton();
+		const auto index = [&](const char* key, float low, float high) {
+			const float value = manager.GetValue<float>(key, "RAYS");
+			return std::isfinite(value) ? static_cast<int>(std::lround(std::clamp(value, low, high))) : 0;
+		};
+		light.quality = index("Quality", -2.0f, 2.0f);
+		light.type = index(light.sun ? "Type" : "MoonType", 0.0f, 4.0f);
+		light.multiplier = manager.GetInterpolatedTimeOfDayValue(light.sun ? "SunRaysMultiplier" : "MoonRaysMultiplier", "RAYS");
+		if (light.sun) {
+			light.skyAmount = manager.GetInterpolatedTimeOfDayValue("SkyColorAmount", "RAYS");
+			light.linearMath = manager.GetValue<bool>("UseLinearMath", "RAYS");
+			std::ranges::copy(data.VolumetricRaysSkyColor, light.horizon.begin());
+		}
+		return light;
 	}
 
 	float GetMainTargetRadianceLimit()
@@ -190,6 +275,9 @@ void Effects11::Load()
 				cs::engine::BindInjectionShaderResources(a_context, cs::render::kDropSceneSlot.first, 1, &view);
 			};
 		});
+	// Draw after the sky, before the FSR reactive mask and rain background take their copies.
+	if (!cs::engine::RegisterPostForwardSky(*this, [this] { DrawRays(); }, cs::engine::HookPriority::Early))
+		L->warn("Could not register optional volumetric and celestial rays.");
 	if (materialsReady && !cs::engine::RegisterPostForwardSky(*this, [this] { CaptureDrops(); }))
 		L->warn("Could not register the rain background.");
 	if (!environmentReady || !cloudsReady)
@@ -225,6 +313,9 @@ void Effects11::OnEnabledChanged(bool a_enabled) noexcept
 
 void Effects11::OnD3D11Ready(IDXGIAdapter*, ID3D11Device*)
 {
+	rays.Reset();
+	rayState = nullptr;
+	rayFrame = UINT64_MAX;
 	dropScene = {};
 	dropRequest = UINT64_MAX;
 	// FO4: F4CS has no preset packs, so the feature's own setting names the preset; without one the default stays.
@@ -304,7 +395,8 @@ void Effects11::Prepass()
 void Effects11::WriteSharedFrameData(cs::render::SharedDataCB& a_frame)
 {
 	const auto settings = WorldSettings::Get();
-	if (!cloudsReady || !settings->enableEffect || settings->originalObjects || !settings->skyEnabled || !cs::engine::IsFullSky())
+	const bool skyPass = cloudsReady && !settings->originalObjects && settings->skyEnabled;
+	if (!settings->enableEffect || (!skyPass && !settings->perFrame.EnableVolumetricRays) || !cs::engine::IsFullSky())
 		return;
 	const auto* sky = RE::Sky::GetSingleton();
 	if (!sky || !sky->root)
@@ -317,6 +409,8 @@ void Effects11::WriteSharedFrameData(cs::render::SharedDataCB& a_frame)
 		a_frame.SunColor = { c.r * fade, c.g * fade, c.b * fade, fade };
 	}
 
+	if (!skyPass)
+		return;
 	const auto& phase = cs::features::SkySync::GetSingleton()->GetMoonSettings();
 	const auto moon = [&](const RE::Moon* body, const cs::engine::moon::LightColor& base, DirectX::XMFLOAT4& direction, DirectX::XMFLOAT4& color) {
 		if (!body || !body->root || body->root->GetAppCulled() || body->root->local.translate.SqrLength() <= 1e-8f)
@@ -335,8 +429,22 @@ void Effects11::WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::
 	cs::FeatureManager::Get().RunRuntimeCallback(*this, "WriteSharedData", [&] {
 		CheckCommonData();
 		const auto settings = WorldSettings::Get();
-		if (!settings->enableEffect || settings->originalObjects)
+		if (!settings->enableEffect)
 			return;
+		if (settings->originalObjects) {
+			// Only the independent fullscreen pass may read preset values here.
+			const auto& data = settings->perFrame;
+			if (data.EnableVolumetricRays) {
+				auto& target = a_feature.enbSettings;
+				target.EnableVolumetricRays = 1;
+				target.VolumetricRaysIntensity = data.VolumetricRaysIntensity;
+				target.VolumetricRaysDensity = data.VolumetricRaysDensity;
+				target.VolumetricRaysSkyColorAmount = data.VolumetricRaysSkyColorAmount;
+				target.VolumetricRaysSampleCount = data.VolumetricRaysSampleCount;
+				std::ranges::copy(data.VolumetricRaysSkyColor, target.VolumetricRaysSkyColor);
+			}
+			return;
+		}
 		lighting = settings->lighting;
 		if (IsHandedOff(E11Handoff::Feature::CloudShadows)) {
 			lighting.cloudShadows.reset();
@@ -424,6 +532,107 @@ void Effects11::WriteMaterialData(cs::render::SharedFeatureDataCB& a_feature, cs
 	}
 }
 
+void Effects11::DrawRays()
+try {
+	const auto settings = WorldSettings::Get();
+	const auto& data = settings->perFrame;
+	if (!settings->enableEffect || (!data.EnableVolumetricRays && !settings->sunRays && !settings->moonRays)) {
+		if (rayState) {
+			rays.Reset();
+			rayState = nullptr;
+		}
+		return;
+	}
+	const auto state = cs::render::GetFrameState();
+	if (rayFrame == state.engineFrame || settings->frame != state.engineFrame || state.mainOrLoading ||
+	    !IsEnabled() || !IsInjectionOperational() || !IsPresetActive() || settings->interior ||
+	    cs::engine::IsInterior() || cs::engine::IsSkyHidden() ||
+	    cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kPostProcessing))
+		return;
+	const auto* sky = RE::Sky::GetSingleton();
+	if (!sky || !sky->root)
+		return;
+
+	cs::features::effects::RayFrame input;
+	const float visibility = cs::engine::SunDiscVisibility();
+	float sunX, sunY, sunZ;
+	input.volume = data.EnableVolumetricRays && visibility > 0.0f && cs::engine::TryGetSunDiscDirectionWS(sunX, sunY, sunZ) &&
+	               data.VolumetricRaysSampleCount > 0 &&
+	               data.VolumetricRaysIntensity > 0.0f && std::isfinite(data.VolumetricRaysIntensity) &&
+	               std::isfinite(data.VolumetricRaysDensity) && std::isfinite(data.VolumetricRaysSkyColorAmount);
+	input.light = SelectRayLight(*sky, *settings, visibility);
+	if (!input.volume && !(input.light.multiplier > 0.0f))
+		return;
+
+	const auto camera = cs::engine::GetCapturedWorldCameraRecord(state.engineFrame);
+	auto* context = cs::engine::GetImmediateContext();
+	input.target = cs::engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kMain);
+	input.depth = cs::render::GetCanonicalSceneDepthSRV();
+	auto* device = cs::engine::GetDevice();
+	if (!camera || !context || !device || !input.target || !input.depth || !cs::render::IsSharedDataReady()) {
+		++raySkips;
+		return;
+	}
+	input.camera = &*camera;
+	input.size = cs::render::GetRenderResolution();
+	input.linear = cs::render::GetLinearClampSampler();
+	const auto& effects = EffectManager::GetSingleton();
+	input.quad = effects.quadVertexBuffer.get();
+	input.layout = effects.inputLayout.get();
+	input.raster = effects.rasterizerState.get();
+	input.vertex = effects.copyVertexShader.get();
+
+	// The producers already rejected stale captures at the prepass. Keep only
+	// these two views across the state swap, never across frames or resizes.
+	winrt::com_ptr<ID3D11ShaderResourceView> clouds, terrain;
+	const auto* cloudSource = cs::features::CloudShadows::GetSingleton();
+	if (cloudSource->IsHealthy() && cloudSource->IsEnabled() && cloudSource->IsInjectionOperational() &&
+	    cs::engine::GetSkyReflectionCubeSRV())
+		context->PSGetShaderResources(cs::render::kCloudShadowsSlot.first, 1, clouds.put());
+	const auto* terrainSource = cs::features::TerrainShadows::GetSingleton();
+	if (input.volume && terrainSource->IsHealthy() && terrainSource->IsEnabled() && terrainSource->IsInjectionOperational())
+		context->PSGetShaderResources(cs::render::kTerrainShadowsHeightSlot.first, 1, terrain.put());
+	input.clouds = clouds.get();
+	input.terrain = terrain.get();
+
+	if (!rayState)
+		rayState = cs::render::CreateContextState(device);
+	const cs::render::annotation::ScopedEvent event{ "Effects11::Rays" };
+	const cs::render::ScopedContextState isolated(context, rayState.get());
+	if (!isolated.IsActive()) {
+		++raySkips;
+		return;
+	}
+	const REX::TScopeExit clear{ [context]() noexcept {
+		// Drop all temporary bindings before restoring the engine state. The
+		// shared binding cache cannot see a D3D11 context-state swap.
+		context->ClearState();
+		cs::engine::InvalidateFrameBindings();
+	} };
+	cs::render::BindSharedData(context, cs::engine::ShaderStage::kPixel);
+	static const cs::features::effects::Rays::Compiler compiler{
+		[](const wchar_t* path, const auto& defs) { return cs::util::CompilePixelShader((std::wstring(L"Data\\Shaders\\") + path).c_str(), defs); },
+		[](const wchar_t* path, const auto& defs) { return cs::util::CompileComputeShader((std::wstring(L"Data\\Shaders\\") + path).c_str(), defs); }
+	};
+	const auto result = rays.Draw(context, input, compiler);
+	if (result.volume || result.shafts)
+		rayFrame = state.engineFrame;
+	if (result.volume)
+		++volumetricFrames;
+	if (result.shafts) {
+		if (input.light.sun)
+			++sunRayFrames;
+		else
+			++moonRayFrames;
+	}
+	if (result.failed && ++rayFailures == 1)
+		L->warn("Skipped an optional ray pass because its inputs or shaders were unavailable.");
+} catch (...) {
+	// A device allocation or compiler failure must not take down the cinematic chain.
+	if (++rayFailures == 1)
+		L->warn("Optional ray pass failed: {}", cs::util::CurrentExceptionMessage());
+}
+
 void Effects11::CaptureDrops()
 {
 	const auto frame = cs::render::GetFrameState().engineFrame;
@@ -461,6 +670,11 @@ void Effects11::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 		.Field("depth_fog", blurPasses[1].load(std::memory_order_relaxed))
 		.Field("bokeh", blurPasses[2].load(std::memory_order_relaxed))
 		.Field("bokeh_fog", blurPasses[3].load(std::memory_order_relaxed));
+	a_sink.Field("volumetric_ray_frames", volumetricFrames.load(std::memory_order_relaxed))
+		.Field("sun_ray_frames", sunRayFrames.load(std::memory_order_relaxed))
+		.Field("moon_ray_frames", moonRayFrames.load(std::memory_order_relaxed))
+		.Field("ray_skips", raySkips.load(std::memory_order_relaxed))
+		.Field("ray_failures", rayFailures.load(std::memory_order_relaxed));
 	a_sink.Field("drop_copies", dropCopies.load(std::memory_order_relaxed)).Field("drop_skips", dropSkips.load(std::memory_order_relaxed));
 	a_sink.Field("handover_clears", handoverClears.load(std::memory_order_relaxed));
 	a_sink.Field("lighting_template", lightingTemplate.load(std::memory_order_relaxed)).Field("room_template", roomTemplate.load(std::memory_order_relaxed));

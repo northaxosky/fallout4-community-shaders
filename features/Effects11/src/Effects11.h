@@ -4,12 +4,14 @@
 #include "Effects11Settings.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "Rays.h"
 #include "SceneHandoff.h"
 #include "Settings/LiveSettings.h"
 #include "ShaderDefines.h"
 
 #include <array>
 #include <atomic>
+#include <d3d11_1.h>
 #include <optional>
 #include <string>
 
@@ -94,6 +96,7 @@ private:
 	void SyncPresetActive();
 	/** @brief Clears the main targets of a skyless interior, where the game leaves uncovered pixels untouched. */
 	void ClearInteriorBackground();
+	void DrawRays();
 	void CaptureDrops();
 	void WriteMaterialData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB& a_fo4, const struct WorldSettings& a_settings);
 
@@ -103,6 +106,10 @@ private:
 	bool environmentReady = false;
 	bool cloudsReady = false;
 	bool flareReady = false, wetReady = false, waterReady = false, materialsReady = false;
+	cs::features::effects::Rays rays;
+	winrt::com_ptr<ID3DDeviceContextState> rayState;
+	std::uint64_t rayFrame = UINT64_MAX;
+	std::atomic_uint64_t volumetricFrames{ 0 }, sunRayFrames{ 0 }, moonRayFrames{ 0 }, raySkips{ 0 }, rayFailures{ 0 };
 	cs::features::effects::DropScene dropScene;
 	std::uint64_t dropRequest = UINT64_MAX;
 	std::atomic_uint64_t dropCopies{ 0 }, dropSkips{ 0 };
