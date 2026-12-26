@@ -2145,9 +2145,10 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		WritePreset("Mapping", earlierIni, written);
 		CHECK(Activate("Mapping"));
 		TakeLog();
-		PORT_DIFFERS(!settings.GetValue<bool>("UseEffect", "GLOBAL") && !settings.GetValue<bool>("EnableMultipleWeathers", "WEATHER"),
-			"T-054 fixture as written. Earlier: an enbseries.ini with a byte-order mark, a comment after the section name, UseEffect=\"On\" and EnableMultipleWeathers=YES "
-			"switches the preset and its weathers on. Port: both read as off.");
+		CHECK_MSG(settings.GetValue<bool>("UseEffect", "GLOBAL") && settings.GetValue<bool>("EnableMultipleWeathers", "WEATHER"),
+			"A UTF-8 preset with legacy switch words did not enable its effect and weather.");
+		CHECK(settings.GetIgnoreWeatherSystem("BLOOM") && !settings.GetIgnoreWeatherSystemInterior("BLOOM"));
+		CHECK(settings.GetValue<bool>("ForceMinMaxValues", "ADAPTATION"));
 		PORT_DIFFERS(effects.IsPresetLoaded() && !Labelled(effects.enbEffect, "Active") && effects.enbEffect.techniqueDropdown.name == "Technique",
 			"S-011 annotation names. Earlier: uiName, uiGroupBegin, uiDropdownName and uiDefault are read whatever their case. Port: only the documented spelling is read, so here "
 			"the define has no control, the group is not seen and the selector keeps its default name.");
@@ -2158,20 +2159,21 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			const char* text;
 			const char* ini;
 			std::function<bool()> asEarlier;
-			bool same;
 		};
 		const auto brightness = [&] { return settings.GetValue<float>("Brightness", "COLORCORRECTION") == 1.25f; };
 		const auto dithering = [&] { return settings.GetValue<bool>("EnableDithering", "EFFECT"); };
 		const auto filterOff = [&] { return !settings.GetValue<bool>("UseOriginalColorFilter", "EFFECT"); };
 		const Form forms[]{
-			{ "a byte-order mark before the first section", "\xEF\xBB\xBF[COLORCORRECTION]\nBrightness=1.25\n[GLOBAL]\nUseEffect=true\n", brightness, false },
-			{ "a // comment after a section name", "[COLORCORRECTION] // note\nBrightness=1.25\n[GLOBAL]\nUseEffect=true\n", brightness, true },
-			{ "a // comment after a number", "[COLORCORRECTION]\nBrightness=1.25 // note\n[GLOBAL]\nUseEffect=true\n", brightness, false },
-			{ "a quoted switch", "[EFFECT]\nEnableDithering=\"true\"\n[GLOBAL]\nUseEffect=true\n", dithering, true },
-			{ "yes for a switch", "[EFFECT]\nEnableDithering=yes\n[GLOBAL]\nUseEffect=true\n", dithering, false },
-			{ "on for a switch", "[EFFECT]\nEnableDithering=On\n[GLOBAL]\nUseEffect=true\n", dithering, false },
-			{ "off for a switch", "[EFFECT]\nUseOriginalColorFilter=off\n[GLOBAL]\nUseEffect=true\n", filterOff, false },
-			{ "TRUE for a switch", "[EFFECT]\nEnableDithering=TRUE\n[GLOBAL]\nUseEffect=true\n", dithering, true },
+			{ "a byte-order mark before the first section", "\xEF\xBB\xBF[COLORCORRECTION]\nBrightness=1.25\n[GLOBAL]\nUseEffect=true\n", brightness },
+			{ "a // comment after a section name", "[COLORCORRECTION] // note\nBrightness=1.25\n[GLOBAL]\nUseEffect=true\n", brightness },
+			{ "a // comment after a number", "[COLORCORRECTION]\nBrightness=1.25 // note\n[GLOBAL]\nUseEffect=true\n", brightness },
+			{ "a quoted switch", "[EFFECT]\nEnableDithering=\"true\"\n[GLOBAL]\nUseEffect=true\n", dithering },
+			{ "yes for a switch", "[EFFECT]\nEnableDithering=yes\n[GLOBAL]\nUseEffect=true\n", dithering },
+			{ "on for a switch", "[EFFECT]\nEnableDithering=On\n[GLOBAL]\nUseEffect=true\n", dithering },
+			{ "off for a switch", "[EFFECT]\nUseOriginalColorFilter=off\n[GLOBAL]\nUseEffect=true\n", filterOff },
+			{ "TRUE for a switch", "[EFFECT]\nEnableDithering=TRUE\n[GLOBAL]\nUseEffect=true\n", dithering },
+			{ "no for a switch", "[EFFECT]\nUseOriginalColorFilter=nO\n[GLOBAL]\nUseEffect=true\n", filterOff },
+			{ "a tab before a comment on a quoted number", "[COLORCORRECTION]\nBrightness=\"1.25\"\t// note\n[GLOBAL]\nUseEffect=true\n", brightness },
 		};
 		for (const auto& form : forms) {
 			WritePreset("Mapping", form.ini, written);
@@ -2179,11 +2181,28 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			TakeLog();
 			const bool read = form.asEarlier();
 			std::cout << "  " << form.text << ": " << (read ? "read as the earlier host read it" : "not read") << '\n';
-			if (form.same)
-				CHECK_MSG(read, "An ini form the port read before is no longer read.");
-			else
-				PORT_DIFFERS(!read, std::string("P-001 ini forms. Earlier: ") + form.text + " is read. Port: it is not; the value keeps its default.");
+			CHECK_MSG(read, form.text);
 		}
+
+		// Comments apply to the whole value, including a colour or a weather bypass switch.
+		WritePreset("Mapping",
+			"[GLOBAL]\nUseEffect=on\n[WEATHER]\nEnableMultipleWeathers=yes // enabled\n"
+			"[BLOOM]\nIgnoreWeatherSystem=YES\t// outside\nIgnoreWeatherSystemInterior='oFf' // inside\n"
+			"[WATER]\nSunLightingMultiplier=0.625 // preferred\nSunLightingMultiplier=0.75\nSunScatteringMultiplier=0.25\n"
+			"[ENVIRONMENT]\nFogColorFilterDay=0.25,0.5,0.75 // commas, in a comment\n"
+			"[COLORCORRECTION]\nBrightness=1.25//invalid\nGammaCurve=inf // invalid\n"
+			"[ADAPTATION]\nAdaptationMin=nan // invalid\nAdaptationMax=25x // invalid\n"
+			"[EFFECT]\nEnableDithering=yes//invalid\nUseOriginalColorFilter=nope // invalid\n",
+			written);
+		CHECK(Activate("Mapping"));
+		TakeLog();
+		CHECK(settings.IsWeatherSystemEnabled() && settings.GetIgnoreWeatherSystem("BLOOM") && !settings.GetIgnoreWeatherSystemInterior("BLOOM"));
+		CHECK(Near(settings.GetValue<float>("SunLightingMultiplier", "WATER"), 0.625f));
+		const auto colour = settings.GetValue<ColorTimeOfDayValue>("FogColorFilter", "ENVIRONMENT", true)[ColorTimeOfDayValue::Day];
+		CHECK(Near(colour.x, 0.25f) && Near(colour.y, 0.5f) && Near(colour.z, 0.75f));
+		CHECK(!settings.HasBaseValue("Brightness", "COLORCORRECTION") && !settings.HasBaseValue("GammaCurve", "COLORCORRECTION"));
+		CHECK(!settings.HasBaseValue("AdaptationMin", "ADAPTATION") && !settings.HasBaseValue("AdaptationMax", "ADAPTATION"));
+		CHECK(!settings.HasBaseValue("EnableDithering", "EFFECT") && !settings.HasBaseValue("UseOriginalColorFilter", "EFFECT"));
 
 		// The same fixture with the documented annotation spelling and a plain enbseries.ini.
 		auto canonical = effect;
@@ -2404,6 +2423,20 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		}
 		fs::remove(file);
 		CHECK(PresetIni(file).GetSectionNames().empty());
+
+		const auto bomPath = gameRoot / "reader-bom.ini";
+		Write(bomPath,
+			"\xEF\xBB\xBF[First] // note\r\n ;Comment=1\r\nA='one'\r\na=two\r\nEmpty=\r\nPath=Weathers//Cloudy.ini\r\n"
+			"[Second]\r\nB=3\r\n[FIRST]\r\nC=4\r\n");
+		const PresetIni bomReader(bomPath);
+		const auto& names = bomReader.GetSectionNames();
+		CHECK(names.size() == 2 && names[0] == "First" && names[1] == "Second");
+		CHECK(bomReader.Find("first", "A") && *bomReader.Find("first", "A") == "one");
+		CHECK(bomReader.Find("First", "Empty") && bomReader.Find("First", "Empty")->empty());
+		CHECK(bomReader.Find("First", "Path") && *bomReader.Find("First", "Path") == "Weathers//Cloudy.ini");
+		CHECK(!bomReader.Find("First", ";Comment") && !bomReader.Find("First", "C"));
+		CHECK(bomReader.Find("Second", "B") && *bomReader.Find("Second", "B") == "3");
+		fs::remove(bomPath);
 
 		if (a_reactor.empty())
 			return;
