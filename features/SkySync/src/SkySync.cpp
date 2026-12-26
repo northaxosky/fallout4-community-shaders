@@ -156,6 +156,13 @@ namespace cs::features
 			_active = false;
 			engine::SetCelestialTransitionHandlerAvailable(false);
 		}
+		// Publish the target and its validity together. Render hooks must not read the mutable fader.
+		auto caster = NightCaster::kAutomatic;
+		if (_active && _sunBelowHorizon) {
+			caster = _shadowFader.target == Caster::kMasser ? NightCaster::kMasser :
+			         _shadowFader.target == Caster::kSecunda ? NightCaster::kSecunda : NightCaster::kNone;
+		}
+		_nightCaster.store(caster, std::memory_order_release);
 	}
 
 	void SkySync::PublishTelemetry(bool a_completedTransition)

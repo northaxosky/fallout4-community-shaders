@@ -55,6 +55,18 @@ namespace cs::features
 		void ApplyMoonlightColors(RE::Sky* a_sky);
 		// Disc lighting in the shared frame uses the same phase intensities as ProcessMoon.
 		const Settings& GetMoonSettings() const noexcept { return _settings; }
+		// Render-thread snapshot. Outside the night handover, select from the visible discs.
+		enum class NightCaster : std::uint8_t
+		{
+			kAutomatic,
+			kMasser,
+			kSecunda,
+			kNone
+		};
+		NightCaster GetNightCaster() const noexcept
+		{
+			return IsEnabled() && IsHealthy() ? _nightCaster.load(std::memory_order_acquire) : NightCaster::kAutomatic;
+		}
 		// Query on the same sky job, after ApplyMoonlightColors and before the horizon dim.
 		bool UsesNightLight(const RE::Sky& a_sky) const { return CanRebuildNightColors(a_sky) && _settings.DimSunlightUnderHorizon; }
 		float MoonColorWeight(const RE::Sky& a_sky) const { return CanRebuildNightColors(a_sky) ? _twilightCap : 0.0f; }
@@ -147,6 +159,7 @@ namespace cs::features
 		bool _directionalFlashActive = false;  // Sky::Update advances the flash timer after applying this frame's colors.
 		bool _sunBelowHorizon = false;
 		ShadowFader _shadowFader;
+		std::atomic<NightCaster> _nightCaster{ NightCaster::kAutomatic };
 
 		// Game-thread snapshot for telemetry.
 		struct TelemetryState
