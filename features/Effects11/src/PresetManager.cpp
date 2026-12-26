@@ -1,7 +1,9 @@
 #include "PresetManager.h"
 
 #include "EffectManager.h"
+#include "Overlays/OverlayFiles.h"
 #include "Overlays/PresetOverlays.h"
+#include "SceneHandoff.h"
 #include "SettingManager.h"
 #include "Utils/F4SEUserDirectory.h"
 #include "Utils/FileSystem.h"
@@ -10,6 +12,7 @@
 #include <algorithm>
 #include <format>
 #include <fstream>
+#include <stdexcept>
 
 namespace
 {
@@ -82,12 +85,12 @@ void PresetOverrides::Load(const std::filesystem::path& a_path, const std::files
 		L->error("[Effects11] Could not read the preset overrides '{}'; they are left untouched and nothing is saved over them", Util::PathHelpers::ToUtf8(path));
 	}
 
-	const PresetIni list(seriesPath / "_weatherlist.ini");
+	const PresetIni list(PresetManager::GetSingleton().ResolvePresetFile(seriesPath / "_weatherlist.ini"));
 	for (const auto& name : list.GetSectionNames()) {
 		const auto* fileName = list.Find(name, "FileName");
 		const auto* weatherIDs = list.Find(name, "WeatherIDs");
 		if (_strnicmp(name.c_str(), "WEATHER", 7) == 0 && fileName && !fileName->empty() && weatherIDs && !weatherIDs->empty())
-			weatherSections.try_emplace(FileKey(seriesPath / *fileName), Util::ToLower(name));
+			weatherSections.try_emplace(FileKey(PresetManager::GetSingleton().ResolvePresetFile(seriesPath / *fileName)), Util::ToLower(name));
 	}
 }
 
@@ -306,7 +309,7 @@ std::string PresetManager::GetDefaultPresetId() const
 }
 
 // FO4: the feature selector reads only the Effects11 backend of Skyrim's unified packs.
-std::filesystem::path PresetManager::ResolveEffects11Root(const std::filesystem::path& packRoot, std::string& displayName)
+std::filesystem::path PresetManager::ResolveEffects11Root(const std::filesystem::path& packRoot, PresetInfo& info)
 {
 	auto manifestName = packRoot.filename();
 	manifestName += ".json";
@@ -323,7 +326,9 @@ std::filesystem::path PresetManager::ResolveEffects11Root(const std::filesystem:
 				return {};
 		}
 		if (const auto name = manifest->find("name"); name != manifest->end() && name->is_string() && !name->get_ref<const std::string&>().empty())
-			displayName = name->get<std::string>();
+			info.displayName = name->get<std::string>();
+		if (const auto control = manifest->find("sceneControl"); control != manifest->end() && control->is_object())
+			info.sceneControl = *control;
 		if (const auto effects = manifest->find("effects11"); effects != manifest->end() && effects->is_object()) {
 			if (const auto path = effects->find("path"); path != effects->end() && path->is_string()) {
 				const auto& text = path->get_ref<const std::string&>();
@@ -361,9 +366,10 @@ void PresetManager::ScanLibraryDirectory(const std::filesystem::path& relativePa
 			if (unifiedPacks) {
 				if (ResolveAssetPath(folder.parent_path(), folder.filename()).empty())
 					continue;
-				info.rootPath = ResolveEffects11Root(folder, info.displayName);
+				info.rootPath = ResolveEffects11Root(folder, info);
 				if (info.rootPath.empty())
 					continue;
+				info.packBase = std::filesystem::weakly_canonical(info.rootPath);
 			} else {
 				info.rootPath = folder;
 				info.valid = ValidateLibraryPreset(folder, info.invalidReason);
@@ -463,6 +469,28 @@ std::filesystem::path PresetManager::ResolveAssetPath(const std::filesystem::pat
 	return directory / relative;
 }
 
+std::filesystem::path PresetManager::ResolvePresetFile(const std::filesystem::path& path) const
+{
+	if (!activePresetId.starts_with(kUnifiedPackIdPrefix))
+		return path;
+
+	// FO4: a link under the pack or the backend directory itself can change between discovery and load.
+	const auto* preset = FindPreset(activePresetId);
+	if (preset && preset->isUnifiedPack && std::filesystem::weakly_canonical(preset->rootPath) == preset->packBase) {
+		const auto relative = path.lexically_relative(preset->rootPath);
+		if (!relative.native().contains(L':') && !relative.native().contains(L'\0')) {
+			if (auto file = ResolveAssetPath(preset->rootPath, relative); !file.empty())
+				return file;
+		}
+	}
+	throw std::runtime_error(std::format("Preset '{}' rejected a path outside its pack: {}", activePresetId, Util::PathHelpers::ToUtf8(path)));
+}
+
+std::filesystem::path PresetManager::GetSeriesFile(const std::filesystem::path& name) const
+{
+	return ResolvePresetFile(GetENBSeriesPath() / name);
+}
+
 std::filesystem::path PresetManager::GetENBSeriesIniPath() const
 {
 	if (const auto libraryRoot = GetActiveLibraryRoot(); !libraryRoot.empty())
@@ -487,6 +515,17 @@ std::filesystem::path PresetManager::GetOverridesFolder() const
 
 void PresetManager::LoadOverrides()
 {
+	// FO4: the settings and overlay readers open the author's files afterwards. Check their paths on every load.
+	if (activePresetId.starts_with(kUnifiedPackIdPrefix)) {
+		ResolvePresetFile(GetENBSeriesIniPath());
+		GetSeriesFile(Overlays::kListFileName);
+		const auto folder = GetSeriesFile(Overlays::kFolderName);
+		if (std::filesystem::is_directory(folder)) {
+			for (const auto& entry : std::filesystem::directory_iterator(folder))
+				if (Util::IEquals(Util::PathHelpers::ToUtf8(entry.path().extension()), ".ini"))
+					ResolvePresetFile(entry.path());
+		}
+	}
 	auto file = GetOverridesFolder();
 	if (!file.empty())
 		file += ".ini";
@@ -513,7 +552,7 @@ bool PresetManager::SetActivePreset(const std::string& id)
 	return true;
 }
 
-bool PresetManager::LoadActive(bool redirected)
+bool PresetManager::LoadActive(bool keepCurrent)
 {
 	// SettingManager::Load() reinitializes WeatherManager via ReloadAllWeatherSettings().
 	// EffectManager::Apply() unloads/recompiles ENB FX only, not the CS shader cache.
@@ -524,17 +563,21 @@ bool PresetManager::LoadActive(bool redirected)
 		effects.Apply();
 	};
 	const auto series = GetENBSeriesPath();
-	if (effects.IsPresetLoaded() && !loadedSeries.empty() && (redirected || loadedSeries == series)) {
+	if (effects.IsPresetLoaded() && !loadedSeries.empty() && (keepCurrent || loadedSeries == series)) {
 		if (!effects.Reload(load, switchError))
 			return false;
-		loadedSeries = series;
-		return true;
+	} else {
+		loadedSeries.clear();
+		if (!effects.RunLoad(load)) {
+			E11Handoff::ApplyManifest({});
+			return false;
+		}
 	}
-	// First load and a switch to another preset have their own failure handling.
-	loadedSeries.clear();
-	if (!effects.RunLoad(load))
-		return false;
+
+	// The scene belongs to the chain that compiled. A rejected replacement keeps the previous handoff.
 	loadedSeries = series;
+	if (const auto* preset = FindPreset(activePresetId))
+		E11Handoff::ApplyManifest(preset->sceneControl);
 	return true;
 }
 
@@ -571,8 +614,12 @@ bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)
 	if (!SetActivePreset(id))
 		return false;
 
-	if (ReloadActive() || !previousLoaded)
+	if (ReloadActive())
 		return true;
+	if (!previousLoaded) {
+		switchError = std::format("Preset '{}' could not be loaded. {}", FormatPresetIdForLog(id), effectManager.GetFailure());
+		return false;
+	}
 
 	const std::string failure = effectManager.GetFailure();
 	const bool restored = SetActivePreset(previousId) && ReloadActive();
@@ -588,36 +635,60 @@ bool PresetManager::Rescan()
 	auto found = ScanPresets();
 	const auto active = std::ranges::find(found, activePresetId, &PresetInfo::id);
 	const auto* previous = FindPreset(activePresetId);
-	// FO4: a manifest edit can redirect the active pack without changing its id.
-	const bool redirected = previous && previous->isUnifiedPack && active != found.end() && previous->rootPath != active->rootPath;
-	if (active == found.end() || !active->valid || redirected) {
-		// The edits belong to the preset that is going away, so they are saved while its paths still resolve
-		if (EffectManager::GetSingleton().HasPresetValues() && !Overlays::Manager::GetSingleton().SavePreset()) {
-			switchError = "The active preset could not be saved, so the preset list was not updated.";
-			L->error("[Effects11] {}", switchError);
-			return false;
-		}
-	}
-	if (redirected && EffectManager::GetSingleton().IsPresetLoaded() && loadedSeries == GetENBSeriesPath()) {
-		// Restore both the live shaders and the directory they came from if the new backend does not compile.
-		presets.swap(found);
-		if (LoadActive(true))
-			return true;
-		presets.swap(found);
+	auto& effects = EffectManager::GetSingleton();
+	const bool foundActive = active != found.end() && active->valid;
+	const bool redirected = foundActive && previous && previous->isUnifiedPack &&
+	                        (previous->rootPath != active->rootPath || previous->packBase != active->packBase);
+	if (foundActive && !redirected && effects.HasPresetValues()) {
+		// A pack can change ownership without changing its shaders. Keep unsaved edits and histories.
+		E11Handoff::ApplyManifest(active->sceneControl);
+		presets = std::move(found);
+		discovered = true;
 		return false;
 	}
-	presets = std::move(found);
-	discovered = true;
+	if (effects.HasPresetValues() && !Overlays::Manager::GetSingleton().SavePreset()) {
+		switchError = "The active preset could not be saved, so the preset list was not updated.";
+		L->error("[Effects11] {}", switchError);
+		return false;
+	}
 
-	const std::string previousId = activePresetId;
-	EnsureDefaultSelection();
-	L->info("[Effects11] Found {} preset(s); active='{}'", presets.size(), FormatPresetIdForLog(activePresetId));
-	// A preset that appeared under the active name, or that did not load before, is loaded as well
-	const auto* current = FindPreset(activePresetId);
-	if (!redirected && activePresetId == previousId && (EffectManager::GetSingleton().HasPresetValues() || !current || !current->valid))
-		return false;
-	ReloadActive();
-	return true;
+	const auto previousId = activePresetId;
+	const bool keepCurrent = effects.IsPresetLoaded();
+	presets.swap(found);
+	discovered = true;
+	if (foundActive) {
+		// A failed redirect must not silently select a different pack.
+		if (LoadActive(keepCurrent))
+			return true;
+	} else {
+		// Match SelectDefaultPreset's order. A valid folder may still have a broken shader.
+		const auto tryPreset = [&](const PresetInfo& preset) {
+			if (!preset.valid)
+				return false;
+			activePresetId = preset.id;
+			if (LoadActive(keepCurrent))
+				return true;
+			L->warn("[Effects11] Could not load replacement preset '{}'", FormatPresetIdForLog(preset.id));
+			return false;
+		};
+		for (size_t i = 1; i < presets.size(); ++i)
+			if (tryPreset(presets[i]))
+				return true;
+		if (tryPreset(presets.front()))
+			return true;
+	}
+
+	activePresetId = previousId;
+	if (keepCurrent) {
+		presets.swap(found);
+		if (switchError.empty())
+			switchError = "No other preset could be loaded. The previous shaders are still active.";
+	} else {
+		EnsureDefaultSelection();
+		switchError = std::format("No preset could be loaded. {}", effects.GetFailure());
+	}
+	L->warn("[Effects11] {}", switchError);
+	return false;
 }
 
 std::filesystem::path PresetManager::GetActivePresetRoot() const

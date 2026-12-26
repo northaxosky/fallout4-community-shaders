@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -67,6 +68,8 @@ public:
 		std::string invalidReason;
 		bool isLegacy = false;
 		bool isUnifiedPack = false;
+		std::filesystem::path packBase;  ///< Canonical Effects11 root when the pack was discovered.
+		nlohmann::json sceneControl;
 	};
 
 	static PresetManager& GetSingleton();
@@ -77,6 +80,10 @@ public:
 	std::filesystem::path GetEffectDirectory() const;
 	/** @brief Resolves a relative asset inside the effect directory. Returns an empty path if it escapes. */
 	static std::filesystem::path ResolveAssetPath(const std::filesystem::path& directory, const std::filesystem::path& name);
+	/** @brief Checks a pack file against the discovered root immediately before reading it. Throws on escape. */
+	std::filesystem::path ResolvePresetFile(const std::filesystem::path& path) const;
+	/** @brief An input under enbseries, checked for the active pack. */
+	std::filesystem::path GetSeriesFile(const std::filesystem::path& name) const;
 	/** @brief Active preset's enbseries.ini path (library or Legacy). */
 	std::filesystem::path GetENBSeriesIniPath() const;
 
@@ -129,7 +136,8 @@ public:
 	bool ReloadActive() { return LoadActive(false); }
 
 	// FO4: addition for the feature page.
-	/** @brief Looks for presets on disk again. When the active one is gone its edits are saved and the default is loaded. @return Whether a preset was loaded. */
+	/** @brief Refreshes pack metadata. If the active preset disappeared, saves its edits and tries each replacement.
+	 *  @return Whether a preset loaded. A metadata-only refresh leaves pending edits alone. */
 	bool Rescan();
 
 	/** @brief Checks for enbseries.ini, the enbseries folder and enbeffect.fx in either supported location. */
@@ -156,10 +164,10 @@ private:
 	const PresetInfo* FindPreset(const std::string& id) const;
 	/** @brief Keeps a valid selection, else applies SelectDefaultPreset. */
 	void EnsureDefaultSelection();
-	/** @brief Keeps the current shaders until a replacement for the same preset loads successfully. */
-	bool LoadActive(bool redirected);
+	/** @brief Preserves the current chain during a reload or while trying a replacement on rescan. */
+	bool LoadActive(bool keepCurrent);
 	/** @brief The pack's Effects11 payload, or an empty path when it has none. */
-	static std::filesystem::path ResolveEffects11Root(const std::filesystem::path& packRoot, std::string& displayName);
+	static std::filesystem::path ResolveEffects11Root(const std::filesystem::path& packRoot, PresetInfo& info);
 	/** @brief Adds each preset folder under a CommunityShaders subfolder, across the VFS and real mod roots. */
 	static void ScanLibraryDirectory(const std::filesystem::path& relativePath, bool unifiedPacks, std::vector<PresetInfo>& out);
 
