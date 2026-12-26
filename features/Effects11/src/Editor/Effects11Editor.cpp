@@ -1739,7 +1739,7 @@ void Effects11Editor::DrawPresetSelector()
 		const bool reloads = *selected != activeId;
 		const bool saveFirst = reloads && dirty;
 		if ((!saveFirst || Save()) && presetManager.SwitchPreset(*selected, !saveFirst)) {
-			// The feature's "preset" setting keeps the choice for the next launch; Effects11::Prepass compares against it.
+			// ApplyPreset reads this setting at the next frame and on subsequent launches.
 			Effects11::GetSingleton()->StorePreset(*selected);
 			if (reloads) {
 				dirty = false;
