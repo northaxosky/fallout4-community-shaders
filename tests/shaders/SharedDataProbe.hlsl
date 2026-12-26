@@ -29,7 +29,7 @@ float4 main(float4 position : SV_Position) : SV_Target
 #ifdef FO4CS_SUBSTRATE
 	float value = FrameBuffer::CameraViewProj[0][0] + FrameBuffer::DynamicResolutionParams2.w;
 	value += SharedData::WaterData[24].w + SharedData::HDRData.w;
-	value += SharedData::grassLightingSettings.Glossiness + SharedData::horizonFixSettings.farWaterDistance;
+	value += SharedData::grassLightingSettings.Glossiness + SharedData::extendedHorizonSettings.farWaterDistance;
 	value += FO4SharedData::DeltaTime;
 	value += SharedData::DepthTexture.Load(int3(position.xy, 0)).x;
 #	ifdef VOLUMETRIC_SHADOWS

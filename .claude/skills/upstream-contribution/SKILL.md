@@ -56,7 +56,7 @@ gh pr create -R community-shaders/skyrim-community-shaders --base dev --head <fo
 
 ## Divergences FO4 keeps in shared code
 
-Upstream does not carry these six. A sync from upstream keeps them. `git diff upstream/dev main
+Upstream does not carry these seven. A sync from upstream keeps them. `git diff upstream/dev main
 --stat` in the shared repository lists the current set.
 
 - Skylighting's `UpdateProbesCS.hlsl` takes a `SKYLIGHTING_SUN_CASCADES` define with a default of
@@ -68,3 +68,5 @@ Upstream does not carry these six. A sync from upstream keeps them. `git diff up
 - Dynamic Cubemaps' `CaptureCommon.hlsli` and `DynamicCubemaps.hlsli` carry a prepared-capture
   path and register overrides.
 - Performance Overlay is split, with `CircularBuffer.h` and `DrawCallRow.h` added.
+- Grass Collision's `CollisionUpdateCS.hlsl` and `GrassCollision.hlsli` ease presses in and out
+  (`PressTime`) and follow a smooth press direction.
