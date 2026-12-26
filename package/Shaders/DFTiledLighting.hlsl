@@ -95,6 +95,41 @@ float3 EvaluateAmbientGradient(float3 direction)
 }
 #	endif
 
+// The loop's LLF record joins the call only when LLF declares its type.
+#	ifdef LIGHT_LIMIT_FIX
+#		define TILED_LLF_PARAM , LightLimitFix::Light lightData
+#		define TILED_LLF_ARG , lightData
+#	else
+#		define TILED_LLF_PARAM
+#		define TILED_LLF_ARG
+#	endif
+float LightAttenuation(TiledLight light, float distanceSquared TILED_LLF_PARAM)
+{
+	float normalizedDistance = saturate(
+		sqrt(distanceSquared) / light.PositionRadius.w);
+	// OG key 1 multiplies in the key-2 operand order.
+	float falloffPower =
+		exp2(
+#	if DFTILEDLIGHTING_VARIANT == 2 || defined(OG)
+			light.Attenuation.z *
+			log2(normalizedDistance));
+#	else
+			log2(normalizedDistance) *
+			light.Attenuation.z);
+#	endif
+	float falloff = saturate(
+		light.Attenuation.y * falloffPower +
+		light.Attenuation.x);
+	float attenuation =
+		exp2(log2(1.0 - falloff) * 2.2);
+#	ifdef LIGHT_LIMIT_FIX
+	// FO4: t8 uses the same accepted-append index as native t6.
+	attenuation = FO4LightLimitFix::GetAttenuation(
+		lightData, sqrt(distanceSquared), attenuation);
+#	endif
+	return attenuation;
+}
+
 void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 {
 	float3 diffuseAccum = 0.0;
@@ -274,12 +309,21 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 			float distanceSquared = dot(toLight, toLight);
 			float3 diffuse = light.Color;
 			float3 specular;
+#	ifdef SHADER_FIXES
+			float attenuation = LightAttenuation(light, distanceSquared TILED_LLF_ARG);
+			// A zero attenuation zeroes every term the light adds.
+			[branch] if (attenuation == 0.0) continue;
+#	endif
 
 			if ((light.Flags & 8u) == 0) {
 				bool ignoreRim = (light.Flags & 4u) != 0;
 				float inverseDistance = rsqrt(distanceSquared);
 				float3 lightDirection = toLight * inverseDistance;
 				float normalDotLight = dot(normalView, lightDirection);
+#	ifdef SHADER_FIXES
+				// Back-facing non-hair terms all scale by saturate(N.L), which is 0.
+				[branch] if (!materialOne && normalDotLight <= 0.0) continue;
+#	endif
 				float normalDotLightPositive = max(normalDotLight, 0.0);
 				float3 normalDotLightSaturated =
 					min(normalDotLightPositive.xxx, 1.0.xxx);
@@ -476,27 +520,8 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 				specular = 0.0;
 			}
 
-			float normalizedDistance = saturate(
-				sqrt(distanceSquared) / light.PositionRadius.w);
-			// OG key 1 multiplies in the key-2 operand order.
-			float falloffPower =
-				exp2(
-#	if DFTILEDLIGHTING_VARIANT == 2 || defined(OG)
-					light.Attenuation.z *
-					log2(normalizedDistance));
-#	else
-					log2(normalizedDistance) *
-					light.Attenuation.z);
-#	endif
-			float falloff = saturate(
-				light.Attenuation.y * falloffPower +
-				light.Attenuation.x);
-			float attenuation =
-				exp2(log2(1.0 - falloff) * 2.2);
-#	ifdef LIGHT_LIMIT_FIX
-			// FO4: t8 uses the same accepted-append index as native t6.
-			attenuation = FO4LightLimitFix::GetAttenuation(
-				lightData, sqrt(distanceSquared), attenuation);
+#	ifndef SHADER_FIXES
+			float attenuation = LightAttenuation(light, distanceSquared TILED_LLF_ARG);
 #	endif
 
 			diffuseAccum += diffuse * attenuation;
