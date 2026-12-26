@@ -329,6 +329,92 @@ namespace
 			return { float(x) / 128, float(y) / 128, .125f, 1 };
 		}
 
+		// Feed the real threshold result through a controlled transfer function.
+		// This separates padding and signed redistribution from FFT round-off.
+		void CheckGlareTransfer()
+		{
+			const auto extract = commands.Compute(root, "PostProcessing/PhysicalGlare/threshold.cs.hlsl", "CS_Threshold");
+			const auto compose = commands.Compute(root, "PostProcessing/PhysicalGlare/composite.cs.hlsl", "CS_Composite");
+			constexpr UINT n = 128;
+			auto* device = commands.device;
+			auto* ctx = commands.context;
+			const Surface r(device, n, n, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+			const Surface g(device, n, n, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+			const Surface b(device, n, n, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+			const auto run = [&](float pad, float intensity, float spread, UINT height = 0, float field = -1) {
+				const UINT borderSize = UINT(n * pad);
+				const UINT width = n - 2 * borderSize;
+				if (!height)
+					height = width;
+				const UINT centre = width * (height / 2) + 5;
+				std::vector<Pixel> scene(width * height, { std::max(field, 0.f), 0, .5f, 1 });
+				if (field < 0)
+					scene[centre][0] = 2;
+				const D3D11_SUBRESOURCE_DATA source{ scene.data(), UINT(width * sizeof(Pixel)) };
+				const Surface input(device, width, height, rgba, 0, &source);
+				std::array<Pixel, 16> cb{};
+				cb[0] = { 1, intensity };
+				cb[2] = { std::bit_cast<float>(n), pad, float(width), float(height) };
+				commands.Constants(1, cb);
+				ID3D11UnorderedAccessView* channels[]{ r.uav.Get(), g.uav.Get(), b.uav.Get() };
+				ctx->CSSetShader(extract.Get(), nullptr, 0);
+				ctx->CSSetShaderResources(0, 1, input.srv.GetAddressOf());
+				ctx->CSSetUnorderedAccessViews(0, 3, channels, nullptr);
+				ctx->Dispatch(n / 8, n / 8, 1);
+				ID3D11UnorderedAccessView* clear[3]{};
+				ctx->CSSetUnorderedAccessViews(0, 3, clear, nullptr);
+				const auto grid = r.Read<Pair>(ctx);
+				std::vector<Pixel> packed(n * n);
+				for (UINT i = 0; i < n * n; ++i) {
+					const auto x = i % n, y = i / n;
+					const bool live = x >= borderSize && x < borderSize + width && y >= borderSize && y < borderSize + width;
+					const float value = live ? std::max(0.f, scene[(2 * (y - borderSize) + 1) * height / (2 * width) * width + x - borderSize][0] - 1.f) : 0;
+					Expect(grid[i][0], value, 0, "Threshold placement");
+					packed[i][0] += (1 - spread) * grid[i][0];
+					if (x + 1 < n)
+						packed[i + 1][0] += spread * grid[i][0];
+				}
+				const D3D11_SUBRESOURCE_DATA data{ packed.data(), n * sizeof(Pixel) };
+				const Surface inverse(device, n, n, rgba, 0, &data);
+				const Surface result(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+				commands.Dispatch(compose.Get(), result, 8, input.srv.Get(), inverse.srv.Get());
+				const auto half = result.Read<Half>(ctx);
+				std::vector<float> correction;
+				double total = 0;
+				for (UINT i = 0; i < width * height; ++i) {
+					using DirectX::PackedVector::XMConvertHalfToFloat;
+					const auto red = XMConvertHalfToFloat(half[i][0]);
+					if (!std::isfinite(red) || scene[i][0] + red < 0 || XMConvertHalfToFloat(half[i][1]) || XMConvertHalfToFloat(half[i][2]))
+						throw std::runtime_error("Invalid reconstructed glare");
+					correction.push_back(red);
+					total += scene[i][0] + red;
+				}
+				std::printf("Glare transfer %ux%u pad %.5f gain %.2f spread %.2f left/centre/right %.6f %.6f %.6f total %.7g\n",
+					width, height, pad, intensity, spread, correction[centre - 1], correction[centre], correction[centre + 1], total);
+				if (width == height) {
+					for (UINT i = 0; i < width * height; ++i) {
+						const float expected = i == centre ? -std::min(1.f, intensity * spread) : i == centre + 1 ? intensity * spread :
+						                                                                                            0;
+						Expect(correction[i], expected, 2e-5, "Signed glare transfer");
+					}
+					if (field < 0 && intensity <= 1)
+						Expect(total, 2, 2e-4, "Scene plus glare");
+				}
+				return correction;
+			};
+			for (float intensity : { 0.f, .25f, 1.f, 2.f })
+				run(0, intensity, .5f);
+			run(0, 2, 1);
+			run(0, 1, 0, 0, 0);
+			run(0, 1, 0, 0, 2);
+			for (float pad : { 0.f, .25f, .09375f, .1f })
+				run(pad, 1, 0);
+			// Exercise partial groups, both tile paths and a non-square source.
+			for (UINT height : { 37u, 73u })
+				if (run(.09375f, 1, 0, height) != run(.1f, 1, 0, height))
+					throw std::runtime_error("Equal integer padding produced different glare");
+		}
+
 		ComPtr<ID3D11ShaderResourceView> Glare(const Surface& scene)
 		{
 			PhysicalGlare glare(root);
@@ -366,22 +452,26 @@ namespace
 
 				const auto half = Read<Half>(view.Get(), w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
 				std::vector<Pixel> output(w * h);
-				double outside = 0;
+				double outside = 0, removed = 0;
 				for (UINT i = 0; i < w * h; ++i) {
 					auto& pixel = output[i];
 					for (UINT c = 0; c < 4; ++c)
 						pixel[c] = DirectX::PackedVector::XMConvertHalfToFloat(half[i][c]);
 					Expect(pixel[3], 1, 0, "Glare alpha");
 					for (UINT c = 0; c < 3; ++c) {
-						if (pixel[c] < 0 || (!expected[c] && pixel[c] != 0))
+						if (pixel[c] < -std::max(0.f, Chart(i % w, i / w)[c] - threshold) || (!expected[c] && pixel[c] != 0))
 							throw std::runtime_error("Invalid glare contribution");
 						if (Chart(i % w, i / w) != emitter)
 							outside += pixel[c];
+						else if (pixel[c] < 0)
+							removed -= pixel[c];
 					}
 				}
 				Save("glare-FP16-" + name, output);
 				if (expected[0] && outside <= 0)
 					throw std::runtime_error("No glare outside the emitters");
+				if (!skyrim && expected[0] && removed <= 0)
+					throw std::runtime_error("No glare removed from the emitters");
 				std::printf("Optics energy %s input %.0f %.0f %.0f IFFT %.9g %.9g %.9g outside %.9g\n",
 					name.c_str(), expected[0], expected[1], expected[2], actual[0], actual[1], actual[2], outside);
 				return output;
@@ -1816,6 +1906,8 @@ namespace
 				input[i] = Chart(i % w, i / w);
 			const D3D11_SUBRESOURCE_DATA initial{ input.data(), w * sizeof(Pixel) };
 			const Surface scene(commands.device, w, h, rgba, 0, &initial);
+			if (!skyrim)
+				CheckGlareTransfer();
 			const auto glare = Glare(scene);
 			PupilClock(scene);
 			Film();
@@ -1919,6 +2011,8 @@ namespace
 			const auto mapped = draw("mapping", true, false, false, false);
 			const auto ghost = draw("ghost", false, true, false, false);
 			const auto wave = draw("wave", false, false, false, true);
+			draw("camera-wave", true, false, false, true);
+			draw("camera-wave-clamp", true, false, false, true, true);
 			const auto combined = draw("combined", true, true, true, true);
 			constexpr UINT centre = w * h / 2;
 			const UINT size = map.width * map.height;
@@ -2016,6 +2110,15 @@ void CheckOptics(const std::filesystem::path& root)
 	const auto original = Optics(commands, path, true, hardware).Run();
 	if (actual.size() != original.size() || actual.empty())
 		throw std::runtime_error("Optics image count differs");
+	const auto image = [&](const char* name) -> const std::vector<float>& {
+		const auto it = std::ranges::find(actual, name, &Snapshot::name);
+		if (it == actual.end() || it->values.size() != w * h * 4)
+			throw std::runtime_error("Missing glare reference");
+		return it->values;
+	};
+	const auto& correction = image("glare-FP16-restored");
+	const auto& mapped = image("camera-wave");
+	const auto& clamped = image("camera-wave-clamp");
 	bool mismatch = false;
 	for (size_t i = 0; i < actual.size(); ++i) {
 		const auto& a = actual[i];
@@ -2023,14 +2126,27 @@ void CheckOptics(const std::filesystem::path& root)
 		if (a.name != b.name || a.values.size() != b.values.size() || a.values.empty())
 			throw std::runtime_error("Optics image layout differs");
 		float peak = 0;
-		size_t changed = 0;
+		size_t changed = 0, unexpected = 0;
 		for (size_t k = 0; k < a.values.size(); ++k) {
 			peak = std::max(peak, std::abs(a.values[k] - b.values[k]));
 			changed += a.values[k] != b.values[k];
+			// Skyrim clips negative corrections to zero. All other channels,
+			// including positive halos, must still match. For the combined draw
+			// account for exactly the measured signed correction at that pixel.
+			if (a.name.starts_with("glare-FP16-"))
+				unexpected += std::max(0.f, a.values[k]) != b.values[k];
+			else if ((a.name == "combined" || a.name == "combined-clamp") && correction[k] < 0) {
+				const float scene = a.name == "combined" ? mapped[k] : clamped[k];
+				const float expected = b.values[k] + std::max(-std::max(0.f, scene), correction[k]);
+				unexpected += std::abs(a.values[k] - expected) > 5e-7f * std::max(1.f, std::abs(b.values[k]));
+			} else
+				unexpected += a.values[k] != b.values[k];
 		}
 		std::printf("Optics %s %s vs Skyrim, %zu of %zu channels differ, peak %.9g\n",
 			hardware ? "hardware" : "WARP", a.name.c_str(), changed, a.values.size(), peak);
-		if (changed && a.values.size() == w * h * 4) {
+		if (changed)
+			std::printf("  %zu unexpected after signed glare correction\n", unexpected);
+		if (unexpected && a.values.size() == w * h * 4) {
 			size_t first = 0, last = 0, at = 0;
 			for (size_t p = 0; p < a.values.size(); ++p)
 				if (a.values[p] != b.values[p]) {
@@ -2043,7 +2159,7 @@ void CheckOptics(const std::filesystem::path& root)
 			std::printf("Optics mismatch %s first %zu last %zu peak at %zu,%zu band %zu FO4 %.9g Skyrim %.9g\n",
 				a.name.c_str(), first, last, at / 4 % w, at / 4 / w, at % 4, a.values[at], b.values[at]);
 		}
-		mismatch |= changed != 0;
+		mismatch |= unexpected != 0;
 	}
 	if (mismatch)
 		throw std::runtime_error("Optics differs from Skyrim");
