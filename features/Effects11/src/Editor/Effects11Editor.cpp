@@ -21,6 +21,7 @@
 #include "ShaderPatches.h"
 #include "UITree.h"
 #include "Utils/FileSystem.h"
+#include "Utils/Format.h"
 #include "Utils/UI.h"
 #include "WeatherManager.h"
 
@@ -354,6 +355,35 @@ namespace
 		dmui::ui::SameLine();
 		if (dmui::ui::GetContentRegionAvail().x < width)
 			dmui::ui::NewLine();
+	}
+
+	// FO4: there is no Scene Layer header. Put the switch above the settings it controls.
+	void DrawSceneControl(std::string_view category)
+	{
+		auto& presets = PresetManager::GetSingleton();
+		const auto* effects = Effects11::GetSingleton();
+		if (!presets.IsUnifiedPackActive() || !effects->IsLoaded() || !effects->enableEffect)
+			return;
+
+		for (size_t i = 0; i < static_cast<size_t>(E11Handoff::Feature::Count); ++i) {
+			const auto feature = static_cast<E11Handoff::Feature>(i);
+			if (!Util::IEquals(category, E11Handoff::GetShortName(feature)))
+				continue;
+
+			bool handedOff = effects->IsHandedOff(feature);
+			if (dmui::ui::Checkbox("Control with Community Shaders", &handedOff))
+				presets.SetSceneControl(feature, handedOff);
+			Util::AddTooltip("Use the Community Shaders settings for this feature. Your choice is saved immediately for this pack.");
+			if (presets.GetOverrides().GetSceneControl(feature).has_value()) {
+				constexpr auto reset = "Use pack default";
+				SameLineIfFits(dmui::ui::CalcTextSize(reset).x + dmui::ui::GetFrameHeight());
+				if (Util::Button(reset))
+					presets.SetSceneControl(feature, std::nullopt);
+			}
+			if (presets.HasSceneControlError(feature))
+				Util::Text::WrappedError("%s", "Could not save this choice. Check the pack's user overrides and reload the preset before trying again.");
+			return;
+		}
 	}
 
 	// FO4: DearModdingUI has no MenuItem; a Selectable in the popup is the menu entry, disabled by its flag.
@@ -829,7 +859,6 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 	const bool active = settingManager.IsCategoryEnabled(a_category);
 	const bool exteriorOnly = settingManager.IsCategoryExteriorOnly(a_category);
 	const bool weatherAware = settingManager.IsWeatherSystemEnabled() && settingManager.CategoryHasWeatherSupport(a_category);
-	const bool handedOff = E11Handoff::IsE11SettingHandedOff(a_category);
 
 	// FO4: DearModdingUI has no GetItemRectMin or GetItemRectMax; a header spans the content width at frame height,
 	// so its rectangle is taken before it is drawn.
@@ -843,7 +872,7 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 	const std::string weatherTag = weatherAware ? EditTargetFile(a_category) : std::string();
 	const char* exteriorTag = exteriorOnly && IsInterior() ? "Exterior only" : nullptr;
 	const char* offTag = active ? nullptr : "Off";
-	const char* sceneTag = handedOff ? "Scene" : nullptr;
+	const char* sceneTag = E11Handoff::IsE11SettingHandedOff(a_category) ? "Scene" : nullptr;
 	Effects11UI::HeaderTags(headerMin, headerMax,
 		{ { sceneTag, Util::Colors::GetInfo() },
 			{ weatherTag.empty() ? nullptr : weatherTag.c_str(), Util::Colors::GetInfo() },
@@ -868,8 +897,10 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 		Util::TextUnformattedDisabled(a_description);
 	if (exteriorOnly && IsInterior())
 		Util::Text::WrappedWarning("%s", "These values only apply outdoors.");
+	DrawSceneControl(a_category);
+	const bool handedOff = E11Handoff::IsE11SettingHandedOff(a_category);
 	if (handedOff)
-		Util::Text::WrappedWarning("%s", "This preset hands this feature to Community Shaders scene settings, so these values have no effect.");
+		Util::Text::WrappedWarning("%s", "Community Shaders controls this feature. The Effects 11 settings below have no effect.");
 	dmui::ui::PopTextWrapPos();
 
 	if (!active && !handedOff) {
@@ -893,7 +924,7 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 	if (!usable)
 		Util::Text::WrappedWarning("%s", "Rain is unavailable: Fallout 4 Community Shaders has no Real Rain feature");
 
-	if (weatherAware)
+	if (weatherAware && !handedOff)
 		DrawCategoryWeatherToggle(a_category);
 
 	if (Effects11UI::BeginPropertyTable("##rows")) {
@@ -1544,6 +1575,8 @@ bool Effects11Editor::Revert()
 			file.effect->RestoreDefaultValues();
 		EffectManager::GetSingleton().Load();
 	});
+	if (loaded)
+		PresetManager::GetSingleton().LoadSceneControl();
 	dirty = false;
 	shaderReloadNeeded = false;
 	return loaded;
