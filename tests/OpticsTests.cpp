@@ -388,6 +388,64 @@ namespace
 			return view;
 		}
 
+		void PupilClock(const Surface& scene)
+		{
+			Settings s;
+			s.physical_glare = true;
+			s.FollowGameCamera = false;
+			s.GlareIntensity = .25f;
+			s.ApertureMode = 1;
+			s.FFTResolution = 128;
+			s.TearFilmStrength = .78f;
+			PhysicalGlare timed(root), continuous(root);
+			const auto draw = [&](PhysicalGlare& glare, float dt) {
+				return glare.Draw(commands.context, scene.srv.Get(), s, s.ResolveOptics(float(w) / h), w, h, dt);
+			};
+			const auto packed = [&](PhysicalGlare& glare, float dt) {
+				if (!draw(glare, dt))
+					throw std::runtime_error("Missing pupil glare output");
+				return Read<Pixel>(glare.Packed(), s.FFTResolution, s.FFTResolution, rgba);
+			};
+
+			// Exact binary frame intervals let us compare the complete FP32 inverse transform.
+			const auto start = packed(timed, 0);
+			const auto first = packed(timed, .125f);
+			if (first == start || packed(timed, 0) != first)
+				throw std::runtime_error("Pupil ignored the elapsed or paused frame interval");
+			s.ApertureMode = 0;
+			draw(timed, .5f);
+			s.ApertureMode = 1;
+			s.TearFilmStrength = 0;
+			draw(timed, .5f);
+			s.TearFilmStrength = .78f;
+			s.physical_glare = false;
+			timed.ReleaseTargets();
+			if (timed.Packed() || draw(timed, .5f))
+				throw std::runtime_error("Disabled pupil retained a target");
+			s.physical_glare = true;
+			ComPtr<ID3D11Buffer> shared;
+			commands.context->PSGetConstantBuffers(cs::render::kSharedDataSlot, 1, &shared);
+			ID3D11Buffer* missing = nullptr;
+			commands.context->PSSetConstantBuffers(cs::render::kSharedDataSlot, 1, &missing);
+			const auto skipped = draw(timed, .5f);
+			commands.context->PSSetConstantBuffers(cs::render::kSharedDataSlot, 1, shared.GetAddressOf());
+			if (skipped || packed(timed, 0) != first)
+				throw std::runtime_error("Inactive pupil advanced or lost its clock");
+
+			s.FFTResolution = 256;
+			if (packed(timed, .125f) != packed(continuous, .25f))
+				throw std::runtime_error("FFT resize restarted the pupil clock");
+			s.GlareIntensity = 0;
+			timed.ReleaseTargets();
+			if (draw(timed, .125f) || timed.Packed())
+				throw std::runtime_error("Invisible pupil allocated FFT targets");
+			s.GlareIntensity = .25f;
+			s.FFTResolution = 128;
+			if (packed(timed, 0) != packed(continuous, .125f))
+				throw std::runtime_error("Invisible pupil lost its frame interval");
+			std::printf("Optics pupil clock resumed at 0.125 s, resized at 0.25 s and restored at 0.375 s\n");
+		}
+
 		void Film()
 		{
 			const auto film = commands.Compute(root, "PostProcessing/PhysicalGlare/tearfilm.cs.hlsl", "CS_TearFilm");
@@ -917,6 +975,7 @@ namespace
 			const D3D11_SUBRESOURCE_DATA initial{ input.data(), w * sizeof(Pixel) };
 			const Surface scene(commands.device, w, h, rgba, 0, &initial);
 			const auto glare = Glare(scene);
+			PupilClock(scene);
 			Film();
 			Pupil();
 

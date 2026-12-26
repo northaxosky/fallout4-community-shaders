@@ -3,7 +3,7 @@
 #include "Render/SubstrateSlots.h"
 #include "Utils/ShaderCompile.h"
 
-#include <chrono>
+#include <cmath>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -161,7 +161,6 @@ namespace cs::features::post_processing
 		Texture ping[3], pong[3], kernel[3], base, packed, output;
 		UINT size;
 		std::optional<GlareCB> previous;
-		std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 
 		Pipeline(ID3D11Device* device, const std::filesystem::path& root, Compiler compiler, UINT resolution) : size(resolution)
 		{
@@ -233,13 +232,9 @@ namespace cs::features::post_processing
 			Run(inverse ? inverseColumn : column, { temporary.srv.Get() }, { dest.uav.Get() }, size, 1);
 		}
 
-		View* Draw(ID3D11DeviceContext* context, ID3D11Device* device, View* scene, const Settings& s, const CameraOptics& camera, UINT width, UINT height)
+		View* Draw(ID3D11DeviceContext* context, ID3D11Device* device, ID3D11Buffer* shared, View* scene,
+			const Settings& s, const CameraOptics& camera, UINT width, UINT height, float phase)
 		{
-			// Both threshold and composite read PreExposure from the frame's shared constants.
-			ComPtr<ID3D11Buffer> shared;
-			context->PSGetConstantBuffers(render::kSharedDataSlot, 1, &shared);
-			if (!shared)
-				return nullptr;
 			auto cb = Constants(s, camera, width, height);
 			if (!previous || previous->ScreenWidth != cb.ScreenWidth || previous->ScreenHeight != cb.ScreenHeight)
 				output.Create(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT);
@@ -248,9 +243,9 @@ namespace cs::features::post_processing
 			auto key = cb;
 			key.Threshold = key.Intensity = key.PaddingRatio = 0;
 			const bool rebuild = !previous || *previous != key;
-			const bool animated = cb.ApertureMode && cb.TearFilmStrength > 0;
+			const bool animated = AnimatedPupil(s);
 			const UINT groups = size / 8;
-			commands->CSSetConstantBuffers(render::kSharedDataSlot, 1, shared.GetAddressOf());
+			commands->CSSetConstantBuffers(render::kSharedDataSlot, 1, &shared);
 			commands->CSSetConstantBuffers(1, 1, buffer.GetAddressOf());
 			if (rebuild) {
 				// Cache static geometry even when the pupil's tear film animates.
@@ -260,7 +255,7 @@ namespace cs::features::post_processing
 				Run(aperture, {}, { base.uav.Get() }, groups, groups);
 			}
 			if (animated)
-				cb.TearFilmTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+				cb.TearFilmTime = phase;
 			commands->UpdateSubresource(buffer.Get(), 0, nullptr, &cb, 0, 0);
 			if (rebuild || animated) {
 				if (animated)
@@ -298,16 +293,34 @@ namespace cs::features::post_processing
 		return pipeline ? pipeline->packed.srv.Get() : nullptr;
 	}
 
-	View* PhysicalGlare::Draw(ID3D11DeviceContext* context, View* scene, const Settings& s, const CameraOptics& camera, UINT width, UINT height)
+	void PhysicalGlare::ReleaseTargets() noexcept
 	{
-		if (!context || !scene || !s.physical_glare || s.GlareIntensity <= 0 || !width || !height)
+		pipeline.reset();
+	}
+
+	View* PhysicalGlare::Draw(ID3D11DeviceContext* context, View* scene, const Settings& s,
+		const CameraOptics& camera, UINT width, UINT height, float frameSeconds)
+	{
+		if (!context || !scene || !s.physical_glare || !width || !height)
 			return nullptr;
+		// Both threshold and composite read PreExposure from the frame's shared constants.
+		ComPtr<ID3D11Buffer> shared;
+		context->PSGetConstantBuffers(render::kSharedDataSlot, 1, &shared);
+		if (!shared)
+			return nullptr;
+
+		// Skyrim advances the pupil even at zero intensity. The clock survives FFT target changes.
+		if (AnimatedPupil(s) && frameSeconds > 0 && std::isfinite(frameSeconds))
+			filmSeconds += frameSeconds;
+		if (s.GlareIntensity <= 0)
+			return nullptr;
+
 		ComPtr<ID3D11Device> device;
 		context->GetDevice(&device);
 		if (!pipeline || pipeline->size != s.FFTResolution) {
 			pipeline.reset();
 			pipeline = std::make_unique<Pipeline>(device.Get(), root, compiler, s.FFTResolution);
 		}
-		return pipeline->Draw(context, device.Get(), scene, s, camera, width, height);
+		return pipeline->Draw(context, device.Get(), shared.Get(), scene, s, camera, width, height, filmSeconds);
 	}
 }
