@@ -85,6 +85,7 @@ namespace cs::features
 		};
 		CaptureState CaptureFrame();
 		CaptureState CaptureReadiness() const;
+		void CreateResources(ID3D11Device* a_device);
 		void CreateOcclusionResources(ID3D11Device* a_device);
 		void CreateProbeResources(ID3D11Device* a_device);
 		void CreateDebugResources();

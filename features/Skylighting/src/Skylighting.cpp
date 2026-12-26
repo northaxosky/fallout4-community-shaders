@@ -165,7 +165,8 @@ namespace cs::features
 
 	ID3D11ShaderResourceView* Skylighting::GetBindableProbeArraySRV() const noexcept
 	{
-		if (!IsHealthy() || !_probesReady.load(std::memory_order_acquire) || !_injectionsOperational.load(std::memory_order_acquire) || !_texProbeArray)
+		if (!IsHealthy() || !IsEnabled() || !_probesReady.load(std::memory_order_acquire) ||
+			!_injectionsOperational.load(std::memory_order_acquire) || !_texProbeArray)
 			return nullptr;
 		return _texProbeArray->srv.get();
 	}
@@ -228,6 +229,12 @@ namespace cs::features
 				throw std::runtime_error(std::format("the device lacks typed UAV loads for {}", name));
 			}
 		}
+		if (!IsPresetOnly())
+			CreateResources(a_device);
+	}
+
+	void Skylighting::CreateResources(ID3D11Device* a_device)
+	{
 		CreateOcclusionResources(a_device);
 		CreateProbeResources(a_device);
 		CreateDebugResources();
@@ -651,6 +658,7 @@ namespace cs::features
 		const auto cascadeSkipped = [&](CascadeSkip a_reason) { return count(_cascadeCounters.skipped[static_cast<std::size_t>(a_reason)]); };
 		const auto statusSkipped = [&](cs::engine::SunCascadeStatus a_status) { return count(_cascadeCounters.statusSkipped[static_cast<std::size_t>(a_status)]); };
 		a_sink
+			.Field("probes_ready", _probesReady.load(std::memory_order_acquire))
 			.Field("captures", count(_counters.captures))
 			.Field("zenith_captures", count(_counters.zenithCaptures))
 			.Field("zenith_valid", _counters.zenithValid.load(std::memory_order_relaxed))
@@ -740,6 +748,8 @@ namespace cs::features
 
 	void Skylighting::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4)
 	{
+		if (!_probesReady.load(std::memory_order_acquire))
+			return;
 		const auto* graphics = cs::engine::GetGraphicsState();
 		if (!graphics)
 			return;
@@ -817,6 +827,14 @@ namespace cs::features
 
 	void Skylighting::Prepass()
 	{
+		// The first shared-data upload selects the preset. Keep the probe volumes out of
+		// post-only sessions and use the normal resource set after first use.
+		if (IsPresetOnly() && !_probesReady.load(std::memory_order_acquire)) {
+			auto* device = cs::engine::GetDevice();
+			if (!IsEnabled() || !device)
+				return;
+			CreateResources(device);
+		}
 		// FO4 captures occlusion before the world-frame reset commits at the prepass.
 		if (const auto resets = cs::render::GetFrameState().resets & cs::render::kWorldAnchoredResets) {
 			QueueReset(static_cast<cs::render::ResetMask>(resets));
