@@ -210,6 +210,8 @@ public:
 	bool HasPresetValues() const { return enbEffect.IsCompiled() && loadError.empty(); }
 	/** @brief Why the preset stopped or did not load; empty when nothing failed. */
 	std::string GetFailure() const;
+	/** @brief Reason the selected stages cannot draw or be saved, including live binding changes. */
+	std::string ActiveStageError();
 
 	bool performanceMode = false;
 
@@ -242,7 +244,6 @@ private:
 	bool StageRequested(const EffectBase& a_effect, uint32_t enableSettingID) const;
 	template <class Predicate>
 	bool AnyActiveTechnique(EffectBase* effect, Predicate&& check);
-	std::string ActiveStageError();
 	/** @brief True if the effect is compiled and its enable setting (if any) is on. */
 	bool WillEffectRun(EffectBase& effect, uint32_t enableSettingID);
 	/** @brief Sizes textureOriginal and textureOutput to the validated cinematic scene. */
