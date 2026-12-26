@@ -266,7 +266,8 @@ namespace cs::features::post_processing
 						a_settings.FollowGameCamera ? camera.focalLengthMM : 0.f,
 						a_settings.FollowGameCamera ? camera.sensorWidthMM : 0.f,
 						a_settings.FollowGameCamera ? a_settings.BokehBladeRoundness : 0.f };
-					_lens->Draw(a_context, optics, a_settings, _sceneViews[0] ? _sceneViews[0] : input, _inputs[1], _meter.CB(), dt);
+					_lens->Draw(a_context, optics, a_settings, _sceneViews[0] ? _sceneViews[0] : input,
+						{ _inputs[1], _meter.CB(), _localReady ? _local->constants.CB() : nullptr }, dt);
 					_sceneViews[2] = _lens->Map();
 				} catch (const std::exception& e) {
 					cs::log::Get("cs.feature.postprocessing")->error("Disabling physical lens for this session. {}", e.what());
