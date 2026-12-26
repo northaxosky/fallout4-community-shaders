@@ -1695,6 +1695,8 @@ void main(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : T
 	}
 }
 
+void CheckBloom(ID3D11Device*, ID3D11DeviceContext*, const std::filesystem::path&, const std::filesystem::path&);
+
 int TestGrading(const std::filesystem::path& root)
 try {
 	CheckExposureSettings();
@@ -1771,6 +1773,7 @@ try {
 		throw std::runtime_error("Unexpected fast flare threshold or ghost contribution");
 	std::puts("Fast flare analytic threshold and ghost checks passed");
 	CheckGlare(device.Get(), context.Get(), root);
+	CheckBloom(device.Get(), context.Get(), root, SkyrimShaderRoot());
 	return 0;
 } catch (const std::exception& e) {
 	std::fprintf(stderr, "%s\n", e.what());
