@@ -264,7 +264,9 @@ namespace
 				Expect(Measure(dark, false, .5f), low + (last - low) * std::exp(-1.f), .00002f, "Dark adaptation");
 			}
 			const auto chart = Source(513, 259, [](UINT x, UINT y) {
-				const float level = (x >= 512 || y >= 256) ? 0x1p20f : x < 48 ? 0x1p-15f : x < 256 ? .5f : 8.f;
+				const float level = (x >= 512 || y >= 256) ? 0x1p20f : x < 48 ? 0x1p-15f :
+				                                                   x < 256    ? .5f :
+				                                                                8.f;
 				return Pixel{ level, level, level, 1 };
 			});
 			Measure(chart, true, 1);
@@ -359,6 +361,7 @@ namespace
 			const auto value = adapted.Read(ctx);
 			constexpr Pixel light{ .125f, .25f, .5f, 1 };
 			const auto glare = Source(scene.width, scene.height, [&](UINT, UINT) { return light; });
+			const auto removal = Source(scene.width, scene.height, [&](UINT, UINT) { return Pixel{ -light[0], -light[1], -light[2], 1 }; });
 			const Surface dst(device, scene.width, scene.height, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET);
 			const auto pixels = scene.Read<Pixel>(ctx);
 			const UINT tMeter = skyrim ? 4 : cs::render::kPostInputsSlot.first + 1;
@@ -375,8 +378,8 @@ namespace
 					meter.target[1] = 0;
 				commands.Constants(skyrim ? 1 : cs::render::kPostCompositeSlot.first, meter);
 				const float gain = useMeter ?
-					meter.target[1] * meter.adaptation[1] / std::clamp(value, meter.areaRange[2], meter.areaRange[3]) :
-					params.curve[0];
+				                       meter.target[1] * meter.adaptation[1] / std::clamp(value, meter.areaRange[2], meter.areaRange[3]) :
+				                       params.curve[0];
 				for (float blend : { -1.f, 0.f, .5f, 1.f }) {
 					params.curve[1] = blend < 0 ? 0 : .8f;
 					params.detail[1] = std::max(0.f, blend);
@@ -393,6 +396,15 @@ namespace
 					};
 					const auto baseline = draw(nullptr);
 					const auto lit = draw(glare.srv.Get());
+					if (!skyrim) {
+						ctx->PSSetShaderResources(tGlare, 1, removal.srv.GetAddressOf());
+						commands.Draw(useMeter ? automatic.Get() : manual.Get(), dst, scene.srv.Get());
+						const auto reduced = dst.Read<Pixel>(ctx);
+						for (size_t i = 0; i < pixels.size(); ++i)
+							for (UINT c = 0; c < 3; ++c)
+								Expect(reduced[i][c], std::max(0.f, baseline[i][c] - light[c] * gain),
+									2e-6f * std::max(1.f, std::abs(baseline[i][c])), "Glare removal after local exposure");
+					}
 					for (size_t i = 0; i < pixels.size(); ++i) {
 						for (UINT c = 0; c < 3; ++c) {
 							const float raw = pixels[i][c] * gain;
@@ -487,7 +499,7 @@ namespace
 							const bool useImage = imageSpace && row.valid;
 							const float target = useImage ? key : .18f;
 							const float measured = useImage ? std::clamp(target / (luminance + .001f), lower, upper) :
-							                                    target / std::clamp(luminance, .0625f, 8.f);
+							                                  target / std::clamp(luminance, .0625f, 8.f);
 							// The midpoint in stops is the geometric mean. Invalid game
 							// data must leave the independent meter at full strength.
 							float expected = measured;
@@ -518,9 +530,7 @@ namespace
 			const UINT flags = skyrim ? D3D11_BIND_RENDER_TARGET : D3D11_BIND_UNORDERED_ACCESS;
 			const Surface output(device, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, flags);
 			const Surface restored(device, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET);
-			constexpr std::array<Pixel, 4> cases{ {
-				{ 1, 1, 0, 0 }, { 1, 1, 2, 0 }, { .2f, .75f, 4, 0 }, { 1.5f, .25f, 1.5f, 0 }
-			} };
+			constexpr std::array<Pixel, 4> cases{ { { 1, 1, 0, 0 }, { 1, 1, 2, 0 }, { .2f, .75f, 4, 0 }, { 1.5f, .25f, 1.5f, 0 } } };
 			for (const auto& lens : cases) {
 				const float aspect = float(h) / w / lens[1];
 				if (skyrim) {
@@ -594,7 +604,8 @@ namespace
 					return 8.f;
 				if (x + 1 == width && y + 1 == height)
 					return 0.f;
-				return x < width / 2 ? .03125f : y < height / 2 ? 4.f : .5f;
+				return x < width / 2 ? .03125f : y < height / 2 ? 4.f :
+				                                                  .5f;
 			};
 			const auto scene = Source(width, height, [&](UINT x, UINT y) {
 				const auto v = pattern(x, y);
