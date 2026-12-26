@@ -18,6 +18,7 @@
 Texture2D<float4> PostScene : register(t86);
 Texture2D<float4> PostFlare : register(t87);
 Texture2DArray<float4> PostLens : register(t88);
+SamplerState PostLensSampler : register(s11);
 Texture2D<float4> PostGlare : register(t89);
 
 Texture3D<float4> GradingLUT : register(t62);
