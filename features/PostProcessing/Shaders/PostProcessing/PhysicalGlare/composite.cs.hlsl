@@ -2,9 +2,8 @@
 // Physical Glare — Scene composite with energy conservation
 // Community Shaders / Post Processing — Author: Jiaye, 2026
 //
-// Reconstructs per-channel glare from IFFT results, upsamples from FFT
-// resolution to screen resolution via Catmull-Rom bicubic interpolation [4],
-// and composites onto the original scene.
+// Reconstructs the signed change in scene light from the cropped IFFT.
+// Light spread into the padding lies outside the frame.
 //
 // Energy conservation: the bright threshold contribution is subtracted from
 // the scene and replaced by the convolved (spread) version.  At Intensity=1.0
@@ -15,14 +14,13 @@
 //
 // References:
 //   [1] Delavennat (2021), Physically-based Real-time Glare, LiU.
-//   [4] Jimenez (2012), Filmic SMAA, SIGGRAPH — bicubic via HW bilinear.
+
 
 Texture2D<float4> TexScene : register(t0);     // Original scene (full resolution)
 Texture2D<float4> TexIFFT_RGB : register(t1);  // Packed RGB real components (FFT resolution)
 
 RWTexture2D<float4> RWTexOutput : register(u0);  // Final composited output (full resolution)
 
-SamplerState LinearSampler : register(s0);
 
 cbuffer GlareCB : register(b1)
 {
@@ -83,97 +81,67 @@ cbuffer GlareCB : register(b1)
 	float _pad11;
 };
 
-groupshared float3 GlareTile[256];
-
-float4 CatmullRomWeights(float fraction)
+// Integrate a softened grid cell over a screen pixel. In grid units the
+// two box widths are d and 1-d. Their sum is one, so each axis needs just
+// the two adjacent texels. This keeps unit area without negative lobes.
+float2 GlareWeights(float2 fraction, float2 d)
 {
-	float w0 = fraction * (-0.5 + fraction * (1.0 - 0.5 * fraction));
-	float w1 = 1.0 + fraction * fraction * (-2.5 + 1.5 * fraction);
-	float w2 = fraction * (0.5 + fraction * (2.0 - 1.5 * fraction));
-	float w3 = fraction * fraction * (-0.5 + 0.5 * fraction);
-	return float4(w0, w1, w2, w3);
+	float2 a = min(d, 1 - d);
+	float2 b = 1 - a;
+	float2 g = min(fraction, 1 - fraction);
+	float2 ramp = 0.5 * g * g / max(a, 1e-7);
+	float2 weight = (g < a ? ramp : g - 0.5 * a) / b;
+	return fraction < 0.5 ? weight : 1 - weight;
 }
 
-float3 LoadGlare(int2 position)
+float3 ReconstructGlare(uint2 tid, uint2 extent, uint sceneSize, uint padding)
 {
-	return TexIFFT_RGB.Load(int3(clamp(position, 0, int(FFTResolution) - 1), 0)).rgb;
-}
-
-[numthreads(8, 8, 1)] void CS_Composite(
-	uint2 tid : SV_DispatchThreadID,
-	uint2 groupID : SV_GroupID,
-	uint groupIndex : SV_GroupIndex) {
-	float2 screenSize = float2(ScreenWidth, ScreenHeight);
-	// Use the same whole-texel border as CS_Threshold for both tile and sample coordinates.
-	uint padding = uint(float(FFTResolution) * PaddingRatio);
-	float sceneSize = float(FFTResolution - 2 * padding);
-	float origin = float(padding) - 0.5;
-	uint2 firstPixel = groupID * 8;
-	float2 firstUV = (float2(firstPixel) + 0.5) / screenSize;
-	float2 lastUV = (min(float2(firstPixel + 7), screenSize - 1.0) + 0.5) / screenSize;
-	int2 tileStart = int2(floor(firstUV * sceneSize + origin)) - 1;
-	int2 tileEnd = int2(floor(lastUV * sceneSize + origin)) + 2;
-	uint2 tileSize = uint2(tileEnd - tileStart + 1);
-	bool cached = all(tileSize <= 16);
-
-	[branch] if (cached)
-	{
-		for (uint index = groupIndex; index < tileSize.x * tileSize.y; index += 64) {
-			int2 position = tileStart + int2(index % tileSize.x, index / tileSize.x);
-			GlareTile[index] = LoadGlare(position);
-		}
-		GroupMemoryBarrierWithGroupSync();
+	[branch] if (all(extent >= sceneSize)) {
+		float2 d = float(sceneSize) / float2(extent);
+		float2 position = (float2(tid) + 0.5) * d - 0.5;
+		int2 base = int2(floor(position));
+		float2 weight = GlareWeights(position - base, d);
+		uint2 lo = uint2(max(base, 0)) + padding;
+		uint2 hi = uint2(min(base + 1, int(sceneSize) - 1)) + padding;
+		float3 top = lerp(TexIFFT_RGB[lo].rgb, TexIFFT_RGB[uint2(hi.x, lo.y)].rgb, weight.x);
+		float3 bottom = lerp(TexIFFT_RGB[uint2(lo.x, hi.y)].rgb, TexIFFT_RGB[hi].rgb, weight.x);
+		return lerp(top, bottom, weight.y);
 	}
 
-	if (tid.x >= (uint)ScreenWidth || tid.y >= (uint)ScreenHeight)
+	// A small render target can cover more than two cells per pixel.
+	// Average only the part of each grid cell inside this pixel.
+	uint2 start = tid * sceneSize;
+	uint2 end = start + sceneSize;
+	uint2 first = start / extent;
+	uint2 limit = (end + extent - 1) / extent;
+	float3 sum = 0;
+	[loop] for (uint y = first.y; y < limit.y; ++y) {
+		[loop] for (uint x = first.x; x < limit.x; ++x) {
+			uint2 p = uint2(x, y);
+			uint2 overlap = min(end, (p + 1) * extent) - max(start, p * extent);
+			sum += TexIFFT_RGB[p + padding].rgb * float(overlap.x * overlap.y);
+		}
+	}
+	return sum / float(sceneSize * sceneSize);
+}
+
+[numthreads(8, 8, 1)] void CS_Composite(uint2 tid : SV_DispatchThreadID)
+{
+	uint2 extent = uint2(ScreenWidth, ScreenHeight);
+	if (any(tid >= extent))
 		return;
 
+	uint padding = uint(float(FFTResolution) * PaddingRatio);
+	uint sceneSize = FFTResolution - 2 * padding;
 	float3 scene = TexScene[tid].rgb;
-
-	// Map screen UV [0,1] → IFFT UV [P, 1-P], reading only the centre
-	// region that contained the original scene within the zero-padded
-	// texture [1, section 2.5].
-	float2 uv = (float2(tid) + 0.5) / screenSize;
-	float2 samplePos = uv * sceneSize + origin;
-	int2 base = int2(floor(samplePos));
-	float2 fraction = samplePos - float2(base);
-	float4 weightsX = CatmullRomWeights(fraction.x);
-	float4 weightsY = CatmullRomWeights(fraction.y);
-	int2 offset = base - 1 - tileStart;
-	float3 glare = 0;
-
-	[branch] if (cached)
-	{
-		[unroll] for (uint row = 0; row < 4; ++row)
-		{
-			float3 filteredRow = 0;
-			[unroll] for (uint column = 0; column < 4; ++column)
-				filteredRow += GlareTile[(offset.y + row) * tileSize.x + offset.x + column] * weightsX[column];
-			glare += filteredRow * weightsY[row];
-		}
-	}
-	else
-	{
-		[unroll] for (uint row = 0; row < 4; ++row)
-		{
-			float3 filteredRow = 0;
-			[unroll] for (uint column = 0; column < 4; ++column)
-				filteredRow += LoadGlare(base - 1 + int2(column, row)) * weightsX[column];
-			glare += filteredRow * weightsY[row];
-		}
-	}
-	glare = max(0, glare);
+	float3 glare = max(0, ReconstructGlare(tid, extent, sceneSize, padding));
 
 	// Sanitize extreme values
 #if !defined(ENABLE_LL)
 	glare = min(glare, 65000.0);
 #endif
 
-	// Energy-conserving glare contribution:
-	// Subtract the thresholded bright component and output the convolved
-	// (spread) result.  At Intensity = 1 total energy is redistributed,
-	// not gained.  Values != 1 allow artistic attenuation or exaggeration.
-	// This output is combined with the scene in the Composite pass.
+	// Subtract the same bright component that was integrated in CS_Threshold.
 	float3 bright = max(0, scene - PreExposure::Encode(Threshold));
 	float3 output = (glare - bright) * Intensity;
 

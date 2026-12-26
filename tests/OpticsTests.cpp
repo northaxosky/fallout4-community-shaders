@@ -329,6 +329,49 @@ namespace
 			return { float(x) / 128, float(y) / 128, .125f, 1 };
 		}
 
+		void CheckMappedGlare()
+		{
+			auto* ctx = commands.context;
+			Bands map(commands.device, w + 1, h + 1, rgba);
+			std::vector<Pixel> table(map.width * map.height);
+			for (UINT c = 0; c < 3; ++c) {
+				for (UINT i = 0; i < table.size(); ++i)
+					table[i] = { (float(i % map.width) + 4 + c) / w, float(i / map.width) / h, 1.f / (1u << c), 1 };
+				ctx->UpdateSubresource(map.texture.Get(), c, nullptr, table.data(), map.width * UINT(sizeof(Pixel)), 0);
+			}
+			constexpr UINT centre = w * h / 2;
+			std::vector<Pixel> input(w * h, { .25f, .25f, .25f, 1 }), correction(w * h);
+			input[centre] = { 2, 2, 2, 1 };
+			correction[centre] = { -.5f, -.25f, -.125f, 1 };
+			correction[centre + 1] = { .5f, .25f, .125f, 1 };
+			const D3D11_SUBRESOURCE_DATA source{ input.data(), w * sizeof(Pixel) }, delta{ correction.data(), w * sizeof(Pixel) };
+			const Surface scene(commands.device, w, h, rgba, 0, &source);
+			const Surface glare(commands.device, w, h, rgba, 0, &delta);
+			const Surface result(commands.device, w, h, rgba, D3D11_BIND_RENDER_TARGET);
+			ctx->PSSetSamplers(cs::render::kLensSamplerSlot.first, 1, clamp.GetAddressOf());
+			ID3D11ShaderResourceView* views[]{ map.srv.Get(), glare.srv.Get() };
+			ctx->PSSetShaderResources(88, 2, views);
+			const Storage tiles(commands.device, std::vector<UINT>(cols * rows, 0u));
+			ctx->PSSetShaderResources(91, 1, tiles.srv.GetAddressOf());
+			for (const bool wave : { false, true }) {
+				SetWave(true, wave);
+				commands.Draw(composite.Get(), result, scene.srv.Get());
+				const auto image = result.Read<Pixel>(ctx);
+				for (UINT c = 0; c < 3; ++c) {
+					const UINT shifted = centre - 4 - c;
+					const float gain = 1.f / (1u << c);
+					Expect(image[centre][c], .25f * gain, .0001, "Glare at old position");
+					Expect(image[shifted][c], (2 + correction[centre][c]) * gain, .0001, "Mapped emitter");
+					Expect(image[shifted + 1][c], (.25f + correction[centre + 1][c]) * gain, .0001, "Mapped halo");
+				}
+			}
+			ID3D11ShaderResourceView* empty[2]{};
+			ctx->PSSetShaderResources(88, 2, empty);
+			ctx->PSSetShaderResources(91, 1, empty);
+			SetWave(false, false);
+			std::printf("Glare correction follows all three shifted camera bands with and without wave mapping\n");
+		}
+
 		// Feed the real threshold result through a controlled transfer function.
 		// This separates padding and signed redistribution from FFT round-off.
 		void CheckGlareTransfer()
@@ -341,12 +384,20 @@ namespace
 			const Surface r(device, n, n, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
 			const Surface g(device, n, n, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
 			const Surface b(device, n, n, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
-			const auto run = [&](float pad, float intensity, float spread, UINT height = 0, float field = -1) {
+			const auto run = [&](float pad, float intensity, float spread, UINT height = 0, float field = -1, UINT width = 0, UINT phase = 1) {
 				const UINT borderSize = UINT(n * pad);
-				const UINT width = n - 2 * borderSize;
+				const UINT dim = n - 2 * borderSize;
+				if (!width)
+					width = dim;
 				if (!height)
 					height = width;
-				const UINT centre = width * (height / 2) + 5;
+				const UINT px = 4 + (phase & 1), py = height / 2 + (phase >> 1);
+				const UINT centre = width * py + px;
+				const auto overlap = [dim](UINT cell, UINT pixel, UINT extent) {
+					const auto start = std::max(cell * extent, pixel * dim);
+					const auto end = std::min((cell + 1) * extent, (pixel + 1) * dim);
+					return end > start ? float(end - start) / extent : 0.f;
+				};
 				std::vector<Pixel> scene(width * height, { std::max(field, 0.f), 0, .5f, 1 });
 				if (field < 0)
 					scene[centre][0] = 2;
@@ -367,9 +418,11 @@ namespace
 				std::vector<Pixel> packed(n * n);
 				for (UINT i = 0; i < n * n; ++i) {
 					const auto x = i % n, y = i / n;
-					const bool live = x >= borderSize && x < borderSize + width && y >= borderSize && y < borderSize + width;
-					const float value = live ? std::max(0.f, scene[(2 * (y - borderSize) + 1) * height / (2 * width) * width + x - borderSize][0] - 1.f) : 0;
-					Expect(grid[i][0], value, 0, "Threshold placement");
+					const bool live = x >= borderSize && x < borderSize + dim && y >= borderSize && y < borderSize + dim;
+					float value = 0;
+					if (live)
+						value = field >= 0 ? std::max(0.f, field - 1) : overlap(x - borderSize, px, width) * overlap(y - borderSize, py, height);
+					Expect(grid[i][0], value, 2e-6, "Area of thresholded source");
 					packed[i][0] += (1 - spread) * grid[i][0];
 					if (x + 1 < n)
 						packed[i + 1][0] += spread * grid[i][0];
@@ -391,15 +444,15 @@ namespace
 				}
 				std::printf("Glare transfer %ux%u pad %.5f gain %.2f spread %.2f left/centre/right %.6f %.6f %.6f total %.7g\n",
 					width, height, pad, intensity, spread, correction[centre - 1], correction[centre], correction[centre + 1], total);
-				if (width == height) {
+				if (width == dim && height == dim) {
 					for (UINT i = 0; i < width * height; ++i) {
 						const float expected = i == centre ? -std::min(1.f, intensity * spread) : i == centre + 1 ? intensity * spread :
 						                                                                                            0;
 						Expect(correction[i], expected, 2e-5, "Signed glare transfer");
 					}
-					if (field < 0 && intensity <= 1)
-						Expect(total, 2, 2e-4, "Scene plus glare");
 				}
+				if (field < 0 && intensity <= 1)
+					Expect(total, 2, .0015, "Scene plus glare");
 				return correction;
 			};
 			for (float intensity : { 0.f, .25f, 1.f, 2.f })
@@ -409,10 +462,82 @@ namespace
 			run(0, 1, 0, 0, 2);
 			for (float pad : { 0.f, .25f, .09375f, .1f })
 				run(pad, 1, 0);
-			// Exercise partial groups, both tile paths and a non-square source.
+			// Exercise every sampling phase, fractional padding, partial groups
+			// and reductions or enlargements along either screen axis.
+			for (UINT phase = 0; phase < 4; ++phase) {
+				run(0, 1, .5f, 256, -1, 256, phase);
+				run(0, 1, 0, 128, -1, 256, phase);
+				run(.1f, 1, .5f, 131, -1, 257, phase);
+				run(.1f, 1, .5f, 53, -1, 193, phase);
+			}
 			for (UINT height : { 37u, 73u })
 				if (run(.09375f, 1, 0, height) != run(.1f, 1, 0, height))
 					throw std::runtime_error("Equal integer padding produced different glare");
+		}
+
+		// Integrate the two box filters in double precision. Compare the
+		// full non-square field, including the crop next to both borders.
+		static void CheckReconstruction(const std::vector<Pixel>& packed, const std::vector<Pixel>& output,
+			UINT n, UINT dim, float threshold, float intensity)
+		{
+			const auto weight = [](double t, double d) {
+				const auto square = [](double v) { return v > 0 ? v * v : 0.; };
+				return (square(t) - square(t - d) - square(t - (1 - d))) / (2 * d * (1 - d));
+			};
+			const auto sample = [&](int x, int y, UINT c) {
+				const int p = int(n - dim) / 2;
+				return packed[(std::clamp(y, 0, int(dim) - 1) + p) * n + std::clamp(x, 0, int(dim) - 1) + p][c];
+			};
+			const double dx = double(dim) / w, dy = double(dim) / h;
+			if (dx >= 1 || dy >= 1)
+				throw std::runtime_error("Glare reconstruction chart must enlarge both axes");
+			Triple transmitted{}, sum{}, magnitude{};
+			const UINT pad = (n - dim) / 2;
+			for (UINT y = pad; y < pad + dim; ++y)
+				for (UINT x = pad; x < pad + dim; ++x)
+					for (UINT c = 0; c < 3; ++c)
+						transmitted[c] += std::max(0.f, packed[y * n + x][c]) / (dx * dy);
+			for (UINT y = 0; y < h; ++y)
+				for (UINT x = 0; x < w; ++x) {
+					const double u = (x + .5) * dx - .5, v = (y + .5) * dy - .5;
+					const int i = int(std::floor(u)), j = int(std::floor(v));
+					const double fx = weight(u - i, dx), fy = weight(v - j, dy);
+					for (UINT c = 0; c < 3; ++c) {
+						const double top = (1 - fx) * sample(i, j, c) + fx * sample(i + 1, j, c);
+						const double bottom = (1 - fx) * sample(i, j + 1, c) + fx * sample(i + 1, j + 1, c);
+						const double light = std::max(0., (1 - fy) * top + fy * bottom);
+						const double bright = std::max(0.f, Chart(x, y)[c] - threshold);
+						const double value = output[y * w + x][c];
+						const double expected = (light - bright) * intensity;
+						Expect(value, expected, .001 * std::abs(expected) + .00005, "Glare reconstruction");
+						transmitted[c] -= bright;
+						sum[c] += value;
+						magnitude[c] += std::abs(value);
+					}
+				}
+			for (UINT c = 0; c < 3; ++c)
+				Expect(sum[c], transmitted[c] * intensity, .001 * magnitude[c] + .01, "Cropped glare energy");
+		}
+
+		void CheckAlignedGlare(const Settings& s)
+		{
+			// Identical texel centres isolate the PSF and FFT from the
+			// intentional change to reduction and reconstruction.
+			const UINT n = s.FFTResolution, dim = n - 2 * UINT(float(n) * s.PaddingRatio);
+			std::vector<Pixel> input(dim * dim);
+			for (UINT i = 0; i < input.size(); ++i)
+				input[i] = Chart(i % dim, i / dim);
+			const D3D11_SUBRESOURCE_DATA source{ input.data(), dim * UINT(sizeof(Pixel)) };
+			const Surface scene(commands.device, dim, dim, rgba, 0, &source);
+			PhysicalGlare glare(root);
+			const auto view = glare.Draw(commands.context, scene.srv.Get(), s, s.ResolveOptics(1), dim, dim);
+			Save("aligned-IFFT", Read<Pixel>(glare.Packed(), n, n, rgba));
+			const auto half = Read<Half>(view, dim, dim, DXGI_FORMAT_R16G16B16A16_FLOAT);
+			std::vector<Pixel> image(dim * dim);
+			for (UINT i = 0; i < half.size(); ++i)
+				for (UINT c = 0; c < 4; ++c)
+					image[i][c] = DirectX::PackedVector::XMConvertHalfToFloat(half[i][c]);
+			Save("aligned-FP16", image);
 		}
 
 		ComPtr<ID3D11ShaderResourceView> Glare(const Surface& scene)
@@ -425,6 +550,7 @@ namespace
 			s.ApertureBlades = 5;
 			s.FFTResolution = 128;
 			s.TearFilmStrength = 0;
+			CheckAlignedGlare(s);
 			ComPtr<ID3D11ShaderResourceView> view;
 			const auto draw = [&](std::string name) {
 				view = glare.Draw(commands.context, scene.srv.Get(), s, s.ResolveOptics(float(w) / h), w, h);
@@ -436,11 +562,13 @@ namespace
 				// extracted energy over the entire padded grid, before clipping.
 				Triple expected{}, actual{};
 				const float threshold = std::exp2(s.GlareThresholdEV - 3.f);
-				for (UINT y = 0; y < dim; ++y)
-					for (UINT x = 0; x < dim; ++x) {
-						const auto colour = Chart((2 * x + 1) * w / (2 * dim), (2 * y + 1) * h / (2 * dim));
+				const UINT sw = skyrim ? dim : w, sh = skyrim ? dim : h;
+				const double area = double(dim * dim) / (sw * sh);
+				for (UINT y = 0; y < sh; ++y)
+					for (UINT x = 0; x < sw; ++x) {
+						const auto colour = Chart((2 * x + 1) * w / (2 * sw), (2 * y + 1) * h / (2 * sh));
 						for (UINT c = 0; c < 3; ++c)
-							expected[c] += std::max(0.f, colour[c] - threshold);
+							expected[c] += std::max(0.f, colour[c] - threshold) * area;
 					}
 				for (const auto& pixel : packed) {
 					Expect(pixel[3], 1, 0, "Packed alpha");
@@ -468,6 +596,8 @@ namespace
 					}
 				}
 				Save("glare-FP16-" + name, output);
+				if (!skyrim)
+					CheckReconstruction(packed, output, n, dim, threshold, s.GlareIntensity);
 				if (expected[0] && outside <= 0)
 					throw std::runtime_error("No glare outside the emitters");
 				if (!skyrim && expected[0] && removed <= 0)
@@ -1906,8 +2036,10 @@ namespace
 				input[i] = Chart(i % w, i / w);
 			const D3D11_SUBRESOURCE_DATA initial{ input.data(), w * sizeof(Pixel) };
 			const Surface scene(commands.device, w, h, rgba, 0, &initial);
-			if (!skyrim)
+			if (!skyrim) {
+				CheckMappedGlare();
 				CheckGlareTransfer();
+			}
 			const auto glare = Glare(scene);
 			PupilClock(scene);
 			Film();
@@ -2011,9 +2143,36 @@ namespace
 			const auto mapped = draw("mapping", true, false, false, false);
 			const auto ghost = draw("ghost", false, true, false, false);
 			const auto wave = draw("wave", false, false, false, true);
-			draw("camera-wave", true, false, false, true);
-			draw("camera-wave-clamp", true, false, false, true, true);
-			const auto combined = draw("combined", true, true, true, true);
+			const auto combine = [&](bool shared) {
+				const auto waveOnly = draw(shared ? "camera-wave-clamp" : "camera-wave", true, false, false, true, shared);
+				const auto baseline = draw(shared ? "camera-ghost-clamp" : "camera-ghost", true, true, false, true, shared);
+				const auto result = draw(shared ? "combined-clamp" : "combined", true, true, true, true, shared);
+				std::vector<Pixel> correction(w * h);
+				if (skyrim) {
+					const auto half = Read<Half>(glare.Get(), w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+					for (UINT i = 0; i < half.size(); ++i)
+						for (UINT c = 0; c < 3; ++c)
+							correction[i][c] = DirectX::PackedVector::XMConvertHalfToFloat(half[i][c]);
+				} else {
+					// Isolate direct lens transport by drawing the signed image
+					// as the scene. Neither ghost nor wave tail belongs to it.
+					bind(2, 87, nullptr);
+					bind(8, 90, nullptr);
+					bind(3, 89, nullptr);
+					SetWave(true, false);
+					commands.Draw(composite.Get(), output, glare.Get());
+					correction = output.Read<Pixel>(ctx);
+				}
+				for (UINT i = 0; i < w * h; ++i)
+					for (UINT c = 0; c < 3; ++c) {
+						const float delta = std::max(-std::max(0.f, waveOnly[i][c]), correction[i][c]);
+						const float value = baseline[i][c] + delta;
+						Expect(result[i][c], value, 5e-7 * std::max(1.f, std::abs(baseline[i][c])), "Combined glare");
+					}
+				return result;
+			};
+			const auto combined = combine(false);
+			const auto combinedClamp = combine(true);
 			constexpr UINT centre = w * h / 2;
 			const UINT size = map.width * map.height;
 			for (UINT c = 0; c < 3; ++c) {
@@ -2050,7 +2209,7 @@ namespace
 			compare("mapping", mapped, draw("mapping-clamp", true, false, false, false, true));
 			if (!compare("ghost", ghost, draw("ghost-clamp", false, true, false, false, true)) ||
 				!compare("wave", wave, draw("wave-clamp", false, false, false, true, true)) ||
-				!compare("combined", combined, draw("combined-clamp", true, true, true, true, true)))
+				!compare("combined", combined, combinedClamp))
 				throw std::runtime_error("Optics negative control did not detect the wrong sampler");
 			if (repeat) {
 				// The table samples halfway between texels in both axes, mapping
@@ -2110,19 +2269,16 @@ void CheckOptics(const std::filesystem::path& root)
 	const auto original = Optics(commands, path, true, hardware).Run();
 	if (actual.size() != original.size() || actual.empty())
 		throw std::runtime_error("Optics image count differs");
-	const auto image = [&](const char* name) -> const std::vector<float>& {
-		const auto it = std::ranges::find(actual, name, &Snapshot::name);
-		if (it == actual.end() || it->values.size() != w * h * 4)
-			throw std::runtime_error("Missing glare reference");
-		return it->values;
-	};
-	const auto& correction = image("glare-FP16-restored");
-	const auto& mapped = image("camera-wave");
-	const auto& clamped = image("camera-wave-clamp");
+
 	bool mismatch = false;
 	for (size_t i = 0; i < actual.size(); ++i) {
 		const auto& a = actual[i];
 		const auto& b = original[i];
+		// Unequal-size glare fields and their composite are checked against
+		// each renderer's own extraction and reconstruction above. Keep the
+		// raw differences visible and compare aligned inputs directly.
+		const bool analytic = a.name.starts_with("glare-IFFT-") || a.name.starts_with("glare-FP16-") ||
+		                      a.name == "combined" || a.name == "combined-clamp";
 		if (a.name != b.name || a.values.size() != b.values.size() || a.values.empty())
 			throw std::runtime_error("Optics image layout differs");
 		float peak = 0;
@@ -2130,21 +2286,16 @@ void CheckOptics(const std::filesystem::path& root)
 		for (size_t k = 0; k < a.values.size(); ++k) {
 			peak = std::max(peak, std::abs(a.values[k] - b.values[k]));
 			changed += a.values[k] != b.values[k];
-			// Skyrim clips negative corrections to zero. All other channels,
-			// including positive halos, must still match. For the combined draw
-			// account for exactly the measured signed correction at that pixel.
-			if (a.name.starts_with("glare-FP16-"))
+			if (a.name == "aligned-FP16")
 				unexpected += std::max(0.f, a.values[k]) != b.values[k];
-			else if ((a.name == "combined" || a.name == "combined-clamp") && correction[k] < 0) {
-				const float scene = a.name == "combined" ? mapped[k] : clamped[k];
-				const float expected = b.values[k] + std::max(-std::max(0.f, scene), correction[k]);
-				unexpected += std::abs(a.values[k] - expected) > 5e-7f * std::max(1.f, std::abs(b.values[k]));
-			} else
+			else if (!analytic)
 				unexpected += a.values[k] != b.values[k];
 		}
 		std::printf("Optics %s %s vs Skyrim, %zu of %zu channels differ, peak %.9g\n",
 			hardware ? "hardware" : "WARP", a.name.c_str(), changed, a.values.size(), peak);
-		if (changed)
+		if (analytic)
+			std::printf("  independent energy or composite checks (different resampling)\n");
+		else if (changed)
 			std::printf("  %zu unexpected after signed glare correction\n", unexpected);
 		if (unexpected && a.values.size() == w * h * 4) {
 			size_t first = 0, last = 0, at = 0;
