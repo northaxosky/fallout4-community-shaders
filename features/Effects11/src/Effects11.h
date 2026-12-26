@@ -9,7 +9,6 @@
 #include "Settings/LiveSettings.h"
 #include "ShaderDefines.h"
 
-#include <array>
 #include <atomic>
 #include <d3d11_1.h>
 #include <optional>
@@ -34,9 +33,9 @@ public:
 	bool enableEffect = false;
 
 	/** @brief Whether the active preset hands this feature back to CS through its manifest sceneControl. */
-	bool IsHandedOff(E11Handoff::Feature feature) const { return handedOff[static_cast<size_t>(feature)]; }
+	bool IsHandedOff(E11Handoff::Feature feature) const { return E11Handoff::IsHandedOff(feature); }
 	/** @brief Sets the runtime handoff flag. */
-	void SetHandedOff(E11Handoff::Feature feature, bool value) { handedOff[static_cast<size_t>(feature)] = value; }
+	void SetHandedOff(E11Handoff::Feature feature, bool value) { E11Handoff::SetHandedOff(feature, value); }
 	/** @brief Whether Effects 11 drives a feature it can hand to CS. */
 	bool OwnsFeature(E11Handoff::Feature feature) const { return IsLoaded() && enableEffect && !IsHandedOff(feature); }
 
@@ -120,8 +119,6 @@ private:
 	cs::engine::OwnedShaderDefineProvider wetDefines{ cs::features::effects::kWetDefines, *this };
 	cs::engine::OwnedShaderDefineProvider waterDefines{ cs::features::effects::kWaterDefines, *this };
 	cs::engine::OwnedShaderDefineProvider materialDefines{ cs::features::effects::kMaterialDefines, *this };
-
-	std::array<bool, static_cast<size_t>(E11Handoff::Feature::Count)> handedOff{};
 
 	cs::settings::LiveSettings<cs::features::effects::kSchema> live;
 	std::string selectedPreset;
