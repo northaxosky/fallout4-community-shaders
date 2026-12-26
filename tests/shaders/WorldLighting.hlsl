@@ -1,4 +1,4 @@
-// Constant fields on a full-screen triangle give Sky.hlsl one known ray.
+// Constant fields on a full-screen triangle give each world shader one known ray.
 cbuffer WorldInputs : register(b0)
 {
 	float4 ProbeColor;
@@ -8,7 +8,28 @@ cbuffer WorldInputs : register(b0)
 	uint ProbeMode;
 };
 
-#ifdef VSHADER
+#if defined(VSHADER) && defined(BSEFFECT_PS_SOURCE)
+struct VS_OUTPUT
+{
+	float4 position: SV_POSITION;
+	float4 texCoord: TEXCOORD0;
+	float4 color: COLOR0;
+	float4 fog: COLOR1;
+	float3 particle: TEXCOORD5;
+};
+
+VS_OUTPUT main(uint id : SV_VertexID)
+{
+	VS_OUTPUT output;
+	float2 uv = float2((id << 1) & 2, id & 2);
+	output.position = float4(uv * float2(2, -2) + float2(-1, 1), ProbePosition.z, 1);
+	output.texCoord = float4(ProbeUV, ProbeFade, 1);
+	output.color = ProbeColor;
+	output.fog = 0;
+	output.particle = float3(0, 0, 7);
+	return output;
+}
+#elif defined(VSHADER)
 struct VS_OUTPUT
 {
 	float4 position: SV_POSITION;

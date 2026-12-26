@@ -65,6 +65,8 @@ namespace
 			Check(device->CreateSamplerState(&sampler, &point));
 			for (UINT slot = 0; slot < 3; ++slot)
 				context->PSSetSamplers(slot, 1, point.GetAddressOf());
+			context->PSSetSamplers(4, 1, point.GetAddressOf());
+			context->PSSetSamplers(render::kLinearClampSamplerSlot.first, 1, point.GetAddressOf());
 
 			render::FrameDataCB camera{};
 			DirectX::XMStoreFloat4x4(&camera.CameraViewInverse, DirectX::XMMatrixIdentity());
@@ -76,21 +78,44 @@ namespace
 			frame.BufferDim = { 1, 1, 1, 1 };
 		}
 
-		void Texture(UINT slot, Pixel texel)
+		void Texture(UINT slot, Pixel texel, bool cube = false)
 		{
-			const D3D11_TEXTURE2D_DESC desc{ 1, 1, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE };
-			const D3D11_SUBRESOURCE_DATA data{ texel.data(), sizeof(texel) };
+			const D3D11_TEXTURE2D_DESC desc{ 1, 1, 1, cube ? 6u : 1u, DXGI_FORMAT_R32G32B32A32_FLOAT, { 1, 0 },
+				D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, cube ? D3D11_RESOURCE_MISC_TEXTURECUBE : 0u };
+			std::array<D3D11_SUBRESOURCE_DATA, 6> data{};
+			data.fill({ texel.data(), sizeof(texel) });
 			ComPtr<ID3D11Texture2D> texture;
 			ComPtr<ID3D11ShaderResourceView> view;
-			Check(device->CreateTexture2D(&desc, &data, &texture));
-			Check(device->CreateShaderResourceView(texture.Get(), nullptr, &view));
+			Check(device->CreateTexture2D(&desc, data.data(), &texture));
+			D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+			srv.Format = desc.Format;
+			srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+			srv.TextureCube.MipLevels = 1;
+			Check(device->CreateShaderResourceView(texture.Get(), cube ? &srv : nullptr, &view));
 			context->PSSetShaderResources(slot, 1, view.GetAddressOf());
 		}
 
-		void Bind(std::initializer_list<const char*> flags, bool sky = false)
+		void BindVolume(std::initializer_list<const char*> flags)
+		{
+			render::FrameDataCB camera{};
+			DirectX::XMStoreFloat4x4(&camera.CameraViewInverse, DirectX::XMMatrixIdentity());
+			DirectX::XMStoreFloat4x4(&camera.CameraProjInverse, DirectX::XMMatrixScaling(1, 1, 1024));
+			camera.CameraPosAdjust.z = 256;
+			camera.DynamicResolutionParams1 = camera.DynamicResolutionParams2 = { 1, 1, 1, 1 };
+			Constants(render::kFrameDataSlot, camera);
+			Bind(flags, false, true);
+		}
+
+		void Bind(std::initializer_list<const char*> flags, bool sky = false, bool volume = false)
 		{
 			const auto fixture = std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "WorldLighting.hlsl";
 			std::vector<std::pair<const char*, const char*>> defs;
+			volumeBound = volume;
+			if (volume) {
+				for (auto flag : { "BSEFFECT_PS_SOURCE", "EFFECTS11_MATERIALS", "VC", "NORMALS", "TEXTURE",
+				         "FALLOFF", "SOFT", "GRAYSCALE_TO_ALPHA" })
+					defs.emplace_back(flag, "1");
+			}
 			for (auto flag : flags)
 				defs.emplace_back(flag, "1");
 			defs.emplace_back("VSHADER", "1");
@@ -108,7 +133,8 @@ namespace
 				defs.emplace_back("BSSKY_PIXEL_SHADER", "1");
 				defs.emplace_back("EFFECTS11_CLOUDS", "1");
 			}
-			const auto ps = cs::shader_test::CompileToBlob(sky ? shaderRoot / "Sky.hlsl" : fixture, defs, "ps_5_0", &error, shaderRoot);
+			const auto path = volume ? shaderRoot / "Effect.hlsl" : sky ? shaderRoot / "Sky.hlsl" : fixture;
+			const auto ps = cs::shader_test::CompileToBlob(path, defs, "ps_5_0", &error, shaderRoot);
 			if (!ps)
 				throw std::runtime_error("World probe PS " + error);
 			ComPtr<ID3D11PixelShader> pixel;
@@ -119,7 +145,12 @@ namespace
 		void Expect(const char* label, Pixel expected)
 		{
 			Constants(0, input);
-			Constants(2, technique);
+			if (volumeBound) {
+				Constants(1, material);
+				Constants(2, geometry);
+			} else {
+				Constants(2, technique);
+			}
 			Constants(render::kSharedDataSlot, frame);
 			Constants(render::kFeatureDataSlot, features);
 			Constants(render::kFO4SharedDataSlot, host);
@@ -144,6 +175,8 @@ namespace
 
 		WorldInputs input;
 		Pixel technique{};
+		std::array<Pixel, 3> material{};
+		std::array<Pixel, 15> geometry{};
 		render::SharedDataCB frame{};
 		render::SharedFeatureDataCB features{};
 		render::FO4SharedDataCB host{};
@@ -164,6 +197,7 @@ namespace
 				context->VSSetConstantBuffers(slot, 1, cb.GetAddressOf());
 		}
 
+		bool volumeBound = false;
 		std::filesystem::path shaderRoot;
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
@@ -451,6 +485,101 @@ namespace
 		test.technique[0] = .5f;
 		test.Expect("Cloud crossfade before curve", { .03125f, .0625f, .125f, .525f });
 	}
+
+	void CheckVolumetricFog(WorldFixture& test)
+	{
+		// 0x00805015 in both stock tables. b1 holds tint and light influence,
+		// b2 contains the property colour and alpha threshold at c13/c14.
+		test.BindVolume({});
+		test.input = {};
+		test.host = {};
+		test.features = {};
+		test.frame = {};
+		test.frame.BufferDim = { 1, 1, 1, 1 };
+		test.frame.CameraData = { 4096, 1, 4095, 4096 };
+		test.frame.SunDirection = { 0, 0, 1, 0 };
+		test.frame.DirLightColor = { 1, 2, 3, 0 };
+		test.draw.ExtraShaderDescriptor = forward::kInWorld;
+		test.material[0] = { 2, 1, .5f, 1 };
+		test.material[2] = { 1, 10 };
+		test.geometry[13] = { .5f, .5f, .5f, 1 };
+		test.geometry[14] = { 0, 1 };
+		test.Texture(0, { .5f, .5f, .5f, 1 });
+		test.Texture(3, { 1 });
+		test.Texture(4, { 1, 1, 1, .8f });
+		test.features.linearLightingSettings.directionalLightMult = 1;
+		test.features.linearLightingSettings.ambientMult = 1;
+		auto& fog = test.features.enbSettings;
+		fog.Enable = 1;
+		fog.VolumetricFogColorFilter[0] = .5f;
+		fog.VolumetricFogColorFilter[1] = 1;
+		fog.VolumetricFogColorFilter[2] = 2;
+		fog.VolumetricFogIntensity = 4;
+		fog.VolumetricFogCurve = 2;
+		fog.VolumetricFogOpacity = .5f;
+		fog.VolumetricFogEnableShadows = 1;
+		fog.VolumetricFogShadowAmount = .75f;
+		constexpr Pixel authored{ .5f, .25f, .125f, .8f };
+		constexpr Pixel unshadowed{ 1, .5f, .25f, .4f };
+		constexpr Pixel halfShadow{ .625f, .3125f, .15625f, .4f };
+		test.Expect("Stock volume", authored);
+		test.host.PresetMaterials = 1;
+		test.Expect("Volume curve before property colour, no shadow source", unshadowed);
+		test.geometry[14][0] = .6f;
+		test.Expect("Volume opacity before alpha test", { -4, -4, -4, -4 });
+		test.geometry[14][0] = 0;
+		test.BindVolume({ "ADDBLEND" });
+		test.Expect("Additive effect excluded", authored);
+		test.BindVolume({ "RGB_FALLOFF", "MULTBLEND" });
+		test.Expect("Multiply effect excluded", { .6f, .4f, .3f, .8f });
+		test.BindVolume({ "PREMULTIPLY_ALPHA" });
+		test.Expect("Volume premultiplication", { .4f, .2f, .1f, .4f });
+		test.input.fade = .5f;
+		test.BindVolume({ "RGB_FALLOFF" });
+		test.Expect("Volume RGB falloff", { .25f, .125f, .0625f, .4f });
+		test.BindVolume({ "RGB_FALLOFF", "PREMULTIPLY_ALPHA" });
+		test.Expect("Volume falloff and premultiplication", { .1f, .05f, .025f, .4f });
+		test.input.fade = 1;
+		test.BindVolume({ "TERRAIN_SHADOWS" });
+		auto& field = test.features.terraOccSettings;
+		field.Offset[0] = field.Offset[1] = .5f;
+		field.ZRange[1] = 6144;
+		test.Texture(render::kTerrainShadowsHeightSlot.first, { 1, 1 });
+		test.Expect("Inactive terrain", unshadowed);
+		field.EnableTerrainShadow = 1;
+		test.Expect("Volume fully shadowed", { .25f, .125f, .0625f, .4f });
+		fog.VolumetricFogEnableShadows = 0;
+		test.Expect("Volume shadows disabled", unshadowed);
+		fog.VolumetricFogEnableShadows = 1;
+		test.frame.InInterior = 1;
+		test.Expect("Interior volume", unshadowed);
+		test.frame.InInterior = 0;
+		test.draw.ExtraShaderDescriptor = 0;
+		test.Expect("Non-world volume", unshadowed);
+		test.draw.ExtraShaderDescriptor = forward::kInWorld;
+		// 6144 * .25 - 256 = 1280, halfway through the ray centred at 1024 + 256.
+		test.Texture(render::kTerrainShadowsHeightSlot.first, { .25f, .25f });
+		test.Expect("Four of eight terrain samples", halfShadow);
+		test.BindVolume({ "CLOUD_SHADOWS" });
+		test.Texture(render::kCloudShadowsSlot.first, { 1 }, true);
+		test.features.cloudShadowsSettings.Opacity = .5f;
+		test.Expect("Cloud shadow without terrain", halfShadow);
+
+		// A constant SH ambient of 0.5 survives the shadow. Only direct light varies.
+		constexpr float ambient = .5f / .28209479f;
+		test.frame.AmbientSHR.x = test.frame.AmbientSHG.x = test.frame.AmbientSHB.x = ambient;
+		fog.VolumetricFogEnableLighting = 1;
+		test.Expect("Cloud shadow on scene light", { .25f, .1875f, .125f, .4f });
+		test.BindVolume({ "TERRAIN_SHADOWS", "CLOUD_SHADOWS", "VOLUMETRIC_SHADOWS" });
+		test.Expect("Cloud and terrain multiply", { .1875f, .125f, .078125f, .4f });
+		test.Texture(render::kTerrainShadowsHeightSlot.first, { 1, 1 });
+		test.Expect("Shadow leaves ambient", { .125f, .0625f, .03125f, .4f });
+		fog.VolumetricFogEnableShadows = 0;
+		test.Expect("Scene light replaces property colour", { .375f, .3125f, .21875f, .4f });
+		test.host.PresetMaterials = 0;
+		test.frame.AmbientSHR = test.frame.AmbientSHG = test.frame.AmbientSHB = {};
+		test.Expect("Stock falloff shadow restored", { 0, 0, 0, .8f });
+	}
 }
 
 void CheckBorders(const std::filesystem::path& root);
@@ -466,6 +595,7 @@ try {
 	CheckStars(test);
 	CheckDome(test);
 	CheckClouds(test);
+	CheckVolumetricFog(test);
 	CheckBorders(root);
 	CheckRays(root);
 	std::printf("World shader WARP checks passed (%d samples)\n", test.samples);
