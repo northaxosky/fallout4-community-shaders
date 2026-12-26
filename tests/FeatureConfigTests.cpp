@@ -3,6 +3,7 @@
 #include "DynamicCubemapsSettings.h"
 #include "Effects11Settings.h"
 #include "ExtendedMaterialsSettings.h"
+#include "FeatureState.h"
 #include "FrameGenerationSettings.h"
 #include "GradingData.h"
 #include "HDRDisplaySettings.h"
@@ -1093,6 +1094,29 @@ exposure_ev = 2.0
 		}
 	}
 
+	void TestFeatureSwitch()
+	{
+		using Mode = cs::FeatureSwitch::Mode;
+		for (bool dependencyOnly : { false, true }) {
+			for (bool saved : { false, true }) {
+				for (bool suspended : { false, true }) {
+					cs::FeatureSwitch state{ Mode::User, dependencyOnly, suspended };
+					const bool editable = !dependencyOnly && !suspended;
+					CHECK(state.Editable() == editable);
+					CHECK(state.Effective(saved) == (editable && saved));
+					for (auto mode : { Mode::On, Mode::Off }) {
+						state.mode = mode;
+						CHECK(!state.Editable());
+						CHECK(state.Effective(saved) == (!suspended && mode == Mode::On));
+						state.mode = Mode::User;
+						CHECK(state.Editable() == editable);
+						CHECK(state.Effective(saved) == (editable && saved));
+					}
+				}
+			}
+		}
+	}
+
 	void TestEffectPasses()
 	{
 		namespace effects = cs::features::effects;
@@ -1261,6 +1285,7 @@ int main()
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestNativeAO();
+		TestFeatureSwitch();
 		TestEffectPasses();
 		TestSceneGrades();
 		TestPostProcessing(registry, directory / "post-processing.toml");
