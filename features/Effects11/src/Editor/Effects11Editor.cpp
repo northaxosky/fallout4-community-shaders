@@ -9,20 +9,20 @@
 #include <utility>
 
 #include "EditorWidgets.h"
-#include "Effects11.h"
 #include "EffectManager.h"
+#include "Effects11.h"
+#include "Menu/SettingsEdit.h"
+#include "OverlayPanel.h"
 #include "Overlays/PresetOverlays.h"
 #include "PresetManager.h"
+#include "Render/ShaderInjection.h"
 #include "SettingManager.h"
 #include "SettingsPatches.h"
 #include "ShaderPatches.h"
 #include "UITree.h"
-#include "WeatherManager.h"
-#include "Menu/SettingsEdit.h"
-#include "OverlayPanel.h"
-#include "Render/ShaderInjection.h"
 #include "Utils/FileSystem.h"
 #include "Utils/UI.h"
+#include "WeatherManager.h"
 
 namespace
 {
@@ -516,9 +516,8 @@ void Effects11Editor::DrawNoPreset()
 			break;
 		case PresetPaths::Missing::MainEffect:
 			dmui::ui::TextUnformatted(
-				"enbseries.ini and the enbseries folder were found, but enbseries/enbeffect.fx is missing. "
-				"Some presets ship their .fx files in a separate mod: check that it is installed and enabled, "
-				"then click Reload Shaders.");
+				"Effects 11 couldn't find enbeffect.fx in the enbseries folder or beside enbseries.ini. "
+				"If the preset comes with a separate shader mod, install and enable it, then click Reload Shaders.");
 			break;
 		}
 	}
