@@ -62,6 +62,7 @@ namespace cs::features
 		runtime.AddClient({
 			.mode = cert::Mode::kPathTracing,
 			.executePass = "PathTracing::Execute",
+			.renderer = raytracing::ToCertRenderer(_settings),
 			.wantsTrace = [this] { return WantsTrace(); },
 			.buildSettings = [this] { return BuildSettings(); },
 			.buildFeatureData = [this] { return BuildFeatureData(); },
@@ -151,7 +152,6 @@ namespace cs::features
 		restirGI.enableFinalVisibility = s.ReSTIRGIFinalVisibility;
 		restirGI.enableFinalMIS = s.ReSTIRGIFinalMIS;
 		settings.advanced.stablePlanes = s.StablePlanes;
-		settings.advanced.texLODBias = s.TexLODBias;
 		settings.experimental.pathTracingCull = s.PathTracingCull;
 		settings.experimental.godrayShadows = s.Godrays == path_tracing::GodrayMode::kShadowed;
 		return settings;
@@ -332,8 +332,8 @@ namespace cs::features
 		if (const ui::Section section{ "path-tracing-advanced", "Advanced" }; section) {
 			field(&Settings::StablePlanes);
 			shared.DrawSHaRC();
-			field(&Settings::TexLODBias, { .format = "%.2f" });
 			shared.DrawWater();
+			shared.DrawBackend();
 			field.Choice(&Settings::PathTracingCull);
 			if (draft.PathTracingCull != cert::PTCullMode::kDisabled)
 				field.Choice(&Settings::Godrays);

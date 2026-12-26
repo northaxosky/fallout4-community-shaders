@@ -60,7 +60,6 @@ namespace cs::features::path_tracing
 	{
 		cert::DiffuseBRDF DiffuseBRDF = cert::DiffuseBRDF::kBurley;
 		bool StablePlanes = false;
-		float TexLODBias = -1.0f;
 
 		bool ReSTIRDI = false;
 		int ReSTIRDIMaxHistory = 20;
@@ -105,7 +104,6 @@ namespace cs::features::path_tracing
 			std::tuple{
 				settings::ChoiceField{ "DiffuseBRDF", "Diffuse BRDF", &Settings::DiffuseBRDF, kDiffuseBRDFs },
 				settings::Field{ "StablePlanes", "Stable Planes", &Settings::StablePlanes }.Help("Separates delta reflection and transmission layers for the denoiser."),
-				settings::Field{ "TexLODBias", "Texture LOD Bias", &Settings::TexLODBias, settings::Range{ -4.0f, 4.0f } },
 				settings::Field{ "ReSTIRDI", "ReSTIR DI", &Settings::ReSTIRDI }.Help("Reuses point and spot light samples across pixels and frames on directly visible surfaces."),
 				settings::Field{ "ReSTIRDIMaxHistory", "Max History Length", &Settings::ReSTIRDIMaxHistory, settings::Range{ 1, 64 } }.Help("Higher values are smoother but react slower to lighting changes."),
 				settings::Field{ "ReSTIRDISpatialSamples", "Spatial Samples", &Settings::ReSTIRDISpatialSamples, settings::Range{ 0, 8 } }.Help("Neighboring pixels reused each frame."),

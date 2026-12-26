@@ -65,12 +65,17 @@ namespace cs::render::raytracing
 		// Rows for the feature's own Advanced section.
 		void DrawSHaRC() const { Row(&ClientSettings::SHaRC); }
 		void DrawWater() const { Row(&ClientSettings::WaterAbsorptionScale, "%.2f"); }
+		void DrawBackend() const
+		{
+			Row(&ClientSettings::ShaderExecutionReordering);
+			Row(&ClientSettings::UseRayQuery);
+		}
 
 		void DrawDiagnostics() const
 		{
 			if (const ui::Section section{ "raytracing-debug", "Debug" }; section) {
-				Row(&ClientSettings::DebugMarkers);
 				Choice(&ClientSettings::Timings);
+				Row(&ClientSettings::ValidationLayer);
 			}
 		}
 

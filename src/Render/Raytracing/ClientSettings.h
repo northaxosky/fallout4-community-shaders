@@ -30,10 +30,10 @@ namespace cs::render::raytracing
 		settings::Choice{ "Extended", cert::TimingMode::kExtended }
 	};
 
-	// Defaults follow the fo4test integration's FO4 calibration.
+	// Light strengths follow the fo4test integration's FO4 calibration.
 	struct ClientSettings
 	{
-		int Bounces = 5;
+		int Bounces = 2;
 		int SamplesPerPixel = 1;
 		cert::RussianRoulette RussianRoulette = cert::RussianRoulette::kStandard;
 		cert::Denoiser Denoiser = cert::Denoiser::kNRDReblur;
@@ -52,9 +52,11 @@ namespace cs::render::raytracing
 
 		bool SHaRC = false;
 		float WaterAbsorptionScale = 1.0f;
+		bool ShaderExecutionReordering = true;
+		bool UseRayQuery = true;
 
-		bool DebugMarkers = true;
 		cert::TimingMode Timings = cert::TimingMode::kDisabled;
+		bool ValidationLayer = false;
 	};
 
 	// The shared part of a client's schema; S is the client's own settings type.
@@ -81,8 +83,10 @@ namespace cs::render::raytracing
 			Field<S, float>{ "MetalnessMax", "Metalness Max", &S::MetalnessMax, Range{ 0.0f, 1.0f } },
 			Field<S, bool>{ "SHaRC", "SHaRC", &S::SHaRC }.Help("Spatially hashed radiance cache for the later bounces."),
 			Field<S, float>{ "WaterAbsorptionScale", "Water Absorption Scale", &S::WaterAbsorptionScale, Range{ 0.01f, 10.0f } },
-			Field<S, bool>{ "DebugMarkers", "Debug Markers", &S::DebugMarkers }.Help("GPU markers for captures."),
-			ChoiceField<S, cert::TimingMode>{ "Timings", "Timings", &S::Timings, kTimingModes }.Help("CERT pass timings in its log.")
+			Field<S, bool>{ "ShaderExecutionReordering", "Shader Execution Reordering", &S::ShaderExecutionReordering }.Help("Groups similar rays for speed, on GPUs that support it."),
+			Field<S, bool>{ "UseRayQuery", "Use Ray Query", &S::UseRayQuery, {}, settings::ApplyTiming::kNextLaunch }.Help("Traces from compute shaders. Ignored while Shader Execution Reordering is active. Needs a restart."),
+			ChoiceField<S, cert::TimingMode>{ "Timings", "Timings", &S::Timings, kTimingModes }.Help("CERT pass timings in its log."),
+			Field<S, bool>{ "ValidationLayer", "Validation Layer", &S::ValidationLayer, {}, settings::ApplyTiming::kNextLaunch }.Help("Checks CERT's rendering calls for errors, slow. Needs a restart.")
 		};
 	}
 
@@ -109,8 +113,13 @@ namespace cs::render::raytracing
 
 		settings.sharc.enabled = s.SHaRC;
 		settings.water.absorptionScale = s.WaterAbsorptionScale;
-		settings.debug.markers = s.DebugMarkers;
+		settings.advanced.shaderExecutionReordering = s.ShaderExecutionReordering;
 		settings.debug.timings = s.Timings;
 		return settings;
+	}
+
+	[[nodiscard]] inline cert::RendererSettings ToCertRenderer(const ClientSettings& a_settings)
+	{
+		return { .useRayQuery = a_settings.UseRayQuery, .validationLayer = a_settings.ValidationLayer };
 	}
 }

@@ -27,8 +27,10 @@ namespace cs::render::raytracing
 	{
 		cert::Mode mode = cert::Mode::kNone;
 		std::string_view executePass;
+		// CERT has one renderer, created at launch with the first client's values.
+		cert::RendererSettings renderer;
 		std::function<bool()> wantsTrace;
-		// The runtime fills in enabled and mode, and replaces an unavailable denoiser.
+		// The runtime fills in enabled, mode and debug markers, and replaces an unavailable denoiser.
 		std::function<cert::Settings()> buildSettings;
 		// Optional; CERT reads zeros without it.
 		std::function<cert::FeatureData()> buildFeatureData;

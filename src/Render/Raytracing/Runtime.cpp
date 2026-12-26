@@ -19,6 +19,7 @@
 #include "Render/SkyReflectionCube.h"
 #include "Render/TemporalPipeline.h"
 #include "Render/TemporalRenderer.h"
+#include "RenderDoc.h"
 #include "Utils/CSUtil.h"
 
 namespace cs::render::raytracing
@@ -99,7 +100,7 @@ namespace cs::render::raytracing
 			if (!CreateD3D12Device(a_adapter, a_device))
 				return;
 
-			cert::RendererSettings rendererSettings{};
+			auto rendererSettings = _clients.front().renderer;
 			if (!_api.InitializeRenderer(&rendererSettings, _device11.get(), _device12.get(), _directQueue.get(), _computeQueue.get(), _copyQueue.get())) {
 				Fail("Creation Engine Raytracing failed to initialize its renderer; check CreationEngineRaytracing.log.");
 				return;
@@ -357,6 +358,7 @@ namespace cs::render::raytracing
 		auto settings = _served->buildSettings();
 		settings.enabled = true;
 		settings.general.mode = _served->mode;
+		settings.debug.markers = features::RenderDoc::GetSingleton()->IsActive();
 		if (settings.general.denoiser == cert::Denoiser::kDLSSRR && !_rayReconstruction)
 			settings.general.denoiser = cert::Denoiser::kNRDReblur;
 		return settings;
