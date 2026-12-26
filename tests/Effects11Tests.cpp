@@ -3088,7 +3088,7 @@ Amount=0.75
 		CHECK(pass.shadows == true && pass.firstPersonShadows && pass.shadowQuality == -1);
 		CHECK(pass.complexParallax == true && pass.extendedMaterials == true && pass.parallaxQuality == 1 && pass.waterEffects == true);
 		CHECK(pass.occlusion == true && Near(pass.intensity, 0.75f) && Near(pass.amount, 1.5f) && pass.combined && pass.indirect == 0);
-		CHECK(pass.resolution == -1 && pass.sourceMip == 1 && pass.samplingQuality == -1 && !pass.complexFilter && !pass.complexOcclusion);
+		CHECK(pass.resolution == cs::render::PresetLighting::kThreeQuarter && pass.sourceMip == 1 && pass.samplingQuality == -1 && !pass.complexFilter && !pass.complexOcclusion);
 		CHECK(pass.skin == true && Near(pass.layers.radius, 7) && Near(pass.layers.amount, 0.5f) && Near(pass.layers.phase, -0.999f, 1e-5f));
 		CHECK(Near(pass.layers.outerMix, 0.625f) && Near(pass.minimum, 0.375f) && Near(pass.skyScale, 1.25f));
 		CHECK(pass.cloudOpacity && Near(*pass.cloudOpacity, 1.45f));
@@ -3239,7 +3239,7 @@ Amount=0.75
 		CHECK(exterior.occlusion == true && interior.occlusion == true && exterior.combined && interior.combined);
 		CHECK(exterior.shadows == true && exterior.shadowQuality == (reactor || candy ? 1 : 0));
 		CHECK(exterior.firstPersonShadows == (reactor || candy) && exterior.sourceMip == 1);
-		CHECK(exterior.resolution == (reactor || spectrum ? 1 : -1) && exterior.selfIntersecting == !decent);
+		CHECK(exterior.resolution == (reactor || spectrum ? 1 : cs::render::PresetLighting::kThreeQuarter) && exterior.selfIntersecting == !decent);
 		CHECK(exterior.complexFilter == !decent && exterior.complexOcclusion == (candy || decent));
 		CHECK(!exterior.imageBased && !interior.imageBased && !exterior.extendedMaterials);
 		CHECK(exterior.skylighting == reactor && exterior.cloudShadows == candy && !interior.cloudOpacity);
