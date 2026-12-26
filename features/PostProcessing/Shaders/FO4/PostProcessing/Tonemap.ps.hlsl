@@ -133,8 +133,11 @@ float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 texCoor
 	}
 	uint glareWidth, glareHeight;
 	PostGlare.GetDimensions(glareWidth, glareHeight);
-	if (glareWidth && glareHeight)
-		highlights += PostGlare.Load(int3(position, 0)).rgb;
+	if (glareWidth && glareHeight) {
+		// Local exposure and the camera can leave less light under the source.
+		// A negative correction must not subtract unrelated bloom or flare.
+		highlights += max(PostGlare.Load(int3(position, 0)).rgb, -max(0, scene * localExposure));
+	}
 	uint ghostWidth, ghostHeight, bands;
 	TexPhysicalFlare.GetDimensions(ghostWidth, ghostHeight, bands);
 	[branch] if (bands == 3)
