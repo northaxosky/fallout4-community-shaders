@@ -24,6 +24,7 @@ namespace
 	using namespace cs::shader_test;
 	using namespace cs::features::post_processing;
 	namespace lens = PhysicalLensImaging;
+	namespace glass = PhysicalLensOptics;
 	using Path = std::filesystem::path;
 	using Pixel = std::array<float, 4>;
 	using Pair = std::array<float, 2>;
@@ -526,6 +527,23 @@ namespace
 			return maxima;
 		}
 
+		void Execute(ID3D11ComputeShader* cs, std::array<ID3D11ShaderResourceView*, 7> inputs,
+			std::array<ID3D11UnorderedAccessView*, 6> outputs, ID3D11Buffer* args = nullptr, UINT offset = 0)
+		{
+			auto* ctx = commands.context;
+			ctx->CSSetShaderResources(0, 7, inputs.data());
+			ctx->CSSetUnorderedAccessViews(0, 6, outputs.data(), nullptr);
+			ctx->CSSetShader(cs, nullptr, 0);
+			if (args)
+				ctx->DispatchIndirect(args, offset);
+			else
+				ctx->Dispatch(1, 1, 1);
+			inputs.fill(nullptr);
+			outputs.fill(nullptr);
+			ctx->CSSetUnorderedAccessViews(0, 6, outputs.data(), nullptr);
+			ctx->CSSetShaderResources(0, 7, inputs.data());
+		}
+
 		void ProjectSources(const Bands& field, const Bands& peaks, const Storage& kernel, lens::DiffractionParameters params)
 		{
 			constexpr auto file = "PostProcessing/PhysicalLensImaging/diffraction_sources.cs.hlsl";
@@ -538,24 +556,6 @@ namespace
 			const auto scatter = commands.Compute(root, source, entry);
 			auto* ctx = commands.context;
 			auto* device = commands.device;
-			const auto execute = [&](ID3D11ComputeShader* cs, std::array<ID3D11ShaderResourceView*, 6> inputs,
-									 std::array<ID3D11UnorderedAccessView*, 4> outputs, ID3D11Buffer* args = nullptr) {
-				ctx->CSSetShaderResources(0, 6, inputs.data());
-				ctx->CSSetUnorderedAccessViews(0, args ? 1 : 4, outputs.data(), nullptr);
-				// Glare leaves a wrap sampler here. Restore the lens pass's border
-				// sampler before evaluating the point spread function.
-				if (args)
-					ctx->CSSetSamplers(0, 1, border.GetAddressOf());
-				ctx->CSSetShader(cs, nullptr, 0);
-				if (args)
-					ctx->DispatchIndirect(args, 0);
-				else
-					ctx->Dispatch(1, 1, 1);
-				inputs.fill(nullptr);
-				outputs.fill(nullptr);
-				ctx->CSSetUnorderedAccessViews(0, 4, outputs.data(), nullptr);
-				ctx->CSSetShaderResources(0, 6, inputs.data());
-			};
 
 			// Keep the 1080p optical scale on a small patch with a partial tile.
 			// The red map compresses x, the blue map is sheared and green is identity.
@@ -594,14 +594,16 @@ namespace
 			const Storage masks(device, std::vector<UINT>(count)), work(device, std::vector<UINT>(count));
 			const Storage dispatch(device, std::vector<UINT>(4), Storage::Kind::Dispatch);
 			const Bands image(device, w, h, DXGI_FORMAT_R32_FLOAT);
-			const auto illuminate = [&](const Storage& flags, const Storage& indices, const Storage& args) {
+			const auto illuminate = [&](ID3D11ComputeShader* emitterCS, const Storage& flags, const Storage& indices, const Storage& args) {
 				ctx->ClearUnorderedAccessViewFloat(image.uav.Get(), Pixel{}.data());
-				execute(scatter.Get(), { projected.srv.Get(), flags.srv.Get(), field.srv.Get(), indices.srv.Get(), args.srv.Get() },
+				// Glare uses a wrap sampler. Restore the lens's border sampler for the PSF.
+				ctx->CSSetSamplers(0, 1, border.GetAddressOf());
+				Execute(emitterCS, { projected.srv.Get(), flags.srv.Get(), field.srv.Get(), indices.srv.Get(), args.srv.Get() },
 					{ image.uav.Get() }, args.data.Get());
 				return image.Read<float>(commands);
 			};
 
-			const auto run = [&](std::string name, bool mapped, bool automatic, float power) {
+			const auto projectField = [&](bool mapped, bool automatic, float power) {
 				params.enabled = mapped ? 2.f : 1.f;
 				params.starburst[1] = power;
 				optics.autoExposure = automatic ? 1.f : 0.f;
@@ -610,8 +612,15 @@ namespace
 				commands.Constants(2, params);
 				auto* camera = mapped ? map.srv.Get() : nullptr;
 				auto* average = automatic ? adaptation.srv.Get() : nullptr;
-				execute(project.Get(), { camera, sources.srv.Get(), nullptr, kernel.srv.Get(), peaks.srv.Get(), average },
+				Execute(project.Get(), { camera, sources.srv.Get(), nullptr, kernel.srv.Get(), peaks.srv.Get(), average },
 					{ projected.uav.Get() });
+				const UINT initial[]{ 0, 12, 0, 0 };
+				ctx->UpdateSubresource(dispatch.data.Get(), 0, nullptr, initial, 0, 0);
+				Execute(classify.Get(), { nullptr, camera, projected.srv.Get(), regions.srv.Get(), peaks.srv.Get(), average },
+					{ nullptr, masks.uav.Get(), dispatch.uav.Get(), work.uav.Get() });
+			};
+			const auto run = [&](std::string name, bool mapped, bool automatic, float power) {
+				projectField(mapped, automatic, power);
 				const auto output = projected.Read<Pixel>(commands);
 				Save("project-" + name, output);
 				for (UINT c = 0; c < 3; ++c) {
@@ -633,10 +642,6 @@ namespace
 						Expect(output[i * 7 + 2 * c][3], 0, 0, "Spurious projected source");
 				}
 
-				const UINT initial[]{ 0, 12, 0, 0 };
-				ctx->UpdateSubresource(dispatch.data.Get(), 0, nullptr, initial, 0, 0);
-				execute(classify.Get(), { nullptr, camera, projected.srv.Get(), regions.srv.Get(), peaks.srv.Get(), average },
-					{ nullptr, masks.uav.Get(), dispatch.uav.Get(), work.uav.Get() });
 				const auto tiles = masks.Read<UINT>(commands), args = dispatch.Read<UINT>(commands);
 				Save("tiles-" + name, tiles);
 				Save("dispatch-" + name, args);
@@ -659,14 +664,14 @@ namespace
 				if (order != active)
 					throw std::runtime_error("Indirect wave work list differs from mask");
 
-				const auto culled = illuminate(masks, work, dispatch);
+				const auto culled = illuminate(scatter.Get(), masks, work, dispatch);
 				Save("rays-" + name, culled);
 				// Recompute every tile without the visibility test. No omitted
 				// sample may exceed the shader's exposed radiance threshold.
 				std::vector<UINT> all(count);
 				for (UINT i = 0; i < count; ++i)
 					all[i] = i;
-				const auto dense = illuminate(Storage(device, std::vector<UINT>(count, 1)), Storage(device, all),
+				const auto dense = illuminate(scatter.Get(), Storage(device, std::vector<UINT>(count, 1)), Storage(device, all),
 					Storage(device, std::vector<UINT>{ count, 12, 1, count }, Storage::Kind::Dispatch));
 				Save("dense-" + name, dense);
 				double total = 0, lost = 0;
@@ -685,6 +690,237 @@ namespace
 			run("mapped", true, false, .02f);
 			run("dim", true, true, .02f);
 			run("off", true, false, 0);
+
+			// A 64-fold magnification projects sigma to (48.5, 32.5) pixels.
+			// A single narrower band must disable packing for the entire field.
+			lights[0] = { Pixel{ .25f / 4096, .125f / 4096, .0625f / 4096 }, Pixel{ .5f, .5f, vx, vx } };
+			ctx->UpdateSubresource(sources.data.Get(), 0, nullptr, lights.data(), 0, 0);
+			const auto broad = [&](bool mixed) {
+				for (UINT c = 0; c < 3; ++c) {
+					const float scale = mixed && c == 2 ? 32.f : 64.f;
+					std::array<Pixel, 4> points{};
+					for (UINT i = 0; i < 4; ++i)
+						points[i] = { .5f + (float(i % 2) - .5f) / scale, .5f + (float(i / 2) - .5f) / 64, 1 };
+					ctx->UpdateSubresource(map.texture.Get(), c, nullptr, points.data(), 2 * sizeof(Pixel), 0);
+				}
+				projectField(true, false, .02f);
+				const auto output = projected.Read<Pixel>(commands);
+				const auto args = dispatch.Read<UINT>(commands);
+				Save(mixed ? "project-mixed" : "project-broad", output);
+				Save(mixed ? "dispatch-mixed" : "dispatch-broad", args);
+				for (UINT c = 0; c < 3; ++c) {
+					const double scale = mixed && c == 2 ? .25 : .5;
+					Expect(output[2 * c][3], 1, 0, "Broad projection");
+					Expect(output[2 * c + 1][0], w * w * scale * scale, 0, "Magnified variance x");
+					Expect(output[2 * c + 1][1], h * h * .25, 0, "Magnified variance y");
+				}
+				if (args[0] != (mixed ? count : (count + 3) / 4) || args[1] != (mixed ? 12u : 3u) ||
+					args[2] != 1 || args[3] != count)
+					throw std::runtime_error("Broad field dispatch did not follow its narrowest band");
+				auto order = work.Read<UINT>(commands);
+				std::sort(order.begin(), order.end());
+				const auto tiles = masks.Read<UINT>(commands);
+				for (UINT i = 0; i < count; ++i)
+					if (order[i] != i || (tiles[i] & 0xffffu) != 1)
+						throw std::runtime_error("Incomplete broad field tile coverage");
+			};
+			broad(true);
+			broad(false);
+			const auto batch = hardware ? scatter : commands.Compute(root, source, "BroadEmitter");
+			std::printf("Optics broad field %s via %s\n", skyrim ? "Skyrim" : "FO4", hardware ? entry : "BroadEmitter");
+			const auto packed = illuminate(batch.Get(), masks, work, dispatch);
+			const auto separate = illuminate(scatter.Get(), masks, work,
+				Storage(device, std::vector<UINT>{ count, 12, 1, count }, Storage::Kind::Dispatch));
+			Save("rays-broad", packed);
+			Save("separate-broad", separate);
+
+			// The 8-pixel lattice lands on both final pixels, including the
+			// clipped tile. Reconstruct from independent unbatched samples.
+			static_assert((w - 1) % 8 == 0 && (h - 1) % 8 == 0 && count % 4 == 3);
+			double peak = 0, sum = 0;
+			for (UINT i = 0; i < packed.size(); ++i) {
+				const UINT x = i % w, y = i / w % h, offset = i - x - w * y;
+				const auto row = [&](UINT v) -> double {
+					const UINT u = x / 8 * 8, base = offset + w * v;
+					return std::lerp(double(separate[base + u]), double(separate[base + std::min(u + 8, w - 1)]), (x % 8) / 8.);
+				};
+				const UINT v = y / 8 * 8;
+				const double expected = std::lerp(row(v), row(std::min(v + 8, h - 1)), (y % 8) / 8.);
+				Expect(packed[i], expected, 1e-13 + 1e-6 * std::abs(expected), "Packed diffraction lattice");
+				peak = std::max(peak, std::abs(packed[i] - expected));
+				sum += packed[i];
+			}
+			if (sum <= 0)
+				throw std::runtime_error("Empty broad field");
+			std::printf("Optics broad field %u tiles %u groups energy %.12g lattice error %.12g\n",
+				count, (count + 3) / 4, sum, peak);
+		}
+
+		// Normal incidence through a flat uncoated plate. The exit and entry
+		// faces reflect once each, so the stop is crossed three times.
+		void GlassPlate()
+		{
+			constexpr auto flareFile = "PostProcessing/PhysicalLensFlare/flare.cs.hlsl";
+			constexpr auto planFile = "PostProcessing/PhysicalLensFlare/planning.cs.hlsl";
+			constexpr auto beamFile = "PostProcessing/PhysicalLensFlare/beam.trace.cs.hlsl";
+			const Defines layers{ { "PHYSICAL_LENS_AREA_LAYERS", "1" } }, planning{ { "PHYSICAL_LENS_PLANNING", "1" } };
+			const auto pickJobs = commands.Compute(root, flareFile, "BuildJobs", layers);
+			const auto request = commands.Compute(root, planFile, "RequestPlans");
+			const auto bake = commands.Compute(root, planFile, "BakeRequestedPlans");
+			const auto expand = commands.Compute(root, planFile, "ExpandCachedJobs");
+			const auto traceBeams = commands.Compute(root, beamFile, "TraceBeams", planning);
+			const auto shade = commands.Compute(root, beamFile, "ShadeBeams", layers);
+			const auto reduce = commands.Compute(root, flareFile, "ReduceGhosts", planning);
+
+			glass::Model model{};
+			model.count = 3;
+			model.sensorZ = model.focalLength = 50;
+			model.pupilRadius = 4;
+			model.interfaces[0] = { 0, 0, 16, 0, 1, 0, 1.5f, 0 };
+			model.interfaces[1] = { 3, 0, 4, 1, 1.5f, 0, 1.5f, 0 };
+			model.interfaces[2] = { 6, 0, 16, 0, 1.5f, 0, 1, 0 };
+			const auto path = glass::BuildPath(model, 2, 0, 0);
+			constexpr double power = .04 * .04 * .96 * .96;
+			Expect(path.sensorMap[2], power, 1e-9, "Plate Fresnel transmission");
+			glass::Parameters p{};
+			p.width = w;
+			p.height = h;
+			p.outputWidth = hw;
+			p.outputHeight = hh;
+			p.surfaceCount = model.count;
+			p.surfaces = model.interfaces;
+			p.sensorWidth = 36;
+			p.sensorHeight = 24;
+			p.sensorZ = model.sensorZ;
+			p.focalLength = model.focalLength;
+			p.pupilRadius = model.pupilRadius;
+			p.fNumber = 6.25f;
+			p.coating = 0;
+			p.blades = 8;
+			p.pathCount = p.maxSources = 1;
+			p.beamState = p.reserved = 1;
+			commands.Constants(0, p);
+
+			struct Job
+			{
+				Pixel bounds;
+				UINT source, path;
+				float weight, grid;
+			};
+			static_assert(sizeof(Job) == 32);
+			auto* device = commands.device;
+			using Record = std::array<float, 8>;
+			const Storage sources(device, std::vector<Record>{ { .25f, .125f, .0625f, 0, .5f, .5f, 0, 0 } });
+			const Storage paths(device, std::vector<glass::GhostPath>{ path });
+			const Storage jobs(device, std::vector<Job>(glass::PathsPerSource + 1));
+			constexpr UINT vertices = glass::BeamDrawVertices;
+			const std::vector<UINT> initial{ (glass::Vertices + 63) / 64, 0, 3, vertices, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 3, 0,
+				vertices, 0, 0, 0, 0, vertices, 0, 0, 0, 0, vertices, 0, 0, 0, 0, 0 };
+			const Storage indirect(device, initial, Storage::Kind::Dispatch);
+			auto* source = sources.srv.Get();
+			auto* route = paths.srv.Get();
+			auto* args = indirect.data.Get();
+			Execute(pickJobs.Get(), { nullptr, source, route }, { nullptr, nullptr, jobs.uav.Get(), indirect.uav.Get() });
+			const auto counts = indirect.Read<UINT>(commands);
+			if (counts[1] != 1 || counts[4] != 1 || counts[9] != 1 || counts[13] != 1 || counts[17] || counts[22] || counts[27])
+				throw std::runtime_error("Point source did not request one reflected beam");
+
+			const Storage status(device, std::vector<UINT>(65)), requests(device, std::vector<UINT>(4));
+			const Storage plans(device, std::vector<Pixel>(65 * 6)), pupil(device, std::vector<Pair>(glass::Grid));
+			const auto anchors = [&](UINT expected) {
+				const Storage fresh(device, std::vector<UINT>{ 0, 1, 1, 0 }, Storage::Kind::Dispatch);
+				Execute(request.Get(), { nullptr, source, route, jobs.srv.Get() },
+					{ status.uav.Get(), nullptr, nullptr, fresh.uav.Get(), requests.uav.Get() }, args, 32);
+				if (fresh.Read<UINT>(commands)[0] != expected)
+					throw std::runtime_error("Unexpected pupil cache miss count");
+				if (expected) {
+					auto entries = requests.Read<UINT>(commands);
+					entries.resize(expected);
+					std::sort(entries.begin(), entries.end());
+					if (entries != std::vector<UINT>{ 0, 1, 2 })
+						throw std::runtime_error("Wrong incidence anchors for the optical axis");
+					Execute(bake.Get(), { requests.srv.Get(), source, route },
+						{ nullptr, nullptr, nullptr, nullptr, nullptr, plans.uav.Get() }, fresh.data.Get());
+				}
+			};
+			anchors(3);
+			anchors(0);
+			Execute(expand.Get(), { nullptr, source, route, nullptr, nullptr, nullptr, plans.srv.Get() },
+				{ nullptr, nullptr, jobs.uav.Get(), nullptr, pupil.uav.Get() }, args, 32);
+			const auto job = jobs.Read<Job>(commands).front();
+			if (!std::isfinite(job.grid) || job.grid < 17 || job.grid > glass::Grid)
+				throw std::runtime_error("Plate grid outside the pupil buffer");
+			const auto grid = UINT(job.grid);
+			if (job.source || job.path || job.weight != 1 || job.grid != float(grid) || !(grid & 1))
+				throw std::runtime_error("Invalid plate grid or source");
+			auto table = plans.Read<Pixel>(commands);
+			table.resize(3 * 6);
+			Save("plate-plans", table);
+			auto samples = pupil.Read<Pair>(commands);
+			samples.resize(grid);
+			Save("plate-pupil", samples);
+
+			constexpr UINT plane = glass::PathsPerSource * 3 * glass::Vertices;
+			const Storage rays(device, std::vector<Pixel>(6 * plane)), bundles(device, std::vector<Record>(3));
+			const std::array<ID3D11ShaderResourceView*, 7> input{ nullptr, source, route, jobs.srv.Get(), pupil.srv.Get() };
+			Execute(traceBeams.Get(), input, { nullptr, rays.uav.Get() }, args);
+			Execute(shade.Get(), input, { nullptr, rays.uav.Get() }, args);
+			Execute(reduce.Get(), { rays.srv.Get(), source, route, jobs.srv.Get(), pupil.srv.Get() },
+				{ nullptr, nullptr, nullptr, nullptr, bundles.uav.Get() }, args, 48);
+			const auto nodes = rays.Read<Pixel>(commands);
+			const auto moments = bundles.Read<Record>(commands);
+			Save("plate-bundles", moments);
+			std::vector<Pixel> active;
+			active.reserve(6 * 3 * grid * grid);
+			for (UINT c = 0; c < 3; ++c) {
+				const double raw = power * path.spectrum[c][2];
+				const double density = raw * p.sensorWidth * p.sensorHeight / (std::numbers::pi * 16);
+				double flux = 0, areaSum = 0;
+				std::array<double, 2> mean{};
+				for (UINT i = 0; i < grid * grid; ++i) {
+					const UINT k = c * glass::Vertices + i;
+					for (UINT layer = 0; layer < 6; ++layer)
+						active.push_back(nodes[k + layer * plane]);
+					const auto& ray = nodes[k];
+					const auto& stop = nodes[k + plane];
+					const auto& aperture = nodes[k + 2 * plane];
+					const auto& shadeNode = nodes[k + 3 * plane];
+					const double x = aperture[2], y = aperture[3];
+					Expect(x, std::lerp(job.bounds[0], job.bounds[2], samples[i % grid][0]), 2e-6, "Plate pupil X");
+					Expect(y, std::lerp(job.bounds[1], job.bounds[3], samples[i / grid][1]), 2e-6, "Plate pupil Y");
+					Expect(aperture[0], raw, 1e-8, "Two reflected and two transmitted rays");
+					Expect(ray[0], -2 * x / p.sensorWidth, 1e-6, "Plate sensor X");
+					Expect(ray[1], 2 * y / p.sensorHeight, 1e-6, "Plate sensor Y");
+					Expect(stop[0], x / 4, 1e-6, "Plate stop X");
+					Expect(stop[1], y / 4, 1e-6, "Plate stop Y");
+					Expect(stop[2], 1 - std::hypot(x, y) / 16, 1e-6, "Glass clearance");
+					const double radial = std::max({ std::abs(x), std::abs(y), (std::abs(x) + std::abs(y)) / std::numbers::sqrt2 });
+					const double clearance = 1 - radial / (4 * std::cos(std::numbers::pi / 8));
+					Expect(stop[3], clearance, 2e-5, "Octagonal stop");
+					Expect(ray[3], clearance, 2e-5, "Limiting aperture");
+					for (UINT crossing : { 4u, 5u }) {
+						const auto& extra = nodes[k + crossing * plane];
+						if (extra != Pixel{ stop[0], stop[1], stop[3], 1 })
+							throw std::runtime_error("Missing second or third plate stop");
+					}
+					Expect(shadeNode[0], density, 2e-6, "Uniform plate beam density");
+					Expect(shadeNode[1], 0, 1e-6, "Achromatic plate X");
+					Expect(shadeNode[2], 0, 1e-6, "Achromatic plate Y");
+					areaSum += aperture[1];
+					flux += ray[2];
+					for (UINT axis = 0; axis < 2; ++axis)
+						mean[axis] += ray[axis] * ray[2];
+				}
+				Expect(areaSum, (job.bounds[2] - job.bounds[0]) * (job.bounds[3] - job.bounds[1]), 1e-4, "Pupil area");
+				const auto& bundle = moments[c];
+				Expect(bundle[2], flux, 1e-8, "Integrated beam flux");
+				if (flux <= 0 || flux >= raw || bundle[3] != 1)
+					throw std::runtime_error("Missing or unclipped plate beam");
+				for (UINT axis = 0; axis < 2; ++axis)
+					Expect(bundle[axis], mean[axis] / flux, 1e-6, "Beam centroid");
+				std::printf("Optics plate band %u grid %u raw %.12g flux %.12g coverage %.9g\n", c, grid, raw, flux, flux / raw);
+			}
+			Save("plate-rays", active);
 		}
 
 		// The spectral filter integrates 69 wavelengths per output pixel.
@@ -835,8 +1071,10 @@ namespace
 			for (UINT i = 0; i < 4; ++i)
 				Expect(spectrum[(mid - 1 + i / 2) * n + mid - 1 + i % 2][1], sectors[i], 1e-6, "Pupil quadrant");
 			std::printf("Optics pupil area %.12g expected %.12g DC %.12g total %.12g\n", areaMeasured, areaExpected, dc, total);
-			if (OpticsOption(L"FO4CS_OPTICS_SPECTRUM"))
+			if (OpticsOption(L"FO4CS_OPTICS_SPECTRUM")) {
 				Spectrum(b, a);
+				GlassPlate();
+			}
 		}
 
 		// Evaluate throughput on the optical axis with the independent double
