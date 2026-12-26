@@ -205,6 +205,8 @@ namespace Overlays
 		std::map<SlotKey, Stack> stacks;
 		std::map<std::pair<const Effect*, size_t>, RowInfo> shaderRows;
 		std::unordered_map<uint32_t, RowInfo> settingRows;
+		bool ValidateEdits();
+		std::optional<std::unordered_map<std::string, std::string>> previewDefines;
 		std::vector<CompiledDefine> compiledDefines;  ///< Every #define read since the last compile started
 		std::string editTarget;
 		std::string failedWriteFile;

@@ -1737,9 +1737,8 @@ void Effects11Editor::DrawPresetSelector()
 	if (selected) {
 		// Choosing the active preset again reads nothing from disk, so its unsaved changes stay
 		const bool reloads = *selected != activeId;
-		if (reloads && dirty)
-			Save();
-		if (presetManager.SwitchPreset(*selected)) {
+		const bool saveFirst = reloads && dirty;
+		if ((!saveFirst || Save()) && presetManager.SwitchPreset(*selected, !saveFirst)) {
 			// The feature's "preset" setting keeps the choice for the next launch; Effects11::Prepass compares against it.
 			Effects11::GetSingleton()->StorePreset(*selected);
 			if (reloads) {

@@ -1,5 +1,6 @@
 #include "PresetOverlays.h"
 
+#include <REX/TScopeExit.h>
 #include <algorithm>
 #include <cmath>
 
@@ -333,6 +334,12 @@ namespace Overlays
 	void Manager::TransformDefine(std::string_view a_section, std::string_view a_key, std::string_view a_type, std::string& a_value)
 	{
 		CompiledDefine define{ std::string(a_section), MatchKey(a_key), std::string(a_type), a_value, {} };
+		if (previewDefines) {
+			if (const auto it = previewDefines->find(std::string(a_key)); it != previewDefines->end())
+				define.iniValue = it->second;
+			a_value = CompileDefine(define, CollectDefineOps());
+			return;
+		}
 		define.compiledValue = CompileDefine(define, CollectDefineOps());
 		a_value = define.compiledValue;
 		compiledDefines.push_back(std::move(define));
@@ -668,14 +675,44 @@ namespace Overlays
 		return overlay && SaveOverlayFile(*overlay);
 	}
 
+	bool Manager::ValidateEdits()
+	{
+		// Compile changed defines on disposable stages, before any store flushes.
+		// Do not append their #defines to the live overlay tracking data.
+		const auto current = EffectManager::GetSingleton().AllEffects();
+		std::unique_ptr<EffectStages> candidates;
+		for (size_t i = 0; i < current.size(); ++i) {
+			const auto* stage = current[i];
+			if (!stage->IsCompiled())
+				continue;
+			if (!stage->HasFiniteValues()) {
+				L->error("[EFFECTS11] Non-finite control in '{}', preset not saved", stage->GetName());
+				return false;
+			}
+			if (stage->uiDefines.empty())
+				continue;
+			auto edits = stage->ChangedDefines();
+			if (edits.empty() && !shaderReloadNeeded)
+				continue;
+			if (!candidates)
+				candidates = std::make_unique<EffectStages>();
+			previewDefines.emplace(std::move(edits));
+			const REX::TScopeExit reset{ [this] { previewDefines.reset(); } };
+			if (!candidates->AllEffects()[i]->CompilePreview()) {
+				L->error("[EFFECTS11] Edited defines in '{}' did not compile, preset not saved", stage->GetName());
+				return false;
+			}
+		}
+		return true;
+	}
+
 	bool Manager::SavePreset()
 	{
-		bool baseSaved;
 		{
 			const RemovedScope removed;
-			const bool settingsSaved = SettingManager::GetSingleton().Save();
-			baseSaved = EffectManager::GetSingleton().Save() && settingsSaved;
+			if (!ValidateEdits() || !SettingManager::GetSingleton().Save() || !EffectManager::GetSingleton().Save())
+				return false;
 		}
-		return SaveDirtyOverlays() && baseSaved;
+		return SaveDirtyOverlays();
 	}
 }
