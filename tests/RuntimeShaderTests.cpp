@@ -317,15 +317,19 @@ namespace
 }
 
 void CheckCamera(const std::filesystem::path& root);
+void CheckExposure(const std::filesystem::path& root);
 int TestGrading(const std::filesystem::path& a_root);
 int TestWorldShaders(const std::filesystem::path& a_root);
 int main(int a_argc, char** a_argv)
 {
 	if (a_argc == 3 && std::string_view(a_argv[1]) == "--grading")
 		return TestGrading(a_argv[2]);
-	if (a_argc == 3 && std::string_view(a_argv[1]) == "--camera") {
+	if (a_argc == 3 && (std::string_view(a_argv[1]) == "--camera" || std::string_view(a_argv[1]) == "--exposure")) {
 		try {
-			CheckCamera(a_argv[2]);
+			if (std::string_view(a_argv[1]) == "--camera")
+				CheckCamera(a_argv[2]);
+			else
+				CheckExposure(a_argv[2]);
 			return 0;
 		} catch (const std::exception& e) {
 			std::fprintf(stderr, "%s\n", e.what());
