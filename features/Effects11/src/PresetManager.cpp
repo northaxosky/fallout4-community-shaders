@@ -662,6 +662,28 @@ bool PresetManager::LoadActive(bool keepCurrent)
 	return true;
 }
 
+bool PresetManager::RevertActive()
+{
+	switchError.clear();
+	// Check the library INI before detaching any overrides or resetting controls.
+	std::ifstream source(GetENBSeriesIniPath());
+	if (!source && !IsLegacyActive()) {
+		switchError = std::format("Could not read {} for preset '{}'.", kEnbSeriesIniName, FormatPresetIdForLog(activePresetId));
+		return false;
+	}
+	auto& effects = EffectManager::GetSingleton();
+	if (!effects.RunLoad([&] {
+			SettingManager::GetSingleton().Load();
+			// An omitted key must lose any edit made since the last load.
+			for (auto* effect : effects.AllEffects())
+				effect->RestoreDefaultValues();
+			effects.Load();
+		}))
+		return false;
+	LoadSceneControl();
+	return true;
+}
+
 bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)
 {
 	if (!discovered)
@@ -677,9 +699,11 @@ bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)
 
 	// A preset can disappear between discovery and selection. Keep the live chain
 	// and any unsaved edits until the selected file has been checked.
-	std::error_code ec;
-	if (!target->isLegacy && !std::filesystem::is_regular_file(target->rootPath / kEnbSeriesIniName, ec)) {
-		switchError = std::format("Preset '{}' is missing {}.", FormatPresetIdForLog(id), kEnbSeriesIniName);
+	std::ifstream source;
+	if (!target->isLegacy)
+		source.open(target->rootPath / kEnbSeriesIniName);
+	if (!target->isLegacy && !source) {
+		switchError = std::format("Could not read {} for preset '{}'.", kEnbSeriesIniName, FormatPresetIdForLog(id));
 		return false;
 	}
 	if (id == activePresetId)

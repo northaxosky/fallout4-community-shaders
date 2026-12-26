@@ -156,6 +156,8 @@ public:
 
 	/** @brief Reloads settings and weather and recompiles ENB FX for the active preset. @return False when it did not load. */
 	bool ReloadActive() { return LoadActive(false); }
+	/** @brief Discards unsaved edits without recompiling the current shaders. */
+	bool RevertActive();
 
 	// FO4: addition for the feature page.
 	/** @brief Refreshes pack metadata. If the active preset disappeared, saves its edits and tries each replacement.
