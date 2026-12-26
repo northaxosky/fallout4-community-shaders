@@ -944,12 +944,16 @@ namespace cs::features
 
 	void TerrainShadows::EnsureLiveResources(ID3D11DeviceContext* a_context)
 	{
-		const auto worldspace = ResolveWorldspaceEditorId();
+		// FO4: TES keeps the last worldspace while the player is indoors.
+		const auto worldspace = engine::IsInterior() ? std::string{} : ResolveWorldspaceEditorId();
 		if (worldspace.empty()) {
 			_mapLoaded.store(false, std::memory_order_release);
+			if (_heightTexture && ++_framesWithoutWorldspace > kReleaseFrames)
+				ReleaseLiveResources(a_context);
 			PublishStatus({}, "no exterior worldspace");
 			return;
 		}
+		_framesWithoutWorldspace = 0;
 
 		if (_shadowResourcesReady.load(std::memory_order_acquire) && _loadedWorldspace == worldspace) {
 			_mapLoaded.store(true, std::memory_order_release);
