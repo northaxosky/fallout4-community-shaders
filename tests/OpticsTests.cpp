@@ -460,6 +460,7 @@ namespace
 			run(0, 2, 1);
 			run(0, 1, 0, 0, 0);
 			run(0, 1, 0, 0, 2);
+			run(0, 1, 0, 0, 65504);
 			for (float pad : { 0.f, .25f, .09375f, .1f })
 				run(pad, 1, 0);
 			// Exercise every sampling phase, fractional padding, partial groups
