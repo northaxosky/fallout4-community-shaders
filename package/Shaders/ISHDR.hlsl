@@ -246,21 +246,8 @@ float4 main(PS_INPUT input) : SV_Target0
 	exposure = Param.x < exposure ? Param.x : exposure;
 
 #		ifdef FO4_POST_PROCESSING
-	float meterTarget = PostTarget;
-	if (PostTarget > 0.0) {
-		// Fallout 4 has already blended the current weather and image-space modifiers.
-		// FXC can optimise away isfinite under the game's shader flags.
-		bool valid = all((asuint(Param.xyz) & 0x7F800000u) != 0x7F800000u) && Param.x > 0.0 && Param.y >= 0.0 && Param.x >= Param.y && Param.z > 0.0;
-		float metered = PostTarget / clamp(PostAdaptation[0], PostRange.x, PostRange.y);
-		if (PostImageSpace > 0.0 && valid) {
-			meterTarget = Param.z;
-			metered = clamp(meterTarget / (PostAdaptation[0] + 0.001), Param.y, Param.x);
-		}
-		// Mix in stops. Invalid game exposure must not leak into the fallback.
-		if (PostStrength < 1.0 && (PostImageSpace <= 0.0 || valid) && (asuint(exposure) & 0x7F800000u) != 0x7F800000u)
-			metered = exp2(lerp(log2(max(exposure, 1e-6)), log2(metered), PostStrength));
-		exposure = PostCompensation * metered;
-	}
+	float meterTarget;
+	exposure = PostExposure(exposure, Param.xyz, meterTarget);
 	float3 exposed = PostComposite(scene, bloom, input.Position.xy, sceneUV, exposure, meterTarget, BloomSampler);
 #		else
 	float3 exposed = (scene + bloom) * exposure;
