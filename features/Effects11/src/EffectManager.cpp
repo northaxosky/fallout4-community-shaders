@@ -1572,7 +1572,7 @@ bool EffectManager::CopyToTarget(ID3D11Texture2D* a_source, ID3D11ShaderResource
 bool EffectManager::CopyTexture(ID3D11ShaderResourceView* a_source, ID3D11RenderTargetView* a_dest, bool a_dither,
 	ID3D11PixelShader* a_pixelShader, ID3D11Buffer* a_constants)
 {
-	if (!a_source || !a_dest || !copyPixelShader || !copyVertexShader) {
+	if (!a_source || !a_dest || !copyPixelShader || !copyVertexShader || (!a_constants && !ditherConstantBuffer)) {
 		static Util::OnceFlag logged;
 		if (logged.First())
 			L->warn("[EFFECTS11] Invalid parameters or shaders not initialized for texture copy");
@@ -1621,20 +1621,20 @@ bool EffectManager::CopyTexture(ID3D11ShaderResourceView* a_source, ID3D11Render
 
 	if (a_constants) {
 		context->PSSetConstantBuffers(0, 1, &a_constants);
-	} else if (ditherConstantBuffer) {
+	} else {
 		const float ditherAmplitude = a_dither ? 1.0f / 255.0f : 0.0f;
 
 		D3D11_MAPPED_SUBRESOURCE mapped;
-		if (SUCCEEDED(context->Map(ditherConstantBuffer.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-			struct DitherCB
-			{
-				uint32_t frameCount;
-				float amplitude;
-				uint32_t pad[2];
-			};
-			*static_cast<DitherCB*>(mapped.pData) = { frameCount, ditherAmplitude, { 0, 0 } };
-			context->Unmap(ditherConstantBuffer.get(), 0);
-		}
+		if (FAILED(context->Map(ditherConstantBuffer.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return false;
+		struct DitherCB
+		{
+			uint32_t frameCount;
+			float amplitude;
+			uint32_t pad[2];
+		};
+		*static_cast<DitherCB*>(mapped.pData) = { frameCount, ditherAmplitude, { 0, 0 } };
+		context->Unmap(ditherConstantBuffer.get(), 0);
 		ID3D11Buffer* cbs[] = { ditherConstantBuffer.get() };
 		context->PSSetConstantBuffers(0, 1, cbs);
 	}
