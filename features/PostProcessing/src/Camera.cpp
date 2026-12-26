@@ -111,8 +111,7 @@ namespace cs::features::post_processing
 		winrt::com_ptr<ID3D11SamplerState> sampler;
 		a_context->PSGetShaderResources(3, 1, mask.put());
 		a_context->PSGetSamplers(3, 1, sampler.put());
-		if (!mask || !sampler)
-			return;
+		// Forward empty slots too. A missing mask exempts no pixels in ISHDR.
 
 		const auto w = static_cast<float>(width);
 		const auto h = static_cast<float>(height);

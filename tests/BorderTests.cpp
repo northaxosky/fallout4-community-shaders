@@ -147,10 +147,12 @@ void CheckBorders(const std::filesystem::path& root)
 	sampler.MaxLOD = D3D11_FLOAT32_MAX;
 	ComPtr<ID3D11SamplerState> linear;
 	Check(device->CreateSamplerState(&sampler, &linear));
-	const auto clearMotion = [&](UINT w, UINT h) {
+	const auto clearMotion = [&](UINT w, UINT h, bool hasMask = true, bool hasSampler = true) {
 		constants(1, Pixel{ float(w), float(h), 1.f / w, 1.f / h });
-		ctx->CSSetShaderResources(3, 1, mask.view.GetAddressOf());
-		ctx->CSSetSamplers(3, 1, linear.GetAddressOf());
+		auto* view = hasMask ? mask.view.Get() : nullptr;
+		auto* state = hasSampler ? linear.Get() : nullptr;
+		ctx->CSSetShaderResources(3, 1, &view);
+		ctx->CSSetSamplers(3, 1, &state);
 		motion.Fill(ctx, moving);
 		dispatch(motionShader.Get(), motion);
 		return motion.Read<Motion>(ctx);
@@ -241,9 +243,13 @@ void CheckBorders(const std::filesystem::path& root)
 		for (bool scaled : { false, true }) {
 			const UINT w = scaled ? width : pitch, h = scaled ? height : rows;
 			const auto vectors = clearMotion(w, h);
+			const auto noMask = clearMotion(w, h, false);
+			const auto noSampler = clearMotion(w, h, true, false);
+			const auto neither = clearMotion(w, h, false, false);
 			for (UINT i = 0; i < vectors.size(); ++i) {
 				const UINT x = i % pitch, y = i / pitch;
 				bool clear = false;
+				bool covered = false;
 				if (x < w && y < h) {
 					const UINT px = ((2 * x + 1) * pitch) / (2 * w);
 					const UINT py = ((2 * y + 1) * rows) / (2 * h);
@@ -252,19 +258,21 @@ void CheckBorders(const std::filesystem::path& root)
 					const bool edge = v < sides[0] || v > 1 - sides[1] || u < sides[2] || u > 1 - sides[3];
 					const float d = depths[pixel];
 					const float z = d <= .01f ? d * 100.f : d * 1.01f - .01f;
-					const bool covered = edge && (threshold == 0 || z > threshold);
+					covered = edge && (threshold == 0 || z > threshold);
 					if (colors[pixel] != (covered ? crop : source))
 						throw std::runtime_error("Cinematic border depth mismatch at " + std::to_string(pixel));
 					const float material = masks[pixel][3] * 255.f;
 					clear = covered && !(material > 3.75f && material < 4.25f);
 				}
+				if (noMask[i] != (covered ? Motion{} : moving) || neither[i] != noMask[i] || noSampler[i] != vectors[i])
+					throw std::runtime_error("Border motion with empty mask or sampler at " + std::to_string(i));
 				if (vectors[i] != (clear ? Motion{} : moving))
 					throw std::runtime_error("Border motion mismatch at " + std::to_string(i) +
-						" for width " + std::to_string(w) + " and threshold " + std::to_string(threshold));
-				++checks;
+											 " for width " + std::to_string(w) + " and threshold " + std::to_string(threshold));
+				checks += 4;
 			}
 		}
 	}
-	std::printf("Border checks passed for %zu pixels including RG16F motion, camera, scaled depth and Pip-Boy, Skyrim colour reference %s\n",
+	std::printf("Border checks passed for %zu pixels including RG16F motion, camera, scaled depth, Pip-Boy and empty slots, Skyrim colour reference %s\n",
 		checks, reference ? "checked" : "not supplied");
 }
