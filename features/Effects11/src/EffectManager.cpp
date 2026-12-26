@@ -1108,7 +1108,7 @@ void EffectManager::UpdateCommonData()
 		// Initialize and set factors
 		float factors[static_cast<int>(TimeOfDayFactorIndex::Count)] = { 0.0f };
 
-		if (!commonData.eInteriorFactor) {
+		{
 			// Calculate transition points
 			const float dawnStart = sunriseTime - dawnDuration;
 			const float dawnMid = sunriseTime - (dawnDuration * 0.5f);
@@ -1183,13 +1183,22 @@ void EffectManager::UpdateCommonData()
 
 			factors[static_cast<int>(TimeOfDayFactorIndex::Day)] = powDay;
 
-			// Assign to output arrays
-			commonData.timeOfDay1[static_cast<int>(TimeOfDay1Index::Dawn)] = factors[static_cast<int>(TimeOfDayFactorIndex::Dawn)];
-			commonData.timeOfDay1[static_cast<int>(TimeOfDay1Index::Sunrise)] = factors[static_cast<int>(TimeOfDayFactorIndex::Sunrise)];
-			commonData.timeOfDay1[static_cast<int>(TimeOfDay1Index::Day)] = factors[static_cast<int>(TimeOfDayFactorIndex::Day)];
-			commonData.timeOfDay1[static_cast<int>(TimeOfDay1Index::Sunset)] = factors[static_cast<int>(TimeOfDayFactorIndex::Sunset)];
-			commonData.timeOfDay2[static_cast<int>(TimeOfDay2Index::Dusk)] = factors[static_cast<int>(TimeOfDayFactorIndex::Dusk)];
-			commonData.timeOfDay2[static_cast<int>(TimeOfDay2Index::Night)] = factors[static_cast<int>(TimeOfDayFactorIndex::Night)];
+			// FO4: the FX clock keeps all six periods indoors. Only the Day weight splits interior day and night.
+			commonData.enbTimeOfDay1[static_cast<int>(TimeOfDay1Index::Dawn)] = factors[static_cast<int>(TimeOfDayFactorIndex::Dawn)];
+			commonData.enbTimeOfDay1[static_cast<int>(TimeOfDay1Index::Sunrise)] = factors[static_cast<int>(TimeOfDayFactorIndex::Sunrise)];
+			commonData.enbTimeOfDay1[static_cast<int>(TimeOfDay1Index::Day)] = factors[static_cast<int>(TimeOfDayFactorIndex::Day)];
+			commonData.enbTimeOfDay1[static_cast<int>(TimeOfDay1Index::Sunset)] = factors[static_cast<int>(TimeOfDayFactorIndex::Sunset)];
+			commonData.enbTimeOfDay2[static_cast<int>(TimeOfDay2Index::Dusk)] = factors[static_cast<int>(TimeOfDayFactorIndex::Dusk)];
+			commonData.enbTimeOfDay2[static_cast<int>(TimeOfDay2Index::Night)] = factors[static_cast<int>(TimeOfDayFactorIndex::Night)];
+			commonData.enbTimeOfDay2[static_cast<int>(TimeOfDay2Index::InteriorDay)] = commonData.eInteriorFactor * powDay;
+			commonData.enbTimeOfDay2[static_cast<int>(TimeOfDay2Index::InteriorNight)] = commonData.eInteriorFactor * (1.0f - powDay);
+			commonData.enbNightDayFactor = commonData.eInteriorFactor ? 1.0f : 1.0f - factors[static_cast<int>(TimeOfDayFactorIndex::Night)];
+
+			// FO4: keep Skyrim's mutually exclusive weights for the settings, world and editor.
+			if (!commonData.eInteriorFactor) {
+				std::ranges::copy(commonData.enbTimeOfDay1, commonData.timeOfDay1);
+				std::ranges::copy(commonData.enbTimeOfDay2, commonData.timeOfDay2);
+			}
 		}
 
 		// Calculate distance to night time (handling 24h wraparound)
@@ -1540,9 +1549,9 @@ void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
 	effect.SetVectorVariable("Timer", commonData.timer, sizeof(commonData.timer));
 	effect.SetVectorVariable("Weather", commonData.enbWeather, sizeof(commonData.enbWeather));
 	effect.SetVectorVariable("WeatherAndTime", commonData.enbWeather, sizeof(commonData.enbWeather));
-	effect.SetVectorVariable("TimeOfDay1", commonData.timeOfDay1, sizeof(commonData.timeOfDay1));
-	effect.SetVectorVariable("TimeOfDay2", commonData.timeOfDay2, sizeof(commonData.timeOfDay2));
-	effect.SetVectorVariable("ENightDayFactor", &commonData.eNightDayFactor, sizeof(commonData.eNightDayFactor));
+	effect.SetVectorVariable("TimeOfDay1", commonData.enbTimeOfDay1, sizeof(commonData.enbTimeOfDay1));
+	effect.SetVectorVariable("TimeOfDay2", commonData.enbTimeOfDay2, sizeof(commonData.enbTimeOfDay2));
+	effect.SetVectorVariable("ENightDayFactor", &commonData.enbNightDayFactor, sizeof(commonData.enbNightDayFactor));
 	effect.SetVectorVariable("EInteriorFactor", &commonData.eInteriorFactor, sizeof(commonData.eInteriorFactor));
 	effect.SetVectorVariable("FieldOfView", &commonData.fieldOfView, sizeof(commonData.fieldOfView));
 	effect.SetVectorVariable("tempInfo1", commonData.tempInfo1, sizeof(commonData.tempInfo1));

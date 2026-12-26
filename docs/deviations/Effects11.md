@@ -18,6 +18,7 @@
 | Divergence | A technique can target any common texture by name | Only `RenderTarget*` names are targets; other names draw to the regular output | FO4 presets put `TextureBloom` and `TextureLens` on ordinary color passes |
 | Divergence | A helper technique ignores its `UIBinding` | A helper that is switched off does not draw, and adaptation holds its last value | FO4 presets hold their exposure this way |
 | Divergence | Histories restart when a preset is applied | They also restart after a resize, a game reset or a skipped frame | Those frames describe another image |
+| Divergence | FX shares the lighting weights and the relative distance to the day and night hours | FX keeps all periods indoors, splits interior light by the Day weight and uses one minus Night outside or one inside for `ENightDayFactor` | FO4 presets use separate values for lighting and the shader blend |
 | Divergence | The last weather group listing an ID wins | The first group wins | ENB keeps the first |
 | Divergence | Edits are written into the preset | Edits and overlays are saved under Documents and read over the preset | A preset's files stay as its author shipped them |
 | Divergence | A missing or unreadable texture is logged | An unreadable texture, or one outside the preset, fails the effect; a missing one is reported | A preset that cannot draw correctly should say so |

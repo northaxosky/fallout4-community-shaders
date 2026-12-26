@@ -140,6 +140,9 @@ public:
 		float timer[4];
 		float weather[4];     // x/y = current/outgoing weather form IDs (mod index stripped, location-mapped), z = transition, w = game hour
 		float enbWeather[4];  // ENB SDK "Weather": x/y = [WEATHERnnn] indices of those weathers (0 = not listed), z/w as weather
+		float enbTimeOfDay1[4];
+		float enbTimeOfDay2[4];
+		float enbNightDayFactor;
 		float timeOfDay1[4];
 		float timeOfDay2[4];
 		float eNightDayFactor;
