@@ -572,7 +572,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 normalView = DecodeOctahedralNormal(normalEnc);
 
-	float roughness01 = 1.0 - matSample.x;
+	float roughness01 = FO4Ambient::SpecularRoughness(1.0 - matSample.x);
 	FO4_HAIR_DECODE(hair, input.position.xy, matStored);
 #	endif
 
@@ -1154,6 +1154,7 @@ float2 goboUV = float2(omniUV.x,
 	output.diffuse /= asfloat(0x40400000);
 #	endif
 
+		output.specular.xyz = FO4Ambient::ScaleSpecular(output.specular.xyz);
 		return output;
 	}
 
@@ -1654,7 +1655,7 @@ float2 goboUV = float2(omniUV.x,
 
 		float3 normalView = DecodeOctahedralNormal(normalEnc);
 
-		float roughness01 = 1.0 - matSample.x;
+		float roughness01 = FO4Ambient::SpecularRoughness(1.0 - matSample.x);
 		float posViewLenSq = dot(-posView, -posView);
 		float posViewLen = rsqrt(posViewLenSq);
 		float3 viewDirNeg = -posView * posViewLen;
@@ -1684,8 +1685,10 @@ float2 goboUV = float2(omniUV.x,
 
 		FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
-		shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
-		float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
+		float contactAngle = dot(normalView, LightVector.xyz);
+		float2 contactVisibility = FO4ScreenSpaceShadowVisibility(g_tMainDepth, input.position.xyz, depth, contactAngle);
+		shadow *= contactAngle >= 0.0 ? contactVisibility.x : 1.0;
+		float transmissionContactShadow = contactAngle < 0.0 ? contactVisibility.y : 1.0;
 #	endif
 #	if defined(DIRECTIONAL) && defined(EXTENDED_MATERIALS)
 		// Upstream: parallax shadows the detailed term only.
@@ -1742,7 +1745,7 @@ float2 goboUV = float2(omniUV.x,
 			float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
 			float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
-			brdfSpecular = NdotL_clamped * (pow2 * LightColor_row0.xyz);
+			brdfSpecular = NdotL_clamped * (pow2 * FO4LocalLightColor(LightColor_row0.xyz));
 			brdfModulator = 0.0;
 		} else {
 			float depthScale = matSample.z * 100.0;
@@ -1785,7 +1788,7 @@ float2 goboUV = float2(omniUV.x,
 			// clang-format off
 #	if defined(VANILLA_PBR)
 			[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
-			brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
+			brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
 													 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
 			} else {
 #	endif
@@ -1830,7 +1833,7 @@ float2 goboUV = float2(omniUV.x,
 			specMag *= matSample.y;
 			specMag *= FO4_DIRECTIONAL_SPECULAR_SCALE;
 
-			brdfSpecular = (specMag * LightColor_row0.xyz) * NdotL_clamped;
+			brdfSpecular = (specMag * FO4LocalLightColor(LightColor_row0.xyz)) * NdotL_clamped;
 #	if defined(VANILLA_PBR)
 			}
 #	endif
@@ -1849,14 +1852,14 @@ float2 goboUV = float2(omniUV.x,
 		float fresEdge = saturate(dot(viewDirNeg, -LightVector.xyz));
 		float ambientTerm = ambientFres * fresEdge * NdotL_clamped * roughness01;
 
-		float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
-		finalDiffuse += LightColor_row0.xyz * ambientTerm;
+		float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
+		finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
 
 		float backfaceWrap = saturate(-NdotL_raw);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 		backfaceWrap *= transmissionContactShadow;
 #	endif
-		finalDiffuse += LightColor_row0.xyz * (backfaceWrap * albedoPremult);
+		finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * (backfaceWrap * albedoPremult);
 
 		float forwardBlend =
 			saturate((NdotL_raw + brdfModulator) / (brdfModulator + 1.0));
@@ -1864,7 +1867,7 @@ float2 goboUV = float2(omniUV.x,
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 		forwardBlend *= transmissionContactShadow;
 #	endif
-		finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
+		finalDiffuse += (forwardBlend * FO4LocalLightColor(LightColor_row0.xyz)) * albedoSample.xyz;
 
 #	ifdef WATER_EFFECTS
 		finalDiffuse *= causticsMult;
@@ -1891,8 +1894,9 @@ float2 goboUV = float2(omniUV.x,
 	output.diffuse /= 3.0;
 #	endif
 
-		FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
-		FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+		FO4_SOFT_SUN_LOBES(output, shadow, softShadow, FO4LocalLightColor(LightColor_row0.xyz), ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
+		FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, FO4LocalLightColor(LightColor_row0.xyz), true);
+		output.specular.xyz = FO4Ambient::ScaleSpecular(output.specular.xyz);
 		return output;
 	}
 #endif
@@ -2335,7 +2339,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float3 normalView = DecodeOctahedralNormal(normalEnc);
 
 #	ifndef IGNOREROUGHNESS
-		float roughness01 = 1.0 - matSample.x;
+		float roughness01 = FO4Ambient::SpecularRoughness(1.0 - matSample.x);
 #	endif
 		float posViewLenSq = dot(-posView, -posView);
 		float posViewLen = rsqrt(posViewLenSq);
@@ -2488,8 +2492,10 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 			FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
-			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
-			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
+			float contactAngle = dot(normalView, LightVector.xyz);
+			float2 contactVisibility = FO4ScreenSpaceShadowVisibility(g_tMainDepth, input.position.xyz, depth, contactAngle);
+			shadow *= contactAngle >= 0.0 ? contactVisibility.x : 1.0;
+			float transmissionContactShadow = contactAngle < 0.0 ? contactVisibility.y : 1.0;
 #	endif
 #	if defined(DIRECTIONAL) && defined(EXTENDED_MATERIALS)
 			// Upstream: parallax shadows the detailed term only.
@@ -2549,7 +2555,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
-				brdfSpecular = NdotL_clamped * (pow2 * LightColor_row0.xyz);
+				brdfSpecular = NdotL_clamped * (pow2 * FO4LocalLightColor(LightColor_row0.xyz));
 				brdfModulator = 0.0;
 			} else {
 				float depthScale = matSample.z * 100.0;
@@ -2633,7 +2639,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				// clang-format off
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
-				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
+				brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
 														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
 				} else {
 #	endif
@@ -2704,9 +2710,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				specMag *= FO4_DIRECTIONAL_SPECULAR_SCALE;
 
 #	ifdef FO4_DS2_REASSOC_ORDER
-				brdfSpecular = (specMag * LightColor_row0.xyz) * NdotL_clamped;
+				brdfSpecular = (specMag * FO4LocalLightColor(LightColor_row0.xyz)) * NdotL_clamped;
 #	else
-		brdfSpecular = NdotL_clamped * (specMag * LightColor_row0.xyz);
+		brdfSpecular = NdotL_clamped * (specMag * FO4LocalLightColor(LightColor_row0.xyz));
 #	endif
 #	if defined(VANILLA_PBR)
 				}
@@ -2716,7 +2722,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 #	ifdef IGNOREROUGHNESS
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
+			float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
 #	else
 #		ifdef FO4_DS2_REUSE_AMBIENT_VIEW_LOG
 	float ambientFres = exp2(ambientFresLog * 0.01);
@@ -2734,11 +2740,11 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		endif
 
 #		ifdef FO4_DS2_REASSOC_ORDER
-	float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
-	finalDiffuse += LightColor_row0.xyz * ambientTerm;
+	float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
+	finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
 #		else
-	float3 finalDiffuse = LightColor_row0.xyz * ambientTerm;
-	finalDiffuse += LightColor_row0.xyz * brdfShadowMix;
+	float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
+	finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
 #		endif
 #	endif
 
@@ -2747,9 +2753,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			backfaceWrap *= transmissionContactShadow;
 #	endif
 #	ifdef FO4_DS2_REASSOC_ORDER
-			finalDiffuse += LightColor_row0.xyz * (backfaceWrap * albedoPremult);
+			finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * (backfaceWrap * albedoPremult);
 #	else
-	finalDiffuse += LightColor_row0.xyz * (albedoPremult * backfaceWrap);
+	finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * (albedoPremult * backfaceWrap);
 #	endif
 
 #	if defined(FO4_DS2_TIGHT_ORDER) || defined(FO4_DS2_EQUAL_IGNORE_BLEND)
@@ -2763,7 +2769,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			forwardBlend *= transmissionContactShadow;
 #	endif
-			finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
+			finalDiffuse += (forwardBlend * FO4LocalLightColor(LightColor_row0.xyz)) * albedoSample.xyz;
 
 #	ifdef WATER_EFFECTS
 			finalDiffuse *= causticsMult;
@@ -2816,11 +2822,12 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 
 #	ifdef IGNOREROUGHNESS
-			FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, 0.0, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
+			FO4_SOFT_SUN_LOBES(output, shadow, softShadow, FO4LocalLightColor(LightColor_row0.xyz), 0.0, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	else
-	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
+	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, FO4LocalLightColor(LightColor_row0.xyz), ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	endif
-			FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+			FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, FO4LocalLightColor(LightColor_row0.xyz), true);
+			output.specular.xyz = FO4Ambient::ScaleSpecular(output.specular.xyz);
 			return output;
 		}
 
@@ -3468,7 +3475,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
 
 #	ifndef IGNOREROUGHNESS
-			float roughness01 = 1.0 - matSample.x;
+			float roughness01 = FO4Ambient::SpecularRoughness(1.0 - matSample.x);
 #	endif
 			float posViewLenSq = dot(-posView, -posView);
 			float posViewLen = rsqrt(posViewLenSq);
@@ -3496,8 +3503,10 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 
 			FO4_SOFT_SHADOW_MAP_CAP(softShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
-			shadow *= FO4DirectionalScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
-			float transmissionContactShadow = FO4BackTransmissionScreenSpaceShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
+			float contactAngle = dot(normalView, LightVector.xyz);
+			float2 contactVisibility = FO4ScreenSpaceShadowVisibility(g_tMainDepth, input.position.xyz, depth, contactAngle);
+			shadow *= contactAngle >= 0.0 ? contactVisibility.x : 1.0;
+			float transmissionContactShadow = contactAngle < 0.0 ? contactVisibility.y : 1.0;
 #	endif
 #	if defined(DIRECTIONAL) && defined(EXTENDED_MATERIALS)
 			// Upstream: parallax shadows the detailed term only.
@@ -3562,7 +3571,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
-				brdfSpecular = NdotL_clamped * (pow2 * LightColor_row0.xyz);
+				brdfSpecular = NdotL_clamped * (pow2 * FO4LocalLightColor(LightColor_row0.xyz));
 				brdfModulator = 0.0;
 			} else {
 				float depthScale = matSample.z * 100.0;
@@ -3652,7 +3661,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				// clang-format off
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
-				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
+				brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
 														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
 				} else {
 #	endif
@@ -3723,9 +3732,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				specMag *= FO4_DIRECTIONAL_SPECULAR_SCALE;
 
 #	ifdef FO4_DS3_REASSOC_ORDER
-				brdfSpecular = (specMag * LightColor_row0.xyz) * NdotL_clamped;
+				brdfSpecular = (specMag * FO4LocalLightColor(LightColor_row0.xyz)) * NdotL_clamped;
 #	else
-		brdfSpecular = NdotL_clamped * (specMag * LightColor_row0.xyz);
+		brdfSpecular = NdotL_clamped * (specMag * FO4LocalLightColor(LightColor_row0.xyz));
 #	endif
 #	if defined(VANILLA_PBR)
 				}
@@ -3735,7 +3744,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			}
 
 #	ifndef FO4_DS3_LATE_DIFFUSE
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
+			float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
 #	endif
 
 #	ifndef IGNOREROUGHNESS
@@ -3754,10 +3763,10 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		endif
 
 #		ifdef FO4_DS3_LATE_DIFFUSE
-			float3 finalDiffuse = LightColor_row0.xyz * brdfShadowMix;
-			finalDiffuse += LightColor_row0.xyz * ambientTerm;
+			float3 finalDiffuse = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
+			finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
 #		else
-		finalDiffuse += LightColor_row0.xyz * ambientTerm;
+		finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
 #		endif
 #	endif
 
@@ -3766,9 +3775,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			backfaceWrap *= transmissionContactShadow;
 #	endif
 #	ifdef FO4_DS3_REASSOC_ORDER
-			finalDiffuse += LightColor_row0.xyz * (backfaceWrap * albedoPremult);
+			finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * (backfaceWrap * albedoPremult);
 #	else
-	finalDiffuse += LightColor_row0.xyz * (albedoPremult * backfaceWrap);
+	finalDiffuse += FO4LocalLightColor(LightColor_row0.xyz) * (albedoPremult * backfaceWrap);
 #	endif
 
 #	if defined(FO4_DS3_PHASED_BLEND) || defined(FO4_DS3_EQUAL_NONAMBIENT_PCF1)
@@ -3782,7 +3791,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			forwardBlend *= transmissionContactShadow;
 #	endif
-			finalDiffuse += (forwardBlend * LightColor_row0.xyz) * albedoSample.xyz;
+			finalDiffuse += (forwardBlend * FO4LocalLightColor(LightColor_row0.xyz)) * albedoSample.xyz;
 
 #	ifdef WATER_EFFECTS
 			finalDiffuse *= causticsMult;
@@ -3828,11 +3837,12 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 
 #	ifdef IGNOREROUGHNESS
-			FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, 0.0, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
+			FO4_SOFT_SUN_LOBES(output, shadow, softShadow, FO4LocalLightColor(LightColor_row0.xyz), 0.0, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	else
-	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
+	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, FO4LocalLightColor(LightColor_row0.xyz), ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	endif
-			FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+			FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, FO4LocalLightColor(LightColor_row0.xyz), true);
+			output.specular.xyz = FO4Ambient::ScaleSpecular(output.specular.xyz);
 			return output;
 		}
 #endif
@@ -4057,7 +4067,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
 			FO4_HAIR_DECODE(hair, input.position.xy, matStored);
 #	ifndef IGNOREROUGHNESS
-			float roughness01 = 1.0 - matSample.x;
+			float roughness01 = FO4Ambient::SpecularRoughness(1.0 - matSample.x);
 #	endif
 #	if !defined(IGNOREROUGHNESS) || defined(SPECULAR)
 			float posViewLenInv = rsqrt(dot(-posView, -posView));
@@ -4263,6 +4273,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			output.diffuse *= attenuation;
 			output.diffuse /= 3.0;
 			FO4_HAIR_OUTPUT(hair, output, cookieRGB * attenuation, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_HAIR_SPECULAR);
+			output.specular.xyz = FO4Ambient::ScaleSpecular(output.specular.xyz);
 			return output;
 		}
 
@@ -4916,7 +4927,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		ambientSpecular = FO4Ambient::Specular((fresnel * pow(ShaderFixes::LogInput(ambientReflected), 2.2)) * material.y);
 	}
 
-	output.specular = float4(splitShadow.xxx, 1.0) + float4(ambientSpecular, 0.0);
+	// This target also carries the split shadow mask.
+	output.specular = float4(splitShadow.xxx, 1.0) + float4(FO4Ambient::ScaleSpecular(ambientSpecular), 0.0);
 	output.diffuse = float4(ambientDiffuse, 1.0) + float4(splitShadow.xxx, shadowBlend);
 #	endif
 			return output;
@@ -5187,7 +5199,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
 
 #	ifdef FO4_UNSHADOWED_AMBIENT_ROUGHNESS
-			float roughness01 = 1.0 - matSample.x;
+			float roughness01 = FO4Ambient::SpecularRoughness(1.0 - matSample.x);
 #	endif
 
 #	if defined(FO4_UNSHADOWED_AMBIENT_IGNORE_ROUGHNESS) || defined(FO4_UNSHADOWED_AMBIENT_ROUGHNESS)
@@ -5218,7 +5230,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float3 albedoPremult = albedoSample.xyz * albedoSample.w;
 #	else
 #		if !defined(IGNOREROUGHNESS) && !defined(FO4_UNSHADOWED_AMBIENT_ROUGHNESS)
-	float roughness01 = 1.0 - matSample.x;
+	float roughness01 = FO4Ambient::SpecularRoughness(1.0 - matSample.x);
 #		endif
 #	endif
 
@@ -5565,7 +5577,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 
 #	ifdef DIRECTIONAL
 #		ifdef SCREEN_SPACE_SHADOWS
-			float2 contactVisibility = FO4ScreenSpaceShadowVisibility(input.position.xyz, depth);
+			float2 contactVisibility = FO4ScreenSpaceShadowVisibility(g_tMainDepth, input.position.xyz, depth, NdotL_raw);
 			float directContactShadow = NdotL_raw >= 0.0 ? contactVisibility.x : 1.0;
 			float transmissionContactShadow = NdotL_raw >= 0.0 ? contactVisibility.x : contactVisibility.y;
 			finalDiffuse *= directContactShadow;
@@ -5655,6 +5667,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 
 			FO4_SOFT_LOBES_APPLY(output, softDiffuse, softShadow);
 			FO4_HAIR_OUTPUT(hair, output, FO4_HAIR_UNSHADOWED_SCALE, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_HAIR_SPECULAR);
+			output.specular.xyz = FO4Ambient::ScaleSpecular(output.specular.xyz);
 			return output;
 		}
 
@@ -5788,6 +5801,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			output.specular += float4(ambientSpecular, 0.0);
 			output.diffuse = float4(0.0, 0.0, 0.0, 0.0);
 			output.diffuse += float4(ambientDiffuse / 3.0, 0.0);
+			output.specular.xyz = FO4Ambient::ScaleSpecular(output.specular.xyz);
 			return output;
 		}
 #endif

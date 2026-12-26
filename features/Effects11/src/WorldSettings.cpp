@@ -1,15 +1,20 @@
 #include "WorldSettings.h"
 
 #include "EffectManager.h"
+#include "LightingSettings.h"
 #include "SettingManager.h"
 
+#include "RE/B/BSTriShape.h"
+#include "RE/M/Moon.h"
 #include "RE/S/Sky.h"
+#include "RE/S/Sun.h"
 #include "RE/T/TESWeather.h"
 #include "World/Sky.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <numbers>
 
 namespace
 {
@@ -29,6 +34,17 @@ namespace
 		a_out[2] = a_value.z;
 	}
 
+	float BillboardHalfTan(const RE::BSTriShape* a_mesh, const RE::NiPoint3& a_viewer)
+	{
+		if (!a_mesh)
+			return 0.0f;
+		const auto& bound = a_mesh->worldBound;
+		const float distance = std::sqrt((bound.center - a_viewer).SqrLength());
+		if (!std::isfinite(distance) || distance <= 0.0f || !std::isfinite(bound.fRadius) || bound.fRadius <= 0.0f)
+			return 0.0f;
+		return bound.fRadius * std::numbers::sqrt2_v<float> * 0.5f / distance;
+	}
+
 	void UpdateSkyScattering(PerFrame& a_data)
 	{
 		auto& settingManager = SettingManager::GetSingleton();
@@ -43,8 +59,29 @@ namespace
 			scatteringSunDirection = direction;
 		}
 
-		// FO4: SkyScatteringColor and the dust tint made from it stay zero until the sun color grade they are tinted with is ported.
 		const float sunHeight = scatteringSunDirection.z;
+		const float sunFade = std::sqrt(std::clamp(1.0f + 2.0f * sunHeight, 0.0f, 1.0f));
+		float3 tint{ 1.0f, 1.0f, 1.0f };
+		if (const auto* sky = RE::Sky::GetSingleton()) {
+			// FO4: the sky colour update has already applied SunIntensity to the disc.
+			const auto& disc = sky->skyColor[RE::TESWeather::kSun];
+			const float peak = std::max({ disc.r, disc.g, disc.b, timeOfDay("SunIntensity", "SKY"), 1e-6f });
+			tint = float3{ std::max(disc.r, 0.0f), std::max(disc.g, 0.0f), std::max(disc.b, 0.0f) } / peak;
+			if (sky->root) {
+				const auto& viewer = sky->root->world.translate;
+				a_data.SunBillboardTan = BillboardHalfTan(sky->sun ? sky->sun->sunBase.get() : nullptr, viewer);
+				a_data.MasserBillboardTan = BillboardHalfTan(sky->masser ? sky->masser->moonMesh.get() : nullptr, viewer);
+				a_data.SecundaBillboardTan = BillboardHalfTan(sky->secunda ? sky->secunda->moonMesh.get() : nullptr, viewer);
+			}
+		}
+		const float3 color = float3::Lerp(float3{ 1, 1, 1 }, tint, timeOfDay("ColorFromSun")) *
+		                     settingManager.GetInterpolatedColorTimeOfDayValue("ScatteringColor", "SKYSCATTERING") * sunFade;
+		Store(a_data.SkyScatteringColor, color);
+		const float peak = std::max({ color.x, color.y, color.z, 1e-6f });
+		const float dust = timeOfDay("DustDensity");
+		const float density = 2.0f * dust * dust;
+		Store(a_data.SkyScatteringDustTint, { std::max(0.0f, 1.0f - color.x / peak) * density,
+												std::max(0.0f, 1.0f - color.y / peak) * density, std::max(0.0f, 1.0f - color.z / peak) * density });
 		const float dustVolume = timeOfDay("DustVolume");
 		const float horizonRange = timeOfDay("HorizonRange");
 		const float atmosphereThickness = timeOfDay("AtmosphereThickness");
@@ -84,7 +121,6 @@ namespace
 		a_data.CloudsLightingDesaturation = std::clamp(timeOfDay("CloudsLightingDesaturation"), -1.0f, 1.0f);
 		a_data.CloudsLightingForwardScattering = std::max(0.0f, timeOfDay("CloudsLightingForwardScattering"));
 		a_data.CloudsLightingDensity = std::max(0.0f, timeOfDay("CloudsLightingDensity"));
-		// FO4: the billboard sizes stay zero; how the game keeps the bounds of the sun and moon quads is not known.
 	}
 
 	PerFrame GetCommonBufferData(bool a_enableEffect, float a_radianceLimit)
@@ -176,8 +212,16 @@ namespace
 			const float edgeSoftness = settingManager.GetValue<float>("EdgeSoftness", "PROCEDURALSUN");
 			const float glowCurve = std::max(minHaloFalloffFactor, settingManager.GetInterpolatedTimeOfDayValue("GlowCurve", "PROCEDURALSUN"));
 
-			// FO4: the disc and halo cosines and the disc radiance stay zero with the sun's billboard size.
 			const float diskRadius = std::min(size * 0.04f, 1.0f);
+			// FO4: without a valid disc mesh the shader must keep the game sun.
+			if (data.SunBillboardTan > 0.0f) {
+				const float angle = std::atan(diskRadius * data.SunBillboardTan);
+				data.ProceduralSunDiskCos = std::cos(angle);
+				data.ProceduralSunHaloCos = 1.0f / std::sqrt(1.0f + data.SunBillboardTan * data.SunBillboardTan);
+				const float reference = std::sin(DirectX::XMConvertToRadians(0.5f));
+				const float halfSin = std::sin(0.5f * angle);
+				data.ProceduralSunDiskRadiance = halfSin > 0.0f ? (reference * reference) / (halfSin * halfSin) : 0.0f;
+			}
 			// The old edge spanned softness^2 of the disc's squared radius, and the disc profile works in the same space
 			data.ProceduralSunEdgeSoftness = std::clamp(edgeSoftness * edgeSoftness, 0.01f, 1.0f);
 			data.ProceduralSunHaloFalloff = 100.0f / (std::max(1.0f - diskRadius * diskRadius, minHaloFalloffFactor) * glowCurve);
@@ -187,6 +231,64 @@ namespace
 
 		return data;
 	}
+}
+
+namespace
+{
+	RE::NiColor Desaturate(const RE::NiColor& a_color, float a_amount) noexcept
+	{
+		const float gray = (a_color.r + a_color.g + a_color.b) / 3.0f;
+		const auto channel = [&](float value) { return std::max(std::lerp(value, gray, a_amount), 0.0f); };
+		return { channel(a_color.r), channel(a_color.g), channel(a_color.b) };
+	}
+}
+
+RE::NiColor WorldSettings::ColorGrade::Apply(const RE::NiColor& a_color, float a_scale) const noexcept
+{
+	const auto power = [&](float value) {
+		const float v = std::max(value * a_scale, 0.0f);
+		return curve == 1.0f ? v : std::pow(v, curve);
+	};
+	const auto color = Desaturate({ power(a_color.r), power(a_color.g), power(a_color.b) }, desaturation);
+	const auto channel = [&](float v, float tint) { return std::lerp(v, 1.0f, filterAmount) * tint * intensity / a_scale; };
+	return { channel(color.r, filter.x), channel(color.g, filter.y), channel(color.b, filter.z) };
+}
+
+void WorldSettings::ApplySky(RE::Sky& a_sky, float a_sunlightScale, bool a_nightLight, float a_moonWeight) const noexcept
+{
+	if (!enableEffect || originalObjects)
+		return;
+	using enum RE::TESWeather::ColorTypes;
+	auto& colors = a_sky.skyColor;
+	const auto mean = [](const RE::NiColor& c) { return (c.r + c.g + c.b) / 3.0f; };
+	const auto scale = [](RE::NiColor& c, float amount) { c = { c.r * amount, c.g * amount, c.b * amount }; };
+	const float rawSun = mean(colors[kSunlight]);
+	const float sunScale = std::isfinite(a_sunlightScale) && a_sunlightScale > 1e-3f ? a_sunlightScale : 1.0f;
+	colors[kSunlight] = (a_nightLight ? nightLight : sunlight).Apply(colors[kSunlight], sunScale);
+	const float total = rawSun + mean(colors[kAmbient]);
+	const float sunShare = !interior && total > 1e-4f ? rawSun / total : 0.0f;
+	const float ratio = rawSun > 1e-4f ? mean(colors[kSunlight]) / rawSun : 1.0f;
+	scale(colors[kEffectLighting], std::clamp(std::lerp(ambient, ratio, sunShare), 0.25f, 8.0f));
+	// FO4 has low and high fog colours at both ends of the distance ramp.
+	for (auto index : { kFogNear, kFogFar, kFogHighNear, kFogHighFar })
+		colors[index] = fog.Apply(colors[index]);
+
+	if (!skyEnabled)
+		return;
+	colors[kSun] = sun.Apply(colors[kSun]);
+	ColorGrade litMoon = moon;
+	if (a_moonWeight > 0.0f) {
+		litMoon.intensity = std::lerp(moon.intensity, nightMoon.intensity, a_moonWeight);
+		litMoon.desaturation = std::lerp(moon.desaturation, nightMoon.desaturation, a_moonWeight);
+		litMoon.filter = float3::Lerp(moon.filter, nightMoon.filter, a_moonWeight);
+	}
+	// The moon texture receives MoonCurve in the sky shader. Its glare is only tinted here.
+	litMoon.curve = 1.0f;
+	colors[kMoonGlare] = litMoon.Apply(colors[kMoonGlare]);
+	scale(colors[kSunGlare], glare);
+	colors[kSkyUpper] = Desaturate(gradientTop.Apply(colors[kSkyUpper]), gradientDesaturation);
+	colors[kSkyLower] = Desaturate(gradientMiddle.Apply(colors[kSkyLower]), gradientDesaturation);
+	colors[kHorizon] = Desaturate(gradientHorizon.Apply(colors[kHorizon]), gradientDesaturation);
 }
 
 std::shared_ptr<const WorldSettings> WorldSettings::Get()
@@ -209,11 +311,60 @@ void WorldSettings::Publish(uint32_t a_frame, bool a_enableEffect, float a_radia
 	settings->previousWeatherID = effectManager.previousWeatherID;
 	settings->weatherBlend = commonData.weather[2];
 
+	const auto value = [&](std::string_view key, std::string_view group = "ENVIRONMENT") {
+		return settingManager.GetInterpolatedTimeOfDayValue(key, group);
+	};
+	const auto color = [&](std::string_view key, std::string_view group = "ENVIRONMENT") {
+		return settingManager.GetInterpolatedColorTimeOfDayValue(key, group);
+	};
+	const auto night = [&](std::string_view key, std::string_view group = "ENVIRONMENT") {
+		return settingManager.GetValue<TimeOfDayValue>(key, group)[TimeOfDayValue::Night];
+	};
+	const auto nightColor = [&](std::string_view key, std::string_view group) {
+		return settingManager.GetValue<ColorTimeOfDayValue>(key, group)[ColorTimeOfDayValue::Night];
+	};
+	settings->interior = commonData.eInteriorFactor != 0.0f;
+	if (a_enableEffect) {
+		settings->originalObjects = settingManager.GetValue<bool>("UseOriginalObjectsProcessing", "EFFECT");
+		settings->lighting = E11Lighting::Resolve(settingManager, settings->interior);
+		if (!settings->originalObjects)
+			settings->materials = E11Materials::Resolve(settingManager, settings->interior);
+	}
+	settings->sunlight = { value("DirectLightingCurve"), value("DirectLightingDesaturation"), value("DirectLightingIntensity"),
+		color("DirectLightingColorFilter"), value("DirectLightingColorFilterAmount") };
+	settings->nightLight = { night("DirectLightingCurve"), night("DirectLightingDesaturation"), night("DirectLightingIntensity"),
+		nightColor("DirectLightingColorFilter", "ENVIRONMENT"), night("DirectLightingColorFilterAmount") };
+	settings->ambient = value("AmbientLightingIntensity");
+	settings->ambientDesaturation = value("AmbientLightingDesaturation");
+	settings->fog = { value("FogColorCurve"), 0.0f, value("FogColorMultiplier"), color("FogColorFilter"), value("FogColorFilterAmount") };
+	settings->fogAmount = std::max(value("FogAmountMultiplier"), 1e-4f);
+	settings->fogPower = value("FogCurveMultiplier");
+	settings->fogDistanceFade = value("DistanceFade", "FOG");
+	settings->fogVerticalFade = value("VerticalFade", "FOG");
+	settings->fogDistanceColor = value("DistanceColorMultiplier", "FOG");
+	settings->fogVerticalColor = value("VerticalColorMultiplier", "FOG");
+	settings->fogSunIntensity = value("SunIntensity", "FOG");
+	settings->fogSunDesaturation = value("SunDesaturation", "FOG");
+	settings->fogSunFilter = color("SunColorFilter", "FOG");
+	settings->godrayIntensity = value("Intensity", "GAMEVOLUMETRICRAYS");
+	settings->filterGodrays = settingManager.GetValue<bool>("ApplyFilter", "GAMEVOLUMETRICRAYS");
+	settings->skyEnabled = settingManager.GetValue<bool>("Enable", "SKY");
+	settings->sun = { 1.0f, value("SunDesaturation", "SKY"), value("SunIntensity", "SKY"), color("SunColorFilter", "SKY") };
+	settings->moon = { value("MoonCurve", "SKY"), value("MoonDesaturation", "SKY"), value("MoonIntensity", "SKY"), color("MoonColorFilter", "SKY") };
+	settings->nightMoon = { night("MoonCurve", "SKY"), night("MoonDesaturation", "SKY"), night("MoonIntensity", "SKY"), nightColor("MoonColorFilter", "SKY") };
+	settings->glare = value("GlowIntensity", "SUNGLARE");
+	settings->cloudOpacity = value("CloudsOpacity", "SKY");
+	const float gradient = value("GradientIntensity", "SKY");
+	settings->gradientDesaturation = value("GradientDesaturation", "SKY");
+	settings->gradientTop = { value("GradientTopCurve", "SKY"), 0.0f, gradient * value("GradientTopIntensity", "SKY"), color("GradientTopColorFilter", "SKY") };
+	settings->gradientMiddle = { value("GradientMiddleCurve", "SKY"), 0.0f, gradient * value("GradientMiddleIntensity", "SKY"), color("GradientMiddleColorFilter", "SKY") };
+	settings->gradientHorizon = { value("GradientHorizonCurve", "SKY"), 0.0f, gradient * value("GradientHorizonIntensity", "SKY"), color("GradientHorizonColorFilter", "SKY") };
+
 	settings->pointLighting.curve = settingManager.GetInterpolatedTimeOfDayValue("PointLightingCurve", "ENVIRONMENT");
 	settings->pointLighting.desaturation = settingManager.GetInterpolatedTimeOfDayValue("PointLightingDesaturation", "ENVIRONMENT");
 	settings->pointLighting.intensity = settingManager.GetInterpolatedTimeOfDayValue("PointLightingIntensity", "ENVIRONMENT");
 
-	settings->perFrame = GetCommonBufferData(a_enableEffect, a_radianceLimit);
+	settings->perFrame = GetCommonBufferData(a_enableEffect && !settings->originalObjects, a_radianceLimit);
 
 	published.store(std::move(settings), std::memory_order_release);
 }

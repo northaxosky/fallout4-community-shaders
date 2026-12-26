@@ -1,9 +1,17 @@
 #pragma once
 
+#include "MaterialSettings.h"
+#include "RE/N/NiColor.h"
+#include "Render/PresetLighting.h"
 #include "Render/SharedFeatureData.h"
 
 #include <cstdint>
 #include <memory>
+
+namespace RE
+{
+	class Sky;
+}
 
 /** @brief One frame's preset values for the world hooks and shaders. Never changes once published, so any thread can keep it. */
 struct WorldSettings
@@ -15,6 +23,43 @@ struct WorldSettings
 		float desaturation = 0.0f;
 		float intensity = 1.0f;
 	};
+
+	struct ColorGrade
+	{
+		float curve = 1.0f;
+		float desaturation = 0.0f;
+		float intensity = 1.0f;
+		float3 filter{ 1.0f, 1.0f, 1.0f };
+		float filterAmount = 0.0f;
+
+		RE::NiColor Apply(const RE::NiColor& a_color, float a_scale = 1.0f) const noexcept;
+	};
+
+	ColorGrade sunlight, nightLight, moon, nightMoon, sun, fog, gradientTop, gradientMiddle, gradientHorizon;
+	float ambient = 1.0f;
+	float ambientDesaturation = 0.0f;
+	float gradientDesaturation = 0.0f;
+	float glare = 1.0f;
+	float cloudOpacity = 1.0f;
+	float fogAmount = 1.0f;
+	float fogPower = 1.0f;
+	float fogDistanceFade = 1.0f;
+	float fogVerticalFade = 1.0f;
+	float fogDistanceColor = 1.0f;
+	float fogVerticalColor = 1.0f;
+	float fogSunIntensity = 1.0f;
+	float fogSunDesaturation = 0.0f;
+	float3 fogSunFilter{ 1.0f, 1.0f, 1.0f };
+	float godrayIntensity = 1.0f;
+	bool filterGodrays = false;
+	bool skyEnabled = true;
+	bool interior = false;
+	bool originalObjects = false;
+	cs::render::PresetLighting lighting;
+	E11Materials::Settings materials;
+
+	// FO4 can call UpdateColors on a worker. Only the render thread reads the editable settings.
+	void ApplySky(RE::Sky& a_sky, float a_sunlightScale, bool a_nightLight, float a_moonWeight) const noexcept;
 
 	uint32_t frame = 0;  ///< Engine frame the values belong to
 	bool enableEffect = false;

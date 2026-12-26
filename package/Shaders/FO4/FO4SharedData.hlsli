@@ -40,6 +40,39 @@ namespace FO4SharedData
 		uint VanillaPBRLiveEnvironment;
 		uint ShaderFixesFlags;
 		uint EnabledGrassCollision;
+		float PresetAmbient;
+		float PresetCloudOpacity;
+		uint PresetSky;
+		float4 PostGrade;       // exposure scale, bloom scale, contrast, pivot
+		float4 PostOutput;      // saturation, output gamma, GT7, game tint
+		float4 PostVignette;    // focal length, height / squeezed width, power, reserved
+		float4 PresetLight;     // point curve, desaturation, intensity, Y- ambient desaturation
+		float4 PresetFog;       // amount, power, distance fade, vertical fade
+		float4 PresetFogColor;  // distance, vertical, sun intensity, sun desaturation
+		float4 PresetFogSun;    // sun tint, reserved
+		float4 PresetSkyTop;
+		float4 PresetSkyBottom;
+		float4 PresetWater;
+		float3 PresetDrops;
+		uint PresetMaterials;
+		int PresetReflections;
+		uint PresetPuddles;
+		float PresetCaustics;
+		float PresetRefraction;
+		float PresetPower;
+		float PresetFlatness;
+		float PresetDispersion;
+		int PresetDisplacement;
+		float PresetMotionBlur;
+		float PresetSplash;
+		uint PresetDropSamples;
+		uint PresetDropTexture;
+		uint PresetWaterSSR;
+		float PresetSpecular;
+		int PresetParallax;
+		float PresetVisor;
+		float PresetFlare;
+		float3 MaterialPadding;
 	};
 #if defined(FO4CS_SUBSTRATE) && (defined(TERRAIN_SHADOWS_FULLSCREEN_DEBUG) || defined(WATER_EFFECTS_FULLSCREEN_DEBUG) || defined(SKYLIGHTING_FULLSCREEN_DEBUG))
 	Texture2D<float4> DebugTexture : register(t61);
