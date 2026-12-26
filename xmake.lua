@@ -544,7 +544,7 @@ target("Effects11Tests", function()
         "tests/Effects11Tests.cpp",
         "tests/Effects11TestEngine.cpp",
         "tests/Effects11Tests.rc",
-        "features/Effects11/src/**.cpp|Effects11.cpp|Rays.cpp|SceneHandoff.cpp|Editor/Effects11Editor.cpp",
+        "features/Effects11/src/**.cpp|Effects11.cpp|Rays.cpp|Editor/Effects11Editor.cpp",
         "extern/community-shaders-shared/src/Profiler.cpp",
         "src/Utils/Bitmap.cpp",
         "src/Utils/FileSystem.cpp",
