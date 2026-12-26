@@ -170,43 +170,69 @@ namespace ENBExtender
 		return items;
 	}
 
-	static std::string ExtractAnnotation(const std::string& annotations, const std::string& name)
+	// Keep the spelling of values and binding names. In UI metadata, prefer
+	// the exact field and allow legacy casing without matching quoted labels.
+	static size_t FindField(const std::string& text, const std::string& name)
 	{
-		for (size_t pos = 0;;) {
-			pos = annotations.find(name, pos);
-			if (pos == std::string::npos)
-				return {};
-			size_t end = pos + name.size();
-			if ((pos > 0 && IsIdentChar(annotations[pos - 1])) ||
-				(end < annotations.size() && IsIdentChar(annotations[end]))) {
-				pos = end;
+		size_t fallback = text.npos;
+		for (size_t pos = 0; pos < text.size();) {
+			if (text[pos] == '"') {
+				++pos;
+				while (pos < text.size()) {
+					const char c = text[pos++];
+					if (c == '"')
+						break;
+					if (c == '\\' && pos < text.size())
+						++pos;
+				}
 				continue;
 			}
-			size_t eq = annotations.find('=', end);
-			if (eq == std::string::npos)
-				return {};
-			size_t vs = annotations.find_first_not_of(" \t", eq + 1);
-			if (vs == std::string::npos)
-				return {};
-			if (annotations[vs] == '"') {
-				std::string combined;
-				size_t cur = vs;
-				while (cur < annotations.size() && annotations[cur] == '"') {
-					size_t qe = annotations.find('"', cur + 1);
-					if (qe == std::string::npos)
-						return combined;
-					combined += annotations.substr(cur + 1, qe - cur - 1);
-					cur = qe + 1;
-					while (cur < annotations.size() && (annotations[cur] == ' ' || annotations[cur] == '\t'))
-						++cur;
-				}
-				return combined;
+			if (!IsIdentChar(text[pos])) {
+				++pos;
+				continue;
 			}
-			size_t ve = annotations.find_first_of(";>", vs);
-			std::string val = (ve != std::string::npos) ? annotations.substr(vs, ve - vs) : annotations.substr(vs);
-			Trim(val);
-			return val;
+			const auto start = pos;
+			while (pos < text.size() && IsIdentChar(text[pos]))
+				++pos;
+			if (pos - start != name.size())
+				continue;
+			const auto eq = text.find_first_not_of(" \t\r\n", pos);
+			if (eq == text.npos || text[eq] != '=')
+				continue;
+			if (text.compare(start, name.size(), name) == 0)
+				return eq;
+			if (fallback == text.npos && name.starts_with("UI") && _strnicmp(text.data() + start, name.c_str(), name.size()) == 0)
+				fallback = eq;
 		}
+		return fallback;
+	}
+
+	static std::string ExtractAnnotation(const std::string& annotations, const std::string& name)
+	{
+		const auto eq = FindField(annotations, name);
+		if (eq == std::string::npos)
+			return {};
+		size_t vs = annotations.find_first_not_of(" \t", eq + 1);
+		if (vs == std::string::npos)
+			return {};
+		if (annotations[vs] == '"') {
+			std::string combined;
+			size_t cur = vs;
+			while (cur < annotations.size() && annotations[cur] == '"') {
+				size_t qe = annotations.find('"', cur + 1);
+				if (qe == std::string::npos)
+					return combined;
+				combined += annotations.substr(cur + 1, qe - cur - 1);
+				cur = qe + 1;
+				while (cur < annotations.size() && (annotations[cur] == ' ' || annotations[cur] == '\t'))
+					++cur;
+			}
+			return combined;
+		}
+		size_t ve = annotations.find_first_of(";>", vs);
+		std::string val = (ve != std::string::npos) ? annotations.substr(vs, ve - vs) : annotations.substr(vs);
+		Trim(val);
+		return val;
 	}
 
 	// ConvertExtenderSyntax
@@ -327,46 +353,44 @@ namespace ENBExtender
 			Overlays::Manager::GetSingleton().TransformDefine(iniSection, iniKey, typeName, compiledVal);
 		}
 
-		if (!uiName.empty()) {
-			bool alreadyExists = std::any_of(uiDefines.begin(), uiDefines.end(),
-				[&](const Effect::UIDefineInfo& existing) { return existing.defineName == defineName; });
-			if (!alreadyExists) {
-				bool isInt = (typeName == "int");
-				Effect::UIDefineInfo info;
-				info.defineName = defineName;
-				info.displayName = uiName;
-				info.group = uiGroup;
-				info.type = typeName;
-				info.value = finalVal;
-				info.defaultValue = defaultVal;
-				info.widget = ann("UIWidget");
-				info.list = ann("UIList");
-
-				auto minStr = ann("UIMin"), maxStr = ann("UIMax");
-				if (!minStr.empty()) {
-					if (isInt)
-						info.intMin = SafeStoi(minStr);
-					else
-						info.floatMin = SafeStof(minStr);
-				}
-				if (!maxStr.empty()) {
-					if (isInt)
-						info.intMax = SafeStoi(maxStr);
-					else
-						info.floatMax = SafeStof(maxStr);
-				}
-				auto orderStr = ann("UIOrdering");
-				if (!orderStr.empty()) {
-					info.ordering = SafeStoi(orderStr);
-					info.hasExplicitOrdering = true;
-				}
-				info.annotations = annotations;
-				uiDefines.push_back(std::move(info));
-			}
-		}
-
 		result += "#define " + defineName + " " + (compiledVal.empty() ? finalVal : compiledVal) + "\n";
-		result += "string __uidef_" + defineName + ";\n";
+		if (!uiName.empty()) {
+			bool isInt = (typeName == "int");
+			Effect::UIDefineInfo info;
+			info.defineName = defineName;
+			info.displayName = uiName;
+			info.group = uiGroup;
+			info.type = typeName;
+			info.value = finalVal;
+			info.defaultValue = defaultVal;
+			info.widget = ann("UIWidget");
+			info.list = ann("UIList");
+
+			auto minStr = ann("UIMin"), maxStr = ann("UIMax");
+			if (!minStr.empty()) {
+				if (isInt)
+					info.intMin = SafeStoi(minStr);
+				else
+					info.floatMin = SafeStof(minStr);
+			}
+			if (!maxStr.empty()) {
+				if (isInt)
+					info.intMax = SafeStoi(maxStr);
+				else
+					info.floatMax = SafeStof(maxStr);
+			}
+			auto orderStr = ann("UIOrdering");
+			if (!orderStr.empty()) {
+				info.ordering = SafeStoi(orderStr);
+				info.hasExplicitOrdering = true;
+			}
+			info.annotations = annotations;
+			// Only the declaration in the active branch survives preprocessing.
+			// Two branches may give the same macro different labels or defaults.
+			info.marker = std::format("__uidef_{}_{}", uiDefines.size(), defineName);
+			result += "string " + info.marker + ";\n";
+			uiDefines.push_back(std::move(info));
+		}
 		return true;
 	}
 
@@ -603,6 +627,55 @@ namespace ENBExtender
 		return types.count(s) > 0;
 	}
 
+	// FX11 may reorder globals by type. Split the preprocessed declarations
+	// at their terminators, including adjacent controls and multiline annotations.
+	static bool NextDeclaration(std::string_view& source, std::string& line)
+	{
+		line.clear();
+		bool quoted = false, annotation = false, assigned = false;
+		int braces = 0;
+		while (!source.empty()) {
+			const char c = source.front();
+			source.remove_prefix(1);
+			if (quoted) {
+				line += c;
+				if (c == '\\' && !source.empty()) {
+					line += source.front();
+					source.remove_prefix(1);
+				} else if (c == '"') {
+					quoted = false;
+				}
+				continue;
+			}
+			if (c == '#') {
+				auto end = source.find('\n');
+				source.remove_prefix(end == source.npos ? source.size() : end);
+				continue;
+			}
+			if (c == '"')
+				quoted = true;
+			else if (c == '{')
+				++braces;
+			else if (c == '}' && braces && --braces == 0) {
+				line.clear();
+				annotation = assigned = false;
+				continue;
+			}
+			if (braces)
+				continue;
+			if (c == '=' && !annotation)
+				assigned = true;
+			else if (c == '<' && !assigned)
+				annotation = true;
+			else if (c == '>')
+				annotation = false;
+			else if (c == ';' && !annotation)
+				return true;
+			line += c == '\r' || c == '\n' ? ' ' : c;
+		}
+		return false;
+	}
+
 	void ParseSourceGroupScopes(const std::string& preprocessedSource, Effect& effect)
 	{
 		effect.sourceGroupMap.clear();
@@ -610,15 +683,15 @@ namespace ENBExtender
 		std::vector<std::string> groupStack;
 		int declarationIndex = 0;
 
-		std::istringstream stream(preprocessedSource);
+		std::string_view source(preprocessedSource);
 		std::string line;
 
-		while (std::getline(stream, line)) {
+		while (NextDeclaration(source, line)) {
 			size_t firstNonSpace = line.find_first_not_of(" \t");
 			if (firstNonSpace == std::string::npos || line[firstNonSpace] == '#')
 				continue;
 
-			if (line.find("UIGroupBegin") != std::string::npos) {
+			if (IsTruthy(ExtractAnnotation(line, "UIGroupBegin"))) {
 				std::string groupName;
 				size_t gt = line.rfind('>');
 				size_t q1 = (gt != std::string::npos) ? line.find('"', gt) : std::string::npos;
@@ -640,7 +713,7 @@ namespace ENBExtender
 				continue;
 			}
 
-			if (line.find("UIGroupEnd") != std::string::npos) {
+			if (IsTruthy(ExtractAnnotation(line, "UIGroupEnd"))) {
 				if (!groupStack.empty())
 					groupStack.pop_back();
 				continue;
@@ -829,7 +902,8 @@ namespace ENBExtender
 			return false;
 		}
 
-		out.widgetType = ParseWidgetType(get("UIWidget"));
+		const auto widget = get("UIWidget");
+		out.widgetType = ParseWidgetType(widget);
 
 		if (out.type == Effect::UIVariableType::Float || out.type == Effect::UIVariableType::Float2 ||
 			out.type == Effect::UIVariableType::Float3 || out.type == Effect::UIVariableType::Float4) {
@@ -846,6 +920,8 @@ namespace ENBExtender
 			s = get("UIMax");
 			if (!s.empty())
 				out.intMax = SafeStoi(s, out.intMax);
+			if (widget.empty() && !get("UIList").empty())
+				out.widgetType = Effect::UIWidgetType::Dropdown;
 			if (out.widgetType == Effect::UIWidgetType::Dropdown) {
 				s = get("UIList");
 				if (!s.empty())
@@ -934,6 +1010,10 @@ namespace ENBExtender
 
 	void InsertUIDefines(Effect& effect)
 	{
+		std::erase_if(effect.uiDefines, [&](const auto& def) {
+			auto* marker = effect.GetEffect()->GetVariableByName(def.marker.c_str());
+			return !marker || !marker->IsValid();
+		});
 		int fallbackOrder = -static_cast<int>(effect.uiDefines.size());
 		for (const auto& def : effect.uiDefines) {
 			Effect::UIVariable uiVar = {};
@@ -943,7 +1023,7 @@ namespace ENBExtender
 			uiVar.ordering = def.ordering;
 			uiVar.isDefine = true;
 
-			auto it = effect.sourceOrderMap.find("__uidef_" + def.defineName);
+			auto it = effect.sourceOrderMap.find(def.marker);
 			uiVar.sourceOrder = (it != effect.sourceOrderMap.end()) ? it->second : fallbackOrder++;
 
 			if (def.type == "bool") {
@@ -956,7 +1036,7 @@ namespace ENBExtender
 				uiVar.defaultIntValue = SafeStoi(def.defaultValue);
 				uiVar.intMin = def.intMin;
 				uiVar.intMax = def.intMax;
-				uiVar.widgetType = ParseWidgetType(def.widget);
+				uiVar.widgetType = def.widget.empty() && !def.list.empty() ? Effect::UIWidgetType::Dropdown : ParseWidgetType(def.widget);
 				if (uiVar.widgetType == Effect::UIWidgetType::Dropdown && !def.list.empty())
 					uiVar.dropdownItems = ParseDropdownList(def.list);
 				else if (uiVar.widgetType == Effect::UIWidgetType::Quality) {
@@ -1275,7 +1355,7 @@ namespace ENBExtender
 
 		std::ifstream file(fullPath, std::ios::binary | std::ios::ate);
 		if (!file.is_open()) {
-			L->debug("[ENBEXTENDER] Include file not found: '{}' (resolved: '{}')", std::string(name), Util::PathHelpers::ToUtf8(fullPath));
+			L->warn("[ENBEXTENDER] Skipping missing include '{}' in '{}'", std::string(name), iniSection);
 			auto* buf = new char[1];
 			buf[0] = '\n';
 			*ppData = buf;
