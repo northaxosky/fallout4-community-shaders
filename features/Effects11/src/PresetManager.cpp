@@ -305,18 +305,73 @@ std::string PresetManager::GetDefaultPresetId() const
 	return it != presets.end() ? it->id : kLegacyPresetId;
 }
 
-// FO4: without unified packs every library folder is the preset root and its name is the id.
-void PresetManager::ScanLibraryDirectory(const std::filesystem::path& relativePath, std::vector<PresetInfo>& out)
+// FO4: the feature selector reads only the Effects11 backend of Skyrim's unified packs.
+std::filesystem::path PresetManager::ResolveEffects11Root(const std::filesystem::path& packRoot, std::string& displayName)
+{
+	auto manifestName = packRoot.filename();
+	manifestName += ".json";
+	if (!std::filesystem::exists(packRoot / manifestName))
+		manifestName = "preset.json";
+	const auto manifestPath = ResolveAssetPath(packRoot, manifestName);
+	if (manifestPath.empty())
+		return {};
+
+	std::filesystem::path preferredRoot;
+	if (const auto manifest = Util::FileHelpers::ReadJsonFile(manifestPath, "preset pack manifest"); manifest && manifest->is_object()) {
+		if (const auto backends = manifest->find("backends"); backends != manifest->end() && backends->is_object()) {
+			if (const auto enabled = backends->find("effects11"); enabled != backends->end() && enabled->is_boolean() && !enabled->get<bool>())
+				return {};
+		}
+		if (const auto name = manifest->find("name"); name != manifest->end() && name->is_string() && !name->get_ref<const std::string&>().empty())
+			displayName = name->get<std::string>();
+		if (const auto effects = manifest->find("effects11"); effects != manifest->end() && effects->is_object()) {
+			if (const auto path = effects->find("path"); path != effects->end() && path->is_string()) {
+				const auto& text = path->get_ref<const std::string&>();
+				if (!text.contains('\0') && !text.contains(':'))
+					preferredRoot = ResolveAssetPath(packRoot, Util::PathHelpers::FromUtf8(text));
+			}
+		}
+	}
+
+	// Classic ENB drops put enbseries at the pack root instead of effects11/.
+	for (const auto& root : { preferredRoot, ResolveAssetPath(packRoot, "effects11"), packRoot }) {
+		std::string reason;
+		if (root.empty() || !ValidateLibraryPreset(root, reason))
+			continue;
+		// FO4: keep the manifest, backend and its entry files under the pack even through links.
+		const auto series = ResolveAssetPath(root, kEnbSeriesDirName);
+		if (series.empty() || ResolveAssetPath(root, kEnbSeriesIniName).empty())
+			continue;
+		const auto& shaders = std::filesystem::is_regular_file(series / kRequiredEffectFile) ? series : root;
+		if (!ResolveAssetPath(shaders, kRequiredEffectFile).empty())
+			return root;
+	}
+	return {};
+}
+
+void PresetManager::ScanLibraryDirectory(const std::filesystem::path& relativePath, bool unifiedPacks, std::vector<PresetInfo>& out)
 {
 	for (const auto& folder : Util::PathHelpers::ListCommunityShaderEntries(relativePath, true)) {
 		const auto packName = Util::PathHelpers::ToUtf8(folder.filename());
-
 		PresetInfo info;
-		info.id = packName;
+		info.id = unifiedPacks ? std::string(kUnifiedPackIdPrefix) + packName : packName;
 		info.displayName = packName;
-		info.rootPath = folder;
-		info.isLegacy = false;
-		info.valid = ValidateLibraryPreset(folder, info.invalidReason);
+		info.isUnifiedPack = unifiedPacks;
+		try {
+			if (unifiedPacks) {
+				if (ResolveAssetPath(folder.parent_path(), folder.filename()).empty())
+					continue;
+				info.rootPath = ResolveEffects11Root(folder, info.displayName);
+				if (info.rootPath.empty())
+					continue;
+			} else {
+				info.rootPath = folder;
+				info.valid = ValidateLibraryPreset(folder, info.invalidReason);
+			}
+		} catch (const std::filesystem::filesystem_error& error) {
+			L->warn("[Effects11] Could not inspect preset '{}': {}", packName, error.what());
+			continue;
+		}
 		out.push_back(std::move(info));
 	}
 }
@@ -331,7 +386,6 @@ void PresetManager::DiscoverPresets()
 		presets.size(), FormatPresetIdForLog(activePresetId));
 }
 
-// FO4: only Legacy and the Effects11 library are scanned; F4CS has no unified preset library.
 std::vector<PresetManager::PresetInfo> PresetManager::ScanPresets() const
 {
 	Util::FileHelpers::EnsureDirectoryExists(Util::PathHelpers::GetEffects11PresetsRealPath());
@@ -348,9 +402,18 @@ std::vector<PresetManager::PresetInfo> PresetManager::ScanPresets() const
 		legacy.rootPath = GetLegacyENBSeriesIniPath().parent_path();
 	found.push_back(std::move(legacy));
 
-	ScanLibraryDirectory(Util::PathHelpers::kEffects11PresetsSubdir, found);
+	ScanLibraryDirectory(Util::PathHelpers::kEffects11PresetsSubdir, false, found);
+	ScanLibraryDirectory("Presets", true, found);
 
-	// Keep Legacy first; sort library entries by display name.
+	// FO4: one selector lists both libraries. Distinguish packs with the same display name.
+	std::map<std::string, size_t> names;
+	for (const auto& preset : found)
+		++names[Util::ToLower(preset.displayName)];
+	for (auto& preset : found)
+		if (preset.isUnifiedPack && names[Util::ToLower(preset.displayName)] > 1)
+			preset.displayName += std::format(" ({})", preset.id);
+
+	// Keep Legacy first and sort the other entries by display name.
 	std::sort(found.begin() + 1, found.end(), [](const PresetInfo& a, const PresetInfo& b) {
 		return a.displayName < b.displayName;
 	});
@@ -413,8 +476,12 @@ std::filesystem::path PresetManager::GetOverridesFolder() const
 	if (user.empty())
 		return {};
 	const auto root = user / "FO4CommunityShaders" / "Effects11" / "Overrides";
-	if (const auto libraryRoot = GetActiveLibraryRoot(); !libraryRoot.empty())
+	if (const auto libraryRoot = GetActiveLibraryRoot(); !libraryRoot.empty()) {
+		// FO4: the override belongs to the pack, even when several packs use an effects11/ subfolder.
+		if (activePresetId.starts_with(kUnifiedPackIdPrefix))
+			return root / "Presets" / Util::PathHelpers::FromUtf8(std::string_view(activePresetId).substr(kUnifiedPackIdPrefix.size()));
 		return root / "Effects11" / libraryRoot.filename();
+	}
 	return root / (UseDataFolder() ? "Data" : "Game");
 }
 
@@ -446,7 +513,7 @@ bool PresetManager::SetActivePreset(const std::string& id)
 	return true;
 }
 
-bool PresetManager::ReloadActive()
+bool PresetManager::LoadActive(bool redirected)
 {
 	// SettingManager::Load() reinitializes WeatherManager via ReloadAllWeatherSettings().
 	// EffectManager::Apply() unloads/recompiles ENB FX only, not the CS shader cache.
@@ -457,8 +524,12 @@ bool PresetManager::ReloadActive()
 		effects.Apply();
 	};
 	const auto series = GetENBSeriesPath();
-	if (effects.IsPresetLoaded() && !loadedSeries.empty() && loadedSeries == series)
-		return effects.Reload(load, switchError);
+	if (effects.IsPresetLoaded() && !loadedSeries.empty() && (redirected || loadedSeries == series)) {
+		if (!effects.Reload(load, switchError))
+			return false;
+		loadedSeries = series;
+		return true;
+	}
 	// First load and a switch to another preset have their own failure handling.
 	loadedSeries.clear();
 	if (!effects.RunLoad(load))
@@ -516,13 +587,24 @@ bool PresetManager::Rescan()
 	switchError.clear();
 	auto found = ScanPresets();
 	const auto active = std::ranges::find(found, activePresetId, &PresetInfo::id);
-	if (active == found.end() || !active->valid) {
+	const auto* previous = FindPreset(activePresetId);
+	// FO4: a manifest edit can redirect the active pack without changing its id.
+	const bool redirected = previous && previous->isUnifiedPack && active != found.end() && previous->rootPath != active->rootPath;
+	if (active == found.end() || !active->valid || redirected) {
 		// The edits belong to the preset that is going away, so they are saved while its paths still resolve
 		if (EffectManager::GetSingleton().HasPresetValues() && !Overlays::Manager::GetSingleton().SavePreset()) {
-			switchError = "The active preset is no longer on disk and its unsaved changes could not be saved.";
+			switchError = "The active preset could not be saved, so the preset list was not updated.";
 			L->error("[Effects11] {}", switchError);
 			return false;
 		}
+	}
+	if (redirected && EffectManager::GetSingleton().IsPresetLoaded() && loadedSeries == GetENBSeriesPath()) {
+		// Restore both the live shaders and the directory they came from if the new backend does not compile.
+		presets.swap(found);
+		if (LoadActive(true))
+			return true;
+		presets.swap(found);
+		return false;
 	}
 	presets = std::move(found);
 	discovered = true;
@@ -532,7 +614,7 @@ bool PresetManager::Rescan()
 	L->info("[Effects11] Found {} preset(s); active='{}'", presets.size(), FormatPresetIdForLog(activePresetId));
 	// A preset that appeared under the active name, or that did not load before, is loaded as well
 	const auto* current = FindPreset(activePresetId);
-	if (activePresetId == previousId && (EffectManager::GetSingleton().HasPresetValues() || !current || !current->valid))
+	if (!redirected && activePresetId == previousId && (EffectManager::GetSingleton().HasPresetValues() || !current || !current->valid))
 		return false;
 	ReloadActive();
 	return true;

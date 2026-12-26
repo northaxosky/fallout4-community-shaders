@@ -4,6 +4,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -42,13 +43,14 @@ private:
 	bool dirty = false;
 };
 
-/** @brief Resolves the active ENBSeries root: the Legacy install or a library preset.
+/** @brief Resolves the active ENBSeries root: the Legacy install, a library preset or a unified pack.
  *  Hotswap only redirects the paths it returns, so the Legacy install is never copied or modified. */
 class PresetManager
 {
 public:
 	/** @brief Empty string identifies the Legacy (root / Data) install. */
 	static constexpr const char* kLegacyPresetId = "";
+	static constexpr std::string_view kUnifiedPackIdPrefix = "pack:";
 
 	static constexpr const char* kEnbSeriesDirName = "enbseries";
 	static constexpr const char* kEnbSeriesIniName = "enbseries.ini";
@@ -58,12 +60,13 @@ public:
 	/** @brief One discovered preset, valid or not. */
 	struct PresetInfo
 	{
-		std::string id;  ///< Empty for Legacy; folder name for library
+		std::string id;  ///< Empty for Legacy, folder name for the library, pack:<folder> for a unified pack.
 		std::string displayName;
 		std::filesystem::path rootPath;  ///< Contains enbseries.ini + enbseries/
 		bool valid = true;
 		std::string invalidReason;
 		bool isLegacy = false;
+		bool isUnifiedPack = false;
 	};
 
 	static PresetManager& GetSingleton();
@@ -78,15 +81,15 @@ public:
 	std::filesystem::path GetENBSeriesIniPath() const;
 
 	// FO4: the active preset's overrides sit under Documents/My Games/<save folder>/F4SE/FO4CommunityShaders/Effects11/Overrides as
-	// Game, Data or Effects11/<preset folder>: that path plus ".ini" is the overrides file, and the folder itself holds the user's overlay files.
+	// Game, Data, Effects11/<folder> or Presets/<pack>. Add ".ini" for the overrides file. The folder holds the overlay files.
 	std::filesystem::path GetOverridesFolder() const;
 	PresetOverrides& GetOverrides() { return overrides; }
 	void LoadOverrides();
 
-	/** @brief Rescans Legacy and library folders and repairs an invalid active selection. */
+	/** @brief Rescans Legacy, library and unified pack folders and repairs an invalid active selection. */
 	void DiscoverPresets();
 	/**
-	 * @brief Lists Legacy first (invalid when not installed), then library presets, sorted by name.
+	 * @brief Lists Legacy first (invalid when not installed), then library presets and unified packs sorted by name.
 	 *        Leaves the discovered list and the selection alone.
 	 */
 	std::vector<PresetInfo> ScanPresets() const;
@@ -123,7 +126,7 @@ public:
 	const std::string& GetSwitchError() const { return switchError; }
 
 	/** @brief Reloads settings and weather and recompiles ENB FX for the active preset. @return False when it did not load. */
-	bool ReloadActive();
+	bool ReloadActive() { return LoadActive(false); }
 
 	// FO4: addition for the feature page.
 	/** @brief Looks for presets on disk again. When the active one is gone its edits are saved and the default is loaded. @return Whether a preset was loaded. */
@@ -153,8 +156,12 @@ private:
 	const PresetInfo* FindPreset(const std::string& id) const;
 	/** @brief Keeps a valid selection, else applies SelectDefaultPreset. */
 	void EnsureDefaultSelection();
+	/** @brief Keeps the current shaders until a replacement for the same preset loads successfully. */
+	bool LoadActive(bool redirected);
+	/** @brief The pack's Effects11 payload, or an empty path when it has none. */
+	static std::filesystem::path ResolveEffects11Root(const std::filesystem::path& packRoot, std::string& displayName);
 	/** @brief Adds each preset folder under a CommunityShaders subfolder, across the VFS and real mod roots. */
-	static void ScanLibraryDirectory(const std::filesystem::path& relativePath, std::vector<PresetInfo>& out);
+	static void ScanLibraryDirectory(const std::filesystem::path& relativePath, bool unifiedPacks, std::vector<PresetInfo>& out);
 
 	std::vector<PresetInfo> presets;
 	PresetOverrides overrides;
