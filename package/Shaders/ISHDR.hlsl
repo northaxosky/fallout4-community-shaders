@@ -6,6 +6,7 @@
 typedef VS_OUTPUT PS_INPUT;
 
 #	ifdef BLEND
+#		include "FO4/CinematicExposure.hlsli"
 // Rows the stock layout keeps but the code never reads.
 cbuffer ISHDRConstants : register(b2)
 {
@@ -248,9 +249,7 @@ float4 main(PS_INPUT input) : SV_Target0
 		bloom = BloomTexture.Sample(BloomSampler, sceneUV * BloomUvScale).xyz;
 	float adaptedLuminance = Avg.Sample(AvgSampler, input.TexCoord).x;
 
-	float exposure = Param.z / (adaptedLuminance + 0.001);
-	exposure = exposure < Param.y ? Param.y : exposure;
-	exposure = Param.x < exposure ? Param.x : exposure;
+	float exposure = CinematicExposure(adaptedLuminance, Param.xyz);
 
 #		ifdef FO4_POST_PROCESSING
 	float meterTarget;
