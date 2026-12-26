@@ -94,7 +94,7 @@ namespace
 			{ "FO4/ScreenSpaceGI/Preset.cs.hlsl", "cs_5_0", { { "THREE_QUARTER_RES", "" } }, { Toggle("TEMPORAL_DENOISER"), Toggle("GI") } },
 			{ "FO4/ScreenSpaceGI/Working.cs.hlsl", "cs_5_0", { { "SSGI_HISTORY", "" } }, { kScreenSpaceGIAxes[0], Toggle("TEMPORAL_DENOISER"), Toggle("GI") } },
 			{ "FO4/ScreenSpaceGI/Working.cs.hlsl", "cs_5_0", { { "THREE_QUARTER_RES", "" } }, { { { { "SSGI_HISTORY", "" } }, { { "SSGI_BLUR", "" } } }, Toggle("TEMPORAL_DENOISER"), Toggle("GI") } },
-			{ "FO4/ScreenSpaceGI/Pyramid.cs.hlsl", "cs_5_0", {}, { { { { "SSGI_DEPTH", "" }, { "LINEAR_FILTER", "" } }, { { "SSGI_RADIANCE", "" } }, { { "SSGI_NORMALS", "" } } } } },
+			{ "FO4/ScreenSpaceGI/Pyramid.cs.hlsl", "cs_5_0", {}, { { {}, { { "HALF_RES", "" } }, { { "QUARTER_RES", "" } }, { { "THREE_QUARTER_RES", "" } } }, { { { "SSGI_DEPTH", "" }, { "LINEAR_FILTER", "" } }, { { "SSGI_RADIANCE", "" } }, { { "SSGI_NORMALS", "" } } } } },
 			{ "FO4/ScreenSpaceGI/Resolve.cs.hlsl" },
 			{ "FO4/SubsurfaceScattering/LayersCS.hlsl" },
 			{ "FO4/PostProcessing/Accumulate.cs.hlsl" },
