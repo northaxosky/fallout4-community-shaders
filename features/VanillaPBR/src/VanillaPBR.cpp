@@ -6,6 +6,7 @@
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBindings.h"
+#include "Render/GBufferViews.h"
 #include "Render/ShaderFamilyDescriptor.h"
 #include "Render/SharedData.h"
 #include "Render/SharedDataLayout.h"
@@ -86,11 +87,8 @@ namespace cs::features
 
 	void VanillaPBR::BindDirectInputs(ID3D11DeviceContext* a_context) const
 	{
-		using RE::BSGraphics::RenderTargetID;
-		// The light passes run after the prepass, so the target is no longer an RTV.
-		auto* environment = _table ? engine::GetRenderTargetSRV(RenderTargetID::kGBufferEnvironment) : nullptr;
 		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrEnvmapTableSlot.first, 1, &_table);
-		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrEnvironmentSlot.first, 1, &environment);
+		engine::BindGBufferEnvironmentView(a_context);
 	}
 
 	bool VanillaPBR::ValidateInjectionPrerequisites(std::string& a_error)

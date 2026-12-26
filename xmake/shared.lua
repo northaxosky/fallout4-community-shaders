@@ -62,7 +62,9 @@ function main(target)
             "features/Volumetric Shadows/Shaders/VolumetricShadows/VolumetricShadows.hlsli",
             "features/Water Effects/Shaders/WaterEffects/watercaustics.dds",
             "features/Water Effects/Shaders/WaterEffects/WaterCaustics.hlsli",
-            "features/Water Effects/Shaders/WaterEffects/WaterParallax.hlsli"
+            "features/Water Effects/Shaders/WaterEffects/WaterParallax.hlsli",
+            "features/Wetness Effects/Shaders/WetnessEffects/optimized-ggx.hlsli",
+            "features/Wetness Effects/Shaders/WetnessEffects/WetnessEffects.hlsli"
         },
         sources = {
             "src/Profiler.h",

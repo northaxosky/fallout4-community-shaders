@@ -633,7 +633,7 @@ namespace
 		if (!tiled)
 			return error;
 		if (BindPoint(tiled.Get(), "VanillaPBR::EnvmapTableTexture") != cs::render::kVanillaPbrEnvmapTableSlot ||
-			BindPoint(tiled.Get(), "VanillaPBR::EnvironmentGBufferTexture") != cs::render::kVanillaPbrEnvironmentSlot)
+			BindPoint(tiled.Get(), "FO4GBufferViews::Environment") != cs::render::kGBufferEnvironmentSlot)
 			return "DFTiledLighting: ABI slot mismatch";
 		const auto detail = Reflect(a_root, "FO4/VanillaPBR/BlurDetailCS.hlsl", vpbr::kBlurMatchShaderDefines, "cs_5_0", error);
 		if (!detail)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Wetness Effects: new feature. Rain wets surfaces per pixel: covered spots stay dry, flat ground gathers puddles with ripples and splashes, walls carry running water and shores stay wet. Puddles, painted ones included, reflect the scene like water. Held items, metal and clothes keep their own finish under the rain.
 - Sky Sync: in a cell with a north rotation, such as a sky-lit interior, light and shadows come from the sun again.
 - Grass Collision: new feature. Grass bends under the player and nearby actors and eases back after they pass.
 - Hair Specular: new feature. Opaque hair gets Marschner highlights, light passing through strands, screen-space self-shadowing, and ambient and Screen Space GI bounce light that follow the strands.

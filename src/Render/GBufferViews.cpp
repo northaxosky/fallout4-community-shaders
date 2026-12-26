@@ -19,4 +19,10 @@ namespace cs::engine
 		};
 		BindInjectionShaderResources(a_context, render::kGBufferViewSlot.first, render::kGBufferViewSlot.count, views.data());
 	}
+
+	void BindGBufferEnvironmentView(ID3D11DeviceContext* a_context) noexcept
+	{
+		auto* environment = GetRenderTargetSRV(RE::BSGraphics::RenderTargetID::kGBufferEnvironment);
+		BindInjectionShaderResources(a_context, render::kGBufferEnvironmentSlot.first, 1, &environment);
+	}
 }

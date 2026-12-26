@@ -38,6 +38,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Light Limit Fix](LightLimitFix.md)
 - [Vanilla PBR](VanillaPBR.md)
 - [WaterEffects](WaterEffects.md)
+- [Wetness Effects](WetnessEffects.md)
 - [Unified Water](UnifiedWater.md)
 - [Performance Overlay](PerformanceOverlay.md)
 - [Terrain Shadows](TerrainShadows.md)

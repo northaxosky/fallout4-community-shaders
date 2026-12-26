@@ -6,7 +6,7 @@
 
 namespace cs::feature_config
 {
-	inline constexpr std::array<std::string_view, 30> kAllFeatureKeys{
+	inline constexpr std::array<std::string_view, 31> kAllFeatureKeys{
 		"ScreenSpaceGI",
 		"SubsurfaceScattering",
 		"HairSpecular",
@@ -16,6 +16,7 @@ namespace cs::feature_config
 		"DynamicCubemaps",
 		"ImageBasedLighting",
 		"WaterEffects",
+		"WetnessEffects",
 		"UnifiedWater",
 		"ScreenSpaceShadows",
 		"TerrainShadows",

@@ -24,6 +24,7 @@
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBuffer.h"
 #include "Render/FrameState.h"
+#include "Render/GBufferViews.h"
 #include "Render/RenderHooks.h"
 #include "Render/RenderTargetFormats.h"
 #include "Render/RendererContext.h"
@@ -267,6 +268,8 @@ namespace cs::features
 		}
 		ID3D11ShaderResourceView* cube = Operational() ? cs::engine::GetSkyReflectionCubeSRV() : nullptr;
 		cs::engine::BindInjectionShaderResources(a_context, kEngineCubePSSlot, 1, &cube);
+		// The reflection blur finds puddles by the prepass reflection mask.
+		cs::engine::BindGBufferEnvironmentView(a_context);
 	}
 
 	ID3D11ShaderResourceView* DynamicCubemaps::GetEnvironmentSRV() const noexcept

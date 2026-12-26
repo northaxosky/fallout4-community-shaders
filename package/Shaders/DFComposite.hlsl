@@ -9,6 +9,7 @@
 #include "Common/DeferredContracts.hlsli"
 #include "FO4/SkylightingConsumer.hlsli"
 #include "FO4/SphereMapNormal.hlsli"
+#include "FO4/WetnessEffectsConsumer.hlsli"
 #if defined(VANILLA_PBR) || defined(VANILLA_PBR_FULLSCREEN_DEBUG)
 #	include "FO4/VanillaPBR.hlsli"
 #endif
@@ -426,7 +427,7 @@ PS_OUTPUT main(PS_INPUT input)
 		mipLevel = pos.z * 0.001953125 + mipLevel;
 		float arraySlice = floor(matSliceFloat * 255.0 - 1.0);
 		iblColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, shadingData.z, g_tIBLProbeCube, g_sIBLProbeCube,
-			reflWorld, mipLevel, arraySlice, WorldWetnessAndRainTransition.y, pos.xyz, normalView, shadingData.x);
+			reflWorld, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, matRaw), pos.xyz, normalView, shadingData.x);
 	} else {
 		iblColor = float3(0, 0, 0);
 	}
@@ -438,6 +439,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 uvClamped = min(uv, VPOSOffset_row5.xy);
 #	endif
 	float4 litRaw = g_tLitScene.Sample(g_sLitScene, uvClamped);
+	litRaw.xyz = FO4Wetness::ScreenReflection(litRaw.xyz, SSLRParams0.x, ambientPairSum, matRaw.x);
 	float litAlpha = min(litRaw.w * SSLRParams1.z, 1.0);
 	float3 iblLitBlend = lerp(iblColor,
 		litRaw.xyz * SSLRParams0.x,
@@ -762,7 +764,7 @@ PS_OUTPUT main(PS_INPUT input)
 		mipLevel = positionView.z * 0.001953125 + mipLevel;
 		float arraySlice = floor(material.y * 255.0 - 1.0);
 		iblColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, shadingData.z, g_tIblProbeCube, g_sIblProbeCube,
-			reflectionWorld, mipLevel, arraySlice, WorldWetnessAndRainTransition.y, positionView, normalView,
+			reflectionWorld, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, material), positionView, normalView,
 			shadingData.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, output.color = environmentDebug; return output);
@@ -864,6 +866,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float2 litSceneUv = min(uv, SunColor_row3.xy);
 		float4 litScene = g_tLitScene.Sample(g_sLitScene, litSceneUv);
 #	endif
+		litScene.xyz = FO4Wetness::ScreenReflection(litScene.xyz, SSLRParams0.x, ambientPair, material.x);
 		float litAlpha = min(litScene.w * SSLRParams1.z, 1.0);
 		float3 iblLitBlend = lerp(
 			iblColor, litScene.xyz * SSLRParams0.x, litAlpha);
@@ -1160,7 +1163,8 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 	float roughFactor = min(1.0 / rsqrt(saturate(surface.x - 0.3)), 1.0);
 	glossFactor *= roughFactor;
 #	endif
-	float2 material = materialTexture.SampleLevel(materialSampler, coordinate, 0.0).yz;
+	float4 materialSample = materialTexture.SampleLevel(materialSampler, coordinate, 0.0);
+	float2 material = materialSample.yz;
 #	if !FOGSTACK
 	float gloss = material.y * material.y * 50.0;
 	FO4_HAIR_NO_REFLECTION(surface.z, gloss);
@@ -1184,7 +1188,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		mipLevel = viewPosition.z * 0.001953125 + mipLevel;
 		float arraySlice = floor(material.x * 255.0 - 1.0);
 		environment = SAMPLE_MATERIAL_ENVIRONMENT(position.xy, surface.z, environmentTexture, environmentSampler,
-			environmentCoordinate, mipLevel, arraySlice, WorldWetnessAndRainTransition.y, viewPosition, normal,
+			environmentCoordinate, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample), viewPosition, normal,
 			surface.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
@@ -1397,7 +1401,8 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 	}
 #	endif
 
-	float2 prm = TexParam.SampleLevel(SampParam, uv, 0).yz;
+	float4 paramSample = TexParam.SampleLevel(SampParam, uv, 0);
+	float2 prm = paramSample.yz;
 
 	float3 cube = 0.0;
 	if (prm.x > 0.5 / 255.0) {
@@ -1422,7 +1427,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 		float idx = floor(prm.x * 255.0 - 1.0);
 
 		cube = SAMPLE_MATERIAL_ENVIRONMENT(svpos.xy, surf.z, TexCube, SampCube, rw, lod, idx,
-			WorldWetnessAndRainTransition.y, pos.xyz, nn.xyz, surf.x);
+			FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, paramSample), pos.xyz, nn.xyz, surf.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
 
@@ -2382,7 +2387,8 @@ float4 main(PSInput input) : SV_Target0
 #	endif
 
 #	if COMPOSITE_MATERIAL_EXCLUSION
-	float2 material = materialTexture.SampleLevel(materialSampler, uv, 0.0).yz;
+	float4 materialSample = materialTexture.SampleLevel(materialSampler, uv, 0.0);
+	float2 material = materialSample.yz;
 	float3 probeColor = 0.0;
 	if (material.x > (0.5 / 255.0)) {
 		float2 encodedNormal =
@@ -2403,7 +2409,7 @@ float4 main(PSInput input) : SV_Target0
 			worldPosition.z * 0.001953125);
 		float probeSlice = floor(material.x * 255.0 - 1.0);
 		probeColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, typeData.z, probeTexture, probeSampler,
-			probeDirection, probeLod, probeSlice, WorldWetnessAndRainTransition.y, worldPosition, normal, typeData.x);
+			probeDirection, probeLod, probeSlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample), worldPosition, normal, typeData.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
 #	else
@@ -2484,7 +2490,8 @@ float4 main(PSInput input) : SV_Target0
 		1.0,
 		1.0 / rsqrt(saturate(typeData.x - 0.3)));
 	gloss *= roughFactor;
-	material = materialTexture.SampleLevel(materialSampler, uv, 0.0).yz;
+	float4 materialSample = materialTexture.SampleLevel(materialSampler, uv, 0.0);
+	material = materialSample.yz;
 	float specularScale = material.y * material.y * 50.0;
 	FO4_HAIR_NO_REFLECTION(typeData.z, specularScale);
 	if (material.x > (0.5 / 255.0)) {
@@ -2523,7 +2530,7 @@ float4 main(PSInput input) : SV_Target0
 			worldPosition.z * 0.001953125);
 		float probeSlice = floor(material.x * 255.0 - 1.0);
 		probeColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, typeData.z, probeTexture, probeSampler,
-			probeDirection, probeLod, probeSlice, WorldWetnessAndRainTransition.y, worldPosition, normal, typeData.x);
+			probeDirection, probeLod, probeSlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample), worldPosition, normal, typeData.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
 #	endif
@@ -3332,7 +3339,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float materialFade = min(
 		pow(1.0 - dot(viewDirection, recordNormal), cb2[WAVE5B_RECORD_NORMAL_MATERIAL_FADE_INDEX].y),
 		1.0);
-	materialFade = 1.0 + WorldWetnessAndRainTransition.x * (materialFade - 1.0);
+	materialFade = 1.0 + FO4Wetness::DecalWetness(WorldWetnessAndRainTransition.x, reconstructedPosition.xyz, recordNormal) * (materialFade - 1.0);
 	materialFade = disableMaterialFade ? 1.0 : materialFade;
 #	endif
 
@@ -3417,14 +3424,16 @@ PS_OUTPUT main(PS_INPUT input)
 	output.normal.z = -mappedNormal.z;
 	output.normal.xy = mappedNormal.xy / sqrt(mappedNormal.z * -8.0 + 8.0) + 0.5;
 #	if WAVE5B_RECORD_NORMAL_HAS_MATERIAL_FADE
-	output.material.z = sqrt(materialFade * cb2[3].x * 0.02);
+	float strength = materialFade * cb2[3].x;
 #	else
-	output.material.z = sqrt(cb2[3].x * 0.02);
+	float strength = cb2[3].x;
 #	endif
-	output.material.w = saturate(cb2[3].y);
+	FO4Wetness::Decal decal = FO4Wetness::ResolveProjectedDecal(strength, auxiliary, alpha, output.material.x,
+		geometricNormal, projectionDirection, dot(mappedNormal, viewDirection), input.position.xy);
+	output.material.z = decal.strength;
+	output.material.w = saturate(cb2[3].y) * decal.ownership;
 	output.color = float4(decalColor.xyz, alpha);
 	output.normal.w = alpha;
-	output.material.x = 0.0;
 	output.material.y = cb2[3].y / 255.0;
 	output.auxiliary = float4(auxiliary, 0.0, alpha);
 	return output;
@@ -3656,7 +3665,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float materialFade = min(
 		pow(1.0 - dot(viewDirection, recordNormal), cb2[WAVE5B_SURFACE_CONTACT_MATERIAL_FADE_INDEX].y),
 		1.0);
-	materialFade = 1.0 + WorldWetnessAndRainTransition.x * (materialFade - 1.0);
+	materialFade = 1.0 + FO4Wetness::DecalWetness(WorldWetnessAndRainTransition.x, reconstructedPosition.xyz, recordNormal) * (materialFade - 1.0);
 	materialFade = disableMaterialFade ? 1.0 : materialFade;
 #	endif
 
@@ -3765,18 +3774,20 @@ PS_OUTPUT main(PS_INPUT input)
 	output.normal.z = -mappedNormal.z;
 	output.normal.xy = mappedNormal.xy / sqrt(mappedNormal.z * -8.0 + 8.0) + 0.5;
 #	if WAVE5B_SURFACE_CONTACT_HAS_MATERIAL_FADE
-	output.material.z = sqrt(materialFade * cb2[3].x * 0.02);
+	float strength = materialFade * cb2[3].x;
 #	else
-	output.material.z = sqrt(cb2[3].x * 0.02);
+	float strength = cb2[3].x;
 #	endif
-	output.material.w = saturate(cb2[3].y);
+	FO4Wetness::Decal decal = FO4Wetness::ResolveProjectedDecal(strength, auxiliary, alpha, output.material.x,
+		geometricNormal, projectionDirection, dot(mappedNormal, viewDirection), input.position.xy);
+	output.material.z = decal.strength;
+	output.material.w = saturate(cb2[3].y) * decal.ownership;
 #	if WAVE5B_SURFACE_CONTACT_HAS_T2
 	output.color.w = alpha;
 #	else
 	output.color = float4(decalColor.xyz, alpha);
 #	endif
 	output.normal.w = alpha;
-	output.material.x = 0.0;
 	output.material.y = cb2[3].y / 255.0;
 	output.auxiliary = float4(auxiliary, 0.0, alpha);
 	return output;

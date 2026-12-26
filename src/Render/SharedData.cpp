@@ -81,12 +81,6 @@ namespace cs::render
 			return a_value > 0.0f ? 1.0f / a_value : 0.0f;
 		}
 
-		float GetRealTimeDelta()
-		{
-			auto* timer = RE::BSTimer::GetSingleton();
-			return timer ? timer->realTimeDelta : 0.0f;
-		}
-
 		// Upstream projects linearized DALC axes; FO4 DALC decodes with power 2.2.
 		void PackLinearAmbient(const DirectX::XMFLOAT4 (&a_rows)[3], SharedDataCB& a_data)
 		{
@@ -416,6 +410,12 @@ namespace cs::render
 	ID3D11SamplerState* GetPointClampSampler() noexcept
 	{
 		return GetSubstrateState().pointClamp.get();
+	}
+
+	float GetRealTimeDelta() noexcept
+	{
+		auto* timer = RE::BSTimer::GetSingleton();
+		return timer ? timer->realTimeDelta : 0.0f;
 	}
 
 	bool IsSharedDataReady() noexcept

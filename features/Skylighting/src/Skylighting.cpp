@@ -127,7 +127,13 @@ namespace cs::features
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [this](cs::engine::ShaderReplacementRegistration& registration) {
 				cs::engine::AttachPrepassVertexAO(registration);
 				if (const auto consumer = ConsumerFor(registration.targetId))
-					registration.bind = [this, consumer = *consumer](ID3D11DeviceContext* a_context) { BindConsumer(a_context, consumer); };
+					registration.bind = [this, consumer = *consumer, prior = std::move(registration.bind)](ID3D11DeviceContext* a_context) {
+						if (prior)
+							prior(a_context);
+						// The prior bind may run while disabled; probes need not.
+						if (IsEnabled())
+							BindConsumer(a_context, consumer);
+					};
 			})) {
 			FailLoad("Skylighting shader contribution registration failed.");
 			return;
@@ -174,6 +180,8 @@ namespace cs::features
 	{
 		using Target = cs::engine::ShaderInjectionTarget;
 		switch (a_target) {
+		case Target::kDeferredPrepass:
+			return Consumer::kPrepass;
 		case Target::kBsWater:
 			return Consumer::kWater;
 		case Target::kEffect:
@@ -210,7 +218,8 @@ namespace cs::features
 		cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkylightingCoverageSlot.first, static_cast<UINT>(coverage.size()), coverage.data());
 		if (shadowVisibility && ActiveLightReadsShadowVisibility())
 			_probeCounters.shadowVisDraws.fetch_add(1, std::memory_order_relaxed);
-		auto& counter = a_consumer == Consumer::kWater     ? _probeCounters.waterDraws :
+		auto& counter = a_consumer == Consumer::kPrepass   ? _probeCounters.prepassDraws :
+		                a_consumer == Consumer::kWater     ? _probeCounters.waterDraws :
 		                a_consumer == Consumer::kEffect    ? _probeCounters.effectDraws :
 		                a_consumer == Consumer::kComposite ? _probeCounters.compositeDraws :
 		                a_consumer == Consumer::kLight     ? _probeCounters.lightDraws :
@@ -710,6 +719,7 @@ namespace cs::features
 			.Field("valid_margin_z", static_cast<std::int64_t>(_probeCounters.grid[8].load(std::memory_order_relaxed)))
 			.Field("probe_update_gpu_ms", static_cast<double>(_probeCounters.gpuMs.load(std::memory_order_relaxed)))
 			.Field("debug_frames", count(_probeCounters.debugFrames))
+			.Field("prepass_draws_bound", count(_probeCounters.prepassDraws))
 			.Field("water_draws_bound", count(_probeCounters.waterDraws))
 			.Field("effect_draws_bound", count(_probeCounters.effectDraws))
 			.Field("composite_draws_bound", count(_probeCounters.compositeDraws))

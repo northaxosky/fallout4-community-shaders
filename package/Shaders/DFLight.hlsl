@@ -16,17 +16,15 @@
 #include "FO4/ShaderFixes.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
 #include "FO4/SphereMapNormal.hlsli"
+#include "FO4/WetnessEffectsConsumer.hlsli"
 
 #include "FO4/LightLimitFixRaster.hlsli"
 #if defined(VANILLA_PBR)
 #	include "FO4/VanillaPBR.hlsli"
 
-// FO4: lights address the G-buffer by uv; dynamic resolution scales it.
 float3 VanillaPBRMetalHue(float2 uv)
 {
-	uint width, height;
-	VanillaPBR::EnvironmentGBufferTexture.GetDimensions(width, height);
-	return VanillaPBR::MetalHue(int2(uv * float2(width, height)));
+	return VanillaPBR::MetalHue(FO4GBufferViews::Texel(uv));
 }
 #endif
 
@@ -1703,7 +1701,7 @@ float2 goboUV = float2(omniUV.x,
 		float NdotL_raw = dot(normalView, LightVector.xyz);
 		float NdotL_pos = max(NdotL_raw, 0.0);
 		float NdotL_clamped = min(NdotL_pos, 1.0);
-		float oneMinusGloss = 1.0 - saturate(WorldWetnessAndRainTransition.y);
+		float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv));
 		float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
 		float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
 		float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
@@ -1786,7 +1784,7 @@ float2 goboUV = float2(omniUV.x,
 #	if defined(VANILLA_PBR)
 			[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 			brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-													 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
+													 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv), matSample.w, VanillaPBRMetalHue(uv));
 			} else {
 #	endif
 			float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -2506,7 +2504,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float NdotL_raw = dot(normalView, LightVector.xyz);
 			float NdotL_pos = max(NdotL_raw, 0.0);
 			float NdotL_clamped = min(NdotL_pos, 1.0);
-			float oneMinusGloss = 1.0 - saturate(WorldWetnessAndRainTransition.y);
+			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv));
 			float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
 			float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
 			float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
@@ -2634,7 +2632,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
+														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv), matSample.w, VanillaPBRMetalHue(uv));
 				} else {
 #	endif
 				float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -3519,7 +3517,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float NdotL_raw = dot(normalView, LightVector.xyz);
 			float NdotL_pos = max(NdotL_raw, 0.0);
 			float NdotL_clamped = min(NdotL_pos, 1.0);
-			float oneMinusGloss = 1.0 - saturate(WorldWetnessAndRainTransition.y);
+			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv));
 			float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
 			float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
 			float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
@@ -3653,7 +3651,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
+														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv), matSample.w, VanillaPBRMetalHue(uv));
 				} else {
 #	endif
 				float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -5237,7 +5235,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 #	ifdef FO4_UNSHADOWED_USES_GLOSS_FRESNEL
-			float oneMinusGloss = 1.0 - saturate(WorldWetnessAndRainTransition.y);
+			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv));
 			float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
 			float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
 			float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
@@ -5440,7 +5438,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 #			if defined(DIRECTIONAL)
 				brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-														 matSample.x, matSample.y, true, WorldWetnessAndRainTransition.y, matSample.w, VanillaPBRMetalHue(uv));
+														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv), matSample.w, VanillaPBRMetalHue(uv));
 #			else
 			brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
 																		 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRMetalHue(uv));

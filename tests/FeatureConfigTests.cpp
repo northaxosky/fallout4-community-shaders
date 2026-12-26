@@ -24,6 +24,7 @@
 #include "TerrainVariationSettings.h"
 #include "VanillaPBRSettings.h"
 #include "WaterEffectsSettings.h"
+#include "WetnessEffectsSettings.h"
 #include "World/WeatherVariableRegistry.h"
 
 #include "Check.h"
@@ -54,6 +55,7 @@ namespace
 			std::pair{ "DynamicCubemaps", MakeSchemaView(dynamic_cubemaps::kSchema) },
 			std::pair{ "ImageBasedLighting", MakeSchemaView(image_based_lighting::kSchema) },
 			std::pair{ "WaterEffects", MakeSchemaView(water_effects::kSchema) },
+			std::pair{ "WetnessEffects", MakeSchemaView(wetness_effects::kSchema) },
 			std::pair{ "UnifiedWater", SchemaView{} },
 			std::pair{ "ScreenSpaceShadows", MakeSchemaView(sss_settings::kSchema) },
 			std::pair{ "TerrainShadows", SchemaView{} },

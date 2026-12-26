@@ -81,7 +81,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [Vanilla PBR](deviations/VanillaPBR.md) | Extension | — | FO4-original gloss/intensity mappings, deferred direct GGX, and the Dynamic Cubemaps live cube inside the native envmap formula, based on upstream PR #2332 | Pt | H | M | High |
 | Volumetric Lighting | Extension | — | Ext: native GFSDK godray controls and output-relative resolution (`feat/volumetric-lighting`), night-time (moon) godrays. N/A: upstream feature (targets Skyrim's froxel VL, which FO4 lacks) | NS | M | M | Med |
 | [Water Effects](deviations/WaterEffects.md) | Port | Exterior caustics, interior heights*, debug, water parallax (height from water-normal alpha); secondary caustics pending | N/A: FLOWMAP parallax (no FO4 flowmap path) | Pt | H | M | High |
-| Wetness Effects | Mixed | Shelter, puddles, shore wetness, ground ripples/splashes, wall rain flow | Ext: flowmap ripples. N/A: weather accumulation and wet albedo (native global wetness), water-surface rain ripples (native ripple meshes) | NS | H | M | High |
+| [Wetness Effects](deviations/WetnessEffects.md) | Port | Shelter, puddles, shore wetness, ground ripples/splashes, wall rain flow | N/A: weather accumulation and wet albedo (native global wetness), water-surface rain ripples (native ripple meshes), flowmap ripples (no FO4 flowmap path) | Pt | H | M | High |
 
 [FrameGeneration](deviations/FrameGeneration.md) and [MotionVectorFixes](deviations/MotionVectorFixes.md)
 are FO4-only rule-4 port features. Two upstream features are covered without a row: Developer Tools (mechanical)
@@ -102,7 +102,6 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
   local shadow copied from the engine map right after it renders (opt-in).
 - **Grass.** Grass wind/collision/placement is already reconstructed in `DFPrepass.hlsl`; remaining stock
   grass variants are port work. Grass Collision replaces `CollideGrass` (four engine colliders); never stack both.
-- **Wetness Effects.** The delta modulates FO4's native wetness channels per pixel. Prior port: bd2197d2f.
 - **Physical Sky.** Its shared volume draws shadowed sun shafts, and upstream's default preset turns Volumetric
   Lighting off. Open: turn the GFSDK sun godrays off or dim them while Physical Sky runs.
 - **Shadow receivers.** Water has no refraction sun term and takes shadows on its sun specular only; particles
@@ -117,7 +116,6 @@ features' pending slices are in rows and deviation records.
 
 **Do**
 1. TruePBR (M): `feat/true-pbr`.
-2. Wetness Effects delta (M): rain and radstorm payoff; carries Vanilla PBR's rain wetness.
 
 **Conditional**
 - Grass Optimizations (L): only if a capture shows grass cost.

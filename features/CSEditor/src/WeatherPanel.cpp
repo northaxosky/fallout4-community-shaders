@@ -154,8 +154,7 @@ namespace cs::features::cs_editor
 				dmui::ui::Text("- Particle Density: No precipitation data");
 				return;
 			}
-			// FO4: SPGD keeps Skyrim's DATA order; particle density is entry 11.
-			constexpr std::size_t kParticleDensity = 11;
+			constexpr auto kParticleDensity = RE::BGSShaderParticleGeometryData::kParticleDensity;
 			const auto& settings = a_weather->precipitationData->data;
 			if (settings.size() > kParticleDensity)
 				Bullet("Particle Density: {:.3f}", settings[kParticleDensity].f);

@@ -157,6 +157,7 @@ namespace cs::features
 		ID3D11ShaderResourceView* GetBindableProbeArraySRV() const noexcept;
 		enum class Consumer : std::uint8_t
 		{
+			kPrepass,
 			kWater,
 			kEffect,
 			kComposite,
@@ -288,6 +289,7 @@ namespace cs::features
 			std::atomic<std::uint64_t> resetsEnable{ 0 };
 			std::atomic<std::uint64_t> resetsTeleport{ 0 };
 			std::atomic<std::uint64_t> debugFrames{ 0 };
+			std::atomic<std::uint64_t> prepassDraws{ 0 };
 			std::atomic<std::uint64_t> waterDraws{ 0 };
 			std::atomic<std::uint64_t> effectDraws{ 0 };
 			std::atomic<std::uint64_t> compositeDraws{ 0 };

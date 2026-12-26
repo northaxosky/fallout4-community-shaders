@@ -5,13 +5,12 @@
 #include "Common/Color.hlsli"
 #include "Common/Shading.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/GBufferViews.hlsli"
 
 namespace VanillaPBR
 {
 	// FO4: a row per authored slot: matched live LOD per mip, then RowTail.
 	Texture2D<float> EnvmapTableTexture : register(t42);
-	// FO4: prepass MRT2; .y holds the envmap slot id.
-	Texture2D<float4> EnvironmentGBufferTexture : register(t43);
 
 	bool UseGGX(float2 pixelPosition)
 	{
@@ -119,7 +118,7 @@ namespace VanillaPBR
 	// FO4: direct light reads the hue the composite gives this envmap's reflection.
 	float3 MetalHue(int2 texel)
 	{
-		float slotId = EnvironmentGBufferTexture.Load(int3(texel, 0)).y * 255.0;
+		float slotId = FO4GBufferViews::Environment.Load(int3(texel, 0)).y * 255.0;
 		[branch] if (slotId < 0.5) return 1.0;
 		float3 probeAverage = AuthoredAverage(int(round(slotId)) - 1);
 		return any(probeAverage > 0.0) ? AuthoredHue(probeAverage) : 1.0;
