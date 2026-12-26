@@ -261,6 +261,7 @@ public:
 	struct UIDefineInfo
 	{
 		std::string defineName;
+		std::string marker;
 		std::string displayName;
 		std::string group;
 		std::string type;

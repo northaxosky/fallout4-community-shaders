@@ -1198,48 +1198,43 @@ static std::string ReadAnnotationValue(ID3DX11EffectVariable* annotation)
 	return "";
 }
 
-std::string Effect::GetUIAnnotation(ID3DX11EffectVariable* variable, const std::string& annotationName)
+// Prefer an exact annotation. Some older presets mix case in the UI
+// metadata. Keep resource names and technique bindings case-sensitive.
+template <class Desc>
+static std::string ReadUIAnnotation(auto* owner, const std::string& name, bool allowFallback)
 {
-	if (!variable)
-		return "";
+	if (!owner)
+		return {};
+	auto value = ReadAnnotationValue(owner->GetAnnotationByName(name.c_str()));
+	if (!value.empty() || !allowFallback)
+		return value;
 
-	auto annotation = variable->GetAnnotationByName(annotationName.c_str());
-	if (annotation && annotation->IsValid()) {
-		auto result = ReadAnnotationValue(annotation);
-		if (!result.empty())
-			return result;
-	}
-
-	D3DX11_EFFECT_VARIABLE_DESC varDesc;
-	if (FAILED(variable->GetDesc(&varDesc)))
-		return "";
-	for (UINT i = 0; i < varDesc.Annotations; ++i) {
-		auto ann = variable->GetAnnotationByIndex(i);
-		if (!ann || !ann->IsValid())
-			continue;
-		D3DX11_EFFECT_VARIABLE_DESC annDesc;
-		if (FAILED(ann->GetDesc(&annDesc)))
-			continue;
-		if (_stricmp(annDesc.Name, annotationName.c_str()) == 0)
+	Desc desc{};
+	if (FAILED(owner->GetDesc(&desc)))
+		return {};
+	for (UINT i = 0; i < desc.Annotations; ++i) {
+		auto ann = owner->GetAnnotationByIndex(i);
+		D3DX11_EFFECT_VARIABLE_DESC field{};
+		if (ann && ann->IsValid() && SUCCEEDED(ann->GetDesc(&field)) && field.Name && _stricmp(field.Name, name.c_str()) == 0)
 			return ReadAnnotationValue(ann);
 	}
-	return "";
+	return {};
+}
+
+std::string Effect::GetUIAnnotation(ID3DX11EffectVariable* variable, const std::string& annotationName)
+{
+	return ReadUIAnnotation<D3DX11_EFFECT_VARIABLE_DESC>(variable, annotationName, true);
 }
 
 std::string Effect::GetTechniqueAnnotation(ID3DX11EffectTechnique* technique, const std::string& annotationName)
 {
-	if (!technique)
-		return "";
-	auto annotation = technique->GetAnnotationByName(annotationName.c_str());
-	return ReadAnnotationValue(annotation);
+	const bool ui = annotationName == "UIName" || annotationName == "UIDefault" || annotationName.starts_with("UIDropdown");
+	return ReadUIAnnotation<D3DX11_TECHNIQUE_DESC>(technique, annotationName, ui);
 }
 
 std::string Effect::GetGroupAnnotation(ID3DX11EffectGroup* group, const std::string& annotationName)
 {
-	if (!group)
-		return "";
-	auto annotation = group->GetAnnotationByName(annotationName.c_str());
-	return ReadAnnotationValue(annotation);
+	return ReadUIAnnotation<D3DX11_GROUP_DESC>(group, annotationName, true);
 }
 
 bool Effect::IsPerComponentVector(const UIVariable& uiVar)
@@ -1267,14 +1262,14 @@ std::string Effect::NormalizeIniKey(std::string_view key)
 	std::string normalized;
 	normalized.reserve(key.size());
 	for (size_t i = 0; i < key.size(); ++i) {
-		if (key[i] == ' ' && i + 1 < key.size() && key[i + 1] == '.')
-			continue;
-		if (key[i] == '.' && i + 1 < key.size() && key[i + 1] == ' ') {
+		if (key[i] == '.') {
+			normalized.resize(normalized.find_last_not_of(" \t") + 1);
 			normalized += '.';
-			++i;
-			continue;
+			while (i + 1 < key.size() && (key[i + 1] == ' ' || key[i + 1] == '\t'))
+				++i;
+		} else {
+			normalized += static_cast<char>(std::toupper(static_cast<unsigned char>(key[i])));
 		}
-		normalized += static_cast<char>(std::toupper(static_cast<unsigned char>(key[i])));
 	}
 	return normalized;
 }
