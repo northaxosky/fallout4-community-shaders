@@ -58,12 +58,13 @@ namespace cs::shader_test
 		const std::vector<std::pair<const char*, const char*>>& a_defines,
 		const char* a_profile,
 		std::string* a_outError,
-		const std::filesystem::path& a_shaderRoot)
+		const std::filesystem::path& a_shaderRoot,
+		const char* a_entry = "main")
 	{
 		const auto recipe = util::BuildUtilityShaderRecipe(
-			a_file, a_defines, a_profile, "main", a_shaderRoot, util::kUtilityCompileFlags1);
+			a_file, a_defines, a_profile, a_entry, a_shaderRoot, util::kUtilityCompileFlags1);
 		if (!recipe)
-			return util::CompileShaderToBlob(a_file.c_str(), a_defines, a_profile, "main", a_outError, a_shaderRoot);
+			return util::CompileShaderToBlob(a_file.c_str(), a_defines, a_profile, a_entry, a_outError, a_shaderRoot);
 		const auto outcome = Compile(*recipe);
 		if (a_outError)
 			*a_outError = outcome.error;

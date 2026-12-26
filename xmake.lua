@@ -486,7 +486,22 @@ target("RuntimeShaderTests", function()
     set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/RuntimeShaderTests")
     add_deps("ShaderStage", "ShaderTestSupport")
     use_shader_test_cache()
-    add_files("tests/RuntimeShaderTests.cpp")
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    add_files("tests/RuntimeShaderTests.cpp", "tests/GradingTests.cpp", "tests/WorldShaderTests.cpp", "tests/BorderTests.cpp")
+    add_files("features/PostProcessing/src/GradePreset.cpp", "features/PostProcessing/src/PhysicalGlare.cpp", "features/PostProcessing/src/FlareConvolution.cpp",
+              "features/PostProcessing/src/BokehMask.cpp", "src/Utils/Bitmap.cpp")
+    add_sysincludedirs("extern/Streamline/external/json/include")
+    add_includedirs("features/PostProcessing/src")
+    add_defines('FO4CS_TEST_SHADER_DIR="' .. (path.join(os.projectdir(), "tests", "shaders"):gsub("\\", "/")) .. '"')
+    add_packages("vcpkg::tomlplusplus")
+    add_packages("vcpkg::directxtex")
+    add_syslinks("d3d11", "ole32", "windowscodecs")
+    add_tests("WorldShaders", {
+        runargs = { "--world", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
+    })
+    add_tests("Grading", {
+        runargs = { "--grading", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
+    })
     add_packages("vcpkg::directxmath")
     after_build(stage_shader_compiler)
     add_tests("RuntimeShaderCompile", {

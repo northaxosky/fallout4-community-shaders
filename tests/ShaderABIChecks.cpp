@@ -1,4 +1,5 @@
 #include "ShaderABIChecks.h"
+#include "../features/Effects11/src/ShaderDefines.h"
 
 #include "../features/CloudShadows/src/ShaderDefines.h"
 #include "../features/LightLimitFix/src/LightData.h"
@@ -304,13 +305,24 @@ namespace
 			ABI(FO4SharedDataCB, VanillaPBREnableEyeSpecialHandling), ABI(FO4SharedDataCB, VanillaPBRSplitMode),
 			ABI(FO4SharedDataCB, VanillaPBRLiveEnvironment), ABI(FO4SharedDataCB, ShaderFixesFlags),
 			ABI(FO4SharedDataCB, EnabledGrassCollision),
+			ABI(FO4SharedDataCB, PostGrade), ABI(FO4SharedDataCB, PostOutput), ABI(FO4SharedDataCB, PostVignette),
 			ABI(FO4SharedDataCB, EnabledDynamicCubemaps), ABI(FO4SharedDataCB, EnabledWaterEffects),
 			ABI(FO4SharedDataCB, EnabledTerrainVariation), ABI(FO4SharedDataCB, EnabledSkylighting),
 			ABI(FO4SharedDataCB, EnabledScreenSpaceGI), ABI(FO4SharedDataCB, EnabledUnifiedWater),
 			ABI(FO4SharedDataCB, EnabledScreenSpaceShadows), ABI(FO4SharedDataCB, EnabledVolumetricShadows),
 			ABI(FO4SharedDataCB, DirectionalAmbient), ABI(FO4SharedDataCB, EnabledLODBlending),
 			ABI(FO4SharedDataCB, EnabledLightLimitFix), ABI(FO4SharedDataCB, EnabledMotionVectorFixes),
-			ABI(FO4SharedDataCB, WaterNormalMipBias), ABI(FO4SharedDataCB, SunGlareColor)
+			ABI(FO4SharedDataCB, WaterNormalMipBias), ABI(FO4SharedDataCB, SunGlareColor),
+			ABI(FO4SharedDataCB, PresetAmbient), ABI(FO4SharedDataCB, PresetCloudOpacity), ABI(FO4SharedDataCB, PresetSky),
+			ABI(FO4SharedDataCB, PresetLight), ABI(FO4SharedDataCB, PresetFog), ABI(FO4SharedDataCB, PresetFogColor), ABI(FO4SharedDataCB, PresetFogSun),
+			ABI(FO4SharedDataCB, PresetSkyTop), ABI(FO4SharedDataCB, PresetSkyBottom), ABI(FO4SharedDataCB, PresetWater),
+			ABI(FO4SharedDataCB, PresetDrops), ABI(FO4SharedDataCB, PresetMaterials), ABI(FO4SharedDataCB, PresetReflections),
+			ABI(FO4SharedDataCB, PresetPuddles), ABI(FO4SharedDataCB, PresetCaustics), ABI(FO4SharedDataCB, PresetRefraction),
+			ABI(FO4SharedDataCB, PresetPower), ABI(FO4SharedDataCB, PresetFlatness), ABI(FO4SharedDataCB, PresetDispersion),
+			ABI(FO4SharedDataCB, PresetDisplacement), ABI(FO4SharedDataCB, PresetMotionBlur), ABI(FO4SharedDataCB, PresetSplash),
+			ABI(FO4SharedDataCB, PresetDropSamples), ABI(FO4SharedDataCB, PresetDropTexture), ABI(FO4SharedDataCB, PresetWaterSSR),
+			ABI(FO4SharedDataCB, PresetSpecular), ABI(FO4SharedDataCB, PresetParallax), ABI(FO4SharedDataCB, PresetVisor),
+			ABI(FO4SharedDataCB, PresetFlare), ABI(FO4SharedDataCB, MaterialPadding)
 		};
 		const ConstantBufferABI buffers[]{
 			{ "PerFrame", 4, sizeof(FrameDataCB), frame }, { "SharedData", 5, sizeof(SharedDataCB), shared },
@@ -375,7 +387,19 @@ namespace
 		D3D11_SHADER_TYPE_DESC matrix{};
 		if (FAILED(cb->GetVariableByName("PrevInvViewMat")->GetType()->GetDesc(&matrix)) || matrix.Class != D3D_SVC_MATRIX_COLUMNS)
 			return "SSGICB.PrevInvViewMat: expected column-major storage";
-		return {};
+		using Consumer = cs::features::ssgi::ConsumerCB;
+		const ABIField consumerFields[]{
+			ABI(Consumer, Enabled), ABI(Consumer, Tiled), ABI(Consumer, Specular), ABI(Consumer, Amount),
+			ABI(Consumer, Indirect), ABI(Consumer, Preset), ABI(Consumer, Combined), ABI(Consumer, RejectSelf),
+			ABI(Consumer, ComplexAO), ABI(Consumer, SourceMip), ABI(Consumer, FilterRadius), ABI(Consumer, FilterTaps)
+		};
+		auto prepare = cs::shader_test::CompileToBlob(a_root / "FO4/ScreenSpaceGI/Prepare.cs.hlsl",
+			{ { "GI", "1" } }, "cs_5_0", &error, a_root);
+		if (!prepare)
+			return error;
+		if (FAILED(D3DReflect(prepare->GetBufferPointer(), prepare->GetBufferSize(), IID_PPV_ARGS(reflection.ReleaseAndGetAddressOf()))))
+			return "SSGI consumer reflection failed";
+		return CheckConstantBuffer(reflection.Get(), { "Consumer", 10, sizeof(Consumer), consumerFields });
 	}
 	std::string VerifySubsurfaceScatteringABI(const std::filesystem::path& a_root)
 	{
@@ -673,5 +697,8 @@ std::string VerifyShaderABI(const std::filesystem::path& a_root)
 		return "Cloud Shadows ABI: " + error;
 	if (auto error = VerifyVanillaPBRABI(a_root); !error.empty())
 		return "Vanilla PBR ABI: " + error;
+	if (!cs::features::effects::kCloudDefines.RequiresShaderGraphicsPair(cs::engine::ShaderInjectionTarget::kBsSky) ||
+		!cs::features::effects::kMaterialDefines.RequiresShaderGraphicsPair(cs::engine::ShaderInjectionTarget::kEffect))
+		return "Effects11 requires the vertex and pixel stages for the sky gradient and particle motion.";
 	return {};
 }
