@@ -5,6 +5,7 @@
 #include "ENB/ENBSeriesAPI.h"
 #include "Feature.h"
 #include "Log.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -41,7 +42,7 @@ namespace cs::compat
 							L->info("{} detected ({} {}): it runs in a compatible mode, so nothing is turned off", a_rule.mod, found->name, found->version.string("."));
 							return std::nullopt;
 						}
-						return std::format("{} {} ({})", found->name, found->version.string("."), found->file.filename().string());
+						return std::format("{} {} ({})", found->name, found->version.string("."), util::PathToUtf8(found->file.filename()));
 					}
 				case Source::kGameFile:
 					{
@@ -74,7 +75,7 @@ namespace cs::compat
 		Detector detector;
 		detector.plugins = ScanF4SEPlugins(kF4SEPluginDirectory);
 		for (const auto& plugin : detector.plugins)
-			L->debug("{}: F4SE plugin {} {}", plugin.file.filename().string(), plugin.name, plugin.version.string("."));
+			L->debug("{}: F4SE plugin {} {}", util::PathToUtf8(plugin.file.filename()), plugin.name, plugin.version.string("."));
 		L->info("Scanned {} F4SE plugins", detector.plugins.size());
 		detector.enb = ENB_API::RequestENBAPI() != nullptr;
 

@@ -6,6 +6,8 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Utils/CSUtil.h"
+#include "Utils/DirectoryScan.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <array>
@@ -105,25 +107,21 @@ namespace
 		if (!std::filesystem::exists(a_dir, ec) || !std::filesystem::is_directory(a_dir, ec)) {
 			return;
 		}
-		for (auto it = std::filesystem::directory_iterator(a_dir, ec);
-			!ec && it != std::filesystem::directory_iterator();
-			it.increment(ec)) {
-			const auto& entry = *it;
-			if (!entry.is_regular_file(ec))
-				continue;
-			const auto& p = entry.path();
-			if (p.extension() != ".toml")
-				continue;
-			const auto stem = p.stem().string();
+		cs::util::ForEachDirectoryEntry(a_dir, ec, [&](const std::filesystem::directory_entry& a_entry) {
+			std::error_code entryEc;
+			const auto& p = a_entry.path();
+			if (!a_entry.is_regular_file(entryEc) || p.extension() != ".toml")
+				return;
+			const auto stem = cs::util::PathToUtf8(p.stem());
 			if (stem.empty() || stem.front() == '.')
-				continue;  // hidden
+				return;  // hidden
 			cs::PresetMeta meta;
 			meta.name = stem;
 			meta.identity = cs::MakePresetIdentity(a_builtin ? 'B' : 'U', stem);
 			meta.path = p;
 			meta.builtin = a_builtin;
 			a_out.push_back(std::move(meta));
-		}
+		});
 	}
 }
 
@@ -201,15 +199,14 @@ namespace cs
 
 	bool PresetManager::Apply(const PresetMeta& a_meta, std::string& a_err)
 	{
-		toml::table table;
-		try {
-			table = toml::parse_file(a_meta.path.string());
-		} catch (const toml::parse_error& e) {
-			std::ostringstream oss;
-			oss << "TOML parse failed for " << a_meta.path.string() << ": " << e.description();
-			a_err = oss.str();
+		auto loaded = feature_config::LoadFile(a_meta.path);
+		if (loaded.status != feature_config::FileLoadStatus::kParsed) {
+			a_err = loaded.status == feature_config::FileLoadStatus::kMissing ?
+			            "preset file not found at " + util::PathToUtf8(a_meta.path) :
+			            std::move(loaded.error);
 			return false;
 		}
+		const auto& table = loaded.table;
 
 		const auto* featuresTbl = table["features"].as_table();
 		if (!featuresTbl) {
@@ -325,11 +322,17 @@ namespace cs
 			a_err = std::string(settings::kComparisonRefusal);
 			return false;
 		}
-		if (!a_allowOverwrite && std::filesystem::exists(a_path)) {
-			std::ostringstream oss;
-			oss << "preset file already exists at " << a_path.string();
-			a_err = oss.str();
-			return false;
+		if (!a_allowOverwrite) {
+			std::error_code ec;
+			const bool exists = std::filesystem::exists(a_path, ec);
+			if (ec) {
+				a_err = "failed to check preset file at " + util::PathToUtf8(a_path) + ": " + ec.message();
+				return false;
+			}
+			if (exists) {
+				a_err = "preset file already exists at " + util::PathToUtf8(a_path);
+				return false;
+			}
 		}
 
 		toml::table table;
@@ -393,7 +396,7 @@ namespace cs
 									  (a_allowOverwrite ? std::ios::trunc : std::ios::noreplace));
 		if (!out) {
 			std::ostringstream oss;
-			oss << "failed to open " << a_path.string() << " for write";
+			oss << "failed to open " << util::PathToUtf8(a_path) << " for write";
 			a_err = oss.str();
 			return false;
 		}
@@ -401,7 +404,7 @@ namespace cs
 		out.close();
 		if (!out) {
 			std::ostringstream oss;
-			oss << "write failed for " << a_path.string();
+			oss << "write failed for " << util::PathToUtf8(a_path);
 			a_err = oss.str();
 			return false;
 		}
@@ -415,7 +418,7 @@ namespace cs
 			return false;
 		}
 		const std::string name(a_name);
-		if (!Save(std::filesystem::path(kPresetsRoot) / (name + ".toml"), name, a_err))
+		if (!Save(std::filesystem::path(kPresetsRoot) / util::PathFromUtf8(name + ".toml"), name, a_err))
 			return false;
 		Refresh();
 		if (const auto* saved = FindByName(name))
@@ -463,7 +466,7 @@ namespace cs
 		std::error_code ec;
 		if (!std::filesystem::remove(a_meta.path, ec) || ec) {
 			std::ostringstream oss;
-			oss << "delete failed for " << a_meta.path.string();
+			oss << "delete failed for " << util::PathToUtf8(a_meta.path);
 			if (ec)
 				oss << ": " << ec.message();
 			a_err = oss.str();

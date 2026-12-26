@@ -36,6 +36,8 @@
 #include "Render/SharedFeatureData.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
+#include "Utils/DirectoryScan.h"
+#include "Utils/PathUtf8.h"
 #include "World/CelestialTransition.h"
 #include "World/Sky.h"
 
@@ -541,11 +543,10 @@ namespace cs::features
 		std::error_code ec;
 		if (!std::filesystem::is_regular_file(a_path, ec) || ec)
 			return;
-		const auto extension = a_path.extension().string();
-		if (!REX::STR::IEQUALS(extension, ".dds"))
+		if (_wcsicmp(a_path.extension().c_str(), L".dds") != 0)
 			return;
 
-		const auto stem = a_path.stem().string();
+		const auto stem = cs::util::PathToUtf8(a_path.stem());
 		auto metadata = ts::ParseHeightMapStem(stem, a_source);
 		if (!metadata) {
 			L->debug("Ignoring '{}': not a usable heightmap name.", stem);
@@ -563,14 +564,14 @@ namespace cs::features
 				"Worldspace '{}' has more than one {} heightmap; '{}' replaces '{}'.",
 				key,
 				ts::SourceName(a_source),
-				a_path.filename().string(),
-				existing->second.path.filename().string());
+				cs::util::PathToUtf8(a_path.filename()),
+				cs::util::PathToUtf8(existing->second.path.filename()));
 		}
 		L->info(
 			"Discovered {} heightmap for '{}': {} ({}).",
 			ts::SourceName(a_source),
 			key,
-			a_path.filename().string(),
+			cs::util::PathToUtf8(a_path.filename()),
 			DescribeMetadata(*metadata));
 		_heightMaps[key] = HeightMapRecord{ std::move(*metadata), a_path };
 	}
@@ -581,24 +582,16 @@ namespace cs::features
 		bool a_recurseOneLevel)
 	{
 		std::error_code ec;
-		std::filesystem::directory_iterator iterator{ a_directory, ec };
-		if (ec)
-			return;
-		for (const auto& entry : iterator) {
-			const auto& path = entry.path();
+		cs::util::ForEachDirectoryEntry(a_directory, ec, [&](const std::filesystem::directory_entry& a_entry) {
+			const auto& path = a_entry.path();
 			std::error_code entryEc;
-			if (a_recurseOneLevel && std::filesystem::is_directory(path, entryEc) && !entryEc) {
-				std::error_code innerEc;
-				std::filesystem::directory_iterator inner{ path, innerEc };
-				if (innerEc)
-					continue;
-				for (const auto& innerEntry : inner)
-					ConsiderHeightMapFile(innerEntry.path(), a_source);
-				continue;
-			}
 			if (!a_recurseOneLevel)
 				ConsiderHeightMapFile(path, a_source);
-		}
+			else if (std::filesystem::is_directory(path, entryEc))
+				ScanHeightMapDirectory(path, a_source, false);
+		});
+		if (ec && ec != std::errc::no_such_file_or_directory)
+			L->warn("Heightmap scan of '{}' failed: {}", cs::util::PathToUtf8(a_directory), ec.message());
 	}
 
 	void TerrainShadows::DiscoverHeightMaps()
@@ -999,7 +992,7 @@ namespace cs::features
 			_failedWorldspace = worldspace;
 			_failedDetail = std::format(
 				"'{}' failed: {}",
-				record->second.path.filename().string(),
+				cs::util::PathToUtf8(record->second.path.filename()),
 				error);
 			PublishStatus(worldspace, _failedDetail, StatusSeverity::kFailure);
 			CS_LOG_EVERY_MS(

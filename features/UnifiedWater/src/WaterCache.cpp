@@ -5,6 +5,7 @@
 #include "Plugin.h"
 #include "RE/T/TESDataHandler.h"
 #include "Render/TerrainWater.h"
+#include "Utils/DirectoryScan.h"
 #include "Utils/WinApi.h"
 
 #include <bit>
@@ -318,9 +319,11 @@ namespace cs::features::unified_water
 		LoadWatchdog::SetStep("clearing old worldspace caches", "file access to the water cache folder is blocked (mod manager virtual file system or antivirus)");
 		std::error_code ec;
 		std::filesystem::create_directories(Path(), ec);
-		for (const auto& entry : std::filesystem::directory_iterator(Path(), ec))
-			if (entry.path().extension() == ".wc")
-				std::filesystem::remove(entry.path(), ec);
+		util::ForEachDirectoryEntry(Path(), ec, [](const std::filesystem::directory_entry& a_entry) {
+			std::error_code removeEc;
+			if (a_entry.path().extension() == ".wc")
+				std::filesystem::remove(a_entry.path(), removeEc);
+		});
 		GenerateCaches();
 	}
 

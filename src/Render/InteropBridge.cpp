@@ -12,6 +12,7 @@
 #include "Render/Annotation.h"
 #include "Render/FrameProfiler.h"
 #include "Render/TemporalPipeline.h"
+#include "Utils/PathUtf8.h"
 
 namespace cs::render
 {
@@ -322,9 +323,9 @@ namespace cs::render
 				"at {}; the factory selected {} core {} version "
 				"{}.{}.{}.{}",
 				features::kPrivateD3D12SdkVersion,
-				agilityDiagnostics.sdkDirectory.string(),
+				util::PathToUtf8(agilityDiagnostics.sdkDirectory),
 				agilityDiagnostics.LoadedPackagedCore() ? "packaged" : "system/other",
-				agilityDiagnostics.loadedD3D12Core.string(),
+				util::PathToUtf8(agilityDiagnostics.loadedD3D12Core),
 				version.major, version.minor, version.patch,
 				version.revision);
 		} else {
