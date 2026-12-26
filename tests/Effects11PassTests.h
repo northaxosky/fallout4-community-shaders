@@ -88,7 +88,10 @@ technique11 Draw1 <string UIBinding0="Extra";> { PASS(Other) }
 		extra->boolValue = true;
 		const auto invalid = Render(&scene);
 		CHECK(!invalid.drawn && !invalid.threw);
+		CHECK(!Overlays::Manager::GetSingleton().SavePreset());
+		CHECK(!fs::exists(UserOverrides("PassOutputs")));
 		extra->boolValue = false;
+		CHECK(Overlays::Manager::GetSingleton().SavePreset() && !fs::exists(UserOverrides("PassOutputs")));
 		CHECK(Near(First(Render(&scene)).r, .75f));
 	}
 	for (const auto* assignment : {
@@ -104,6 +107,25 @@ technique11 Draw <string UIName="Output";> { PASS(Colour) }
 technique11 Unused { PASS(Other) }
 )");
 	CHECK(presets.ReloadActive() && Near(First(Render(&scene)).r, .75f));
+	// FX11 exposes the applied target write mask only on the context.
+	for (const auto mask : { "15", "0", "15" }) {
+		Write(file, common + "BlendState Blend { RenderTargetWriteMask[0] = " + mask + R"(; };
+technique11 Draw {
+	pass Output {
+		SetVertexShader(CompileShader(vs_5_0, Vertex()));
+		SetPixelShader(CompileShader(ps_5_0, Colour()));
+		SetBlendState(Blend, float4(1,1,1,1), 0xffffffff);
+	}
+}
+)");
+		CHECK(presets.ReloadActive());
+		const auto frame = Render(&scene);
+		CHECK(!frame.threw);
+		if (*mask == '0')
+			CHECK(!frame.drawn);
+		else
+			CHECK(frame.drawn && Near(First(frame).r, .75f));
+	}
 	RemovePreset("PassOutputs");
 	ResetWorld();
 }

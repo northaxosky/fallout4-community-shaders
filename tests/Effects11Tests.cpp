@@ -1488,7 +1488,10 @@ technique11 Draw { PASS(P) }
 			settings.SetValue<bool>(id, false);
 			const auto invalid = Render(&scene, nullptr, &bloom, &adaptation);
 			CHECK(!invalid.threw && !invalid.drawn && effects.IsPresetLoaded());
+			CHECK(!Overlays::Manager::GetSingleton().SavePreset());
+			CHECK(!fs::exists(UserOverrides("InputSwitch")));
 			settings.SetValue<bool>(id, true);
+			CHECK(Overlays::Manager::GetSingleton().SavePreset() && !fs::exists(UserOverrides("InputSwitch")));
 			CHECK(Render(&scene, nullptr, &bloom, &adaptation).output == frame.output);
 		}
 		// Both broken helpers were optional while the game supplied their textures.
