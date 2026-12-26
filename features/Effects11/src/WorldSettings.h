@@ -52,6 +52,7 @@ struct WorldSettings
 	float3 fogSunFilter{ 1.0f, 1.0f, 1.0f };
 	float godrayIntensity = 1.0f;
 	bool filterGodrays = false;
+	bool sunRays = false, moonRays = false;
 	bool skyEnabled = true;
 	bool interior = false;
 	bool originalObjects = false;

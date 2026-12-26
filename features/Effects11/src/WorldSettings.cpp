@@ -123,7 +123,7 @@ namespace
 		a_data.CloudsLightingDensity = std::max(0.0f, timeOfDay("CloudsLightingDensity"));
 	}
 
-	PerFrame GetCommonBufferData(bool a_enableEffect, float a_radianceLimit)
+	PerFrame GetCommonBufferData(bool a_enableEffect, bool a_volume, float a_radianceLimit)
 	{
 		auto& settingManager = SettingManager::GetSingleton();
 		PerFrame data{};
@@ -175,7 +175,7 @@ namespace
 		data.ParticleAmbientInfluence = settingManager.GetInterpolatedTimeOfDayValue("AmbientInfluence", "PARTICLE");
 		data.ParticlePointLightingInfluence = settingManager.GetInterpolatedTimeOfDayValue("PointLightingInfluence", "PARTICLE");
 
-		data.EnableVolumetricRays = a_enableEffect && settingManager.GetValue<bool>("EnableVolumetricRays", "EFFECT");
+		data.EnableVolumetricRays = a_volume;
 		data.VolumetricRaysIntensity = settingManager.GetInterpolatedTimeOfDayValue("Intensity", "VOLUMETRICRAYS");
 		data.VolumetricRaysDensity = settingManager.GetInterpolatedTimeOfDayValue("Density", "VOLUMETRICRAYS");
 		data.VolumetricRaysSkyColorAmount = settingManager.GetInterpolatedTimeOfDayValue("SkyColorAmount", "VOLUMETRICRAYS");
@@ -326,6 +326,8 @@ void WorldSettings::Publish(uint32_t a_frame, bool a_enableEffect, float a_radia
 	settings->interior = commonData.eInteriorFactor != 0.0f;
 	if (a_enableEffect) {
 		settings->originalObjects = settingManager.GetValue<bool>("UseOriginalObjectsProcessing", "EFFECT");
+		settings->sunRays = settingManager.GetValue<bool>("EnableSunRays", "EFFECT");
+		settings->moonRays = settingManager.GetValue<bool>("EnableMoonRays", "EFFECT");
 		settings->lighting = E11Lighting::Resolve(settingManager, settings->interior);
 		if (!settings->originalObjects)
 			settings->materials = E11Materials::Resolve(settingManager, settings->interior);
@@ -364,7 +366,9 @@ void WorldSettings::Publish(uint32_t a_frame, bool a_enableEffect, float a_radia
 	settings->pointLighting.desaturation = settingManager.GetInterpolatedTimeOfDayValue("PointLightingDesaturation", "ENVIRONMENT");
 	settings->pointLighting.intensity = settingManager.GetInterpolatedTimeOfDayValue("PointLightingIntensity", "ENVIRONMENT");
 
-	settings->perFrame = GetCommonBufferData(a_enableEffect && !settings->originalObjects, a_radianceLimit);
+	// The fullscreen rays are separate from both object shading and the game's NVGodrays.
+	const bool volume = a_enableEffect && settingManager.GetValue<bool>("EnableVolumetricRays", "EFFECT");
+	settings->perFrame = GetCommonBufferData(a_enableEffect && !settings->originalObjects, volume, a_radianceLimit);
 
 	published.store(std::move(settings), std::memory_order_release);
 }
