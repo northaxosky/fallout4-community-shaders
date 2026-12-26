@@ -454,6 +454,7 @@ namespace
 }
 
 void CheckBorders(const std::filesystem::path& root);
+void CheckRays(const std::filesystem::path& root);
 
 int TestWorldShaders(const std::filesystem::path& root)
 try {
@@ -466,6 +467,7 @@ try {
 	CheckDome(test);
 	CheckClouds(test);
 	CheckBorders(root);
+	CheckRays(root);
 	std::printf("World shader WARP checks passed (%d samples)\n", test.samples);
 	return 0;
 } catch (const std::exception& e) {
