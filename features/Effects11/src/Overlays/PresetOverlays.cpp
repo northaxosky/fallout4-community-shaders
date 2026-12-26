@@ -708,6 +708,11 @@ namespace Overlays
 
 	bool Manager::SavePreset()
 	{
+		// Check the actual selection before RemovedScope restores the base values.
+		if (const auto error = EffectManager::GetSingleton().ActiveStageError(); !error.empty()) {
+			L->error("[EFFECTS11] Preset not saved. {}", error);
+			return false;
+		}
 		{
 			const RemovedScope removed;
 			if (!ValidateEdits() || !SettingManager::GetSingleton().Save() || !EffectManager::GetSingleton().Save())
