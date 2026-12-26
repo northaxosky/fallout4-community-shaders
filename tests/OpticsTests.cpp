@@ -1,3 +1,4 @@
+#include "GradingData.h"
 #include "PhysicalGlare.h"
 #include "PostProcessingValues.h"
 #include "Render/SharedDataLayout.h"
@@ -1660,25 +1661,34 @@ namespace
 
 		// Every region in this chart owns both source components. The
 		// unconstrained 3x3 core therefore filters the entire RGB sample.
-		void WaveProbe(const std::vector<Pixel>& image, bool edge, UINT origin)
+		void WaveProbe(const std::vector<Pixel>& image, bool edge, UINT origin, bool mapped = false)
 		{
 			constexpr double kernel[]{ .25, .5, .25 };
 			double peak = 0;
 			UINT count = 0, largest = 0, first = 0, last = 0;
 			const auto value = [&](int x, int y, UINT c) {
+				if (mapped) {
+					// The affine map places every tap at a texel or half-texel.
+					const UINT a = UINT(x + 48) / 2, b = UINT(x + 49) / 2;
+					const UINT u = UINT(y + 32) / 2, v = UINT(y + 33) / 2;
+					return .25f * (Chart(a, u)[c] + Chart(a, v)[c] + Chart(b, u)[c] + Chart(b, v)[c]);
+				}
 				if (!edge && (x < 0 || x >= int(w) || y < 0 || y >= int(h)))
 					return 0.f;
 				return Chart(UINT(std::clamp(x, 0, int(w) - 1)), UINT(std::clamp(y, 0, int(h) - 1)))[c];
 			};
-			for (UINT y = 0; y < h; ++y)
-				for (UINT x = 0; x < w; ++x)
+			// A helper outside the mapping table samples its border. Only
+			// complete quads have the affine derivative. Both GPU images still
+			// compare all pixels, including the final row and column.
+			for (UINT y = 0; y < (mapped ? h - 1 : h); ++y)
+				for (UINT x = 0; x < (mapped ? w - 1 : w); ++x)
 					for (UINT c = 0; c < 3; ++c) {
 						double sum = 0;
 						for (int j = -1; j <= 1; ++j)
 							for (int i = -1; i <= 1; ++i)
 								sum += kernel[i + 1] * kernel[j + 1] * value(int(x) + i, int(y) + j, c);
-						const double expected = Chart(x, y)[c] + sum * .16 + .03125;
-						const double diff = std::abs(image[(y + origin) * (w + origin) + x + origin][c] - expected);
+						const double expected = (value(int(x), int(y), c) + sum * .16) * (mapped ? 1. - .25 * c : 1.) + .03125;
+						const double diff = std::abs(image[y * w + x][c] - expected);
 						if (diff > peak) {
 							peak = diff;
 							largest = y * w + x;
@@ -1689,8 +1699,114 @@ namespace
 							last += x + 1 == w || y + 1 == h;
 						}
 					}
+			if (mapped) {
+				std::printf("Optics affine %s %u RGB peak %.9g at %u,%u\n", skyrim ? "Skyrim" : "FO4",
+					3 * (w - 1) * (h - 1), peak, largest % w, largest / w);
+				Expect(peak, 0, .0001, "Mapped wave gradient");
+				return;
+			}
 			std::printf("Optics analytic %s %s origin %u above 1e-4 %u first %u last %u peak %.9g at %u,%u\n",
 				skyrim ? "Skyrim" : "FO4", edge ? "clamp" : "border", origin, count, first, last, peak, largest % w, largest / w);
+		}
+
+		void SetWave(bool camera, bool wave)
+		{
+			lens::DiffractionParameters params;
+			params.imageWidth = w;
+			params.imageHeight = h;
+			params.enabled = wave ? (camera ? 2.f : 1.f) : 0.f;
+			params.starburst = { 10, .16f, 5.6f, 2 };
+			commands.Constants(skyrim ? 4 : 9, params);
+		}
+
+		std::vector<Pixel> ShiftedDraw(ID3D11PixelShader* shader, const Surface& scene, ID3D11ShaderResourceView* second = nullptr)
+		{
+			const Surface shifted(commands.device, w + 1, h + 1, rgba, D3D11_BIND_RENDER_TARGET);
+			const D3D11_VIEWPORT viewport{ 1, 1, float(w), float(h), 0, 1 };
+			auto* ctx = commands.context;
+			ctx->RSSetViewports(1, &viewport);
+			ID3D11ShaderResourceView* views[]{ scene.srv.Get(), second };
+			ctx->PSSetShaderResources(0, 2, views);
+			ctx->PSSetShader(shader, nullptr, 0);
+			ctx->OMSetRenderTargets(1, shifted.rtv.GetAddressOf(), nullptr);
+			ctx->Draw(3, 0);
+			ctx->OMSetRenderTargets(0, nullptr, nullptr);
+			ID3D11ShaderResourceView* empty[2]{};
+			ctx->PSSetShaderResources(0, 2, empty);
+			const auto image = shifted.Read<Pixel>(ctx);
+			std::vector<Pixel> result(w * h);
+			for (UINT y = 0; y < h; ++y)
+				std::copy_n(image.data() + (y + 1) * (w + 1) + 1, w, result.data() + y * w);
+			return result;
+		}
+
+		void CheckMasks(const Surface& scene, const Surface& dark, const Surface& output,
+			const std::vector<Pixel>& direct, const std::vector<Pixel>& mapped, const std::vector<Pixel>& moved)
+		{
+			// Run the actual cinematic entry with unit exposure and grading bypassed.
+			const auto shader = commands.Pixel(root, "FO4/PostProcessing/Tonemap.ps.hlsl", "main", { { "NG", "1" } });
+			auto* ctx = commands.context;
+			cs::render::FO4SharedDataCB host{};
+			host.PostOutput.z = 1;
+			commands.Constants(cs::render::kFO4SharedDataSlot, host);
+			commands.Constants(cs::render::kGradeCurveSlot.first, MakeGrade(Settings{}));
+			commands.Constants(2, std::array<Pixel, 5>{ Pixel{}, Pixel{ 1, 1, .18f, .02f }, Pixel{ 1, 0, 1, 1 }, Pixel{}, Pixel{ 1, 1, 1, 1 } });
+			commands.Constants(cs::render::kPostGradeSlot.first, GradeOutput{ {}, 1, { 1, 1, 1 }, -1, { 1, 1, 1 }, 1, 1 });
+			ID3D11SamplerState* game[]{ clamp.Get(), clamp.Get(), clamp.Get(), clamp.Get() };
+			ctx->PSSetSamplers(0, 4, game);
+			ctx->PSSetShaderResources(2, 1, dark.srv.GetAddressOf());
+			std::vector<Pixel> masks(w * h);
+			for (UINT i = 0; i < w * h; ++i)
+				if (((i % w) | (i / w)) & 1)
+					masks[i][3] = 4.f / 255;
+			const D3D11_SUBRESOURCE_DATA pixels{ masks.data(), w * sizeof(Pixel) };
+			const Surface mask(commands.device, w, h, rgba, 0, &pixels);
+			const auto draw = [&](const Surface& gameScene, UINT origin, bool pip, bool crop) {
+				const Pixel scale{ 23.f / h, (h - 41.f) / h, 39.f / w, (w - 57.f) / w };
+				commands.Constants(cs::render::kOpticsConstantsSlot.first, std::array<Pixel, 3>{ Pixel{ .25f, .5f, .75f, 0 }, crop ? scale : Pixel{}, Pixel{} });
+				ctx->PSSetShaderResources(3, 1, (pip ? mask : dark).srv.GetAddressOf());
+				if (origin)
+					return ShiftedDraw(shader.Get(), gameScene, dark.srv.Get());
+				commands.Draw(shader.Get(), output, gameScene.srv.Get(), dark.srv.Get());
+				return output.Read<Pixel>(ctx);
+			};
+			bool mismatch = false;
+			for (const bool camera : { false, true }) {
+				SetWave(camera, true);
+				for (const bool post : { false, true }) {
+					// Poison the game input when the scene comes from t86. Only
+					// a Pip-Boy return should still read that unprocessed colour.
+					const auto& gameScene = post ? dark : scene;
+					auto* view = post ? scene.srv.Get() : nullptr;
+					ctx->PSSetShaderResources(cs::render::kPostSceneSlot.first, 1, &view);
+					for (UINT origin : { 0u, 1u }) {
+						const auto& reference = camera ? (origin ? moved : mapped) : direct;
+						const auto base = draw(gameScene, origin, false, false);
+						const auto pip = draw(gameScene, origin, true, false);
+						const auto crop = draw(gameScene, origin, false, true);
+						UINT badPip[2]{}, badCrop[2]{};
+						double peak = 0;
+						for (UINT i = 0; i < w * h; ++i) {
+							const UINT x = i % w, y = i / w;
+							const bool masked = x < 39 || x >= 57 || y < 23 || y >= 41;
+							const Pixel original = post ? Pixel{ 0, 0, 0, 1 } : Chart(x, y);
+							const bool pipBoy = masks[i][3] != 0;
+							badPip[pipBoy] += pip[i] != (pipBoy ? original : base[i]);
+							badCrop[masked] += crop[i] != (masked ? Pixel{ .25f, .5f, .75f, 1 } : base[i]);
+							for (UINT c = 0; c < 3; ++c) {
+								if (!std::isfinite(base[i][c]))
+									throw std::runtime_error("Non-finite cinematic wave");
+								peak = std::max(peak, std::abs(double(base[i][c]) - reference[i][c]));
+							}
+						}
+						std::printf("Optics cinematic %s peak %.9g of %u pixels, Pip-Boy visible %u masked %u, border visible %u masked %u, source %s origin %u\n",
+							camera ? "mapped" : "direct", peak, w * h, badPip[0], badPip[1], badCrop[0], badCrop[1], post ? "post" : "game", origin);
+						mismatch |= peak > .0001 || badPip[0] || badPip[1] || badCrop[0] || badCrop[1];
+					}
+				}
+			}
+			if (mismatch)
+				throw std::runtime_error("Cinematic diffraction differs with or without a mask");
 		}
 
 		std::vector<Snapshot> Run()
@@ -1779,12 +1895,7 @@ namespace
 				if (flare)
 					data[skyrim ? 1 : 4] = { 1, 1, 1, 1 };
 				commands.Constants(3, data);
-				lens::DiffractionParameters params;
-				params.imageWidth = w;
-				params.imageHeight = h;
-				params.enabled = wave ? (camera ? 2.f : 1.f) : 0.f;
-				params.starburst = { 10, .16f, 5.6f, 2 };
-				commands.Constants(skyrim ? 4 : 9, params);
+				SetWave(camera, wave);
 				auto* ps = flare ? withFlare.Get() : composite.Get();
 				commands.Draw(ps, output, scene.srv.Get());
 				const auto image = output.Read<Pixel>(ctx);
@@ -1797,16 +1908,7 @@ namespace
 						WaveProbe(image, flare, 0);
 						// Shift the same viewport by one pixel so the opposite edges
 						// of the crop lie on incomplete derivative quads.
-						const Surface shifted(commands.device, w + 1, h + 1, rgba, D3D11_BIND_RENDER_TARGET);
-						const D3D11_VIEWPORT viewport{ 1, 1, float(w), float(h), 0, 1 };
-						ctx->RSSetViewports(1, &viewport);
-						ctx->PSSetShaderResources(0, 1, scene.srv.GetAddressOf());
-						ctx->OMSetRenderTargets(1, shifted.rtv.GetAddressOf(), nullptr);
-						ctx->Draw(3, 0);
-						ctx->OMSetRenderTargets(0, nullptr, nullptr);
-						ID3D11ShaderResourceView* empty = nullptr;
-						ctx->PSSetShaderResources(0, 1, &empty);
-						WaveProbe(shifted.Read<Pixel>(ctx), flare, 1);
+						WaveProbe(ShiftedDraw(ps, scene), flare, 1);
 					}
 				}
 				Save(name, image);
@@ -1856,6 +1958,23 @@ namespace
 				!compare("wave", wave, draw("wave-clamp", false, false, false, true, true)) ||
 				!compare("combined", combined, draw("combined-clamp", true, true, true, true, true)))
 				throw std::runtime_error("Optics negative control did not detect the wrong sampler");
+			if (repeat) {
+				// The table samples halfway between texels in both axes, mapping
+				// pixel (x,y) to (24+x/2,16+y/2) before the nine-tap convolution.
+				map = Bands(commands.device, w + 1, h + 1, rgba);
+				std::vector<Pixel> table(map.width * map.height);
+				for (UINT c = 0; c < 3; ++c) {
+					for (UINT i = 0; i < table.size(); ++i)
+						table[i] = { (24.25f + .5f * float(i % map.width)) / w, (16.25f + .5f * float(i / map.width)) / h, 1.f - .25f * float(c), 1 };
+					ctx->UpdateSubresource(map.texture.Get(), c, nullptr, table.data(), map.width * UINT(sizeof(Pixel)), 0);
+				}
+				const auto affine = draw("affine", true, false, false, true);
+				WaveProbe(affine, false, 0, true);
+				const auto moved = ShiftedDraw(composite.Get(), scene);
+				Save("affine-shifted", moved);
+				if (!skyrim)
+					CheckMasks(scene, dark, output, wave, affine, moved);
+			}
 			ID3D11ShaderResourceView* empty[96]{};
 			ctx->PSSetShaderResources(0, 96, empty);
 			if (unstable)

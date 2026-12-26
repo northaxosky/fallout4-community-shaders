@@ -16,17 +16,21 @@ float3 SamplePhysicalLensWave(Texture2D<float4> scene, Texture2DArray<float4> ma
 	uint flags = TexWaveTiles[tile.y * ((WaveImageSize.x + 15) / 16) + tile.x];
 	float3 color = 0;
 	greenUV = uv;
+	// Preserve interpolated helper lanes on partial viewport quads.
+	float2 uvDx = ddx(uv), uvDy = ddy(uv);
 	[unroll] for (uint band = 0; band < 3; ++band)
 	{
 		float3 mapping = float3(uv, 1);
+		float2 dx = uvDx, dy = uvDy;
 		[branch] if (DiffractionEnabled > 1)
 		{
 			uint w, h, layers;
 			mappingTexture.GetDimensions(w, h, layers);
 			float2 tableUV = (uv * float2(w - 1, h - 1) + .5) / float2(w, h);
 			mapping = mappingTexture.SampleLevel(linearSampler, float3(tableUV, band), 0).xyz;
+			dx = ddx(mapping.xy);
+			dy = ddy(mapping.xy);
 		}
-		float2 dx = ddx(mapping.xy), dy = ddy(mapping.xy);
 		if (band == 1)
 			greenUV = mapping.xy;
 		if (all(mapping.xy >= 0) && all(mapping.xy <= 1)) {
