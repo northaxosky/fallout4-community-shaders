@@ -168,6 +168,17 @@ bool PresetOverrides::WriteString(const char* a_section, const char* a_key, cons
 	return true;
 }
 
+void PresetOverrides::Swap(PresetOverrides& a_other)
+{
+	std::scoped_lock lock(mutex, a_other.mutex);
+	path.swap(a_other.path);
+	seriesPath.swap(a_other.seriesPath);
+	sections.swap(a_other.sections);
+	weatherSections.swap(a_other.weatherSections);
+	std::swap(readable, a_other.readable);
+	std::swap(dirty, a_other.dirty);
+}
+
 bool PresetOverrides::Save()
 {
 	std::scoped_lock lock(mutex);
@@ -442,10 +453,20 @@ bool PresetManager::ReloadActive()
 	// SettingManager::Load() reinitializes WeatherManager via ReloadAllWeatherSettings().
 	// EffectManager::Apply() unloads/recompiles ENB FX only, not the CS shader cache.
 	switchError.clear();
-	return EffectManager::GetSingleton().RunLoad([] {
+	auto& effects = EffectManager::GetSingleton();
+	const auto load = [&] {
 		SettingManager::GetSingleton().Load();
-		EffectManager::GetSingleton().Apply();
-	});
+		effects.Apply();
+	};
+	const auto series = GetENBSeriesPath();
+	if (effects.IsPresetLoaded() && !loadedSeries.empty() && loadedSeries == series)
+		return effects.Reload(load, switchError);
+	// First load and a switch to another preset have their own failure handling.
+	loadedSeries.clear();
+	if (!effects.RunLoad(load))
+		return false;
+	loadedSeries = series;
+	return true;
 }
 
 bool PresetManager::SwitchPreset(const std::string& id, bool saveCurrent)

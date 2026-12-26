@@ -1374,6 +1374,25 @@ void SettingManager::SetIgnoreWeatherSystemInterior(const std::string& category,
 	categories[category].ignoreWeatherSystemInterior = ignore;
 }
 
+std::function<void()> SettingManager::CaptureLoadedSettings()
+{
+	std::shared_lock lock(mutex);
+	// A preset reload replaces the values and weather masks. The registered IDs and clock stay put.
+	return [this, settings = allSettings, groups = categories,
+			   weather = weatherData, saved = lastSavedWeatherData, defined = weatherDefined, savedDefined = lastSavedWeatherDefined,
+			   edgePeriods = cloudEdgePeriods, edgeWeather = cloudEdgeWeather]() mutable {
+		std::unique_lock writeLock(mutex);
+		allSettings.swap(settings);
+		categories.swap(groups);
+		weatherData.swap(weather);
+		lastSavedWeatherData.swap(saved);
+		weatherDefined.swap(defined);
+		lastSavedWeatherDefined.swap(savedDefined);
+		cloudEdgePeriods.swap(edgePeriods);
+		cloudEdgeWeather.swap(edgeWeather);
+	};
+}
+
 void SettingManager::Load()
 {
 	// Every reload path (Initialize, ReloadActive, ReloadShaders, Revert) runs this first

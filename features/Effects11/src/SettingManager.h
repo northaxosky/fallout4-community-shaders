@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <shared_mutex>
 #include <string_view>
@@ -138,6 +139,7 @@ class SettingManager
 
 public:
 	static SettingManager& GetSingleton();
+	std::function<void()> CaptureLoadedSettings();
 
 	// Setting registration
 	void RegisterBoolSetting(const std::string& key, const std::string& category,

@@ -17,6 +17,7 @@ class PresetOverrides
 {
 public:
 	void Load(const std::filesystem::path& a_path, const std::filesystem::path& a_seriesPath);
+	void Swap(PresetOverrides& a_other);
 
 	unsigned long ReadString(const char* a_section, const char* a_key, const char* a_default, char* a_buffer, unsigned long a_size, const PresetIni& a_file) const;
 	unsigned int ReadInt(const char* a_section, const char* a_key, int a_default, const PresetIni& a_file) const;
@@ -159,5 +160,6 @@ private:
 	PresetOverrides overrides;
 	std::string activePresetId = kLegacyPresetId;
 	std::string switchError;
+	std::filesystem::path loadedSeries;
 	bool discovered = false;
 };
