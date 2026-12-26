@@ -2961,6 +2961,97 @@ technique11 Blur22 { PASS(Add) }
 
 #include "Effects11PassTests.h"
 
+	void TestDepthInputs()
+	{
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		auto& world = GetWorld();
+		const auto scene = Flat(8);
+		const auto sample = [](auto, auto) { return Pixel{ .75f, 0, 0, 1 }; };
+		const auto depth = MakeTexture(8, 4, DXGI_FORMAT_R32_FLOAT, sample);
+		const auto narrow = MakeTexture(7, 4, DXGI_FORMAT_R32_FLOAT, sample);
+		const auto shortDepth = MakeTexture(8, 3, DXGI_FORMAT_R32_FLOAT, sample);
+
+		const auto colour = std::string(CommonFxh) + R"(
+Texture2D<float> TextureDepth;
+float Wet <string UIName="Wet"; string Separation="ExteriorWeather";> = 0;
+float4 Dry() : SV_Target { return float4(.125, 0, 0, 1); }
+float4 WetPass() : SV_Target { return float4(TextureDepth.Load(int3(0,0,0)), Wet, 0, 1); }
+technique11 Draw <string UIName="Draw";> { PASS(Dry) }
+technique11 Draw1 <string UIBinding0="Wet";> { PASS(WetPass) }
+)";
+		WritePreset("WeatherDepth", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n",
+			{ { "common.fxh", CommonFxh }, { "enbeffect.fx", colour },
+				{ "_weatherlist.ini", "[WEATHER001]\nFileName=wet.ini\nWeatherIDs=AA\n[WEATHER002]\nFileName=dry.ini\nWeatherIDs=BB\n" },
+				{ "wet.ini", "[ENBEFFECT.FX]\nWet=1\n" }, { "dry.ini", "[ENBEFFECT.FX]\nWet=0\n" } });
+		CHECK(Activate("WeatherDepth"));
+		world.currentWeather = world.previousWeather = 0xBB;
+		CHECK_MSG(Near(First(Render(&scene)).r, .125f) && !effects.NeedsDepth(), "Dry weather requested depth.");
+		world.currentWeather = 0xAA;
+		world.transition = .25f;
+		BeginFrame(++frameNumber);
+		CHECK_MSG(effects.NeedsDepth(), "The newly active weather pass did not request depth.");
+		const auto retry = [&](const Texture* a_depth) { return Render(&scene, a_depth, nullptr, nullptr, true); };
+		CHECK_MSG(!retry(nullptr).drawn && !retry(&narrow).drawn && !retry(&shortDepth).drawn && !retry(&scene).drawn,
+			"An absent, mismatched or non-canonical depth reached the effect.");
+		const auto wet = retry(&depth);
+		CHECK_MSG(wet.drawn && Near(First(wet).r, .75f) && Near(First(wet).g, .25f), "Same-frame retry lost the depth or weather blend.");
+		CHECK_MSG(!retry(&narrow).drawn && retry(&depth).output == wet.output, "A cached frame bypassed depth validation or blocked a retry.");
+		world.interior = true;
+		const auto indoors = Render(&scene);
+		CHECK_MSG(indoors.drawn && Near(First(indoors).r, .125f), "An exterior-only control still required depth indoors.");
+		world.interior = false;
+		CHECK_MSG(!Render(&scene).drawn && retry(&depth).drawn, "Returning outside did not reactivate the depth pass.");
+		world.currentWeather = world.previousWeather = 0xBB;
+		const auto dry = Render(&scene);
+		CHECK_MSG(dry.drawn && Near(First(dry).r, .125f), "A disabled float binding kept the old depth requirement.");
+
+		// A later preset may reuse any of the old host input names for a file, including one it did not ship.
+		winrt::com_ptr<ID3DX11Effect> previous;
+		previous.copy_from(effects.enbEffect.GetEffect());
+		CHECK(TextureManager::GetSingleton().GetCommonTexture("RenderTarget64"));
+		const std::string custom = R"(
+float4 Vertex(float3 position : POSITION, float2 uv : TEXCOORD0) : SV_Position { return float4(position, 1); }
+#define PASS(fn) pass P { SetVertexShader(CompileShader(vs_5_0, Vertex())); SetPixelShader(CompileShader(ps_5_0, fn())); }
+Texture2D TextureColor <string ResourceName="lookup.dds";>;
+Texture2D TextureDepth <string ResourceName="lookup.dds";>;
+Texture2D RenderTarget64 <string ResourceName="lookup.dds";>;
+Texture2D RenderTarget32 <string ResourceName="absent.dds";>;
+float4 Fill() : SV_Target { return .875; }
+float4 Show() : SV_Target
+{
+	return float4(RenderTarget64.Load(int3(0,0,0)).r, TextureDepth.Load(int3(0,0,0)).g,
+		TextureColor.Load(int3(0,0,0)).b + RenderTarget32.Load(int3(0,0,0)).r, 1);
+}
+technique11 Draw <string UIName="Draw"; string RenderTarget="RenderTarget32";> { PASS(Fill) }
+technique11 Draw1 { PASS(Show) }
+)";
+		WritePreset("ResourceAliases", "[GLOBAL]\nUseEffect=true\n", { { "enbeffect.fx", custom } });
+		std::uint8_t texel[]{ 64, 128, 192, 255 };
+		const DirectX::Image image{ 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 4, texel };
+		CHECK_HR(DirectX::SaveToDDSFile(image, DirectX::DDS_FLAGS_NONE, (PresetRoot("ResourceAliases") / "enbseries/lookup.dds").c_str()));
+		CHECK(Activate("ResourceAliases"));
+		if (previous) {
+			previous->AddRef();
+			CHECK_MSG(previous->Release() == 1, "Depth reflection retained the previous effect on a preset switch.");
+		}
+		CHECK_MSG(!effects.NeedsDepth(), "A file called TextureDepth requested the game's depth.");
+		const auto checkFiles = [](const Frame& a_frame) {
+			const auto pixel = First(a_frame);
+			CHECK_MSG(a_frame.drawn && Near(pixel.r, 64 / 255.f) && Near(pixel.g, 128 / 255.f) && Near(pixel.b, 192 / 255.f),
+				"A host input replaced a file or supplied pixels for a missing ResourceName.");
+		};
+		checkFiles(retry(nullptr));
+		const auto resized = Flat(13, .5f, 1, 7);
+		checkFiles(Render(&resized, &depth));
+		CHECK(Activate("WeatherDepth"));
+		world.currentWeather = world.previousWeather = 0xAA;
+		CHECK_MSG(!retry(nullptr).drawn && Near(First(retry(&depth)).r, .75f), "ResourceName survived the next reload.");
+		RemovePreset("ResourceAliases");
+		RemovePreset("WeatherDepth");
+		ResetWorld();
+	}
+
 	// Stock presets on the same HDR ramp. REACTOR also exports the original stage comparisons.
 	void RenderPresetImages(const std::string& a_name, const fs::path& a_source)
 	{
@@ -3098,6 +3189,7 @@ int main(int a_argc, char** a_argv)
 		{ "climate", [] { TestClimate(); } },
 		{ "dither", [] { TestDither(); } },
 		{ "pass inputs", [] { TestPassInputs(); } },
+		{ "depth inputs", [] { TestDepthInputs(); } },
 		{ "ini mapping", [] { TestIniMapping(); } },
 		{ "compiled groups", [] { TestCompiledGroups(); } },
 		{ "ini reader", [&] { TestIniReader(hasReactor ? reactor : fs::path()); } },
