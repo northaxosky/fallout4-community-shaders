@@ -210,6 +210,12 @@ namespace cs::features
 			DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(),
 				image.GetImageCount(), image.GetMetadata(), _noise.put()));
 			cs::render::annotation::SetName(_noise.get(), "SSGI/Noise.SRV");
+			// A preset can start in post-only mode or never request GI. The first
+			// enabled deferred pass knows the actual preset and working resolution.
+			if (IsPresetOnly()) {
+				_recompile = true;
+				return;
+			}
 			ResolveLighting();
 			_failed = !CompileShaders() || !_prepare;
 			EnsureResources();
