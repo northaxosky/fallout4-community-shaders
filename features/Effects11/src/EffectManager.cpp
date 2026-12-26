@@ -151,6 +151,7 @@ bool EffectManager::RunLoad(const std::function<void()>& a_load)
 	loadError.clear();
 	try {
 		a_load();
+		loadError = ActiveStageError();
 	} catch (const std::exception& e) {
 		loadError = e.what();
 	} catch (const winrt::hresult_error& e) {
@@ -178,15 +179,7 @@ bool EffectManager::Reload(const std::function<void()>& a_load, std::string& a_e
 	auto previous = std::exchange(static_cast<EffectStages&>(*this), {});
 	auto previousDepth = std::move(depthReads);
 	const auto previousFrame = lastFrame;
-	const bool loaded = RunLoad([&] {
-		a_load();
-		for (const auto& [effect, enableSettingID] : Stages()) {
-			if (!effect->IsCompiled() && (effect->IsRequired() || (effect->IsFilePresent() && StageRequested(*effect, enableSettingID)))) {
-				const auto& errors = effect->GetErrors();
-				throw std::runtime_error(effect->GetName() + ": " + (errors.empty() ? "could not load the effect" : errors.back()));
-			}
-		}
-	});
+	const bool loaded = RunLoad(a_load);
 	if (loaded)
 		return true;
 
@@ -599,7 +592,7 @@ void EffectManager::RegisterSettings()
 	ids.enableRain = settingManager.GetSettingID("Enable", "RAIN");
 }
 
-void EffectManager::ExecuteEffect(EffectBase& a_effect)
+bool EffectManager::ExecuteEffect(EffectBase& a_effect)
 {
 #ifdef ENABLE_ENB_EXTENDER
 	a_effect.ApplyWeatherBlending();
@@ -608,7 +601,7 @@ void EffectManager::ExecuteEffect(EffectBase& a_effect)
 	UpdateCommonVariablesForEffect(a_effect);
 	a_effect.UpdateExternBindings();
 	a_effect.UpdateEffectVariables();
-	a_effect.Execute();
+	return a_effect.ExecuteChecked();
 }
 
 bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11ShaderResourceView* a_depth, ID3D11ShaderResourceView* a_bloom, ID3D11ShaderResourceView* a_adaptation)
@@ -625,7 +618,8 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 
 	// Without a preset nothing writes TextureSDRTemp, so the output would be copied from a
 	// never-written texture, i.e. a black screen
-	if (!IsPresetLoaded())
+	// A live edit can select an invalid stage. Keep the editor usable so it can be reversed.
+	if (!IsPresetLoaded() || !ActiveStageError().empty())
 		return false;
 
 	D3D11_TEXTURE2D_DESC sceneDesc{};
@@ -736,7 +730,8 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 					return false;
 				downsampled = true;
 			}
-			ExecuteEffect(*effect);
+			if (!ExecuteEffect(*effect))
+				return false;
 		}
 		// A side target is not a tone-mapped image. Leave the linear scene for ISHDR on a failed draw.
 		if (effect == &enbEffect && (!active[i] || !enbEffect.WroteImage()))
@@ -1365,6 +1360,55 @@ EffectManager::StageList EffectManager::Stages()
 		{ &enbAdaptation, ids.useAdaptation }, { &enbEffect, 0xFFFFFFFF }, { &enbEffectPostPass, ids.usePostPass } } };
 }
 
+// Loading, live validation and depth selection must agree on enabled techniques.
+template <class Predicate>
+bool EffectManager::AnyActiveTechnique(EffectBase* effect, Predicate&& check)
+{
+	const auto sequence = [&](const std::string& a_name) {
+		const auto it = effect->techniques.find(a_name);
+		if (it == effect->techniques.end())
+			return false;
+		bool previous = false;
+		for (auto& info : it->second) {
+			if (!info.technique || !effect->IsTechniqueEnabled(info))
+				continue;
+			if (check(info.technique.get(), previous))
+				return true;
+			previous |= info.passCount != 0;
+		}
+		return false;
+	};
+	const auto helper = [&](const char* a_name) {
+		auto* technique = effect->GetEnabledHelper(a_name);
+		return technique && check(technique, false);
+	};
+	if (effect == &enbDepthOfField)
+		return helper("Aperture") || helper("ReadFocus") || helper("Focus") || sequence(enbDepthOfField.GetImageTechnique());
+	if (effect == &enbAdaptation)
+		return helper("Downsample") || helper("Draw");
+	return sequence(effect == &enbEffect ? enbEffect.GetImageTechnique() : effect->GetSelectedTechnique());
+}
+
+std::string EffectManager::ActiveStageError()
+{
+	for (const auto& [effect, setting] : Stages()) {
+		if (!effect->IsCompiled()) {
+			if (effect->IsRequired() || (effect->IsFilePresent() && StageRequested(*effect, setting))) {
+				const auto& errors = effect->GetErrors();
+				return effect->GetName() + ": " + (errors.empty() ? "could not load the effect" : errors.back());
+			}
+		} else if (effect->HasPassChecks() && StageRequested(*effect, setting)) {
+			const char* error = nullptr;
+			if (AnyActiveTechnique(effect, [&](auto* technique, bool previous) {
+					error = effect->PassError(technique, previous);
+					return error != nullptr;
+				}))
+				return error;
+		}
+	}
+	return {};
+}
+
 // FO4: Skyrim always has its depth; Fallout 4's canonical depth is a copy that can be missing, so the chain says whether it reads one.
 bool EffectManager::NeedsDepth()
 {
@@ -1378,7 +1422,7 @@ bool EffectManager::NeedsDepth()
 			reads.techniques.clear();
 		}
 
-		const auto technique = [&](ID3DX11EffectTechnique* a_technique) {
+		const auto technique = [&](ID3DX11EffectTechnique* a_technique, bool) {
 			if (!a_technique || !a_technique->IsValid())
 				return false;
 			const auto [it, added] = reads.techniques.try_emplace(a_technique, false);
@@ -1386,22 +1430,8 @@ bool EffectManager::NeedsDepth()
 				it->second = TechniqueReadsDepth(a_technique);
 			return it->second;
 		};
-		const auto sequence = [&](const std::string& a_name) {
-			const auto it = effect->techniques.find(a_name);
-			return it != effect->techniques.end() &&
-			       std::ranges::any_of(it->second, [&](auto& a_info) { return effect->IsTechniqueEnabled(a_info) && technique(a_info.technique.get()); });
-		};
-		const auto helper = [&](const char* a_name) { return technique(effect->GetEnabledHelper(a_name)); };
-
-		if (effect == &enbDepthOfField) {
-			if (helper("Aperture") || helper("ReadFocus") || helper("Focus") || sequence(enbDepthOfField.GetImageTechnique()))
-				return true;
-		} else if (effect == &enbAdaptation) {
-			if (helper("Downsample") || helper("Draw"))
-				return true;
-		} else if (sequence(effect == &enbEffect ? enbEffect.GetImageTechnique() : effect->GetSelectedTechnique())) {
+		if (AnyActiveTechnique(effect, technique))
 			return true;
-		}
 	}
 	return false;
 }

@@ -240,6 +240,9 @@ private:
 	void UpdateLightParameters();
 	bool UsesGameInput(const EffectBase& a_effect) const;
 	bool StageRequested(const EffectBase& a_effect, uint32_t enableSettingID) const;
+	template <class Predicate>
+	bool AnyActiveTechnique(EffectBase* effect, Predicate&& check);
+	std::string ActiveStageError();
 	/** @brief True if the effect is compiled and its enable setting (if any) is on. */
 	bool WillEffectRun(EffectBase& effect, uint32_t enableSettingID);
 	/** @brief Sizes textureOriginal and textureOutput to the validated cinematic scene. */
@@ -247,7 +250,7 @@ private:
 	using StageList = std::array<std::pair<EffectBase*, uint32_t>, 7>;
 	/** @brief Every preset effect with its [EFFECT] enable setting, in execution order. */
 	StageList Stages();
-	void ExecuteEffect(EffectBase& effect);
+	bool ExecuteEffect(EffectBase& effect);
 	/** @brief Whether an effect that will run this frame binds the camera matrices. */
 	bool NeedsCamera();
 	/** @brief The game's bloom, copied with its last active texels extended when the game renders it into part of its texture. */
