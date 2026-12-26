@@ -39,6 +39,13 @@ namespace cs::features
 		using cs::render::CreateComputeTexture;
 		namespace sss = subsurface_scattering;
 
+		struct alignas(16) LayersCB
+		{
+			render::SkinLayers skin;
+			float projectionX, projectionY;
+		};
+		static_assert(sizeof(LayersCB) == 48 && offsetof(LayersCB, projectionX) == 40);
+
 		// Burley and the vertical pass read the target they write.
 		bool SupportsTypedUAV(ID3D11Device* a_device, DXGI_FORMAT a_format)
 		{
@@ -87,6 +94,7 @@ namespace cs::features
 	{
 		constexpr auto extract = L"Data\\Shaders\\SubsurfaceScattering\\DiffuseExtractionCS.hlsl";
 		constexpr auto separable = L"Data\\Shaders\\SubsurfaceScattering\\SeparableSSSCS.hlsl";
+		_diffusion = cs::util::CompileComputeShader("SubsurfaceScattering/Layers.CS", L"Data\\Shaders\\FO4\\SubsurfaceScattering\\LayersCS.hlsl");
 		_prepare = cs::util::CompileComputeShader("SubsurfaceScattering/Prepare.CS", L"Data\\Shaders\\FO4\\SubsurfaceScattering\\PrepareCS.hlsl");
 		_extract = cs::util::CompileComputeShader("SubsurfaceScattering/DiffuseExtraction.CS", extract);
 		_extractBurley = cs::util::CompileComputeShader("SubsurfaceScattering/DiffuseExtractionBurley.CS", extract, { { "BURLEY", "" } });
@@ -104,6 +112,8 @@ namespace cs::features
 		try {
 			_constants = std::make_unique<cs::buffer::ConstantBuffer>(cs::buffer::ConstantBufferDesc<sss::Constants>());
 			_consumer = std::make_unique<cs::buffer::ConstantBuffer>(cs::buffer::ConstantBufferDesc<ConsumerCB>());
+			_layers = std::make_unique<cs::buffer::ConstantBuffer>(cs::buffer::ConstantBufferDesc<LayersCB>());
+			_layers->SetName("SubsurfaceScattering/Layers.Buffer");
 			_consumerData.reset();
 			_constants->SetName("SubsurfaceScattering/Constants.Buffer");
 			_consumer->SetName("SubsurfaceScattering/Consumer.Buffer");
@@ -174,7 +184,7 @@ namespace cs::features
 		_data.HumanProfile = { s.humanProfileBlurRadius, s.humanProfileThickness, 0, 0 };
 		_data.BurleySamples = s.burleySamples;
 		// Burley always removes and reapplies the full albedo.
-		_data.ScatterMode = s.ssMode == sss::kSeparable ?
+		_data.ScatterMode = !Lighting().skin.value_or(false) && s.ssMode == sss::kSeparable ?
 		                        static_cast<std::uint32_t>(std::clamp(s.scatterMode, static_cast<int>(sss::kPreScatter), static_cast<int>(sss::kPreAndPostScatter))) :
 		                        static_cast<std::uint32_t>(sss::kPostScatter);
 		_data.MeanFreePathBase = { s.meanFreePathBase[0], s.meanFreePathBase[1], s.meanFreePathBase[2], s.meanFreePathBase[3] };
@@ -337,7 +347,13 @@ namespace cs::features
 			context->CSSetConstantBuffers(cs::render::kSssConstantsSlot.first, 1, &constants);
 			ComputePasses pass(context);
 			cs::render::annotation::ScopedEvent dispatch("SubsurfaceScattering::Dispatch", false);
-			const bool separable = _settings.ssMode == sss::kSeparable;
+			const bool layered = Lighting().skin.value_or(false);
+			if (layered) {
+				_layers->Update(LayersCB{ Lighting().layers, camera->Projection._11, camera->Projection._22 });
+				auto* buffer = _layers->CB();
+				context->CSSetConstantBuffers(render::kSssLayersSlot.first, 1, &buffer);
+			}
+			const bool separable = !layered && _settings.ssMode == sss::kSeparable;
 			// Separable reads albedo off skin; Prepare writes it only under the mask.
 			auto* scatterAlbedo = separable ? albedo : t.albedo->srv.get();
 			const auto scatter = [&](ID3D11ComputeShader* a_shader, ID3D11ShaderResourceView* a_input,
@@ -355,13 +371,15 @@ namespace cs::features
 				{ t.mask->uav.get(), t.normal->uav.get(), t.albedo->uav.get() }, width, height, 8, "SubsurfaceScattering::Prepare");
 			pass.Run(separable ? _extract.get() : _extractBurley.get(), { color, nullptr, separable ? nullptr : t.mask->srv.get(), scatterAlbedo },
 				{ t.diffuseNoAlbedo->uav.get() }, width, height, 8, "SubsurfaceScattering::DiffuseExtraction");
-			if (separable) {
+			if (layered) {
+				scatter(_diffusion.get(), t.diffuseNoAlbedo->srv.get(), colorUAV, "SubsurfaceScattering::Layers");
+			} else if (separable) {
 				scatter(_horizontal.get(), t.diffuseNoAlbedo->srv.get(), t.horizontal->uav.get(), "SubsurfaceScattering::HorizontalBlur");
 				scatter(_vertical.get(), t.horizontal->srv.get(), colorUAV, "SubsurfaceScattering::VerticalBlur");
 			} else {
 				scatter(_burley.get(), t.diffuseNoAlbedo->srv.get(), colorUAV, "SubsurfaceScattering::Burley");
 			}
-			_lastMode = static_cast<std::uint8_t>(_settings.ssMode);
+			_lastMode = layered ? 2 : static_cast<std::uint8_t>(_settings.ssMode);
 		} catch (const std::exception& e) {
 			CS_LOG_EVERY_MS(L, 2000, spdlog::level::err, "Subsurface Scattering dispatch failed: {}", e.what());
 			return;
@@ -401,7 +419,10 @@ namespace cs::features
 
 	void SubsurfaceScattering::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
-		a_sink.Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("typed_uav_unsupported", _unsupported.load()).Field("produced", _produced.load()).Field("dispatches", static_cast<std::int64_t>(_dispatches.load())).Field("skin_drawn", SkinDrawnThisFrame()).Field("world_skin_drawn", _skinRectPixels.load(std::memory_order_relaxed) != 0).Field("skin_rect_pixels", static_cast<std::int64_t>(_skinRectPixels.load(std::memory_order_relaxed))).Field("skipped_frames", static_cast<std::int64_t>(_skippedFrames.load(std::memory_order_relaxed))).Field("mode", _lastMode.load() == sss::kSeparable ? "separable" : "burley").Field("native_controls_applied", _nativeApplied.load()).Dimensions("working", _textures.width, _textures.height);
+		a_sink.Field("resources_ready", _resourcesReady.load()).Field("resource_init_failed", _failed.load()).Field("typed_uav_unsupported", _unsupported.load()).Field("produced", _produced.load()).Field("dispatches", static_cast<std::int64_t>(_dispatches.load())).Field("skin_drawn", SkinDrawnThisFrame()).Field("world_skin_drawn", _skinRectPixels.load(std::memory_order_relaxed) != 0).Field("skin_rect_pixels", static_cast<std::int64_t>(_skinRectPixels.load(std::memory_order_relaxed))).Field("skipped_frames", static_cast<std::int64_t>(_skippedFrames.load(std::memory_order_relaxed))).Field("mode", _lastMode.load() == 2 ? "layers" : _lastMode.load() == sss::kSeparable ? "separable" :
+																																																																																																																																																																								   "burley")
+			.Field("native_controls_applied", _nativeApplied.load())
+			.Dimensions("working", _textures.width, _textures.height);
 		cs::render::profiling::CollectPassTimings(a_sink, *this);
 	}
 

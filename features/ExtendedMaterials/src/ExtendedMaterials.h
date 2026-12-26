@@ -17,6 +17,7 @@ namespace cs::features
 		static ExtendedMaterials* GetSingleton();
 
 		std::string_view GetName() const override { return "ExtendedMaterials"; }
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::extendedMaterials; }
 		std::string_view GetDisplayName() const override { return "Extended Materials"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override { return "Parallax occlusion mapping for objects and terrain."; }

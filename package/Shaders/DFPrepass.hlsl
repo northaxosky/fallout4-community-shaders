@@ -788,6 +788,10 @@ struct PS_OUTPUT
 			[branch] if (displacementParams.HeightScale > 0.0)
 			{
 				mipLevel = ExtendedMaterials::GetMipLevel(uv, g_tMaterial);
+#		if defined(FO4CS_SUBSTRATE)
+				if (FO4SharedData::PresetParallax >= 0)
+					mipLevel = max(0.0, mipLevel + float(FO4SharedData::PresetParallax) - 1.0);
+#		endif
 				uv = ExtendedMaterials::GetParallaxCoords(viewPosition.z, uv, mipLevel, viewDirection, tbnTr, screenNoise, g_tMaterial, g_sMaterial, 3, displacementParams, applyMeshTV, meshOffset, surfaceHeight);
 				const float parallaxShadowQuality = viewPosition.z < ExtendedMaterials::ParallaxCheapDistance ? ExtendedMaterials::ParallaxNearShadowQuality : ExtendedMaterials::ParallaxFarShadowQuality;
 				[branch] if (SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0)
@@ -1434,9 +1438,17 @@ struct PS_OUTPUT
 
 #	if LANDSCAPE
 		output.material.x = (WorldWetnessAndRainTransition.x != 0.0) ? WetnessControl_Reflect.x : 0.0;
+#		ifdef EFFECTS11_WET
+		if (!FO4SharedData::PresetPuddles)
+			output.material.x = 0.0;
+#		endif
 #	else
 	bool bitB = WetnessControl_Spec.x;
 	bool bitA = WetnessControl_Spec.y && WorldWetnessAndRainTransition.x;
+#		ifdef EFFECTS11_WET
+	// Only the rain-dependent bit follows the puddle switch.
+	bitA = bitA && FO4SharedData::PresetPuddles;
+#		endif
 	output.material.x = (bitB || bitA) ? 1.0 : 0.0;
 #	endif
 

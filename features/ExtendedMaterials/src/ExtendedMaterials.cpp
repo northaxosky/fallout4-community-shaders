@@ -70,7 +70,7 @@ namespace cs::features
 	bool ExtendedMaterials::ShadowsActive() const noexcept
 	{
 		return _injectionsOperational.load(std::memory_order_acquire) && IsEnabled() && _settings.EnableShadows &&
-		       (_settings.EnableParallax || _settings.EnableTerrain);
+		       (Lighting().complexParallax.value_or(_settings.EnableParallax) || _settings.EnableTerrain);
 	}
 
 	void ExtendedMaterials::Load()
@@ -106,7 +106,7 @@ namespace cs::features
 		if (!_injectionsOperational.load(std::memory_order_acquire))
 			return;
 		auto& data = a_feature.extendedMaterialSettings;
-		data.EnableParallax = _settings.EnableParallax ? 1u : 0u;
+		data.EnableParallax = Lighting().complexParallax.value_or(_settings.EnableParallax) ? 1u : 0u;
 		data.EnableTerrainParallax = _settings.EnableTerrain ? 1u : 0u;
 		data.EnableHeightBlending = _settings.EnableHeightBlending ? 1u : 0u;
 		data.EnableShadows = _settings.EnableShadows ? 1u : 0u;
