@@ -241,6 +241,11 @@ namespace cs::features::post_processing
 		}
 		engine::BindInjectionConstantBuffers(a_context, render::kPostGradeSlot, 1, &constants);
 		const bool direct = data.skipLUT && any;
+		// The cinematic hook bypasses the ordinary replacement shader's sampler setup.
+		if (direct) {
+			auto* linear = render::GetLinearClampSampler();
+			engine::BindInjectionSamplers(a_context, render::kLinearClampSamplerSlot, 1, &linear);
+		}
 		if (direct || pixelLuts) {
 			if (!direct)
 				views.fill(nullptr);

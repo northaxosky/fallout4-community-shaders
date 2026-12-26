@@ -1093,6 +1093,13 @@ namespace
 		GradeFixture fixture(device);
 		fixture.values.skipLUT = true;
 		const auto direct = fixture.Constants();
+		GradeFixture ramp(device);
+		ramp.values.skipLUT = true;
+		for (std::size_t i = 0; i < kLutCount; ++i)
+			ramp.Set(device, i, -1, 2);
+		sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+		ComPtr<ID3D11SamplerState> wrong;
+		Check(device->CreateSamplerState(&sampler, &wrong));
 		context->PSSetSamplers(cs::render::kLinearClampSamplerSlot, 1, fixture.sampler.GetAddressOf());
 		context->PSSetShaderResources(cs::render::kDisplayLutSlot, kLutCount, fixture.views.data());
 		const auto draw = [&](float iso, bool hdr, bool expand = false, bool volumes = false, bool curve = false) {
@@ -1131,6 +1138,17 @@ namespace
 				const float low = draw(800, false), high = draw(3200, false), native = draw(3200, true);
 				const float expanded = draw(3200, false, true);
 				const float mixed = draw(3200, false, false, true);
+				// Uniform LUTs hide an inherited point sampler. These volumes have
+				// identical dimensions and weights, but vary along all three axes.
+				context->PSSetShaderResources(cs::render::kDisplayLutSlot, kLutCount, ramp.views.data());
+				context->PSSetSamplers(cs::render::kLinearClampSamplerSlot, 1, wrong.GetAddressOf());
+				const float nearest = draw(3200, false, false, true);
+				context->PSSetSamplers(cs::render::kLinearClampSamplerSlot, 1, fixture.sampler.GetAddressOf());
+				const float filtered = draw(3200, false, false, true);
+				if (std::abs(filtered - nearest) < 0.001f || filtered <= 0)
+					throw std::runtime_error("Direct LUT ramp did not detect a stale point sampler");
+				std::printf("%s fade %d: direct ramp point %.8f linear %.8f\n", runtime.data(), fade, nearest, filtered);
+				context->PSSetShaderResources(cs::render::kDisplayLutSlot, kLutCount, fixture.views.data());
 				if (originalGT7) {
 					const float reference = *originalGT7 * (fade ? .5f : 1.f);
 					s.currentTonemapper = CurveId::kOriginalGT7;
