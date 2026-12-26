@@ -179,11 +179,7 @@
 #	endif
 
 // FO4: the engine never draws instanced terrain, so it stays stock.
-#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && LAND_LOD_BLEND && !INSTANCED) || (LOD_LANDSCAPE && !BONE_TINTING))
-#		define TERRAIN_VARIATION_LOD
-#	endif
-
-#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && !INSTANCED) || defined(TERRAIN_VARIATION_LOD) || defined(TERRAIN_VARIATION_MESH))
+#	if defined(TERRAIN_VARIATION) && ((LANDSCAPE && !INSTANCED) || defined(TERRAIN_VARIATION_MESH))
 #		include "Common/Random.hlsli"
 #		include "TerrainVariation/TerrainVariation.hlsli"
 #	endif
@@ -673,7 +669,7 @@ struct PS_OUTPUT
 #	if defined(EXTENDED_MATERIALS)
 		float parallaxShadow = 1.0;
 #	endif
-#	if defined(TERRAIN_VARIATION_LOD) || defined(EMAT)
+#	if defined(EMAT)
 		float screenNoise = Random::InterleavedGradientNoise(input.position.xy, SharedData::FrameCount);
 #	endif
 #	if defined(LOD_BLENDING) && (LANDSCAPE || GRASS) && VC
@@ -853,10 +849,10 @@ struct PS_OUTPUT
 		int landSlices[12] = g_bLandInstances[input.instanceIndex].layerSlices;
 #		endif
 #		if defined(TERRAIN_VARIATION) && !INSTANCED
-		// FO4: lodAlbedoUV is layerUV/48, Skyrim's zw is /96.
+		// FO4: a landscape tile spans 341.33 units, twice Skyrim's.
 		StochasticOffsets sharedOffset = (StochasticOffsets)0;
 		[branch] if (FO4SharedData::EnabledTerrainVariation != 0)
-			sharedOffset = ComputeStochasticOffsets(input.lodAlbedoUV * 0.5, input.position.xy);
+			sharedOffset = ComputeStochasticOffsets((input.curr_pos_u.xy + FrameBuffer::CameraPosAdjust.xy) * 0.5, input.position.xy);
 #		elif defined(EMAT_LANDSCAPE)
 		StochasticOffsets sharedOffset = (StochasticOffsets)0;
 #		endif
@@ -963,22 +959,8 @@ struct PS_OUTPUT
 		float3 landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, float3(input.lodAlbedoUV, g_bLandInstances[input.instanceIndex].lodSlice))
 	                               .xyz;
 #		elif LAND_LOD_BLEND
-#			if defined(TERRAIN_VARIATION)
-		float3 landLodAlbedo;
-		[branch] if (FO4SharedData::EnabledTerrainVariation == 0)
-			landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, input.lodAlbedoUV).xyz;
-		else[branch] if (SharedData::terrainVariationSettings.enableLODTerrainTilingFix)
-		{
-			// FO4: prepass albedo is raw, so the DiffuseToWorking result is unused.
-			float4 sampledLodLandColor;
-			StochasticSampleLOD(screenNoise, g_tLandLodAlbedo, g_sLandLodAlbedo, input.lodAlbedoUV, sampledLodLandColor);
-			landLodAlbedo = sampledLodLandColor.xyz;
-		}
-		else landLodAlbedo = g_tLandLodAlbedo.SampleBias(g_sLandLodAlbedo, input.lodAlbedoUV, SharedData::MipBias).xyz;
-#			else
 		float3 landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, input.lodAlbedoUV)
 	                               .xyz;
-#			endif
 #		endif
 #		if defined(LOD_BLENDING) && LAND_LOD_BLEND
 		// FO4: applied to the raw sampled LOD albedo; there is no ColorToLinear*VanillaDiffuseColorMult step here.
@@ -1023,15 +1005,6 @@ struct PS_OUTPUT
 	MESH_TV_SAMPLE(albedoSample, g_tAlbedo, g_sAlbedo, uv);
 #	else
 	float4 albedoSample = 1.0;
-#	endif
-#	if defined(TERRAIN_VARIATION) && LOD_LANDSCAPE && !BONE_TINTING
-		// FO4: prepass albedo is raw, so the DiffuseToWorking result is unused.
-		[branch] if (FO4SharedData::EnabledTerrainVariation != 0 && SharedData::terrainVariationSettings.enableLODTerrainTilingFix)
-		{
-			float4 sampledLodColor;
-			StochasticSampleLOD(screenNoise, g_tAlbedo, g_sAlbedo, uv, sampledLodColor);
-			albedoSample.xyz = sampledLodColor.rgb;
-		}
 #	endif
 #	if defined(LOD_BLENDING)
 #		if LOD_LANDSCAPE && !BONE_TINTING
