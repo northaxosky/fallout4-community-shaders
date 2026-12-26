@@ -391,7 +391,8 @@ namespace
 		const ABIField consumerFields[]{
 			ABI(Consumer, Enabled), ABI(Consumer, Tiled), ABI(Consumer, Specular), ABI(Consumer, Amount),
 			ABI(Consumer, Indirect), ABI(Consumer, Preset), ABI(Consumer, Combined), ABI(Consumer, RejectSelf),
-			ABI(Consumer, ComplexAO), ABI(Consumer, SourceMip), ABI(Consumer, FilterRadius), ABI(Consumer, FilterTaps)
+			ABI(Consumer, ComplexAO), ABI(Consumer, SourceMip), ABI(Consumer, FilterRadius), ABI(Consumer, FilterTaps),
+			{ "RenderSize", offsetof(Consumer, RenderWidth), sizeof(Consumer::RenderWidth) + sizeof(Consumer::RenderHeight) }
 		};
 		auto prepare = cs::shader_test::CompileToBlob(a_root / "FO4/ScreenSpaceGI/Prepare.cs.hlsl",
 			{ { "GI", "1" } }, "cs_5_0", &error, a_root);
