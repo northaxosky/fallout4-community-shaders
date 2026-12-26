@@ -1355,6 +1355,8 @@ bool EffectManager::UsesGameInput(const EffectBase& a_effect) const
 
 bool EffectManager::StageRequested(const EffectBase& a_effect, uint32_t enableSettingID) const
 {
+	if (&a_effect == &enbLens && enbLens.IsDisabled())
+		return false;
 	return !UsesGameInput(a_effect) && (enableSettingID == 0xFFFFFFFF || SettingManager::GetSingleton().GetValue<bool>(enableSettingID));
 }
 

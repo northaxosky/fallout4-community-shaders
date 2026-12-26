@@ -14,6 +14,7 @@
 | Divergence | `UseOriginalPostProcessing` stops the chain | The preset's `ORIGINALPOSTPROCESS` technique draws in place of the selected one and the other stages run; a preset without it leaves the frame to the game | FO4 presets keep that technique for the switch |
 | Divergence | No prepass | `enbeffectprepass.fx` runs before depth of field | FO4 presets ship it |
 | Divergence | No equivalent | `UseOriginalBloom`, `UseOriginalAdaptation`, `UseOriginalColorFilter`, `DisableGameDepthOfField`, `EnableDithering`, `UsePaletteTexture` and `UseProceduralCorrection` are honored | FO4 presets set them |
+| Divergence | Lens techniques are numbered from one | `TECHNIQUE=0` selects None for `enblens.fx` and keeps `EnableLens` independent | In Fallout 4, DECENT 1.5.1 produces no lens streak at zero and a blue streak at one |
 | Divergence | Only `enbeffect.fx` and depth of field get bloom, lens and adaptation | Every later stage gets them | FO4 prepass and postpass files sample them |
 | Divergence | A technique can target any common texture by name | Only `RenderTarget*` names are targets; other names draw to the regular output | FO4 presets put `TextureBloom` and `TextureLens` on ordinary color passes |
 | Divergence | A helper technique ignores its `UIBinding` | A helper that is switched off does not draw, and adaptation holds its last value | FO4 presets hold their exposure this way |
