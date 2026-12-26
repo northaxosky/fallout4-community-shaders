@@ -2,6 +2,7 @@
 #define FO4_FOG
 
 #include "FO4/FogConsumer.hlsli"
+#include "FO4/PresetLighting.hlsli"
 
 // FO4: height/distance fog shared by the BSDFComposite fog variants.
 
@@ -38,6 +39,21 @@ namespace FO4Fog
 		fog.heightRamps = a_heightRamps;
 		fog.sunDirection = a_sunDirection;
 		fog.sunColor = a_sunColor;
+#if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_ENVIRONMENT)
+		// Scaling near and far by 1/amount changes the ramp slope, not the offset.
+		float4 ramp = FO4SharedData::PresetFog;
+		fog.distanceAndLowHeightRamps.x *= ramp.x * ramp.z;
+		fog.color0.w *= ramp.y;
+		fog.heightRamps.xy *= ramp.w;
+		float4 grade = FO4SharedData::PresetFogColor;
+		fog.color0.rgb *= grade.x;
+		fog.color2.rgb *= grade.x;
+		fog.color1.rgb *= grade.y;
+		fog.color3.rgb *= grade.y;
+		if (grade.w != 0.0)
+			fog.sunColor.rgb = FO4Preset::Desaturate(fog.sunColor.rgb, grade.w);
+		fog.sunColor.rgb *= FO4SharedData::PresetFogSun.rgb * grade.z;
+#endif
 		return fog;
 	}
 
@@ -54,7 +70,11 @@ namespace FO4Fog
 		if (distanceRamp > 0.75)
 			clampValue = min(clampValue + (distanceFactor - 0.75) * 4.0 * (1.0 - clampValue), 1.0);
 		float nearEscape = distanceRamp < 0.015 ? distanceFactor * 66.666672 : 1.0;
+#if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_ENVIRONMENT)
+		float intensity = min(GuardedPow(distanceFactor, a_fog.color0.w), clampValue);
+#else
 		float intensity = min(pow(distanceFactor, a_fog.color0.w), clampValue);
+#endif
 		float density = 1.0 - heightWeight + heightWeight * a_fog.color2.w;
 
 		float3 lowColor = lerp(a_fog.color0.xyz, a_fog.color2.xyz, intensity);
@@ -63,8 +83,13 @@ namespace FO4Fog
 		result.color = FO4_FOG_VANILLA_COLOR(lerp(lowColor, highColor, heightWeight), a_toPoint);
 		result.amount = intensity * density * nearEscape;
 
+#if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_ENVIRONMENT)
+		float3 viewDirection = a_toPoint * rsqrt(max(distanceSquared, 1e-10));
+		float sunFactor = GuardedPow(max(dot(viewDirection, a_fog.sunDirection.xyz), 0.0), a_fog.sunColor.w) * a_fog.sunDirection.w;
+#else
 		float3 viewDirection = a_toPoint * rsqrt(distanceSquared);
 		float sunFactor = pow(max(dot(viewDirection, a_fog.sunDirection.xyz), 0.0), a_fog.sunColor.w) * a_fog.sunDirection.w;
+#endif
 		result.color = lerp(result.color, a_fog.sunColor.xyz, sunFactor);
 		return result;
 	}

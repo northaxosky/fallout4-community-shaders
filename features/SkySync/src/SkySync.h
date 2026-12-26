@@ -53,6 +53,11 @@ namespace cs::features
 		void OnSkyUpdated(RE::Sky* a_sky);
 		// After Sky::UpdateColors: rebuilds night colors, ahead of other features' color changes.
 		void ApplyMoonlightColors(RE::Sky* a_sky);
+		// Disc lighting in the shared frame uses the same phase intensities as ProcessMoon.
+		const Settings& GetMoonSettings() const noexcept { return _settings; }
+		// Query on the same sky job, after ApplyMoonlightColors and before the horizon dim.
+		bool UsesNightLight(const RE::Sky& a_sky) const { return CanRebuildNightColors(a_sky) && _settings.DimSunlightUnderHorizon; }
+		float MoonColorWeight(const RE::Sky& a_sky) const { return CanRebuildNightColors(a_sky) ? _twilightCap : 0.0f; }
 		// After those changes: dims sunlight.
 		void OnSkyUpdateColors(RE::Sky* a_sky);
 		// After Sky::GetGodraysSettings: scales or rebuilds the godrays.

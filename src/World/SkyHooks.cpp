@@ -11,15 +11,31 @@ namespace cs::engine
 {
 	namespace
 	{
+		template <class Callback>
 		struct Entry
 		{
 			HookPriority priority;
-			SkyUpdateColorsCallback callback;
+			Callback callback;
 			Feature* owner;
 		};
 
-		std::vector<Entry> g_postUpdateColors;
+		std::vector<Entry<SkyUpdateColorsCallback>> g_postUpdateColors;
+		std::vector<Entry<GodraySettingsCallback>> g_postGodraySettings;
+		bool g_godraysInstalled = false;
 		bool g_updateColorsInstalled = false;
+
+		struct Sky_GetGodraysSettings
+		{
+			static void thunk(RE::Sky* a_sky, RE::NVGodrays::MediumSettings* a_medium, RE::NVGodrays::PostprocessSettings* a_postprocess)
+			{
+				func(a_sky, a_medium, a_postprocess);
+				if (!a_sky || !a_medium || !a_postprocess)
+					return;
+				for (const auto& entry : g_postGodraySettings)
+					render::RunRenderCallback(entry.owner, "PostGodraySettings", [&] { entry.callback(a_sky, *a_medium, *a_postprocess); });
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 
 		struct Sky_UpdateColors
 		{
@@ -39,6 +55,15 @@ namespace cs::engine
 			!EnsureDetourInstalled<Sky_UpdateColors>(g_updateColorsInstalled, RE::ID::Sky::UpdateColors, "Sky::UpdateColors"))
 			return false;
 		InsertByPriority(g_postUpdateColors, Entry{ a_priority, a_callback, &a_owner });
+		return true;
+	}
+
+	bool RegisterPostGodraySettings(Feature& a_owner, GodraySettingsCallback a_callback, HookPriority a_priority)
+	{
+		if (!RenderHookRegistrationAllowed("PostGodraySettings") ||
+			!EnsureDetourInstalled<Sky_GetGodraysSettings>(g_godraysInstalled, RE::ID::Sky::GetGodraysSettings, "Sky::GetGodraysSettings"))
+			return false;
+		InsertByPriority(g_postGodraySettings, Entry{ a_priority, a_callback, &a_owner });
 		return true;
 	}
 }

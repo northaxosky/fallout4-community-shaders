@@ -102,16 +102,6 @@ namespace cs::features
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		struct Sky_GetGodraysSettings
-		{
-			static void thunk(RE::Sky* a_sky, RE::NVGodrays::MediumSettings* a_medium, RE::NVGodrays::PostprocessSettings* a_postprocess)
-			{
-				func(a_sky, a_medium, a_postprocess);
-				SkySync::GetSingleton()->OnGodraySettings(a_sky, *a_medium, *a_postprocess);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 	}
 
 	SkySync* SkySync::GetSingleton()
@@ -123,13 +113,15 @@ namespace cs::features
 	void SkySync::Load()
 	{
 		static bool updateInstalled = false;
-		static bool godraysInstalled = false;
+		const auto godrays = [](RE::Sky* a_sky, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_postprocess) {
+			GetSingleton()->OnGodraySettings(a_sky, a_medium, a_postprocess);
+		};
 		const auto moonlight = [](RE::Sky* a_sky) { GetSingleton()->ApplyMoonlightColors(a_sky); };
 		const auto dim = [](RE::Sky* a_sky) { GetSingleton()->OnSkyUpdateColors(a_sky); };
 		if (!engine::EnsureDetourInstalled<Sky_Update>(updateInstalled, RE::ID::Sky::Update, "Sky::Update") ||
 			!engine::RegisterPostSkyUpdateColors(*this, moonlight, engine::HookPriority::Early) ||
 			!engine::RegisterPostSkyUpdateColors(*this, dim, engine::HookPriority::Late) ||
-			!engine::EnsureDetourInstalled<Sky_GetGodraysSettings>(godraysInstalled, RE::ID::Sky::GetGodraysSettings, "Sky::GetGodraysSettings")) {
+			!engine::RegisterPostGodraySettings(*this, godrays, engine::HookPriority::Early)) {
 			FailLoad("Sky Sync sky hooks failed to install.");
 			return;
 		}

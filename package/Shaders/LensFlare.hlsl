@@ -6,6 +6,10 @@
 #	include "Common/FrameBuffer.hlsli"
 #endif
 
+#if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_FLARE) && defined(PSHADER) && !defined(VISIBILITY)
+#	include "FO4/FO4SharedData.hlsli"
+#endif
+
 #ifdef VSHADER
 #	ifdef VISIBILITY
 struct VS_INPUT
@@ -142,6 +146,9 @@ float4 main(PS_INPUT input) : SV_Target0
 {
 	float visibility = dot(VisScale, Vis.Load(int3((int)LightIndex.x, 0, 0)));
 	float3 color = visibility * Color.xyz;
+#		if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_FLARE)
+	color *= FO4SharedData::PresetFlare;
+#		endif
 	float2 uv = input.TexCoord.xy;
 	if (Color.w > 0.0) {
 		uv = (uv - 0.5) / (visibility + 0.001) + 0.5;
