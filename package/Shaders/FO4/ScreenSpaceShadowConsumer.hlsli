@@ -13,7 +13,9 @@ float2 FO4FilterContactShadow(Texture2D<float4> depthTexture, int2 pixel, float 
 	uint width, height;
 	depthTexture.GetDimensions(width, height);
 	float weight = 4.0;
-	float scale = 64.0 / max(1.0 - depth, 1e-4);
+	const bool firstPerson = FO4Depth::IsFirstPerson(depth);
+	const float centre = FO4Depth::ProjectionDepth(depth, firstPerson);
+	float scale = 64.0 / max(1.0 - centre, 1e-4);
 	[unroll] for (int y = -1; y <= 1; ++y)
 	{
 		[unroll] for (int x = -1; x <= 1; ++x)
@@ -26,7 +28,11 @@ float2 FO4FilterContactShadow(Texture2D<float4> depthTexture, int2 pixel, float 
 			if (any(uint2(tap.xy) >= uint2(width, height)))
 				continue;
 			float z = depthTexture.Load(tap).r;
-			float w = (x == 0 || y == 0 ? 2.0 : 1.0) * saturate(1.0 - abs(z - depth) * scale);
+			// The weapon and world occupy separate ranges of the packed depth.
+			if (FO4Depth::IsFirstPerson(z) != firstPerson)
+				continue;
+			float delta = abs(FO4Depth::ProjectionDepth(z, firstPerson) - centre);
+			float w = (x == 0 || y == 0 ? 2.0 : 1.0) * saturate(1.0 - delta * scale);
 			sum += w * ScreenSpaceShadows::ScreenSpaceShadowsTexture.Load(tap);
 			weight += w;
 		}
