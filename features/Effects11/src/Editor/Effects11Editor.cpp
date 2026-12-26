@@ -1750,7 +1750,10 @@ void Effects11Editor::DrawPresetSelector()
 	}
 
 	if (Util::Button("Rescan")) {
+		const auto previousId = activeId;
 		if (presetManager.Rescan()) {
+			if (activeId != previousId)
+				Effects11::GetSingleton()->StorePreset(activeId);
 			dirty = false;
 			shaderReloadNeeded = false;
 		}
