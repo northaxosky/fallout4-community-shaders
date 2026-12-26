@@ -979,6 +979,62 @@ technique11 PostProcess2 { PASS(VerifyOriginal) }
 		ResetWorld();
 	}
 
+	void TestPresetClock()
+	{
+		std::cout << "Preset clock\n";
+		ResetWorld();
+		const std::string effect = std::string(CommonFxh) + R"(
+float4 TimeOfDay1, TimeOfDay2;
+float EInteriorFactor, ENightDayFactor;
+float4 Shade() : SV_Target
+{
+    if (abs(dot(TimeOfDay1, float4(1, 1, 1, 1)) + TimeOfDay2.x + TimeOfDay2.y - 1) > 0.0001 ||
+        abs(TimeOfDay2.z + TimeOfDay2.w - EInteriorFactor) > 0.0001)
+        return float4(1, 1, 1, 1);
+    return float4(ENightDayFactor, TimeOfDay2.zw, 1);
+}
+technique11 Draw { PASS(Shade) }
+)";
+		WritePreset("Clock", "[GLOBAL]\nUseEffect=true\n", { { "enbeffect.fx", effect } });
+		CHECK(Activate("Clock"));
+		auto& world = GetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		const auto scene = Flat(8);
+		const auto check = [&](float a_hour, bool a_interior, float a_blend, const Vector& a_first, const Vector& a_second) {
+			world.hour = a_hour;
+			world.interior = a_interior;
+			const auto frame = Render(&scene);
+			const auto pixel = First(frame);
+			std::cout << "  hour " << a_hour << (a_interior ? " inside " : " outside ") << Text(pixel) << '\n';
+			CHECK_MSG(frame.drawn && Near(pixel.r, a_blend) && Near(pixel.g, a_second[2]) && Near(pixel.b, a_second[3]), "Incorrect FX day and night blend.");
+			CHECK_MSG(Near(Variable(effects.enbEffect, "TimeOfDay1"), a_first) && Near(Variable(effects.enbEffect, "TimeOfDay2"), a_second), "Incorrect preset periods.");
+		};
+
+		// The same 01:00 exterior and interior as the FO4 SDK measurements, then back outside.
+		check(1, false, 0, {}, { 0, 1, 0, 0 });
+		check(1, true, 1, {}, { 0, 1, 0, 1 });
+		check(1, false, 0, {}, { 0, 1, 0, 0 });
+		check(10.25f, false, 1, { 0, 0.307788f, 0.692212f, 0 }, {});
+		check(12, true, 1, { 0, 0.103622f, 0.896378f, 0 }, { 0, 0, 0.896378f, 0.103622f });
+		const auto& host = effects.GetCommonData();
+		CHECK_MSG(Near(host.timeOfDay1[2], 0) && Near(host.timeOfDay2[2], 11.0f / 12.0f), "FX periods leaked into interior lighting.");
+
+		auto& settings = SettingManager::GetSingleton();
+		const auto set = [&](const char* a_key, float a_value) { settings.SetValue<float>(settings.GetSettingID(a_key, "TIMEOFDAY"), a_value); };
+		set("SunriseTime", 5.5f);
+		set("DawnDuration", 1.5f);
+		set("DayTime", 12);
+		set("SunsetTime", 17.5f);
+		set("DuskDuration", 1.5f);
+		set("NightTime", 0);
+		check(4.375f, false, 0.5f, { 0.5f, 0, 0, 0 }, { 0, 0.5f, 0, 0 });
+		check(18.625f, false, 0.5f, {}, { 0.5f, 0.5f, 0, 0 });
+		check(5.875f, true, 1, { 0, 0.81942f, 0.18058f, 0 }, { 0, 0, 0.18058f, 0.81942f });
+		check(0, true, 1, {}, { 0, 1, 0, 1 });
+		RemovePreset("Clock");
+		ResetWorld();
+	}
+
 	// The earlier suite's TestTonemapInputs: the Fallout 4 cinematic rows, the game's bloom and luminance, the palette and procedural keys.
 	void TestTonemapInputs()
 	{
@@ -4065,6 +4121,7 @@ int main(int a_argc, char** a_argv)
 		{ "synthetic", [] { TestSynthetic(); } },
 		{ "pass outputs", [] { TestPassOutputs(); } },
 		{ "weather list", [] { TestWeatherList(); } },
+		{ "preset clock", [] { TestPresetClock(); } },
 		{ "tonemap inputs", [] { TestTonemapInputs(); } },
 		{ "depth and cursor", [] { TestDepthAndCursor(); } },
 		{ "bloom edges", [] { TestBloomEdges(); } },
