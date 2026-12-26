@@ -1,5 +1,6 @@
 #include "Effect.h"
 #include <REX/TScopeExit.h>
+#include <cmath>
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <fstream>
@@ -209,7 +210,9 @@ bool Effect::Load()
 				DWORD result = overrides.ReadString(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, ini);
 				if (result > 0) {
 					try {
-						uiVar.vectorValue[i] = std::stof(std::string(valueBuffer.data()));
+						const float component = std::stof(valueBuffer.data());
+						if (std::isfinite(component))
+							uiVar.vectorValue[i] = component;
 					} catch (...) {}
 				}
 			}
@@ -221,6 +224,8 @@ bool Effect::Load()
 			DWORD result = overrides.ReadString(section.c_str(), realKey.c_str(), "", valueBuffer.data(), 1024, ini);
 			if (result > 0) {
 				std::string value(valueBuffer.data());
+				if (uiVar.isDefine)
+					PresetIni::StripComment(value);
 				LoadVariableFromString(uiVar, value);
 			}
 		}
@@ -368,11 +373,61 @@ void Effect::CaptureSavedValues()
 		savedValues.insert_or_assign(std::move(key), std::move(value));
 }
 
+bool Effect::IsFinite(const UIVariable& value)
+{
+	const bool separated = IsWeatherSeparated(value);
+	switch (value.type) {
+	case UIVariableType::Float:
+		return std::isfinite(value.floatValue) && (!separated || std::isfinite(value.baseFloatValue));
+	case UIVariableType::Float2:
+	case UIVariableType::Float3:
+	case UIVariableType::Float4:
+		for (int c = 0; c < GetComponentCount(value.type); ++c)
+			if (!std::isfinite(value.vectorValue[c]) || (separated && !std::isfinite(value.baseVectorValue[c])))
+				return false;
+		break;
+	default:
+		break;
+	}
+	return true;
+}
+
+bool Effect::HasFiniteValues() const
+{
+	return std::ranges::all_of(uiVariables, IsFinite);
+}
+
+std::unordered_map<std::string, std::string> Effect::ChangedDefines() const
+{
+	std::unordered_map<std::string, std::string> changes;
+	if (uiDefines.empty())
+		return changes;
+	for (const auto& variable : uiVariables) {
+		if (!variable.isDefine || variable.isPatched || variable.isLabel)
+			continue;
+		const auto key = variable.useLegacyKey[0] ? variable.legacyKey : GetVariableIniKey(variable);
+		changes.try_emplace(key);
+	}
+	for (auto& [key, value] : SerializeValues()) {
+		const auto it = changes.find(key);
+		if (it == changes.end())
+			continue;
+		if (const auto saved = savedValues.find(key); saved != savedValues.end() && saved->second == value)
+			changes.erase(it);
+		else
+			it->second = value == "true" ? "1" : value == "false" ? "0" :
+			                                                        std::move(value);
+	}
+	return changes;
+}
+
 bool Effect::Save()
 {
 	// Nothing loaded means nothing to persist; writing would leave stub ini files in the preset
 	if (!IsCompiled())
 		return true;
+	if (!HasFiniteValues())
+		return false;
 	assert(!Overlays::Manager::GetSingleton().IsApplied() && "save inside Overlays::Manager::RemovedScope");
 
 	const std::filesystem::path iniPath = PresetManager::GetSingleton().GetENBSeriesPath() / (GetName() + ".ini");
@@ -1225,9 +1280,14 @@ void Effect::LoadVariableFromString(UIVariable& uiVar, const std::string& value)
 	try {
 		switch (uiVar.type) {
 		case UIVariableType::Float:
-			uiVar.floatValue = std::stof(value);
-			if (uiVar.effectVariable)
-				uiVar.effectVariable->AsScalar()->SetFloat(uiVar.floatValue);
+			{
+				const float number = std::stof(value);
+				if (!std::isfinite(number))
+					return;
+				uiVar.floatValue = number;
+				if (uiVar.effectVariable)
+					uiVar.effectVariable->AsScalar()->SetFloat(number);
+			}
 			break;
 		case UIVariableType::Int:
 			uiVar.intValue = std::stoi(value);
@@ -1253,14 +1313,18 @@ void Effect::LoadVariableFromString(UIVariable& uiVar, const std::string& value)
 		case UIVariableType::Float4:
 			{
 				std::istringstream ss(value);
-				int numComponents = (uiVar.type == UIVariableType::Float2) ? 2 : (uiVar.type == UIVariableType::Float3) ? 3 :
-				                                                                                                          4;
-				for (int i = 0; i < numComponents; ++i) {
-					char sep;
-					ss >> uiVar.vectorValue[i];
+				auto components = std::to_array(uiVar.vectorValue);
+				for (int i = 0; i < GetComponentCount(uiVar.type); ++i) {
+					ss >> std::ws;
+					if (ss.eof())
+						break;
+					if (!(ss >> components[i]) || !std::isfinite(components[i]))
+						return;
+					ss >> std::ws;
 					if (ss.peek() == ',')
-						ss >> sep;
+						ss.get();
 				}
+				std::ranges::copy(components, uiVar.vectorValue);
 				if (uiVar.effectVariable)
 					uiVar.effectVariable->AsVector()->SetFloatVector(uiVar.vectorValue);
 			}
@@ -1274,7 +1338,7 @@ void Effect::LoadVariableFromString(UIVariable& uiVar, const std::string& value)
 void Effect::UpdateUIVariables()
 {
 	for (auto& uiVar : uiVariables) {
-		if (!uiVar.effectVariable)
+		if (!uiVar.effectVariable || !IsFinite(uiVar))
 			continue;
 
 		switch (uiVar.type) {

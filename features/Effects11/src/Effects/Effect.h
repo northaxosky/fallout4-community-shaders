@@ -182,6 +182,10 @@ public:
 	static constexpr const char* kComponentSuffixes[] = { "X", "Y", "Z", "W" };
 	/** @brief Component count of a Float or FloatN variable. */
 	static int GetComponentCount(UIVariableType type);
+	static bool IsFinite(const UIVariable& value);
+	bool HasFiniteValues() const;
+	std::unordered_map<std::string, std::string> ChangedDefines() const;
+	bool CompilePreview() { return LoadFXFile() && errors.empty(); }
 	/** @brief The ini key a variable is saved under: its UniqueName, else Group.UIName. */
 	static std::string GetVariableIniKey(const UIVariable& uiVar);
 	/** @brief Matches INI keys regardless of case and spaces around dots. */
