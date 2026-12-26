@@ -1325,15 +1325,16 @@ technique11 Draw { PASS(P) }
 		frame = Render(&scene);
 		CHECK_MSG(Near(First(frame).r, 0.875f) && !settings.GetValue<bool>("EnableBloom", "EFFECT"), "Saved controls did not reach the GPU.");
 
-		// A value the control cannot hold is still written by Save; the earlier host built the preset before it saved.
+		// E-003. A non-finite edit cannot replace the value on disk or reach the GPU.
 		level = Control(effects.enbEffect, "Level");
+		CHECK(level != nullptr);
 		if (level) {
 			level->floatValue = std::numeric_limits<float>::quiet_NaN();
 			effects.enbEffect.UpdateUIVariables();
-			const bool nanSaved = Overlays::Manager::GetSingleton().SavePreset();
-			PORT_DIFFERS(nanSaved && ReadFile(UserOverrides("Edits")).contains("grade.level=nan"),
-				"E-003 Save. Earlier: the preset is built with the edits before they are written, so a value "
-				"that does not build is not saved. Port: the value is written as it stands (here NaN).");
+			CHECK(!Overlays::Manager::GetSingleton().SavePreset());
+			CHECK(ReadFile(UserOverrides("Edits")) == saved);
+			frame = Render(&scene);
+			CHECK(frame.drawn && Near(First(frame).r, 0.875f));
 		}
 
 		fs::remove(UserOverrides("Edits"));
@@ -1688,8 +1689,35 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		TakeLog();
 		CHECK_MSG(effects.IsPresetLoaded() && stage.effect != lastWorking && Render(&scene).drawn, "Fixed preset did not replace the old host.");
 
-		Write(UserOverrides("Controls"), saved + "[enbeffect.fx]\r\nprofile=42\r\n");
+		const auto bytes = ReadFile(UserOverrides("Controls"));
 		const auto restored = stage.effect;
+		auto* editQuality = Labelled(stage, "Quality");
+		auto* editColour = Labelled(stage, "Colour");
+		CHECK(editQuality && editColour);
+		if (editQuality && editColour) {
+			const auto previous = editColour->vectorValue[2];
+			editColour->vectorValue[2] = std::numeric_limits<float>::infinity();
+			stage.UpdateUIVariables();
+			CHECK(!Overlays::Manager::GetSingleton().SavePreset());
+			CHECK(ReadFile(UserOverrides("Controls")) == bytes);
+			CHECK(Near(First(Render(&scene)).b, 0.5f, 0.002f));
+			editColour->vectorValue[2] = previous;
+			editQuality->intValue = 42;
+			CHECK_MSG(!Overlays::Manager::GetSingleton().SavePreset(), "T-077 Invalid edited define was saved.");
+			CHECK(ReadFile(UserOverrides("Controls")) == bytes);
+			CHECK(stage.effect == restored && Render(&scene).drawn);
+			editQuality->intValue = 1;
+			CHECK(Overlays::Manager::GetSingleton().SavePreset());
+			CHECK(ReadFile(UserOverrides("Controls")) == bytes);
+		}
+
+		for (const char* value : { "profile=1 + 1", "intensity=NaN", "enabled=1 + 0" }) {
+			Write(UserOverrides("Controls"), saved + "[enbeffect.fx]\r\n" + value + "\r\n");
+			CHECK_MSG(!Activate("Controls"), "A non-literal INI define reached the shader.");
+			TakeLog();
+			CHECK(stage.effect == restored && Render(&scene).drawn);
+		}
+		Write(UserOverrides("Controls"), saved + "[enbeffect.fx]\r\nprofile=42\r\n");
 		CHECK(!Activate("Controls"));
 		TakeLog();
 		CHECK_MSG(effects.IsPresetLoaded() && stage.effect == restored && Render(&scene).drawn,
@@ -2013,9 +2041,9 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			"markers of this fixture (an annotation spread over three lines, and two declarations on one line) are not matched, so both are keyed Tone and read 0.9.");
 		PORT_DIFFERS(mode->intValue == 3, "T-054 Mode=3x. Earlier: not a whole number, so the shader's 2 is kept. Port: read as 3.");
 		CHECK_MSG(!toggle->boolValue, "Toggle=nO was not read as false.");
-		PORT_DIFFERS(Logged(log, "Failed to parse value 'TrUe // define'"),
-			"T-054 ACTIVE=TrUe // define. Earlier: the comment is dropped and the define is set. Port: the whole text is taken as "
-			"the value, which fails to parse and is logged.");
+		const auto* active = Labelled(stage, "Active");
+		CHECK_MSG(active && active->isDefine && active->boolValue && !Logged(log, "Failed to parse value 'TrUe // define'"),
+			"T-054 A comment after an INI define changed the compiled or displayed value.");
 
 		// The technique and the define set by the user, so the shader shows the bloom and lens amounts.
 		const std::string run = "[enbeffect.fx]\r\ntechnique=2\r\nactive=true\r\n";
