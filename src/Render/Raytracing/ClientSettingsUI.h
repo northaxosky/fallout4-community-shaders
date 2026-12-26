@@ -41,6 +41,47 @@ namespace cs::render::raytracing
 			}
 		}
 
+		// Only the active NRD denoiser's rows, which includes Reblur standing in for Ray Reconstruction.
+		void DrawNRD() const
+		{
+			const auto& runtime = Runtime::Get();
+			const auto denoiser = _field.Values().Denoiser;
+			const bool fallback = denoiser == cert::Denoiser::kDLSSRR && runtime.IsReady() && runtime.RayReconstructionBlocker();
+			if (denoiser == cert::Denoiser::kNRDReblur || fallback) {
+				if (const ui::Section section{ "raytracing-nrd-reblur", "NRD Reblur", ui::Collapsible{ .count = 17 } }; section) {
+					Row(&ClientSettings::ReblurMaxFrames);
+					Row(&ClientSettings::ReblurMaxFastFrames);
+					Row(&ClientSettings::ReblurMaxStabilizedFrames);
+					Row(&ClientSettings::ReblurMinBlurRadius, "%.1f");
+					Row(&ClientSettings::ReblurMaxBlurRadius, "%.0f");
+					Row(&ClientSettings::ReblurPlaneDistance, "%.3f");
+					Row(&ClientSettings::ReblurFireflySuppressor, "%.2f");
+					Row(&ClientSettings::ReblurPrepassMotionOnly);
+					DrawNRDShared();
+				}
+			} else if (denoiser == cert::Denoiser::kNRDRelax) {
+				if (const ui::Section section{ "raytracing-nrd-relax", "NRD Relax", ui::Collapsible{ .count = 25 } }; section) {
+					Row(&ClientSettings::RelaxDiffuseSeconds, "%.2f");
+					Row(&ClientSettings::RelaxSpecularSeconds, "%.2f");
+					Row(&ClientSettings::RelaxDiffusePhiLuminance, "%.2f");
+					Row(&ClientSettings::RelaxSpecularPhiLuminance, "%.2f");
+					Row(&ClientSettings::RelaxAtrousIterations);
+					Row(&ClientSettings::RelaxSpecularVarianceBoost, "%.2f");
+					Row(&ClientSettings::RelaxSpecularLobeSlack, "%.2f");
+					Row(&ClientSettings::RelaxDepthThreshold, "%.4f");
+					Row(&ClientSettings::RelaxRoughnessEdgeStopping);
+					Row(&ClientSettings::RelaxLuminanceRelaxation, "%.2f");
+					Row(&ClientSettings::RelaxNormalRelaxation, "%.2f");
+					Row(&ClientSettings::RelaxRoughnessRelaxation, "%.2f");
+					Row(&ClientSettings::RelaxAntilagAcceleration, "%.2f");
+					Row(&ClientSettings::RelaxAntilagSpatialSigma, "%.2f");
+					Row(&ClientSettings::RelaxAntilagTemporalSigma, "%.2f");
+					Row(&ClientSettings::RelaxAntilagReset, "%.2f");
+					DrawNRDShared();
+				}
+			}
+		}
+
 		void DrawLighting() const
 		{
 			if (const ui::Section section{ "raytracing-lighting", "Lighting" }; section) {
@@ -62,8 +103,20 @@ namespace cs::render::raytracing
 			Row(&ClientSettings::MetalnessMax, "%.2f");
 		}
 
+		void DrawSHaRC() const
+		{
+			if (const ui::Section section{ "raytracing-sharc", "SHaRC" }; section) {
+				Row(&ClientSettings::SHaRC);
+				if (_field.Values().SHaRC) {
+					Row(&ClientSettings::SHaRCSceneScale, "%.2f");
+					Row(&ClientSettings::SHaRCAccumFrames);
+					Row(&ClientSettings::SHaRCStaleFrames);
+					Row(&ClientSettings::SHaRCRadianceScale, "%.0f");
+				}
+			}
+		}
+
 		// Rows for the feature's own Advanced section.
-		void DrawSHaRC() const { Row(&ClientSettings::SHaRC); }
 		void DrawWater() const { Row(&ClientSettings::WaterAbsorptionScale, "%.2f"); }
 		void DrawBackend() const
 		{
@@ -80,6 +133,19 @@ namespace cs::render::raytracing
 		}
 
 	private:
+		void DrawNRDShared() const
+		{
+			Row(&ClientSettings::NRDHistoryFixFrames);
+			Row(&ClientSettings::NRDHistoryFixStride);
+			Row(&ClientSettings::NRDFastHistoryClamping, "%.2f");
+			Row(&ClientSettings::NRDDiffusePrepassBlur, "%.0f");
+			Row(&ClientSettings::NRDSpecularPrepassBlur, "%.0f");
+			Row(&ClientSettings::NRDMinHitDistanceWeight, "%.3f");
+			Row(&ClientSettings::NRDLobeAngleFraction, "%.2f");
+			Row(&ClientSettings::NRDRoughnessFraction, "%.2f");
+			Row(&ClientSettings::NRDAntiFirefly);
+		}
+
 		template <class T>
 		void Row(T ClientSettings::* a_member) const
 		{

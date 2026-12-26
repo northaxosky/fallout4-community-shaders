@@ -265,6 +265,7 @@ namespace cs::features
 		shared.DrawStatus(_failure);
 		if (const ui::Section section{ "path-tracing-general", "General" }; section)
 			shared.DrawGeneral();
+		shared.DrawNRD();
 		shared.DrawLighting();
 		if (const ui::Section section{ "path-tracing-material", "Material" }; section) {
 			shared.DrawMaterial();
@@ -309,6 +310,7 @@ namespace cs::features
 				field(&Settings::ReSTIRGIFinalMIS);
 			}
 		}
+		shared.DrawSHaRC();
 		if (const ui::Section section{ "path-tracing-sss", "Subsurface Scattering" }; section) {
 			field(&Settings::SubsurfaceScattering);
 			if (draft.SubsurfaceScattering) {
@@ -331,7 +333,6 @@ namespace cs::features
 		}
 		if (const ui::Section section{ "path-tracing-advanced", "Advanced" }; section) {
 			field(&Settings::StablePlanes);
-			shared.DrawSHaRC();
 			shared.DrawWater();
 			shared.DrawBackend();
 			field.Choice(&Settings::PathTracingCull);
