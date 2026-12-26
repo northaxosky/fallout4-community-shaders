@@ -1732,7 +1732,7 @@ void Effects11Editor::DrawPresetSelector()
 		}
 		dmui::ui::EndCombo();
 	}
-	Util::AddTooltip("Presets found in the Community Shaders Effects11/Presets folder, and the Legacy enbseries install of the game folder or Data.");
+	Util::AddTooltip("Choose a standalone preset from Effects11/Presets, an Effects11 pack from Presets or a Legacy installation from the game folder or Data.");
 
 	if (selected) {
 		// Choosing the active preset again reads nothing from disk, so its unsaved changes stay
