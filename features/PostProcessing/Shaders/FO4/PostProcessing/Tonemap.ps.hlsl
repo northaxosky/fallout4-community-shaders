@@ -74,9 +74,34 @@ float3 SampleBicubicCatmullRom(Texture2D<float4> tex, SamplerState samp, float2 
 	return max(result, 0.0);
 }
 
+float PostExposure(float exposure, float3 params, out float meterTarget)
+{
+	meterTarget = PostTarget;
+	if (PostTarget > 0.0) {
+		// Fallout 4 has already blended the current weather and image-space modifiers.
+		// FXC can optimise away isfinite under the game's shader flags.
+		bool valid = all((asuint(params.xyz) & 0x7F800000u) != 0x7F800000u) && params.x > 0.0 && params.y >= 0.0 && params.x >= params.y && params.z > 0.0;
+		float luminance = clamp(PostAdaptation[0], PostRange.x, PostRange.y);
+		if (PostStrength >= 1.0 && (PostImageSpace <= 0.0 || !valid))
+			return PostTarget * PostCompensation / luminance;
+
+		float metered = PostTarget / luminance;
+		if (PostImageSpace > 0.0 && valid) {
+			meterTarget = params.z;
+			metered = clamp(meterTarget / (PostAdaptation[0] + 0.001), params.y, params.x);
+		}
+		// Mix in stops. Invalid game exposure must not leak into the fallback.
+		if (PostStrength < 1.0 && (PostImageSpace <= 0.0 || valid) && (asuint(exposure) & 0x7F800000u) != 0x7F800000u)
+			metered = exp2(lerp(log2(max(exposure, 1e-6)), log2(metered), PostStrength));
+		exposure = PostCompensation * metered;
+	}
+	return exposure;
+}
+
 float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 sceneUV, float exposure, float meterTarget, SamplerState linearClamp)
 {
 	// FO4 mixes the game and histogram exposures before resolving the local base.
+	float localExposure = 1.0;
 	[branch] if (InputWidth > 0)
 	{
 		if (PostTarget <= 0.0)
@@ -85,7 +110,7 @@ float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 sceneUV
 		{
 			float baseLogLuminance = ResolveBaseLuminance(min(uint2(saturate(sceneUV) * uint2(InputWidth, InputHeight)), uint2(InputWidth, InputHeight) - 1), linearClamp);
 			float exposedMiddleGrey = meterTarget > 0.0 ? meterTarget * PostCompensation : 0.18;
-			scene *= ComputeLocalExposure(scene, baseLogLuminance, exposure, exposedMiddleGrey);
+			localExposure = ComputeLocalExposure(scene, baseLogLuminance, exposure, exposedMiddleGrey);
 		}
 	}
 	float4 lens = FO4SharedData::PostVignette;
@@ -93,7 +118,7 @@ float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 sceneUV
 	if (lens.z > 0.0 && !PostVignetteApplied)
 		scene *= VignetteFactor(position * SharedData::BufferDim.zw, lens.xyz);
 	float4 grade = FO4SharedData::PostGrade;
-	float3 color = (scene + bloom * grade.y) * (exposure * grade.x);
+	float3 highlights = bloom * grade.y;
 	[branch] if (PostFlareTint.w > 0)
 	{
 		uint width, height;
@@ -102,22 +127,28 @@ float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 sceneUV
 			float2 uv = position * SharedData::BufferDim.zw;
 			float3 flare = SampleBicubicCatmullRom(PostFlare, linearClamp, uv, float2(width, height));
 			float3 tint = lerp(1.0, PostFlareTint.rgb, saturate(distance(uv, 0.5) * 2.0));
-			color += f16tof32(f32tof16(flare * tint * PostFlareTint.w)) * exposure * grade.x;
+			highlights += f16tof32(f32tof16(flare * tint * PostFlareTint.w));
 		}
 	}
-	uint ghostWidth, ghostHeight, bands;
-	TexPhysicalFlare.GetDimensions(ghostWidth, ghostHeight, bands);
-	[branch] if (bands == 3)
-		color += SamplePhysicalFlare(linearClamp, position * SharedData::BufferDim.zw, float2(ghostWidth, ghostHeight)) * exposure * grade.x;
 	uint glareWidth, glareHeight;
 	PostGlare.GetDimensions(glareWidth, glareHeight);
 	if (glareWidth && glareHeight)
-		color += PostGlare.Load(int3(position, 0)).rgb * exposure * grade.x;
+		highlights += PostGlare.Load(int3(position, 0)).rgb;
+	uint ghostWidth, ghostHeight, bands;
+	TexPhysicalFlare.GetDimensions(ghostWidth, ghostHeight, bands);
+	[branch] if (bands == 3)
+		highlights += SamplePhysicalFlare(linearClamp, position * SharedData::BufferDim.zw, float2(ghostWidth, ghostHeight));
+
+	// Match PSComposite's resolve order. Only the scene gets local exposure.
+	float3 color = PostTarget > 0.0 ?
+		scene * exposure * localExposure + highlights * exposure :
+		(scene * localExposure + highlights) * exposure;
+	color *= grade.x;
 	[branch] if (PostTarget > 0.0 && PurkinjeStrength > 1e-3)
 	{
 		float ev = log2(max(PostAdaptation[0], 1e-6)) + 3.0;
 		float width = max(PurkinjeStartEV - PurkinjeMaxEV, 1e-5);
-		float shift = PurkinjeStrength * saturate((PurkinjeStartEV - ev) / width);
+		float shift = lerp(PurkinjeStrength, 0.0, saturate((ev - PurkinjeMaxEV) / width));
 		if (shift > 1e-3)
 			color = Scotopic::PurkinjeShift(max(color, 0.0), shift);
 	}

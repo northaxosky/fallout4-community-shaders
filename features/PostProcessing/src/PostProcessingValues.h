@@ -11,6 +11,20 @@
 
 namespace cs::features::post_processing
 {
+	inline constexpr unsigned kLocalExposureBlurMip = 5;
+
+	constexpr unsigned LocalExposureMip(unsigned width, unsigned height)
+	{
+		// Skyrim halves both axes, rounding up, and stops when either reaches one.
+		const unsigned shorter = (std::min)(width, height);
+		if (shorter < 2)
+			return 0;
+		const unsigned levels = std::bit_width(shorter - 1);
+		// An odd square can require one more level than D3D11 permits.
+		const unsigned last = std::bit_width((std::max)(width, height)) - 1;
+		return (std::min)({ kLocalExposureBlurMip, levels, last });
+	}
+
 	struct CameraOptics
 	{
 		float focalLengthMM, horizontalFov, vignetteRatio;
