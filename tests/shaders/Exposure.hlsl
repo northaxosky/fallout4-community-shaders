@@ -7,7 +7,7 @@ float4 PSExposure(FullscreenTriangleVSOutput input) : SV_Target
 	float3 scene = Image.Load(int3(input.Position.xy, 0)).rgb;
 	float target;
 	float exposure = PostExposure(1.0, 0.0, target);
-	return float4(PostComposite(scene, 0, input.Position.xy, input.TexCoord, exposure, target, ImageSampler), 1);
+	return float4(PostComposite(scene, 0, input.Position.xy, input.TexCoord, input.TexCoord, exposure, target, ImageSampler), 1);
 }
 
 // The row holds the game gain and the upper bound, lower bound and target
