@@ -351,7 +351,7 @@ namespace cs::features
 	void ScreenSpaceShadows::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
 	{
 		// Refreshed after the prepass bind; a stock slot would read stale shadows.
-		a_fo4.EnabledScreenSpaceShadows = _maskBound.load(std::memory_order_relaxed) ? 1u : 0u;
+		a_fo4.EnabledScreenSpaceShadows = _maskBound.load(std::memory_order_relaxed) ? (Lighting().shadows.value_or(false) ? (Lighting().firstPersonShadows ? 7u : 3u) : 1u) : 0u;
 	}
 
 	bool ScreenSpaceShadows::EnsureResources()
@@ -425,7 +425,11 @@ namespace cs::features
 		if (!resolution.render.IsValid()) {
 			return sss_math::kMinSampleCount;
 		}
-		return sss_math::ScaleSampleCount(_settings.SampleCount,
+		const auto& pass = Lighting();
+		const auto count = pass.shadows.value_or(false) && pass.shadowQuality >= 0 ?
+		                       static_cast<std::uint32_t>(3 - pass.shadowQuality) :
+		                       _settings.SampleCount;
+		return sss_math::ScaleSampleCount(count,
 			static_cast<float>(resolution.render.width), static_cast<float>(resolution.render.height));
 	}
 
@@ -589,6 +593,12 @@ namespace cs::features
 							cb.DynamicRes[0] = resolution.widthRatio;
 							cb.DynamicRes[1] = resolution.heightRatio;
 							cb.settings = _settings;
+							if (Lighting().shadows.value_or(false)) {
+								// Bend centres the shadow on the depth bias. Cover the
+								// full slab on either side and keep the original edge slope.
+								cb.settings.SurfaceThickness *= 2.0f;
+								cb.settings.ShadowContrast *= 2.0f;
+							}
 							_raymarchCB->Update(cb);
 							context->Dispatch(
 								static_cast<UINT>(dispatch.WaveCount[0]),
