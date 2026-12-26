@@ -103,7 +103,7 @@ namespace cs::host
 				const char* reason = state.suspended                         ? "Custom shaders are off for a required pass." :
 				                     state.mode != FeatureSwitch::Mode::User ? "The scene preset controls this feature." :
 				                                                               "Loaded for presets only. Enable Load on startup and restart for manual control.";
-				dmui::ui::TextWrapped("Currently %s. %s Your saved choice is %s.", state.Effective(enabled) ? "on" : "off", reason, enabled ? "on" : "off");
+				dmui::ui::TextWrapped("Currently %s. %s Your manual setting is %s.", state.Effective(enabled) ? "on" : "off", reason, enabled ? "on" : "off");
 				return;
 			}
 			if (ui::EditSetting({ "enabled", { .label = "Enabled" } }, enabled, a_feature.DefaultEnabled()).changed) {
