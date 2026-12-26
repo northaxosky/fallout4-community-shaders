@@ -92,6 +92,7 @@ public:
 	bool RenderTonemap(ID3D11DeviceContext* a_context);
 
 private:
+	void ApplyPreset();
 	/** @brief Matches presetActive to IsPresetEnabled(). */
 	void SyncPresetActive();
 	/** @brief Clears the main targets of a skyless interior, where the game leaves uncovered pixels untouched. */

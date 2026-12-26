@@ -316,6 +316,7 @@ void Effects11::OnEnabledChanged(bool a_enabled) noexcept
 
 void Effects11::OnD3D11Ready(IDXGIAdapter*, ID3D11Device*)
 {
+	checkedFrame = UINT32_MAX;
 	rays.Reset();
 	rayState = nullptr;
 	rayFrame = UINT64_MAX;
@@ -368,13 +369,17 @@ void Effects11::Prepass()
 {
 	if (!resourcesReady)
 		return;
+	// Fall back to the prepass if this frame had no camera for the first shared upload.
+	tonemapWanted.store(WantsTonemapOwnership(), std::memory_order_release);
+}
+
+void Effects11::ApplyPreset()
+{
 	renderThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);
 
 	// FO4: the selected preset is a live F4CS setting, so a change is applied here on the render thread.
 	if (const auto& preset = live.Get().preset; preset != selectedPreset) {
 		selectedPreset = preset;
-		// FO4: WriteSharedData ran before this, so the frame's values are resolved again for the new preset.
-		checkedFrame = UINT32_MAX;
 		auto& presetManager = PresetManager::GetSingleton();
 		// FO4: an emptied setting returns at once to the selection a fresh start makes.
 		if (!presetManager.SwitchPreset(selectedPreset.empty() ? presetManager.GetDefaultPresetId() : StoredPresetId(selectedPreset))) {
@@ -383,16 +388,13 @@ void Effects11::Prepass()
 				toml::table values;
 				values.insert_or_assign("preset", id.empty() ? std::string(cs::features::effects::kLegacyPreset) : id);
 				std::string error;
-				if (!cs::FeatureManager::Get().CommitLiveSettings(*this, values, cs::settings::Scope::kAll, cs::settings::Persist::kNow, "Effects11::Prepass", error))
+				if (!cs::FeatureManager::Get().CommitLiveSettings(*this, values, cs::settings::Scope::kAll, cs::settings::Persist::kNow, "Effects11::ApplyPreset", error))
 					L->warn("Could not store the preset that is running: {}", error);
 			});
 		}
 	}
 
 	SyncPresetActive();
-
-	// FO4: the framework may ask for ownership from any thread, so the answer is taken here once per frame.
-	tonemapWanted.store(WantsTonemapOwnership(), std::memory_order_release);
 }
 
 void Effects11::WriteSharedFrameData(cs::render::SharedDataCB& a_frame)
@@ -660,10 +662,7 @@ void Effects11::SyncPresetActive()
 	// Preset changes only affect constants. The registered variants remain available across switches.
 	if (toggledUseEffect == static_cast<int>(!SettingManager::GetSingleton().GetValue<bool>("UseEffect", "GLOBAL")))
 		toggledUseEffect = -1;
-	const bool active = IsPresetEnabled();
-	if (active != presetActive)
-		checkedFrame = UINT32_MAX;
-	presetActive = active;
+	presetActive = IsPresetEnabled();
 	// CheckCommonData only clears this when a hook calls it, which may not happen outside the world.
 	if (!presetActive)
 		enableEffect = false;
@@ -718,38 +717,39 @@ void Effects11::OnSkyUpdateColors(RE::Sky* a_sky)
 
 void Effects11::CheckCommonData()
 {
+	// FO4 packs the material and sky constants before Prepass, then refreshes
+	// the material constants after it. Use one preset and one timer tick for both.
+	const uint32_t frame = cs::engine::GetFrameCount();
+	if (!resourcesReady || checkedFrame == frame)
+		return;
+	checkedFrame = frame;
+	ApplyPreset();
 	if (!IsPresetActive() || !IsEnabled() || !IsInjectionOperational() || cs::render::GetFrameState().mainOrLoading ||
 		cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kPostProcessing)) {
-		checkedFrame = UINT32_MAX;
 		enableEffect = false;
 		WorldSettings::Clear();
 		return;
 	}
 
-	// FO4: F4CS has no Util::FrameChecker, so the engine frame counter gates the update.
-	if (const uint32_t frame = cs::engine::GetFrameCount(); frame != checkedFrame) {
-		checkedFrame = frame;
+	ENBHelper::Update();
 
-		ENBHelper::Update();
+	auto& settingManager = SettingManager::GetSingleton();
+	auto& effectManager = EffectManager::GetSingleton();
 
-		auto& settingManager = SettingManager::GetSingleton();
-		auto& effectManager = EffectManager::GetSingleton();
+	// FO4: the main and loading menus are the full-screen menus F4CS tracks, and the feature switch with shader ownership stands for the shader cache.
+	enableEffect = cs::engine::GetShaderOwnershipConfig().enableShaders && effectManager.IsPresetLoaded();
 
-		// FO4: the main and loading menus are the full-screen menus F4CS tracks, and the feature switch with shader ownership stands for the shader cache.
-		enableEffect = cs::engine::GetShaderOwnershipConfig().enableShaders && effectManager.IsPresetLoaded();
+	effectManager.UpdateCommonData();
 
-		effectManager.UpdateCommonData();
+	const auto& commonData = effectManager.GetCommonData();
+	settingManager.SetTimeOfDayData(commonData.timeOfDay1, commonData.timeOfDay2);
+	settingManager.SetWeatherBlendFactors(effectManager.currentWeatherID, effectManager.previousWeatherID, commonData.weather[2]);
 
-		const auto& commonData = effectManager.GetCommonData();
-		settingManager.SetTimeOfDayData(commonData.timeOfDay1, commonData.timeOfDay2);
-		settingManager.SetWeatherBlendFactors(effectManager.currentWeatherID, effectManager.previousWeatherID, commonData.weather[2]);
-
-		// Both halves use the same time and weather. The switch never changes the preset's INI.
-		if (live.Get().UsesScene())
-			WorldSettings::Publish(frame, enableEffect, GetMainTargetRadianceLimit());
-		else
-			WorldSettings::Clear();
-	}
+	// Both halves use the same time and weather. The switch never changes the preset's INI.
+	if (live.Get().UsesScene())
+		WorldSettings::Publish(frame, enableEffect, GetMainTargetRadianceLimit());
+	else
+		WorldSettings::Clear();
 }
 
 bool Effects11::WantsTonemapOwnership()
