@@ -11,6 +11,10 @@ class Effect
 {
 public:
 	Effect() = default;
+	Effect(Effect&&) = default;
+	Effect& operator=(Effect&&) = default;
+	Effect(const Effect&) = delete;
+	Effect& operator=(const Effect&) = delete;
 	virtual ~Effect() = default;
 
 	// UI technique structure (defined early for use in method declarations)
