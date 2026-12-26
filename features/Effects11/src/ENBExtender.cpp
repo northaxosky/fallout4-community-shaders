@@ -5,9 +5,9 @@
 #include <sstream>
 #include <unordered_set>
 
-#include "ShaderPatches.h"
 #include "Overlays/PresetOverlays.h"
 #include "PresetManager.h"
+#include "ShaderPatches.h"
 #include "WeatherManager.h"
 
 #include "Render/Engine.h"
@@ -372,7 +372,8 @@ namespace ENBExtender
 						if (q1 != std::string::npos && q2 != std::string::npos && comma != std::string::npos) {
 							std::string defName = args.substr(comma + 1);
 							Trim(defName);
-							bool exists = std::filesystem::exists(enbseriesPath / args.substr(q1 + 1, q2 - q1 - 1));
+							const auto path = PresetManager::ResolveAssetPath(enbseriesPath, args.substr(q1 + 1, q2 - q1 - 1));
+							const bool exists = !path.empty() && std::filesystem::exists(path);
 							emit("#define " + defName + (exists ? " 1" : " 0") + "\n");
 							continue;
 						}
