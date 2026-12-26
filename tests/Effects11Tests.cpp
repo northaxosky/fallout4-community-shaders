@@ -1,9 +1,11 @@
 #include "Check.h"
 #include "Effects11TestEngine.h"
 
-#include "ENBHelper.h"
 #include "ENBExtender.h"
+#include "ENBHelper.h"
 #include "EffectManager.h"
+#include "LightingSettings.h"
+#include "MaterialSettings.h"
 #include "Overlays/PresetOverlays.h"
 #include "PresetManager.h"
 #include "SettingManager.h"
@@ -209,6 +211,8 @@ namespace
 		file.write(reinterpret_cast<const char*>(&a_image.width), sizeof(a_image.width));
 		file.write(reinterpret_cast<const char*>(&a_image.height), sizeof(a_image.height));
 		file.write(reinterpret_cast<const char*>(a_image.pixels.data()), static_cast<std::streamsize>(a_image.pixels.size() * sizeof(Pixel)));
+		file.close();
+		CHECK_MSG(file, "Could not write an Effects11 comparison image.");
 	}
 
 	bool Finite(const Image& a_image)
@@ -644,8 +648,9 @@ Texture2D TextureAdaptation;
 		ResetWorld();
 	}
 
-	const char* const SyntheticIni = "[GLOBAL]\nUseEffect=true\n[effect]\nEnableAdaptation=1\nEnablePostPassShader=true\nEnableDepthOfField=true\nEnableBloom=true\nEnableLens=true\n"
-									 "[WEATHER]\nEnableMultipleWeathers=true\n[TIMEOFDAY]\nDayTime=12\n";
+	const char* const SyntheticIni =
+		"[GLOBAL]\nUseEffect=true\n[effect]\nEnableAdaptation=1\nEnablePostPassShader=true\nEnableDepthOfField=true\nEnableBloom=true\nEnableLens=true\n"
+		"[WEATHER]\nEnableMultipleWeathers=true\n[TIMEOFDAY]\nDayTime=12\n";
 
 	std::map<std::string, std::string> SyntheticFiles()
 	{
@@ -895,8 +900,9 @@ technique11 PostProcess2 { PASS(VerifyOriginal) }
 		auto& effects = EffectManager::GetSingleton();
 		WritePreset("LightWeather", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\nEnableLocationWeather=true\n",
 			{ { "enbeffect.fx", std::string(CommonFxh) + "float4 P() : SV_Target { return 0.5; }\ntechnique11 Draw { PASS(P) }\n" },
-				{ "_weatherlist.ini", "[WEATHER001]\nFileName=full.ini\nWeatherIDs=00040CB5,00041CB5,CB5\n[WEATHER002]\nFileName=light.ini\nWeatherIDs=0xFE040CB5,00041CB5\n"
-									  "[WEATHER003]\nWeatherIDs=00050CB5\n" },
+				{ "_weatherlist.ini",
+					"[WEATHER001]\nFileName=full.ini\nWeatherIDs=00040CB5,00041CB5,CB5\n[WEATHER002]\nFileName=light.ini\nWeatherIDs=0xFE040CB5,00041CB5\n"
+					"[WEATHER003]\nWeatherIDs=00050CB5\n" },
 				{ "_locationweather.ini", "[FE021A57]\nFE077ABC=FE040CB5\n" } });
 		CHECK(Activate("LightWeather"));
 		PrintLog("  load: ");
@@ -1008,8 +1014,9 @@ technique11 Draw { PASS(Shade) }
 			return;
 		std::cout << "  stages handed to the game: enbbloom.fx compiled " << effects.enbBloom.IsCompiled() << " (errors " << effects.enbBloom.GetErrors().size()
 				  << "), enbadaptation.fx compiled " << effects.enbAdaptation.IsCompiled() << " (errors " << effects.enbAdaptation.GetErrors().size() << ")\n";
-		PORT_DIFFERS(effects.GetFailedEffectCount() == 2, "T-151 Original inputs still compiled custom stages. Earlier: enbbloom.fx and enbadaptation.fx are not loaded under UseOriginalBloom and "
-															"UseOriginalAdaptation. Port: both are compiled and a broken one is reported as a failed effect, though it never runs.");
+		PORT_DIFFERS(effects.GetFailedEffectCount() == 2,
+			"T-151 Original inputs still compiled custom stages. Earlier: enbbloom.fx and enbadaptation.fx are not loaded under UseOriginalBloom and "
+			"UseOriginalAdaptation. Port: both are compiled and a broken one is reported as a failed effect, though it never runs.");
 
 		ImageSpace imageSpace{ 2, 1, 0.18f, 0.02f, 0.3f, 0.6f, 0.8f, 1.2f, 1.5f, 0.4f, { 0.1f, 0.2f, 0.3f }, 0.25f };
 		SetImageSpace(&imageSpace);
@@ -1076,8 +1083,9 @@ technique11 Draw { PASS(Shade) }
 		CHECK_MSG(!settings.GetValue<bool>("DisableGameDepthOfField", "EFFECT"), "A missing switch suppressed native depth of field.");
 		CHECK_MSG(settings.GetValue<bool>("UseOriginalColorFilter", "EFFECT"), "A missing colour filter switch must preserve the game LUT.");
 
-		Write(UserOverrides("Tonemap"), "[colorcorrection]\r\nusepalettetexture=false\r\nuseproceduralcorrection=false\r\ngammacurve=2\r\nbrightness=0.025\r\n"
-										"[effect]\r\ndisablegamedepthoffield=true\r\nuseoriginalcolorfilter=false\r\n");
+		Write(UserOverrides("Tonemap"),
+			"[colorcorrection]\r\nusepalettetexture=false\r\nuseproceduralcorrection=false\r\ngammacurve=2\r\nbrightness=0.025\r\n"
+			"[effect]\r\ndisablegamedepthoffield=true\r\nuseoriginalcolorfilter=false\r\n");
 		CHECK(Activate("Tonemap"));
 		PrintLog("  load: ");
 		CHECK_MSG(settings.GetValue<bool>("DisableGameDepthOfField", "EFFECT"), "The INI override did not suppress native depth of field.");
@@ -1095,8 +1103,9 @@ technique11 Draw { PASS(Shade) }
 			}
 		}
 		std::cout << "  dark uniform input 0.2^2 x 0.025 = 0.001: output red from " << lowest << " to " << highest << " (1/1023 is " << 1.0f / 1023 << ")\n";
-		PORT_DIFFERS(lowest == 0 && Near(highest, 1.0f / 1023, 1e-4f), "T-155 Noise contaminated a uniform dark HDR input. Earlier: every pixel is 1/1023 on every frame. Port: Skyrim's "
-																	 "colour correction adds a 1/1023 dither, so pixels vary between 0 and 1/1023.");
+		PORT_DIFFERS(lowest == 0 && Near(highest, 1.0f / 1023, 1e-4f),
+			"T-155 Noise contaminated a uniform dark HDR input. Earlier: every pixel is 1/1023 on every frame. Port: Skyrim's "
+			"colour correction adds a 1/1023 dither, so pixels vary between 0 and 1/1023.");
 
 		RemovePreset("Tonemap");
 		ResetWorld();
@@ -1129,7 +1138,9 @@ technique11 Buttons <string UIName="Buttons";> { PASS(ButtonsPS) }
 		effects.enbEffect.selectedTechniqueIndex = 1;
 		CHECK_MSG(effects.NeedsDepth() && !Render(&scene).drawn, "A depth pass used a missing texture.");
 		const auto depth = MakeTexture(8, 4, DXGI_FORMAT_R32_FLOAT, [](std::uint32_t a_x, std::uint32_t a_y) {
-			return Pixel{ a_x == 0 && a_y == 0 ? 0.25f : a_x == 7 && a_y == 3 ? 0.75f : 0.5f, 0, 0, 1 };
+			return Pixel{ a_x == 0 && a_y == 0 ? 0.25f : a_x == 7 && a_y == 3 ? 0.75f :
+																				0.5f,
+				0, 0, 1 };
 		});
 		auto frame = Render(&scene, &depth, nullptr, nullptr, true);
 		std::cout << "  depth corners " << Text(First(frame)) << '\n';
@@ -1196,7 +1207,9 @@ technique11 Draw { PASS(Shade) }
 			const auto bloom = MakeTexture(width, 4, DXGI_FORMAT_R32G32B32A32_FLOAT, [=](std::uint32_t a_x, std::uint32_t a_y) {
 				float red = 1;
 				if (a_x < width - 2 && a_y < 2)
-					red = a_x == width - 3 && a_y == 0 ? 0.5f : a_x == 0 && a_y == 1 ? 0.75f : a_x == width - 3 && a_y == 1 ? 0.25f : 0.0f;
+					red = a_x == width - 3 && a_y == 0 ? 0.5f : a_x == 0 && a_y == 1     ? 0.75f :
+					                                        a_x == width - 3 && a_y == 1 ? 0.25f :
+					                                                                       0.0f;
 				return Pixel{ red, 0, 0, 1 };
 			});
 			world.resolution.widthRatio = static_cast<float>(width - 2) / width;
@@ -1278,8 +1291,9 @@ technique11 Draw { PASS(P) }
 		world.hour = 13.0f;
 		auto frame = Render(&scene);
 		std::cout << "  a key written twice in the author's files (0.5 then 0.625, 0.5 then 0.75): control " << First(frame).r << ", bloom amount " << First(frame).g << '\n';
-		PORT_DIFFERS(Near(First(frame).r, 0.5f) && Near(First(frame).g, 0.5f), "P-001 duplicate keys. Earlier: the later of two lines with one key wins. Port: the Windows profile "
-																			 "functions return the first.");
+		PORT_DIFFERS(Near(First(frame).r, 0.5f) && Near(First(frame).g, 0.5f),
+			"P-001 duplicate keys. Earlier: the later of two lines with one key wins. Port: the Windows profile "
+			"functions return the first.");
 
 		auto* level = Control(effects.enbEffect, "Level");
 		CHECK_MSG(level != nullptr, "The fixture control was not found.");
@@ -1295,7 +1309,8 @@ technique11 Draw { PASS(P) }
 		CHECK_MSG(Overlays::Manager::GetSingleton().SavePreset(), "The edits could not be saved.");
 		PrintLog("  save: ");
 		const auto saved = ReadFile(UserOverrides("Edits"));
-		std::cout << "  overrides file:\n" << saved;
+		std::cout << "  overrides file:\n"
+				  << saved;
 		CHECK_MSG(HashTree(root) == before, "Save overwrote original settings.");
 		CHECK_MSG(saved.contains("[enbeffect.fx]") && saved.contains("grade.level=0.875") && saved.contains("[effect]") && saved.contains("enablebloom=false"),
 			"Weather or global edits did not persist.");
@@ -1314,8 +1329,9 @@ technique11 Draw { PASS(P) }
 			level->floatValue = std::numeric_limits<float>::quiet_NaN();
 			effects.enbEffect.UpdateUIVariables();
 			const bool nanSaved = Overlays::Manager::GetSingleton().SavePreset();
-			PORT_DIFFERS(nanSaved && ReadFile(UserOverrides("Edits")).contains("grade.level=nan"), "E-003 Save. Earlier: the preset is built with the edits before they are written, so a value "
-																								  "that does not build is not saved. Port: the value is written as it stands (here NaN).");
+			PORT_DIFFERS(nanSaved && ReadFile(UserOverrides("Edits")).contains("grade.level=nan"),
+				"E-003 Save. Earlier: the preset is built with the edits before they are written, so a value "
+				"that does not build is not saved. Port: the value is written as it stands (here NaN).");
 		}
 
 		fs::remove(UserOverrides("Edits"));
@@ -1503,8 +1519,7 @@ technique11 Odd <string UIName="Odd"; string RenderTarget="RenderTargetNone";> {
 		effects.enbEffect.selectedTechniqueIndex = 1;
 		frame = Render(&scene);
 		std::cout << "  enbeffect.fx with a side-target-only technique: drawn " << frame.drawn << ", output " << Text(First(frame)) << '\n';
-		PORT_DIFFERS(frame.drawn && Near(First(frame).r, 0.2f) && Near(First(frame).g, 0.3f), "H-023 enbeffect.fx without a colour draw. Earlier: the frame fails and the game's own tonemap draws it. "
-																							  "Port: the output is the scene after the earlier stages, without enbeffect.fx.");
+		CHECK_MSG(!frame.drawn, "H-023: A side target replaced the game's tonemap with an ungraded HDR copy.");
 
 		// An unsupported target name draws to the regular output.
 		effects.enbEffect.selectedTechniqueIndex = 2;
@@ -1595,13 +1610,15 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		auto* quality = Labelled(stage, "Quality");
 		auto* mode = Labelled(stage, "Mode");
 		CHECK_MSG(quality && quality->isDefine && Effect::GetVariableIniKey(*quality) == "Profile" && mode && mode->isDefine && mode->dropdownItems.size() == 3, "Missing define dropdown.");
-		PORT_DIFFERS(quality && quality->dropdownItems.empty(), "T-059 Missing define dropdown. Earlier: a UIList alone makes a dropdown. Port: the list is used only with UIWidget=\"Dropdown\" "
-																"(or \"Quality\"), as ENB's documented syntax has it; without it the control is a plain number.");
+		PORT_DIFFERS(quality && quality->dropdownItems.empty(),
+			"T-059 Missing define dropdown. Earlier: a UIList alone makes a dropdown. Port: the list is used only with UIWidget=\"Dropdown\" "
+			"(or \"Quality\"), as ENB's documented syntax has it; without it the control is a plain number.");
 		auto* fixed = Labelled(stage, "Fixed");
 		auto* skip = Labelled(stage, "Skip");
 		CHECK_MSG(fixed && fixed->isReadOnly && (!skip || skip->isHidden), "Control flags lost.");
-		PORT_DIFFERS(Labelled(stage, "Inactive") != nullptr, "T-061 Inactive branch produced a control. Earlier: a uidefine inside #if 0 is not a control. Port: the pragma scan does not "
-															 "evaluate #if, so the control is listed; it has no effect on the compiled shader.");
+		PORT_DIFFERS(Labelled(stage, "Inactive") != nullptr,
+			"T-061 Inactive branch produced a control. Earlier: a uidefine inside #if 0 is not a control. Port: the pragma scan does not "
+			"evaluate #if, so the control is listed; it has no effect on the compiled shader.");
 		auto* tone = Labelled(stage, "Tint");
 		CHECK_MSG(tone && Effect::GetVariableIniKey(*tone) == "Grade.Tint" && tone->vectorValue[1] == 0.25f, "Grouped component key not normalised.");
 		auto* toggle = Labelled(stage, "Toggle");
@@ -1626,7 +1643,8 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		CHECK_MSG(Overlays::Manager::GetSingleton().SavePreset(), "The edits could not be saved.");
 		PrintLog("  save: ");
 		auto saved = ReadFile(UserOverrides("Controls"));
-		std::cout << "  overrides file:\n" << saved;
+		std::cout << "  overrides file:\n"
+				  << saved;
 		CHECK_MSG(!saved.empty() && HashTree(root) == before, "Save overwrote original settings.");
 		CHECK_MSG(!saved.contains("fixed=") && !saved.contains("skip="), "Saved hidden or read-only controls.");
 		Write(UserOverrides("Controls"), saved + "[weather003.lens]\r\namountday=2\r\n");
@@ -1659,8 +1677,9 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		Activate("Controls");  // expected not to load, as the next check says
 		TakeLog();
 		frame = Render(&scene);
-		PORT_DIFFERS(!effects.IsPresetLoaded() && !frame.drawn, "T-072, T-073 A reload that fails. Earlier: the preset that was running keeps drawing. Port: the chain is unloaded and the game draws "
-															  "until a reload succeeds.");
+		PORT_DIFFERS(!effects.IsPresetLoaded() && !frame.drawn,
+			"T-072, T-073 A reload that fails. Earlier: the preset that was running keeps drawing. Port: the chain is unloaded and the game draws "
+			"until a reload succeeds.");
 		Write(root / "enbseries" / "nested" / "options.fxh", options);
 		CHECK(Activate("Controls"));
 		TakeLog();
@@ -1669,8 +1688,9 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		Write(UserOverrides("Controls"), saved + "[enbeffect.fx]\r\nprofile=42\r\n");
 		Activate("Controls");  // expected not to load, as the next check says
 		TakeLog();
-		PORT_DIFFERS(!effects.IsPresetLoaded(), "T-077 Bad define replaced the working preset. Earlier: a define value that does not compile (Profile=42) is refused when saved and the "
-												"running preset stays. Port: it is saved, and the next load fails and leaves the game drawing.");
+		PORT_DIFFERS(!effects.IsPresetLoaded(),
+			"T-077 Bad define replaced the working preset. Earlier: a define value that does not compile (Profile=42) is refused when saved and the "
+			"running preset stays. Port: it is saved, and the next load fails and leaves the game drawing.");
 		fs::remove(UserOverrides("Controls"));
 		CHECK(Activate("Controls"));
 		TakeLog();
@@ -1740,8 +1760,9 @@ technique11 Draw { PASS(Shade) }
 )FX";
 		WritePreset("Climate", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\nEnableLocationWeather=true\n",
 			{ { "common.fxh", CommonFxh }, { "enbeffect.fx", effect },
-				{ "_weatherlist.ini", "[WEATHER003]\nFileName=wet.ini\nWeatherIDs=AA\n[WEATHER004]\nFileName=dry.ini\nWeatherIDs=BB\n[WEATHER000]\nFileName=dry.ini\nWeatherIDs=DD\n"
-									  "[WEATHER4294967295]\nFileName=dry.ini\nWeatherIDs=CC\n" },
+				{ "_weatherlist.ini",
+					"[WEATHER003]\nFileName=wet.ini\nWeatherIDs=AA\n[WEATHER004]\nFileName=dry.ini\nWeatherIDs=BB\n[WEATHER000]\nFileName=dry.ini\nWeatherIDs=DD\n"
+					"[WEATHER4294967295]\nFileName=dry.ini\nWeatherIDs=CC\n" },
 				{ "_locationweather.ini", "[ABC]\n123=BB\n[0]\n234=AA\n[invalid]\n123=BB\n" },
 				{ "wet.ini", "[ENBEFFECT.FX]\nWetness=0.8\nDay - Amount=0.6\nTintY=0.8\n" },
 				{ "dry.ini", "[ENBEFFECT.FX]\nWetness=0.4\nDay - Amount=0.2\nTintX=0.7\n" } });
@@ -1778,7 +1799,8 @@ technique11 Draw { PASS(Shade) }
 		bool columns = true;
 		for (int i = 0; i < 11; ++i) {
 			const auto value = Variable(effects.enbEffect, std::format("C{}", i).c_str());
-			const float first = static_cast<float>(i < 3 ? i : i < 7 ? 100 + i - 3 : 200 + i - 7);
+			const float first = static_cast<float>(i < 3 ? i : i < 7 ? 100 + i - 3 :
+																	   200 + i - 7);
 			for (int j = 0; j < 4; ++j)
 				columns &= value[j] == first + 10 * j;
 			if (!Near(value, { first, first + 10, first + 20, first + 30 }, 0))
@@ -1893,12 +1915,14 @@ float4 ShadePS() : SV_Target {
 technique11 First <string UIName="Off"; string uiDropdownName="Operator"; bool UIDropdownVisible=false;> { PASS(Zero) }
 technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 )FX";
-		const std::string earlierIni = "\xEF\xBB\xBF[GLOBAL] // preset\nUseEffect=\"On\"\n[WEATHER]\nEnableMultipleWeathers=YES\n"
-									   "[BLOOM]\nAmount=0.1\nIgnoreWeatherSystem=1\nIgnoreWeatherSystemInterior=off\n"
-									   "[LENS]\nAmount=0.2\n[ADAPTATION]\nForceMinMaxValues=yes\nAdaptationMin=-4\nAdaptationMax=1e7\n";
-		const std::string plainIni = "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n"
-									 "[BLOOM]\nAmount=0.1\nIgnoreWeatherSystem=1\nIgnoreWeatherSystemInterior=false\n"
-									 "[LENS]\nAmount=0.2\n[ADAPTATION]\nForceMinMaxValues=true\nAdaptationMin=-4\nAdaptationMax=1e7\n";
+		const std::string earlierIni =
+			"\xEF\xBB\xBF[GLOBAL] // preset\nUseEffect=\"On\"\n[WEATHER]\nEnableMultipleWeathers=YES\n"
+			"[BLOOM]\nAmount=0.1\nIgnoreWeatherSystem=1\nIgnoreWeatherSystemInterior=off\n"
+			"[LENS]\nAmount=0.2\n[ADAPTATION]\nForceMinMaxValues=yes\nAdaptationMin=-4\nAdaptationMax=1e7\n";
+		const std::string plainIni =
+			"[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n"
+			"[BLOOM]\nAmount=0.1\nIgnoreWeatherSystem=1\nIgnoreWeatherSystemInterior=false\n"
+			"[LENS]\nAmount=0.2\n[ADAPTATION]\nForceMinMaxValues=true\nAdaptationMin=-4\nAdaptationMax=1e7\n";
 		const std::string stageIni = "[enbeffect.fx]\nTECHNIQUE=1.5\nMode=3x\nToggle=nO\nACTIVE=TrUe // define\nGrade \t. Hue\t. ToneY=0.5\nGrade.ToneY=0.8\nToneY=0.9\n";
 		const auto scene = Flat(8);
 		auto& world = GetWorld();
@@ -1965,8 +1989,9 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		if (!effects.IsPresetLoaded())
 			return;
 		auto& stage = effects.enbEffect;
-		PORT_DIFFERS(stage.selectedTechniqueIndex == 0, "T-047 Invalid technique lost the shader default. Earlier: TECHNIQUE=1.5 is not a whole number, so the technique marked UIDefault is "
-														"selected. Port: it is read as 1, the first technique.");
+		PORT_DIFFERS(stage.selectedTechniqueIndex == 0,
+			"T-047 Invalid technique lost the shader default. Earlier: TECHNIQUE=1.5 is not a whole number, so the technique marked UIDefault is "
+			"selected. Port: it is read as 1, the first technique.");
 		CHECK_MSG(stage.techniqueDropdown.name == "Operator" && !stage.techniqueDropdown.visible, "The selector ignored its name or visibility.");
 		CHECK_MSG(std::ranges::any_of(stage.GetWarnings(), [](const std::string& a_warning) { return a_warning.contains("optional.png"); }), "A missing texture was not reported.");
 		CHECK_MSG(settings.GetValue<bool>("UseOriginalColorFilter", "EFFECT"), "A missing colour filter switch must preserve the game LUT.");
@@ -1985,8 +2010,9 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			"markers of this fixture (an annotation spread over three lines, and two declarations on one line) are not matched, so both are keyed Tone and read 0.9.");
 		PORT_DIFFERS(mode->intValue == 3, "T-054 Mode=3x. Earlier: not a whole number, so the shader's 2 is kept. Port: read as 3.");
 		CHECK_MSG(!toggle->boolValue, "Toggle=nO was not read as false.");
-		PORT_DIFFERS(Logged(log, "Failed to parse value 'TrUe // define'"), "T-054 ACTIVE=TrUe // define. Earlier: the comment is dropped and the define is set. Port: the whole text is taken as "
-																			"the value, which fails to parse and is logged.");
+		PORT_DIFFERS(Logged(log, "Failed to parse value 'TrUe // define'"),
+			"T-054 ACTIVE=TrUe // define. Earlier: the comment is dropped and the define is set. Port: the whole text is taken as "
+			"the value, which fails to parse and is logged.");
 
 		// The technique and the define set by the user, so the shader shows the bloom and lens amounts.
 		const std::string run = "[enbeffect.fx]\r\ntechnique=2\r\nactive=true\r\n";
@@ -2070,8 +2096,9 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			{ "R-e grouped key", plainScope.c_str(), "Scope.Intensity=3\n", "", "", { { "Level", "Scope.Intensity" } } },
 		};
 		const std::string plain = std::string(CommonFxh) + "float4 P() : SV_Target { return 0.5; }\ntechnique11 Draw { PASS(P) }\n";
-		const char* tail = "float4 V(uint i : SV_VertexID) : SV_Position { return 0; }\nfloat4 P() : SV_Target { return 0; }\n"
-						   "technique11 Draw { pass p { SetVertexShader(CompileShader(vs_5_0, V())); SetPixelShader(CompileShader(ps_5_0, P())); } }\n";
+		const char* tail =
+			"float4 V(uint i : SV_VertexID) : SV_Position { return 0; }\nfloat4 P() : SV_Target { return 0; }\n"
+			"technique11 Draw { pass p { SetVertexShader(CompileShader(vs_5_0, V())); SetPixelShader(CompileShader(ps_5_0, P())); } }\n";
 		for (const auto& test : cases) {
 			WritePreset("Groups", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n",
 				{ { "common.fxh", CommonFxh }, { "enbeffect.fx", plain }, { "enbeffect.fx.ini", std::string("[ENBEFFECT.FX]\n") + test.ini },
@@ -2135,8 +2162,9 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 	{
 		std::cout << "Ini reader\n";
 		const auto file = gameRoot / "reader.ini";
-		std::string text = "outside=1\r\n[Plain]\r\nA=1\r\n  B  =  two words  \r\nC=\"quoted \"\r\nD='single'\r\nE=\r\nF=\"\"\r\nG=1 ; note\r\n;H=1\r\na=2\r\nI=a=b\r\nJ=\"half\r\nK\r\nL=\\path\t\r\n"
-						   "#M=1\r\n//N=1\r\nCaf\xE9=\xE9t\xE9\r\n[ Spaced ]\r\nA=3\r\n[Tail] ; note\r\nA=4\r\n[PLAIN]\r\nA=5\r\nZ=6\r\n[Open\r\nA=7\r\n[]\r\nA=8\r\n[Long]\r\n";
+		std::string text =
+			"outside=1\r\n[Plain]\r\nA=1\r\n  B  =  two words  \r\nC=\"quoted \"\r\nD='single'\r\nE=\r\nF=\"\"\r\nG=1 ; note\r\n;H=1\r\na=2\r\nI=a=b\r\nJ=\"half\r\nK\r\nL=\\path\t\r\n"
+			"#M=1\r\n//N=1\r\nCaf\xE9=\xE9t\xE9\r\n[ Spaced ]\r\nA=3\r\n[Tail] ; note\r\nA=4\r\n[PLAIN]\r\nA=5\r\nZ=6\r\n[Open\r\nA=7\r\n[]\r\nA=8\r\n[Long]\r\n";
 		for (int i = 0; i < 9000; ++i)
 			text += std::format("Key{}=value{}\r\n", i, i);
 		text += "[Last]\nA=9";
@@ -2182,6 +2210,69 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 
 	const std::string ConstantEffect = std::string(CommonFxh) + "float Level <string UIName=\"Level\";> = 0.5;\nfloat4 P() : SV_Target { return Level; }\ntechnique11 Draw { PASS(P) }\n";
 
+	void TestRootEffects()
+	{
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		const auto scene = Flat(8);
+		const auto root = PresetRoot("RootFX");
+		const auto series = root / "enbseries";
+		const std::string ini = "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n";
+		WritePreset("RootFX", ini, { { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.25\n" }, { "_weatherlist.ini", "[WEATHER001]\nFileName=wet.ini\nWeatherIDs=A1\n" }, { "wet.ini", "[ENBEFFECT.FX]\nWet=0.75\n" } });
+		std::string reason;
+		CHECK(!PresetManager::ValidateLibraryPreset(root, reason));
+
+		Write(root / "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.875\n");
+		Write(root.parent_path() / "outside.fxh", "#error Outside the preset\n");
+		Write(root / "SweetFX/Shaders/Grade.h", "#include \"Values.h\"\n");
+		Write(root / "SweetFX/Shaders/Values.h", "#pragma uidefine(float LEVEL <string UIName=\"Level\";> = 0.125)\n");
+		std::uint8_t texel[]{ 128, 0, 0, 255 };
+		const DirectX::Image image{ 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 4, texel };
+		CHECK_HR(DirectX::SaveToDDSFile(image, DirectX::DDS_FLAGS_NONE, (root / "SweetFX/level.dds").c_str()));
+		const std::string effect = std::string(CommonFxh) + R"FX(
+#pragma exists("SweetFX/level.dds", HAS_LEVEL)
+#pragma exists("../outside.fxh", OUTSIDE)
+#if !HAS_LEVEL || OUTSIDE
+#error Incorrect preset directory
+#endif
+#include "../outside.fxh"
+#include "SweetFX/Shaders/Grade.h"
+Texture2D Lookup <string ResourceName="SweetFX/level.dds";>;
+float Wet <string UIName="Wet"; string Separation="Weather";> = 0.125;
+float4 P() : SV_Target { return float4(LEVEL, Wet, Lookup.Load(int3(0,0,0)).r, 1); }
+technique11 Draw { PASS(P) }
+)FX";
+		Write(root / "enbeffect.fx", effect);
+		CHECK(Activate("RootFX"));
+		PrintLog("  load: ");
+		GetWorld().currentWeather = GetWorld().previousWeather = 0xA1;
+		const auto pixel = First(Render(&scene));
+		CHECK_MSG(Near(pixel.r, 0.25f) && Near(pixel.g, 0.75f) && Near(pixel.b, 128 / 255.0f),
+			"Root FX did not read the nested stage settings, weather and shader-relative texture.");
+		CHECK(PresetManager::ResolveAssetPath(root, "../outside.fxh").empty());
+		CHECK(PresetManager::ResolveAssetPath(root, root / "SweetFX/level.dds").empty());
+
+		// A nested primary selects the entire nested set, even when a loose optional stage is present.
+		Write(root / "enbeffectpostpass.fx", "#error Wrong shader directory\n");
+		Write(series / "enbeffect.fx", ConstantEffect);
+		CHECK(Activate("RootFX"));
+		CHECK_MSG(!effects.enbEffectPostPass.IsFilePresent() && Near(First(Render(&scene)).r, 0.25f) &&
+					  effects.enbEffect.GetFilePath() == series / "enbeffect.fx",
+			"Nested and root FX were mixed.");
+		Write(series / "enbeffect.fx", "#error No fallback to the loose shader\n");
+		CHECK(!Activate("RootFX") && !effects.IsPresetLoaded());
+		TakeLog();
+		fs::remove(root.parent_path() / "outside.fxh");
+		RemovePreset("RootFX");
+
+		WritePreset("", ini, { { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.625\n" } });
+		Write(PresetRoot("") / "enbeffect.fx", ConstantEffect);
+		CHECK(Activate("") && Near(First(Render(&scene)).r, 0.625f));
+		fs::remove(PresetRoot("") / "enbeffect.fx");
+		RemovePreset("");
+		ResetWorld();
+	}
+
 	void TestPresetLoading()
 	{
 		std::cout << "Preset loading\n";
@@ -2194,8 +2285,7 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		// A folder name outside the ANSI code page.
 		const fs::path folder = u8"\u65e5\u672c\u8a9e";
 		const std::string id = Util::PathHelpers::ToUtf8(folder);
-		WritePreset("Plain", ini + "[BLOOM]\nAmountDay=0.5\n", { { "enbeffect.fx", ConstantEffect }, { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.25\n" },
-			{ "_weatherlist.ini", "[WEATHER001]\nFileName=wet.ini\nWeatherIDs=AA\n" }, { "wet.ini", "[BLOOM]\nAmountDay=0.25\n" } });
+		WritePreset("Plain", ini + "[BLOOM]\nAmountDay=0.5\n", { { "enbeffect.fx", ConstantEffect }, { "enbeffect.fx.ini", "[ENBEFFECT.FX]\nLevel=0.25\n" }, { "_weatherlist.ini", "[WEATHER001]\nFileName=wet.ini\nWeatherIDs=AA\n" }, { "wet.ini", "[BLOOM]\nAmountDay=0.25\n" } });
 		fs::remove_all(presetLibrary / folder);
 		fs::copy(presetLibrary / "Plain", presetLibrary / folder, fs::copy_options::recursive);
 		CHECK(Activate(id));
@@ -2290,8 +2380,9 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		const std::string effect = std::string(CommonFxh) + "float Wet <string UIName=\"Wet\"; string Separation=\"Weather\";> = 0.125;\nfloat4 P() : SV_Target { return Wet; }\ntechnique11 Draw { PASS(P) }\n";
 		WritePreset("Groups", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\nEnableLocationWeather=true\n",
 			{ { "enbeffect.fx", effect },
-				{ "_weatherlist.ini", "[WEATHER001]\nFileName=one.ini\nWeatherIDs=A1\n[WEATHER002]\nFileName=shared.ini\nWeatherIDs=B1\n[WEATHER003]\nFileName=Shared.ini\nWeatherIDs=C1\n"
-									  "[WEATHER004]\nFileName=absent.ini\nWeatherIDs=D1\n[WEATHER005]\nFileName=.\\shared.ini\nWeatherIDs=E1\n[weather001]\nFileName=one.ini\nWeatherIDs=A1\n" },
+				{ "_weatherlist.ini",
+					"[WEATHER001]\nFileName=one.ini\nWeatherIDs=A1\n[WEATHER002]\nFileName=shared.ini\nWeatherIDs=B1\n[WEATHER003]\nFileName=Shared.ini\nWeatherIDs=C1\n"
+					"[WEATHER004]\nFileName=absent.ini\nWeatherIDs=D1\n[WEATHER005]\nFileName=.\\shared.ini\nWeatherIDs=E1\n[weather001]\nFileName=one.ini\nWeatherIDs=A1\n" },
 				{ "_locationweather.ini", "[0]\n234=A1\n" },
 				{ "one.ini", "[ENBEFFECT.FX]\nWet=0.25\n[BLOOM]\nAmount=0.25\n" }, { "shared.ini", "[ENBEFFECT.FX]\nWet=0.5\n[BLOOM]\nAmount=0.5\n" } });
 		CHECK(Activate("Groups"));
@@ -2326,7 +2417,8 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		edit(0xD1, 0.625f);
 		edit(0xA1, 0.375f);
 		CHECK(Overlays::Manager::GetSingleton().SavePreset());
-		std::cout << "  overrides file:\n" << ReadFile(UserOverrides("Groups"));
+		std::cout << "  overrides file:\n"
+				  << ReadFile(UserOverrides("Groups"));
 		CHECK(Activate("Groups"));
 		TakeLog();
 		expect(0xA1, 0.375f, "a saved edit of a group listed twice");
@@ -2352,16 +2444,303 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		ResetWorld();
 	}
 
+	void TestLightingSettings()
+	{
+		std::cout << "Lighting settings\n";
+		ResetWorld();
+		auto& settings = SettingManager::GetSingleton();
+		const auto publish = [](bool a_enabled) {
+			BeginFrame(++frameNumber);
+			WorldSettings::Publish(frameNumber, a_enabled, 4096.0f);
+			return WorldSettings::Get();
+		};
+		const std::string effect = std::string(CommonFxh) + "float4 P() : SV_Target { return 0.5; }\ntechnique11 Draw { PASS(P) }\n";
+		WritePreset("Lighting", R"([GLOBAL]
+UseEffect=true
+[WEATHER]
+EnableMultipleWeathers=true
+[EFFECT]
+EnableSSAO=true
+EnableDetailedShadow=true
+EnableSubSurfaceScattering=true
+EnableSkylighting=true
+EnableComplexParallax=true
+EnableWater=true
+EnableCloudShadows=true
+EnableImageBasedLighting=true
+EnableSkyAmbientCalculation=true
+EnablePuddleReflections=false
+[ENVIRONMENT]
+SkyAmbientTopIntensity=0.2
+SkyAmbientBottomIntensity=0.1
+SpecularAmountMultiplier=1.5
+SpecularPowerMultiplier=0.8
+[GAMELENSFLARE]
+Intensity=0.3
+[SKY]
+CloudsEdgeIntensityDay=4
+CloudsEdgeIntensityNight=2
+CloudsEdgeIntensityInteriorDay=5
+[REFLECTIONS]
+Quality=0
+[RAIN]
+Enable=true
+Brightness=2
+ColorFilter=0.125,0.25,0.5
+MotionStretch=0.4
+MotionTransparency=0.2
+RefractionFactor=0.3
+[WATER]
+SunLightingMultiplier=0.65
+SunScatteringMultiplier=0.15
+EnableCaustics=true
+CausticsAmount=2.25
+Brightness=0.25
+EnableDispersion=false
+DispersionAmount=3
+EnableDisplacement=false
+DisplacementQuality=1.5
+[SHADOW]
+DetailedShadowQuality=2.5
+DetailedShadowFirstPersonModels=true
+[COMPLEXPARALLAX]
+Quality=1
+[SSAO_SSIL]
+EnableInterior=false
+AOIntensity=0.75
+AOAmount=1.5
+AOAmountInterior=0
+UseIndirectLighting=false
+ILAmount=4
+AOMixingType=2
+ResolutionScale=0.75
+SourceTexturesScale=0.5
+SamplingQuality=3
+[SUBSURFACESCATTERING]
+EnableSeparateInteriorParameters=true
+IgnoreWeatherSystem=false
+Radius=6
+Amount=0.4
+SubdermalPhase=-3
+[SKYLIGHTING]
+AmbientMinLevel=0.25
+AmbientMinLevelNight=0.5
+[IMAGEBASEDLIGHTING]
+MultiplicativeAmount=1
+[CLOUDSHADOWS]
+ForceOpacity=true
+EnableAtNight=false
+Opacity=1.6
+Amount=0.75
+)",
+			{ { "enbeffect.fx", effect },
+				{ "_weatherlist.ini", "[WEATHER001]\nFileName=wet.ini\nWeatherIDs=AA\n[WEATHER002]\nFileName=dry.ini\nWeatherIDs=BB\n" },
+				{ "wet.ini",
+					"[SUBSURFACESCATTERING]\nRadius=10\nRadiusInterior=2\nAmount=0.8\n[SKYLIGHTING]\nAmbientMinLevel=0.75\n"
+					"[CLOUDSHADOWS]\nOpacity=1\n[IMAGEBASEDLIGHTING]\nMultiplicativeAmount=2\n[RAIN]\nBrightness=4\n"
+					"[SKY]\nCloudsEdgeIntensityDay=8\nCloudsEdgeIntensityInteriorDay=9\n" },
+				{ "dry.ini", "[SUBSURFACESCATTERING]\nEpidermalMix=0.5\n[SKY]\nCloudsEdgeIntensityDay=nan\n" } });
+		CHECK(Activate("Lighting"));
+		auto& world = GetWorld();
+		world.currentWeather = 0xAA;
+		world.previousWeather = 0xBB;
+		world.transition = 0.25f;
+		const auto exterior = publish(true);
+		const auto& pass = exterior->lighting;
+		CHECK(!exterior->originalObjects && exterior->perFrame.Enable && exterior->perFrame.EnableWater);
+		CHECK(pass.shadows == true && pass.firstPersonShadows && pass.shadowQuality == -1);
+		CHECK(pass.complexParallax == true && pass.extendedMaterials == true && pass.parallaxQuality == 1 && pass.waterEffects == true);
+		CHECK(pass.occlusion == true && Near(pass.intensity, 0.75f) && Near(pass.amount, 1.5f) && pass.combined && pass.indirect == 0);
+		CHECK(pass.resolution == -1 && pass.sourceMip == 1 && pass.samplingQuality == -1 && !pass.complexFilter && !pass.complexOcclusion);
+		CHECK(pass.skin == true && Near(pass.layers.radius, 7) && Near(pass.layers.amount, 0.5f) && Near(pass.layers.phase, -0.999f, 1e-5f));
+		CHECK(Near(pass.layers.outerMix, 0.625f) && Near(pass.minimum, 0.375f) && Near(pass.skyScale, 1.25f));
+		CHECK(pass.cloudOpacity && Near(*pass.cloudOpacity, 1.45f));
+
+		std::cout << "Cloud edge periods and materials\n";
+		const auto edgeID = settings.GetSettingID("CloudsEdgeIntensity", "SKY");
+		CHECK(!settings.HasBaseValue("CloudsEdgeIntensity", "SKY") && Near(exterior->perFrame.CloudsEdgeIntensity, 5));
+		CHECK(Near(settings.GetValue<float>(edgeID, true), 4));
+		settings.SetIgnoreWeatherSystem("SKY", true);
+		CHECK(Near(settings.GetValue<float>(edgeID), 4));
+		settings.SetIgnoreWeatherSystem("SKY", false);
+		const auto& surfaces = exterior->materials;
+		CHECK(Near(surfaces.skyTop, 0.2f) && Near(surfaces.skyBottom, 0.1f));
+		CHECK(Near(surfaces.specular, 1.5f) && Near(surfaces.power, 0.8f) && Near(surfaces.flare, 0.3f));
+		CHECK(surfaces.reflections == 3 && !surfaces.puddles);
+		// The Skyrim key wins even when its Fallout alias appears later in the same file.
+		CHECK(Near(exterior->perFrame.WaterSunLightingMultiplier, 0.65f));
+		CHECK(Near(surfaces.water.x, 0.25f) && surfaces.water.z == 0 && surfaces.displacement == -1);
+		CHECK(Near(surfaces.caustics, 2.25f) && surfaces.dispersion == 0);
+		CHECK(surfaces.drops && Near(surfaces.stretch, 0.4f) && Near(surfaces.transparency, 0.2f) && Near(surfaces.refraction, 0.3f));
+		// Rain brightness blends from 2 to 4 at 25% before the colour filter is applied.
+		CHECK(Near(surfaces.tint.x, 0.3125f) && Near(surfaces.tint.y, 0.625f) && Near(surfaces.tint.z, 1.25f));
+		const auto inside = E11Materials::Resolve(settings, true);
+		CHECK(!inside.drops && !inside.visor && inside.skyTop == 0 && inside.skyBottom == 0);
+		CHECK(Near(inside.specular, 1.5f) && Near(inside.power, 0.8f) && Near(inside.flare, 0.3f));
+
+		// Separate skin values inherit the exterior base on each missing weather endpoint.
+		const auto interior = E11Lighting::Resolve(settings, true);
+		CHECK(interior.occlusion == false && Near(interior.intensity, 0.75f) && interior.amount == 0);
+		CHECK(interior.imageBased == false && !interior.cloudOpacity && Near(interior.layers.radius, 5) && Near(interior.layers.amount, 0.4f));
+		{
+			SettingManager::ScopedWeatherBlend wet(1.0f);
+			CHECK(Near(settings.GetValue<float>(edgeID), 8));
+			CHECK(Near(E11Lighting::Resolve(settings, true).layers.radius, 2));
+			settings.SetIgnoreWeatherSystemInterior("SUBSURFACESCATTERING", true);
+			CHECK(Near(E11Lighting::Resolve(settings, true).layers.radius, 6));
+		}
+		const float day[4]{ 0, 0, 0.75f, 0 };
+		const float night[4]{ 0, 0.25f, 0, 0 };
+		settings.SetTimeOfDayData(day, night);
+		CHECK(Near(settings.GetValue<float>(edgeID), 4.25f));
+		const auto dusk = E11Lighting::Resolve(settings, false);
+		CHECK(dusk.cloudOpacity && Near(*dusk.cloudOpacity, 1.0875f) && Near(dusk.minimum, 0.421875f));
+		settings.SetValue<bool>(settings.GetSettingID("ForceOpacity", "CLOUDSHADOWS"), false);
+		const auto amount = E11Lighting::Resolve(settings, false);
+		CHECK(amount.cloudOpacity && Near(*amount.cloudOpacity, 0.5625f));
+		const float empty[4]{};
+		const float indoors[4]{ 0, 0, 1, 0 };
+		settings.SetTimeOfDayData(empty, indoors);
+		CHECK(Near(settings.GetValue<float>(edgeID), 5));
+		settings.SetIgnoreWeatherSystemInterior("SKY", false);
+		CHECK(Near(settings.GetValue<float>(edgeID), 6));
+
+		const cs::render::PresetLighting neutral{};
+		CHECK(publish(false)->lighting == neutral);
+		settings.SetValue<bool>(settings.GetSettingID("UseOriginalObjectsProcessing", "EFFECT"), true);
+		const auto original = publish(true);
+		CHECK(original->originalObjects && original->lighting == neutral && !original->perFrame.Enable && !original->perFrame.EnableWater);
+		CHECK(!original->materials.drops && original->materials.reflections == -1 && original->materials.skyTop == 0 && original->materials.specular == 1);
+		const auto scene = Flat(8);
+		const auto image = Render(&scene);
+		CHECK_MSG(image.drawn && Near(First(image).r, 0.5f), "Using game object processing also disabled the preset image pass.");
+		CHECK(pass.occlusion == true && Near(pass.layers.radius, 7));
+
+		WritePreset("Lighting defaults",
+			"[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableSSAO=invalid\nEnableComplexParallax=false\nEnableWater=true\n"
+			"[WATER]\nSunScatteringMultiplier=0.35\n[SKY]\nCloudsEdgeIntensity=0.7\nCloudsEdgeIntensityDay=9\n",
+			{ { "enbeffect.fx", effect } });
+		CHECK(Activate("Lighting defaults"));
+		const auto before = HashTree(PresetRoot("Lighting defaults"));
+		const auto absent = publish(true);
+		CHECK(!absent->originalObjects && !absent->lighting.occlusion && !absent->lighting.skin && !absent->lighting.shadows);
+		CHECK(!absent->lighting.imageBased && !absent->lighting.cloudShadows && !absent->lighting.skylighting);
+		CHECK(absent->lighting.complexParallax == false && !absent->lighting.extendedMaterials && !absent->lighting.waterEffects);
+		CHECK(!settings.HasBaseValue("EnableSSAO", "EFFECT") && !settings.HasBaseValue("EnableCaustics", "WATER"));
+		CHECK(settings.HasBaseValue("SunLightingMultiplier", "WATER") && Near(absent->perFrame.WaterSunLightingMultiplier, 0.35f));
+		CHECK(settings.HasBaseValue("CloudsEdgeIntensity", "SKY") && Near(absent->perFrame.CloudsEdgeIntensity, 0.7f));
+		CHECK(absent->materials.reflections == -1 && absent->materials.puddles && absent->materials.caustics == 1);
+		settings.SetValue<bool>(settings.GetSettingID("EnableCaustics", "WATER"), false);
+		CHECK(E11Materials::Resolve(settings, false).caustics == 0);
+		// Explicit false and zero still override an independently enabled feature or inherited exterior value.
+		settings.SetValue<bool>(settings.GetSettingID("EnableSSAO", "EFFECT"), false);
+		settings.SetValue<bool>(settings.GetSettingID("EnableComplexParallax", "EFFECT"), true);
+		CHECK(Overlays::Manager::GetSingleton().SavePreset());
+		CHECK(Activate("Lighting defaults"));
+		const auto restored = publish(true);
+		CHECK(settings.HasBaseValue("EnableSSAO", "EFFECT") && restored->lighting.occlusion == false && restored->lighting.extendedMaterials == true);
+		CHECK(settings.HasBaseValue("EnableCaustics", "WATER") && restored->materials.caustics == 0);
+		CHECK(HashTree(PresetRoot("Lighting defaults")) == before);
+		CHECK(Activate("Lighting"));
+		CHECK(publish(true)->lighting.occlusion == true);
+		// An explicit slider edit to the registered default must still override legacy periods.
+		settings.SetValue<float>(edgeID, 2.0f);
+		CHECK(Overlays::Manager::GetSingleton().SavePreset());
+		CHECK(Activate("Lighting"));
+		CHECK(settings.HasBaseValue("CloudsEdgeIntensity", "SKY") && Near(publish(true)->perFrame.CloudsEdgeIntensity, 2));
+		WorldSettings::Clear();
+		RemovePreset("Lighting defaults");
+		RemovePreset("Lighting");
+		ResetWorld();
+	}
+
+	void CheckPresetLighting(const std::string& a_name)
+	{
+		auto& settings = SettingManager::GetSingleton();
+		const auto exterior = E11Lighting::Resolve(settings, false);
+		const auto interior = E11Lighting::Resolve(settings, true);
+		const bool reactor = a_name == "REACTOR";
+		const bool candy = a_name == "Candy";
+		const bool spectrum = a_name == "Spectrum";
+		const bool decent = a_name == "DECENT";
+		CHECK(Near(settings.GetValue<float>("CloudsEdgeIntensity", "SKY"), reactor || candy ? 4.0f : 2.0f));
+		const auto surfaces = E11Materials::Resolve(settings, false);
+		CHECK(Near(surfaces.skyTop, reactor ? 0.1f : decent ? 0 :
+															  0.5f));
+		CHECK(Near(surfaces.skyBottom, candy ? 0.01f : spectrum ? 0.03f :
+																  0));
+		CHECK(Near(surfaces.specular, 1) && Near(surfaces.power, 1) && Near(surfaces.flare, 1));
+		CHECK(surfaces.reflections == (decent ? -1 : spectrum ? 0 :
+																2) &&
+			  surfaces.puddles == !spectrum);
+		CHECK(!E11Materials::Resolve(settings, true).drops);
+		CHECK(settings.HasBaseValue("SunLightingMultiplier", "WATER") == !decent);
+		CHECK(Near(settings.GetValue<float>("SunLightingMultiplier", "WATER"), reactor ? 0.15f : decent ? 0 :
+																										  1));
+		CHECK(Near(settings.GetValue<float>("ReflectionAmount", "WATER"), candy ? 0.2f : spectrum ? 0.25f :
+																									1));
+		CHECK(Near(surfaces.water.x, 1) && Near(surfaces.water.y, candy ? 0.5f : spectrum ? 0.6f :
+																							1));
+		CHECK(surfaces.water.z == 1 && surfaces.water.w == (candy ? 0 : 1) && surfaces.selfReflection == !candy);
+		CHECK(Near(surfaces.flatness, reactor || spectrum ? 0.5f : 0));
+		CHECK(Near(surfaces.dispersion, reactor ? 0.5f : decent ? 0 :
+																  1) &&
+			  Near(surfaces.caustics, candy ? 2.0f : 1.0f));
+		CHECK(surfaces.displacement == (spectrum ? 1 : decent ? -1 :
+																2));
+		CHECK(surfaces.drops && surfaces.visor == (reactor || candy) && surfaces.supersample == !decent && surfaces.originalTexture == decent);
+		CHECK(Near(surfaces.stretch, reactor ? 0.5f : candy ? 1 :
+												  spectrum  ? 0.3f :
+															  0.28f));
+		CHECK(Near(surfaces.transparency, spectrum ? 0.7f : 0.1f) && Near(surfaces.blur, spectrum ? 0.4f : 0));
+		CHECK(Near(surfaces.refraction, reactor ? 0.5f : decent ? 0 :
+																  1) &&
+			  Near(surfaces.splash, reactor || candy ? 1.0f : 0.0f));
+		const float brightness = reactor || spectrum ? 1.5f : 1.0f;
+		CHECK(Near(surfaces.tint.x, brightness) && Near(surfaces.tint.y, brightness) && Near(surfaces.tint.z, brightness));
+
+		CHECK(exterior.occlusion == true && interior.occlusion == true && exterior.combined && interior.combined);
+		CHECK(exterior.shadows == true && exterior.shadowQuality == (reactor || candy ? 1 : 0));
+		CHECK(exterior.firstPersonShadows == (reactor || candy) && exterior.sourceMip == 1);
+		CHECK(exterior.resolution == (reactor || spectrum ? 1 : -1) && exterior.selfIntersecting == !decent);
+		CHECK(exterior.complexFilter == !decent && exterior.complexOcclusion == (candy || decent));
+		CHECK(!exterior.imageBased && !interior.imageBased && !exterior.extendedMaterials);
+		CHECK(exterior.skylighting == reactor && exterior.cloudShadows == candy && !interior.cloudOpacity);
+		CHECK(exterior.skin.has_value() == !decent && exterior.waterEffects.has_value() == !decent);
+		if (!decent)
+			CHECK(exterior.skin == true && exterior.waterEffects == true);
+		if (reactor || candy)
+			CHECK(exterior.complexParallax == false);
+		else
+			CHECK(!exterior.complexParallax);
+
+		if (reactor) {
+			CHECK(Near(exterior.amount, 0.75f) && Near(interior.amount, 0.5f) && Near(exterior.indirect, 5));
+			CHECK(Near(exterior.minimum, 0.7f) && Near(exterior.samplingRange, 0.65f) && exterior.samplingQuality == 2);
+			CHECK(Near(exterior.layers.radius, 6.8f) && Near(exterior.layers.amount, 0.65f) && Near(exterior.layers.innerMix, 0.85f));
+		} else if (candy) {
+			CHECK(Near(exterior.intensity, 0.35f) && Near(interior.intensity, 0.2f) && Near(exterior.amount, 2));
+			CHECK(exterior.cloudOpacity && Near(*exterior.cloudOpacity, 0.75f) && Near(exterior.samplingRange, 0.5f));
+			CHECK(Near(exterior.layers.radius, 3) && Near(interior.layers.innerSaturation, 0.85f) && Near(exterior.indirect, 4.999995f, 1e-6f));
+		} else if (spectrum) {
+			CHECK(Near(exterior.intensity, 0.7f) && Near(exterior.indirect, 2) && Near(exterior.samplingRange, 0.3f) && exterior.samplingQuality == -1);
+			CHECK(Near(exterior.layers.radius, 6.2f) && Near(exterior.layers.amount, 0.3f) && Near(interior.layers.amount, 0.5f));
+		} else {
+			CHECK(decent && Near(exterior.intensity, 0.8f) && Near(exterior.indirect, 4) && Near(exterior.samplingRange, 0.1f) && exterior.samplingQuality == 0);
+		}
+	}
+
 	void TestWorldSettings()
 	{
 		std::cout << "World settings\n";
 		ResetWorld();
-		WritePreset("World", "[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n[EFFECT]\nEnableVolumetricRays=true\nEnableWater=true\n"
-							 "[ENVIRONMENT]\nColorPow=2\nPointLightingCurve=1.5\nPointLightingDesaturation=0.25\nPointLightingIntensitySunrise=2\n"
-							 "PointLightingIntensityDay=4\nPointLightingIntensityInteriorDay=8\nPointLightingIntensityInteriorNight=4\n"
-							 "[SKY]\nGradientIntensity=3\nStarsCurve=2.5\nCloudsEdgeFadeRange=0.5\nCloudsColorFilter=0.5,0.25,1\n"
-							 "[SKYSCATTERING]\nAmount=0.5\nDustVolume=0.5\nHorizonRange=0.5\nAtmosphereThickness=2\n"
-							 "[VOLUMETRICRAYS]\nQuality=2\n[PROCEDURALSUN]\nSize=5\nEdgeSoftness=0.5\nGlowCurve=10\nGlowIntensity=0.5\n",
+		WritePreset("World",
+			"[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n[EFFECT]\nEnableVolumetricRays=true\nEnableWater=true\n"
+			"[ENVIRONMENT]\nColorPow=2\nDirectLightingCurve=2\nDirectLightingIntensityNight=3\nFogColorMultiplier=0.5\nPointLightingCurve=1.5\nPointLightingDesaturation=0.25\nPointLightingIntensitySunrise=2\n"
+			"PointLightingIntensityDay=4\nPointLightingIntensityInteriorDay=8\nPointLightingIntensityInteriorNight=4\n"
+			"[SKY]\nGradientIntensity=3\nStarsCurve=2.5\nCloudsEdgeFadeRange=0.5\nCloudsColorFilter=0.5,0.25,1\n"
+			"[SKYSCATTERING]\nScatteringColor=1,0.5,0.25\nDustDensity=0.5\nAmount=0.5\nDustVolume=0.5\nHorizonRange=0.5\nAtmosphereThickness=2\n"
+			"[VOLUMETRICRAYS]\nQuality=2\n[PROCEDURALSUN]\nSize=5\nEdgeSoftness=0.5\nGlowCurve=10\nGlowIntensity=0.5\n",
 			{ { "enbeffect.fx", std::string(CommonFxh) + "float4 P() : SV_Target { return 0.5; }\ntechnique11 Draw { PASS(P) }\n" },
 				{ "_weatherlist.ini", "[WEATHER001]\nFileName=wet.ini\nWeatherIDs=AA\n[WEATHER002]\nFileName=dry.ini\nWeatherIDs=BB\n" },
 				{ "wet.ini", "[ENVIRONMENT]\nPointLightingIntensityDay=6\n" }, { "dry.ini", "[ENVIRONMENT]\nPointLightingIntensityDay=2\n" } });
@@ -2427,9 +2806,32 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		expect(312, 3.0f, "SkyScaleMultiplier");
 		expect(368, 0.5f, "StarsCurve");
 		expect(456, 0.3f, "VolumetricRaysSkyColor.z");
-		// The disc terms, scattering color, dust tint, billboard sizes and volumetric light color have no source yet.
-		for (const std::size_t offset : { 52u, 56u, 64u, 160u, 164u, 168u, 176u, 180u, 184u, 300u, 304u, 308u, 480u, 484u, 488u, 492u, 496u, 500u, 504u })
+		expect(160, 1.0f, "SkyScatteringColor.x");
+		expect(164, 0.5f, "SkyScatteringColor.y");
+		expect(168, 0.25f, "SkyScatteringColor.z");
+		expect(176, 0.0f, "SkyScatteringDustTint.x");
+		expect(180, 0.25f, "SkyScatteringDustTint.y");
+		expect(184, 0.375f, "SkyScatteringDustTint.z");
+		// No celestial mesh or game volumetric light is present in the fixture.
+		for (const std::size_t offset : { 52u, 56u, 64u, 300u, 304u, 308u, 480u, 484u, 488u, 492u, 496u, 500u, 504u })
 			CHECK_MSG(flag(offset) == 0, "A field without a source was published.");
+
+		auto& sky = *RE::Sky::GetSingleton();
+		auto& sunlight = sky.skyColor[RE::TESWeather::kSunlight];
+		auto& highFog = sky.skyColor[RE::TESWeather::kFogHighNear];
+		sunlight = { 0.5f, 0.25f, 0.0f };
+		highFog = { 0.2f, 0.4f, 0.6f };
+		exterior->ApplySky(sky, 2.0f, false, 0.0f);
+		CHECK_MSG(Near(sunlight.r, 0.5f) && Near(sunlight.g, 0.125f), "Sunlight scale must be applied before the curve and removed afterwards.");
+		CHECK_MSG(Near(horizonColor.b, 0.9f) && Near(highFog.g, 0.2f), "Sky gradient or high fog missed its grade.");
+		sunlight = { 0.5f, 0.25f, 0.0f };
+		exterior->ApplySky(sky, 0.0f, true, 1.0f);
+		CHECK_MSG(Near(sunlight.r, 0.75f), "Sky Sync night sunlight needs the night grade even at midday.");
+		WorldSettings{}.ApplySky(sky, 2.0f, false, 0.0f);
+		CHECK_MSG(Near(sunlight.r, 0.75f), "An inactive preset changed the sky.");
+		sunlight = {};
+		highFog = {};
+		horizonColor = { 0.1f, 0.2f, 0.3f };
 
 		// A hidden sun is mirrored below the horizon. In a menu the values stay and the switches turn off.
 		world.sunVisibility = 0.0f;
@@ -2547,8 +2949,9 @@ technique11 Blur22 { PASS(Add) }
 			std::cout << "  EnableDithering=" << dither << ": flat 0.5 comes out between " << low * 1023 << "/1023 and " << high * 1023 << "/1023, "
 					  << 100.0 * off / std::max<std::size_t>(1, frame.output.pixels.size()) << "% of pixels off 512/1023\n";
 			if (!dither)
-				PORT_DIFFERS(frame.drawn && high - low <= 2.01f / 1023 && off > 0, "H-009 colour correction dither. Earlier: a flat input stays flat. Port: Skyrim's colour correction adds up to 1/1023 "
-																			  "of noise before the preset, also with EnableDithering=false.");
+				PORT_DIFFERS(frame.drawn && high - low <= 2.01f / 1023 && off > 0,
+					"H-009 colour correction dither. Earlier: a flat input stays flat. Port: Skyrim's colour correction adds up to 1/1023 "
+					"of noise before the preset, also with EnableDithering=false.");
 			else
 				CHECK_MSG(frame.drawn && high - low > 2.0f / 1023, "EnableDithering did not dither the output copy.");
 		}
@@ -2556,15 +2959,34 @@ technique11 Blur22 { PASS(Add) }
 		ResetWorld();
 	}
 
-	// The stages and the final output of stock REACTOR on a fixed scene, for the comparison against the earlier host.
-	void RenderReactorImages()
+#include "Effects11PassTests.h"
+
+	// Stock presets on the same HDR ramp. REACTOR also exports the original stage comparisons.
+	void RenderPresetImages(const std::string& a_name, const fs::path& a_source)
 	{
-		std::cout << "REACTOR images\n";
+		std::cout << a_name << " images\n";
 		ResetWorld();
 		auto& effects = EffectManager::GetSingleton();
-		auto& textures = TextureManager::GetSingleton();
-		CHECK(Activate("REACTOR"));
-		TakeLog();
+		auto& settings = SettingManager::GetSingleton();
+		const auto root = PresetRoot(a_name);
+		const bool reactor = a_name == "REACTOR";
+		if (!reactor) {
+			if (!fs::is_regular_file(a_source / "enbseries.ini") || !fs::is_directory(a_source / "enbseries")) {
+				FAIL("The supplied preset lacks enbseries.ini or its enbseries directory.");
+				return;
+			}
+			fs::copy(a_source, root, fs::copy_options::recursive);
+		}
+		const auto before = HashTree(a_source);
+		CHECK(HashTree(root) == before);
+		const bool loaded = Activate(a_name);
+		PrintLog("  load: ");
+		if (!loaded || PresetManager::GetSingleton().GetActivePresetId() != a_name || !effects.IsPresetLoaded()) {
+			FAIL("The requested preset did not load.");
+			return;
+		}
+		CHECK(effects.GetFailedEffectCount() == 0);
+		CHECK(settings.GetValue<bool>("UseEffect", "GLOBAL") && !effects.enbEffect.LeavesFrameToGame());
 		constexpr std::uint32_t width = 128, height = 72;
 		const auto scene = MakeTexture(width, height, DXGI_FORMAT_R32G32B32A32_FLOAT, [](std::uint32_t a_x, std::uint32_t a_y) {
 			const float u = (a_x + 0.5f) / width, v = (a_y + 0.5f) / height;
@@ -2582,10 +3004,37 @@ technique11 Blur22 { PASS(Add) }
 		DirectX::XMStoreFloat4x4(&world.camera->Projection, DirectX::XMMatrixPerspectiveFovLH(1.2f, 16.0f / 9.0f, 15.0f, 300000.0f));
 		world.frame.resets = static_cast<cs::render::ResetMask>(cs::render::ResetReason::kLoad);
 
-		const auto frame = Render(&scene, &depth);
+		const auto bloom = Flat(width / 2, 0.05f, 1.0f, height / 2);
+		const auto luminance = Flat(1, 0.18f, 1.0f, 1);
+		const auto draw = [&] { return Render(&scene, &depth, &bloom, &luminance); };
+		const auto frame = draw();
 		PrintLog("  draw: ");
-		CHECK(frame.drawn);
-		Save(frame.output, "final");
+		CHECK(frame.drawn && Finite(frame.output) && frame.output.width == width && frame.output.height == height && Mean(frame.output).r > 0);
+		std::cout << "  " << effects.enbEffect.GetImageTechnique() << " + " << effects.enbEffectPostPass.GetSelectedTechnique()
+				  << ", mean " << Text(Mean(frame.output)) << '\n';
+		CheckPresetLighting(a_name);
+		Save(frame.output, reactor ? "final" : a_name);
+		if (!reactor) {
+			const auto stages = effects.AllEffects();
+			CHECK(std::ranges::count_if(stages, [](const Effect* a_effect) { return a_effect->IsCompiled(); }) == 6);
+			CHECK(effects.enbEffect.GetImageTechnique() == (a_name == "Spectrum" ? "ORIGINALPOSTPROCESS" : "Draw"));
+			CHECK(effects.enbEffectPostPass.GetSelectedTechnique() == (a_name == "Candy" ? "Sharp" : "SweetFX"));
+			if (a_name == "DECENT") {
+				CHECK(effects.enbDepthOfField.GetImageTechnique() == "DOF" && effects.NeedsDepth());
+				CHECK(effects.enbBloom.GetSelectedTechnique() == "MultiPassBloom" && effects.enbBloom.HasOutput() && effects.enbLens.HasOutput());
+			}
+			CHECK(settings.GetValue<bool>("EnablePostPassShader", "EFFECT"));
+			settings.SetValue<bool>(settings.GetSettingID("EnablePostPassShader", "EFFECT"), false);
+			const auto withoutPost = draw();
+			CHECK(withoutPost.drawn && Finite(withoutPost.output) && Mean(withoutPost.output).r > 0 && MaxDifference(frame.output, withoutPost.output) > 2.0f / 1023);
+			Save(withoutPost.output, a_name + "-effect");
+			CHECK(HashTree(root) == before);
+			RemovePreset(a_name);
+			ResetWorld();
+			return;
+		}
+
+		auto& textures = TextureManager::GetSingleton();
 		Save(Read(textures.FindCommonTexture("TextureBloom")), "bloom");
 		Save(Read(textures.FindCommonTexture("TextureLens")), "lens");
 		auto* adaptation = effects.enbAdaptation.GetOutputSRV();
@@ -2593,7 +3042,6 @@ technique11 Blur22 { PASS(Add) }
 		Save(Read(effects.textureOriginal.texture.get()), "depthoffield");
 
 		// Each colour stage's result, by running the chain again with the later stages switched off.
-		auto& settings = SettingManager::GetSingleton();
 		const auto off = [&](const char* a_key) { settings.SetValue<bool>(settings.GetSettingID(a_key, "EFFECT"), false); };
 		off("EnablePostPassShader");
 		Save(Render(&scene, &depth).output, "effect");
@@ -2615,9 +3063,13 @@ int main(int a_argc, char** a_argv)
 		std::cerr << "usage: Effects11Tests <staged shader directory> [image folder]\n";
 		return 2;
 	}
-	// REACTOR is a third-party preset that the repository does not hold, so the tests that need it run only where it is installed.
+	// These third-party presets are optional. A requested preset must load from the supplied directory.
 	const auto reactor = Environment(L"FO4CS_REACTOR");
-	const bool hasReactor = !reactor.empty() && fs::is_directory(reactor / "enbseries");
+	const bool hasReactor = !reactor.empty();
+	if (hasReactor && (!fs::is_regular_file(reactor / "enbseries.ini") || !fs::is_directory(reactor / "enbseries"))) {
+		std::cerr << "FO4CS_REACTOR lacks enbseries.ini or its enbseries directory.\n";
+		return 2;
+	}
 	if (!hasReactor)
 		std::cout << "FO4CS_REACTOR does not name a REACTOR preset: the REACTOR, preset switch and images tests are skipped.\n";
 	if (a_argc > 2)
@@ -2625,6 +3077,12 @@ int main(int a_argc, char** a_argv)
 	else
 		renderFolder = Environment(L"FO4CS_E11_IMAGES");
 
+	const auto presetImages = [](const wchar_t* a_key, const char* a_name) -> std::function<void()> {
+		const auto source = Environment(a_key);
+		if (source.empty())
+			return {};
+		return [source, a_name] { RenderPresetImages(a_name, source); };
+	};
 	const auto needsReactor = [&](std::function<void()> a_test) { return hasReactor ? std::move(a_test) : std::function<void()>(); };
 	const std::pair<const char*, std::function<void()>> tests[]{
 		{ "REACTOR", needsReactor([&] { TestReactor(reactor); }) },
@@ -2639,15 +3097,21 @@ int main(int a_argc, char** a_argv)
 		{ "controls", [] { TestControls(); } },
 		{ "climate", [] { TestClimate(); } },
 		{ "dither", [] { TestDither(); } },
+		{ "pass inputs", [] { TestPassInputs(); } },
 		{ "ini mapping", [] { TestIniMapping(); } },
 		{ "compiled groups", [] { TestCompiledGroups(); } },
 		{ "ini reader", [&] { TestIniReader(hasReactor ? reactor : fs::path()); } },
+		{ "root FX", [] { TestRootEffects(); } },
 		{ "preset loading", [] { TestPresetLoading(); } },
 		{ "weather files", [] { TestWeatherFiles(); } },
 		{ "world settings", [] { TestWorldSettings(); } },
+		{ "lighting settings", [] { TestLightingSettings(); } },
 		{ "shader syntax", [] { TestShaderSyntax(); } },
 		{ "preset switch", needsReactor([&] { TestSwitch(reactor); }) },
-		{ "images", needsReactor([] { RenderReactorImages(); }) },
+		{ "images", needsReactor([&] { RenderPresetImages("REACTOR", reactor); }) },
+		{ "Candy", presetImages(L"FO4CS_CANDY", "Candy") },
+		{ "Spectrum", presetImages(L"FO4CS_SPECTRUM", "Spectrum") },
+		{ "DECENT", presetImages(L"FO4CS_DECENT", "DECENT") },
 	};
 
 	try {

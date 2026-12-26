@@ -359,6 +359,8 @@ namespace cs::render
 	namespace annotation
 	{
 		void SetName(ID3D11DeviceChild*, std::string_view) noexcept {}
+		ScopedEvent::ScopedEvent(std::string_view, bool) noexcept {}
+		ScopedEvent::~ScopedEvent() noexcept = default;
 	}
 
 	namespace profiling
