@@ -3087,12 +3087,25 @@ technique11 Draw { PASS(P) }
 
 		Write(ini, sparse);
 		presets.Rescan();
+		const auto locked = CreateFileW(ini.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		CHECK(locked != INVALID_HANDLE_VALUE);
+		if (locked != INVALID_HANDLE_VALUE) {
+			CHECK(!presets.SwitchPreset("Second", false) && presets.GetActivePresetId() == "First");
+			CHECK(effects.enbEffect.effect == original && Near(First(Render(&scene)).r, .25f));
+			CloseHandle(locked);
+		}
 		CHECK(presets.SwitchPreset("Second") && Near(First(Render(&scene)).r, .5f));
 		CHECK(!settings.GetValue<bool>("EnableBloom", "EFFECT") && !settings.GetIgnoreWeatherSystem("BLOOM"));
 		fs::remove(ini);
 		CHECK(!presets.ReloadActive() && effects.IsPresetLoaded());
 		CHECK(Near(First(Render(&scene)).r, .5f) && !fs::exists(UserOverrides("Second")));
+		const auto before = effects.enbEffect.effect;
+		settings.SetValue<bool>(effects.ids.useBloom, true);
+		CHECK(!presets.RevertActive() && !presets.GetSwitchError().empty());
+		CHECK(effects.IsPresetLoaded() && effects.enbEffect.effect == before && settings.GetValue<bool>(effects.ids.useBloom));
 		Write(ini, sparse);
+		CHECK(presets.RevertActive() && !settings.GetValue<bool>(effects.ids.useBloom));
+		CHECK(effects.enbEffect.effect == before && presets.GetSwitchError().empty());
 		CHECK(presets.ReloadActive());
 		RemovePreset("First");
 		RemovePreset("Second");
