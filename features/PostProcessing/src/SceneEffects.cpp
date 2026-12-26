@@ -6,6 +6,7 @@
 #include "Render/FrameState.h"
 #include "Render/RendererContext.h"
 #include "Render/ShaderInjection.h"
+#include "Render/SharedData.h"
 #include "Render/SubstrateSlots.h"
 #include "Utils/ShaderCompile.h"
 #include "World/Sky.h"
@@ -288,6 +289,12 @@ namespace cs::features::post_processing
 		engine::BindInjectionConstantBuffers(a_context, render::kPostCompositeSlot, 1, &constants);
 		engine::BindInjectionShaderResources(a_context, render::kPostSceneSlot, render::kPostSceneSlot.count, _sceneViews);
 		engine::BindInjectionShaderResources(a_context, render::kPostInputsSlot, 2, _inputs);
+		// Skyrim shares one sampler across local exposure, flare and physical optics,
+		// in that order. Only a physical lens on its own uses a black border.
+		if (_localReady || _sceneViews[1] || _lens) {
+			auto* lensSampler = _localReady || _sceneViews[1] ? render::GetLinearClampSampler() : _bloomSampler.get();
+			engine::BindInjectionSamplers(a_context, render::kLensSamplerSlot.first, 1, &lensSampler);
+		}
 		if (_inputs[0]) {
 			auto* sampler = _bloomSampler.get();
 			engine::BindInjectionSamplers(a_context, render::kBloomSamplerSlot.first, 1, &sampler);
