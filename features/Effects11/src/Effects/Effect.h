@@ -2,6 +2,7 @@
 
 #include <Effects11/d3dx11effect.h>
 #include <filesystem>
+#include <unordered_set>
 #include <winrt/base.h>
 
 #include "../TextureManager.h"
@@ -289,6 +290,9 @@ public:
 	// Allow EffectManager to setup common variables
 	ID3DX11Effect* GetEffect() const { return effect.get(); }
 
+	/** @brief ResourceName owns the input even if the preset's file is missing. */
+	bool HasCustomTexture(const std::string& name) const { return customTextureVariables.contains(name); }
+
 	// Helper function to set shader resource variables (non-static version for this effect)
 	bool SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource);
 
@@ -329,6 +333,7 @@ private:
 
 	void EnumerateAllVariables();
 
+	std::unordered_set<std::string> customTextureVariables;
 	void SetupCustomTextures();
 	ID3D11ShaderResourceView* LoadTextureFromFile(const std::string& filename);
 

@@ -448,6 +448,7 @@ void Effect::Unload()
 	techniques.clear();
 	variables.clear();
 	customTextureCache.clear();
+	customTextureVariables.clear();
 	uiVariables.clear();
 	separators.clear();
 	externBindings.clear();
@@ -674,7 +675,7 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 	if (sequence.empty())
 		return {};
 
-	auto* cachedVar = GetCachedVariable("TextureColor");
+	auto* cachedVar = HasCustomTexture("TextureColor") ? nullptr : GetCachedVariable("TextureColor");
 	auto sourceTexture = cachedVar ? cachedVar->AsShaderResource() : nullptr;
 
 	uint32_t passOffset = 0;
@@ -777,12 +778,12 @@ void Effect::SetupCustomTextures()
 		if (resourceName.empty())
 			continue;
 
-		auto srv = LoadTextureFromFile(resourceName);
-		if (srv) {
-			auto shaderResourceVar = effectVar->AsShaderResource();
-			if (shaderResourceVar && shaderResourceVar->IsValid())
-				shaderResourceVar->SetResource(srv);
-		}
+		auto* shaderResourceVar = effectVar->AsShaderResource();
+		if (!shaderResourceVar || !shaderResourceVar->IsValid())
+			continue;
+		// Reserve the name even on a missing file. Another preset may have used it as a side target.
+		customTextureVariables.insert(varName);
+		shaderResourceVar->SetResource(LoadTextureFromFile(resourceName));
 	}
 }
 
@@ -1355,6 +1356,8 @@ void Effect::ClearVariableCache()
 
 bool Effect::SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource)
 {
+	if (HasCustomTexture(variableName))
+		return false;
 	auto variable = GetCachedVariable(variableName);
 	if (variable) {
 		auto srVar = variable->AsShaderResource();
