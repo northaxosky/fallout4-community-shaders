@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skylighting: about a second in any interior frees about 120 MiB of video memory.
 - Skylighting: with Volumetric Shadows on, sunlight through foliage and skin edges follows the soft shadow, so shadow edges on leaves flicker less.
 - Screen Space GI: bounce light keeps an even brightness across surface angles, shows less noise during camera turns and has the right color strength.
 - Extended Materials: object parallax no longer skips thin details and parallax shadows have softer edges; landscape height blending fades out with distance.
