@@ -43,6 +43,7 @@ public:
 	std::filesystem::path GetFilePath() const;
 
 	virtual void Execute() = 0;
+	bool ExecuteChecked();
 	virtual void UpdateEffectVariables() {}
 
 	// Virtual texture creation function for derived classes to override
@@ -292,6 +293,8 @@ public:
 
 	/** @brief Resolves a helper and its UIBinding for both depth selection and execution. */
 	ID3DX11EffectTechnique* GetEnabledHelper(const std::string& techniqueName);
+	bool HasPassChecks() const { return !passChecks.empty(); }
+	const char* PassError(ID3DX11EffectTechnique* a_technique, bool a_hasPrevious) const;
 	static bool PassReadsResource(ID3DX11EffectPass* pass, const char* name);
 	/** @brief Renders a single technique into output. @return False if missing, disabled or invalid. */
 	bool ExecuteTechnique(const std::string& techniqueName, TextureManager::Texture& output);
@@ -339,6 +342,13 @@ private:
 	std::unordered_map<ID3D11RenderTargetView*, std::pair<uint32_t, uint32_t>> rtvDimensionCache;
 	uint32_t sceneSizeGeneration = 0;
 	std::unordered_map<ID3DX11EffectTechnique*, std::vector<winrt::com_ptr<ID3D11InputLayout>>> positionLayoutCache;
+	struct PassCheck
+	{
+		std::string message;
+		bool needsPrevious;
+	};
+	std::unordered_map<ID3DX11EffectTechnique*, PassCheck> passChecks;
+	bool passFailed = false;
 
 	void EnumerateAllVariables();
 

@@ -30,6 +30,45 @@ namespace
 {
 	auto* L = cs::log::Get("cs.feature.effects11");
 
+	// Missing assignments inherit the previous pass. Explicit nulls clear the stage.
+	const char* CheckPassOutput(ID3DX11EffectPass* a_pass, bool& a_inherits)
+	{
+		D3DX11_STATE_BLOCK_MASK mask{};
+		if (!a_pass || !a_pass->IsValid() || FAILED(a_pass->ComputeStateBlockMask(&mask)))
+			return "Cannot reflect the pass.";
+		if (mask.GS || mask.HS || mask.DS || mask.CS)
+			return "Only vertex and pixel shader assignments are supported.";
+		if (mask.OMBlendState) {
+			D3DX11_PASS_DESC desc{};
+			if (FAILED(a_pass->GetDesc(&desc)) || !(desc.SampleMask & 1))
+				return "The sample mask blocks the single-sample output.";
+		}
+		if (mask.VS) {
+			D3DX11_PASS_SHADER_DESC vertex{};
+			D3DX11_EFFECT_SHADER_DESC shader{};
+			if (FAILED(a_pass->GetVertexShaderDesc(&vertex)) || !vertex.pShaderVariable || !vertex.pShaderVariable->IsValid() ||
+				FAILED(vertex.pShaderVariable->GetShaderDesc(vertex.ShaderIndex, &shader)) || !shader.pBytecode)
+				return "Missing vertex shader.";
+		}
+		a_inherits = !mask.VS || !mask.PS;
+		if (!mask.PS)
+			return nullptr;
+
+		D3DX11_PASS_SHADER_DESC pixel{};
+		D3DX11_EFFECT_SHADER_DESC shader{};
+		if (FAILED(a_pass->GetPixelShaderDesc(&pixel)) || !pixel.pShaderVariable || !pixel.pShaderVariable->IsValid() ||
+			FAILED(pixel.pShaderVariable->GetShaderDesc(pixel.ShaderIndex, &shader)) || !shader.pBytecode)
+			return "Missing pixel shader.";
+
+		for (UINT index = 0; index < shader.NumOutputSignatureEntries; ++index) {
+			D3D11_SIGNATURE_PARAMETER_DESC output{};
+			if (SUCCEEDED(pixel.pShaderVariable->GetOutputSignatureElementDesc(pixel.ShaderIndex, index, &output)) &&
+				output.SystemValueType == D3D_NAME_TARGET && output.SemanticIndex == 0 && output.Mask)
+				return nullptr;
+		}
+		return "The pixel shader does not write SV_Target0.";
+	}
+
 	// A malformed selection keeps the shader default. Win32 profile reads
 	// accept numeric prefixes, which can select a different technique.
 	std::optional<int> ParseControlInteger(std::string a_value)
@@ -730,6 +769,13 @@ void Effect::ReflectCompiledEffect()
 	LoadUIVariables();
 }
 
+bool Effect::ExecuteChecked()
+{
+	passFailed = false;
+	Execute();
+	return !passFailed;
+}
+
 Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::string& a_baseTechniqueName, ID3D11ShaderResourceView* a_input, TextureManager::Texture& a_output, TextureManager::Texture& a_temp)
 {
 	if (!IsCompiled() || !effect)
@@ -777,8 +823,10 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 
 		const bool rendered = RenderPasses(techniqueInfo.technique.get(), *target, passOffset, &techniqueInfo);
 		passOffset += techniqueInfo.passCount;
-		if (!rendered)
-			continue;
+		if (!rendered) {
+			passFailed = true;
+			return {};
+		}
 
 		// An unresolved RenderTarget falls back to the regular output.
 		if (target == &a_output || target == &a_temp) {
@@ -810,7 +858,12 @@ ID3DX11EffectTechnique* Effect::GetEnabledHelper(const std::string& techniqueNam
 bool Effect::ExecuteTechnique(const std::string& techniqueName, TextureManager::Texture& output)
 {
 	auto* technique = GetEnabledHelper(techniqueName);
-	return technique && RenderPasses(technique, output);
+	if (!technique)
+		return false;
+	if (RenderPasses(technique, output))
+		return true;
+	passFailed = true;
+	return false;
 }
 
 // Reflect live bindings, since many presets declare all targets in a common include.
@@ -997,6 +1050,20 @@ void Effect::LoadTechniques()
 					info.bindings.push_back({ invVal, true });
 			}
 
+			// Cache failures at reflection time. Only active techniques need to draw.
+			for (UINT p = 0; p < info.passCount; ++p) {
+				bool inherits = false;
+				const auto reason = CheckPassOutput(technique->GetPassByIndex(p), inherits);
+				const bool first = inherits && p == 0;
+				if (!reason && !first)
+					continue;
+				const bool needsPrevious = !reason;
+				auto message = std::format("{} technique {} pass {}. {}", GetName(), techDesc.Name ? techDesc.Name : key, p,
+					reason ? reason : "No earlier pass supplied the inherited shader.");
+				passChecks.insert_or_assign(technique, PassCheck{ std::move(message), needsPrevious });
+				if (reason)
+					break;
+			}
 			techniques[key].push_back(std::move(info));
 		}
 	}
@@ -1429,6 +1496,7 @@ void Effect::ClearVariableCache()
 	commonTexturePointerCache.clear();
 	rtvDimensionCache.clear();
 	positionLayoutCache.clear();
+	passChecks.clear();
 }
 
 bool Effect::SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource)
@@ -1542,6 +1610,16 @@ void Effect::UpdateExternBindings()
 	}
 }
 
+const char* Effect::PassError(ID3DX11EffectTechnique* a_technique, bool a_hasPrevious) const
+{
+	if (!passChecks.empty()) {
+		const auto check = passChecks.find(a_technique);
+		if (check != passChecks.end() && (!check->second.needsPrevious || !a_hasPrevious))
+			return check->second.message.c_str();
+	}
+	return nullptr;
+}
+
 bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManager::Texture& output, uint32_t passOffset, const TechniqueInfo* info)
 {
 	auto* outputRTV = output.rtv.get();
@@ -1550,6 +1628,8 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 
 	D3DX11_TECHNIQUE_DESC techDesc;
 	if (FAILED(technique->GetDesc(&techDesc)) || !techDesc.Passes)
+		return false;
+	if (PassError(technique, passOffset != 0))
 		return false;
 
 	auto context = cs::engine::GetImmediateContext();
@@ -1648,36 +1728,34 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 		}
 	}
 
-	bool rendered = false;
-	for (UINT p = 0; p < techDesc.Passes; p++) {
+	const REX::TScopeExit restoreLayout{ [&] {
+		if (swapLayout)
+			context->IASetInputLayout(sharedLayout.get());
+	} };
+	for (UINT p = 0; p < techDesc.Passes; ++p) {
 		auto* pass = technique->GetPassByIndex(p);
 		if (!pass || !pass->IsValid())
-			continue;
-		// Keep helper techniques distinct in both RenderDoc and the frame profiler.
+			return false;
 		const cs::render::annotation::ScopedEvent event{
 			std::format("Effects11::{}::{} Pass {}", GetName(), techDesc.Name ? techDesc.Name : "Unnamed", passOffset + p)
 		};
-		// The next pass may need the result of this one, so copy immediately before Apply.
 		const bool snapshot = alias && info->readsTarget[p];
 		if (snapshot) {
 			context->OMSetRenderTargets(0, nullptr, nullptr);
 			auto* copy = CopyPassInput(output);
 			context->OMSetRenderTargets(1, &outputRTV, nullptr);
 			if (!copy || FAILED(alias->SetResource(copy)))
-				continue;
+				return false;
 		}
 		const REX::TScopeExit restore{ [&] {
 			if (snapshot)
 				alias->SetResource(original.get());
 		} };
-		if (SUCCEEDED(pass->Apply(0, context))) {
-			if (swapLayout)
-				context->IASetInputLayout(positionLayouts[p] ? positionLayouts[p].get() : sharedLayout.get());
-			context->Draw(4, 0);
-			rendered = true;
-		}
+		if (FAILED(pass->Apply(0, context)))
+			return false;
+		if (swapLayout)
+			context->IASetInputLayout(positionLayouts[p] ? positionLayouts[p].get() : sharedLayout.get());
+		context->Draw(4, 0);
 	}
-	if (swapLayout)
-		context->IASetInputLayout(sharedLayout.get());
-	return rendered;
+	return true;
 }
