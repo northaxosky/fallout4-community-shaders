@@ -1,5 +1,7 @@
-﻿#include "ENBExtender.h"
+#include "ENBExtender.h"
 
+#include <charconv>
+#include <cmath>
 #include <d3dcompiler.h>
 #include <fstream>
 #include <sstream>
@@ -36,6 +38,36 @@ namespace ENBExtender
 			value = "1";
 		else if (lower == "false" || lower == "no" || lower == "off")
 			value = "0";
+	}
+
+	// Only interpret literals from an INI. An expression supplied by the shader itself stays intact.
+	static bool DefineLiteral(std::string_view type, std::string& text)
+	{
+		if (type == "bool")
+			return text == "0" || text == "1";
+		std::string_view value(text);
+		if (value.starts_with('+'))
+			value.remove_prefix(1);
+		if (type == "float" && (value.ends_with('f') || value.ends_with('F')))
+			value.remove_suffix(1);
+		if (value.empty())
+			return false;
+
+		const auto end = value.data() + value.size();
+		if (type == "int") {
+			int number{};
+			const auto parsed = std::from_chars(value.data(), end, number);
+			if (parsed.ec != std::errc{} || parsed.ptr != end)
+				return false;
+			text = std::to_string(number);
+			return true;
+		}
+		float number{};
+		const auto parsed = std::from_chars(value.data(), end, number);
+		if (type != "float" || parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(number))
+			return false;
+		text = std::format("{}", number);
+		return true;
 	}
 
 	static bool IsIdentChar(char c)
@@ -102,7 +134,8 @@ namespace ENBExtender
 	float SafeStof(const std::string& s, float fallback)
 	{
 		try {
-			return std::stof(s);
+			const float value = std::stof(s);
+			return std::isfinite(value) ? value : fallback;
 		} catch (...) {
 			if (!s.empty())
 				L->warn("[ENBExtender] Failed to parse float from '{}'", s);
@@ -280,8 +313,13 @@ namespace ENBExtender
 				ini.emplace(iniPath);
 			if (PresetManager::GetSingleton().GetOverrides().ReadString(iniSection.c_str(), iniKey.c_str(), "", buf, sizeof(buf), *ini) > 0) {
 				std::string iniVal(buf);
+				PresetIni::StripComment(iniVal);
 				Trim(iniVal);
 				NormalizeDefineBool(iniVal);
+				if (!DefineLiteral(typeName, iniVal)) {
+					result += "#error Invalid INI literal for " + defineName + "\n";
+					return true;
+				}
 				finalVal = iniVal;
 			}
 			// The UI keeps the stored value; OnStoresLoaded applies overlays to it like any other slot

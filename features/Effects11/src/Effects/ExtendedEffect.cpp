@@ -2,6 +2,7 @@
 
 #ifdef ENABLE_ENB_EXTENDER
 
+#	include <cmath>
 #	include <sstream>
 
 #	include "../EffectManager.h"
@@ -293,7 +294,10 @@ void ExtendedEffect::ParseWeatherValue(const WeatherValues& values, const Weathe
 
 	auto parseComponent = [&](const std::string& text, int component) {
 		try {
-			out.values[component] = std::stof(text);
+			const float value = std::stof(text);
+			if (!std::isfinite(value))
+				return;
+			out.values[component] = value;
 			out.definedMask |= static_cast<uint8_t>(1u << component);
 		} catch (...) {
 		}
