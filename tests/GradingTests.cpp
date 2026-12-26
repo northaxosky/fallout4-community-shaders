@@ -495,7 +495,7 @@ namespace
 				for (UINT x = 0; x < width; ++x) {
 					for (UINT c = 0; c < 3; ++c) {
 						float value = DirectX::PackedVector::XMConvertHalfToFloat(row[4 * x + c]);
-						valid &= std::isfinite(value) && value >= 0;
+						valid &= std::isfinite(value) && value + image[y * width + x][c] >= 0;
 						(image[y * width + x][0] > 0 ? centre : outside) += value;
 					}
 					valid &= row[4 * x + 3] == 0x3c00;
