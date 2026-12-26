@@ -309,6 +309,7 @@ bool Effects11::PrepareInjectionVariants(std::string&)
 void Effects11::OnEnabledChanged(bool a_enabled) noexcept
 {
 	if (!a_enabled) {
+		commonFrame.store(UINT32_MAX, std::memory_order_release);
 		tonemapWanted.store(false, std::memory_order_release);
 		WorldSettings::Clear();
 	}
@@ -317,6 +318,7 @@ void Effects11::OnEnabledChanged(bool a_enabled) noexcept
 void Effects11::OnD3D11Ready(IDXGIAdapter*, ID3D11Device*)
 {
 	checkedFrame = UINT32_MAX;
+	commonFrame.store(UINT32_MAX, std::memory_order_release);
 	rays.Reset();
 	rayState = nullptr;
 	rayFrame = UINT64_MAX;
@@ -683,6 +685,7 @@ void Effects11::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 		.Field("ray_failures", rayFailures.load(std::memory_order_relaxed));
 	a_sink.Field("drop_copies", dropCopies.load(std::memory_order_relaxed)).Field("drop_skips", dropSkips.load(std::memory_order_relaxed));
 	a_sink.Field("handover_clears", handoverClears.load(std::memory_order_relaxed));
+	a_sink.Field("common_frame", commonFrame.load(std::memory_order_acquire));
 	a_sink.Field("lighting_template", lightingTemplate.load(std::memory_order_relaxed)).Field("room_template", roomTemplate.load(std::memory_order_relaxed));
 	a_sink.Field("weather_id", currentWeather.load(std::memory_order_relaxed))
 		.Field("previous_weather_id", previousWeather.load(std::memory_order_relaxed))
@@ -727,6 +730,7 @@ void Effects11::CheckCommonData()
 	if (!IsPresetActive() || !IsEnabled() || !IsInjectionOperational() || cs::render::GetFrameState().mainOrLoading ||
 		cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kPostProcessing)) {
 		enableEffect = false;
+		commonFrame.store(UINT32_MAX, std::memory_order_release);
 		WorldSettings::Clear();
 		return;
 	}
@@ -742,6 +746,17 @@ void Effects11::CheckCommonData()
 	effectManager.UpdateCommonData();
 
 	const auto& commonData = effectManager.GetCommonData();
+	// Scene-only presets update the weather without taking the cinematic draw.
+	const auto& weather = effectManager.gameWeather;
+	currentWeather.store(weather.current, std::memory_order_relaxed);
+	previousWeather.store(weather.previous, std::memory_order_relaxed);
+	lightingTemplate.store(weather.lightingTemplate, std::memory_order_relaxed);
+	roomTemplate.store(weather.roomTemplate, std::memory_order_relaxed);
+	transition.store(weather.transition, std::memory_order_relaxed);
+	hour.store(weather.hour, std::memory_order_relaxed);
+	fov.store(commonData.fieldOfView, std::memory_order_relaxed);
+	commonFrame.store(frame, std::memory_order_release);
+
 	settingManager.SetTimeOfDayData(commonData.timeOfDay1, commonData.timeOfDay2);
 	settingManager.SetWeatherBlendFactors(effectManager.currentWeatherID, effectManager.previousWeatherID, commonData.weather[2]);
 
@@ -792,15 +807,6 @@ bool Effects11::RenderTonemap(ID3D11DeviceContext* a_context)
 		L->error("Effects11 draw failed. {}", a_error);
 	};
 	try {
-		const auto& weather = effectManager.gameWeather;
-		currentWeather.store(weather.current, std::memory_order_relaxed);
-		previousWeather.store(weather.previous, std::memory_order_relaxed);
-		lightingTemplate.store(weather.lightingTemplate, std::memory_order_relaxed);
-		roomTemplate.store(weather.roomTemplate, std::memory_order_relaxed);
-		transition.store(weather.transition, std::memory_order_relaxed);
-		hour.store(weather.hour, std::memory_order_relaxed);
-		fov.store(effectManager.GetCommonData().fieldOfView, std::memory_order_relaxed);
-
 		// FO4: the canonical depth costs a copy, so it is asked for only when a technique that will run reads it.
 		ID3D11ShaderResourceView* depth = effectManager.NeedsDepth() ? cs::render::GetCinematicDepth(a_context) : nullptr;
 

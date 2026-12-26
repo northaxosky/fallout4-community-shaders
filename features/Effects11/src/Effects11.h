@@ -140,6 +140,7 @@ private:
 	std::atomic_uint64_t skyUpdates{ 0 };
 	std::atomic_uint64_t skyUpdatesOffRenderThread{ 0 };
 	std::atomic_uint32_t skySettingsFrame{ 0 };
+	std::atomic_uint32_t commonFrame{ UINT32_MAX };
 	std::atomic_uint32_t currentWeather{ 0 }, previousWeather{ 0 }, lightingTemplate{ 0 }, roomTemplate{ 0 };
 	std::atomic<float> transition{ 0.0f }, hour{ 0.0f }, fov{ 0.0f };
 };
