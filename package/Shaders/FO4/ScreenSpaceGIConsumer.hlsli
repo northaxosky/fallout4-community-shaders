@@ -45,7 +45,7 @@ namespace ScreenSpaceGI
 	// FO4: the unoccluded fraction alone, without the vertex AO division.
 	float Visibility(float2 screenPosition)
 	{
-		[branch] if (!Enabled) return 1.0;
+		[branch] if (!Enabled || !FO4SharedData::EnabledScreenSpaceGI) return 1.0;
 		return saturate(1 - Amount * FilteredOcclusion(int3(int2(screenPosition), 0)));
 	}
 
@@ -61,7 +61,7 @@ namespace ScreenSpaceGI
 	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
 		float3 albedo, float3 diffuseColor, float3 specularColor, float vertexAOStore)
 	{
-		[branch] if (!Enabled) return diffuseColor + specularColor;
+		[branch] if (!Enabled || !FO4SharedData::EnabledScreenSpaceGI) return diffuseColor + specularColor;
 		FO4_HAIR_COMPOSE_DIFFUSE(screenPosition, viewPosition, albedo, diffuseColor, specularColor);
 		int3 texel = int3(int2(screenPosition), 0);
 		float3 normalVS = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
@@ -112,7 +112,7 @@ namespace ScreenSpaceGI
 	float3 ComposeSpecular(float2 screenPosition, float3x3 viewToWorld,
 		float3 viewVS, float3 irradiance, float glossiness, float vertexAOStore)
 	{
-		[branch] if (!Enabled) return irradiance;
+		[branch] if (!Enabled || !FO4SharedData::EnabledScreenSpaceGI) return irradiance;
 		int3 texel = int3(int2(screenPosition), 0);
 		float3 normalVS = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
 		float3 normalWS = normalize(mul(viewToWorld, normalVS));

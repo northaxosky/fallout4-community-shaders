@@ -71,7 +71,10 @@ namespace cs::features
 			FailLoad("SSGI shader contribution registration failed.");
 			return;
 		}
-		cs::engine::RegisterPostDeferredLightsImpl(*this, [] { GetSingleton()->OnPostDeferredLights(); GetSingleton()->Prepass(); });
+		if (!cs::engine::RegisterPostDeferredLightsImpl(*this, [] { GetSingleton()->OnPostDeferredLights(); GetSingleton()->Prepass(); })) {
+			FailLoad("SSGI deferred lighting callback registration failed.");
+			return;
+		}
 		// A module resident solely for presets never owns native AO. A standalone
 		// module must return both switches on the render thread even if a callback
 		// on another thread quarantines it before the next prepass.
@@ -85,7 +88,7 @@ namespace cs::features
 		if (!sao)
 			return;
 		const bool suppress = IsHealthy() && IsEnabled() && !Lighting().occlusion.value_or(false) &&
-		                      !_settings.enableVanillaSSAO && !_failed.load() && _resourcesReady.load();
+		                      !_settings.enableVanillaSSAO && !_failed.load() && _resourcesReady.load() && _produced.load();
 		_nativeAO.Update(sao->saoToggleState, sao->isActive, sao->saoEnabled, suppress);
 		_vanillaSSAOApplied = sao->saoToggleState;
 	}
@@ -115,6 +118,7 @@ namespace cs::features
 				next.blurRadius = 1.f + pass.blur;
 		}
 		if (preset != _presetGI || next.enableGI != _working.enableGI || next.resolutionMode != _working.resolutionMode ||
+			(next.enableBlur != _working.enableBlur && (!_compiled || !_shaders[5])) ||
 			next.enableExperimentalSpecularGI != _working.enableExperimentalSpecularGI ||
 			next.enableTemporalDenoiser != _working.enableTemporalDenoiser)
 			_recompile = true;
@@ -157,6 +161,11 @@ namespace cs::features
 		_prepare = cs::util::CompileComputeShader("SSGI/Prepare.CS", L"Data\\Shaders\\FO4\\ScreenSpaceGI\\Prepare.cs.hlsl", defines);
 		bool ready = static_cast<bool>(_prepare);
 		for (std::size_t i = 0; i < _shaders.size(); ++i) {
+			// Do not let an unused kernel block an otherwise valid configuration.
+			if ((i == 2 && !_working.enableGI) || (i == 5 && !_working.enableBlur) || (i == 6 && !_working.resolutionMode)) {
+				_shaders[i] = nullptr;
+				continue;
+			}
 			auto passDefines = defines;
 			if (i == 0)
 				passDefines.emplace_back("LINEAR_FILTER", "");
@@ -183,6 +192,7 @@ namespace cs::features
 			_shaders[i] = cs::util::CompileComputeShader(std::format("SSGI/{}.CS", label), path.c_str(), passDefines);
 			ready &= static_cast<bool>(_shaders[i]);
 		}
+		_compiled = ready;
 		_recompile = false;
 		QueueReset("shader_configuration");
 		return ready;
@@ -243,10 +253,12 @@ namespace cs::features
 		if (specular && !a_resources.specular[0]) {
 			const float clear[4]{};
 			auto* context = cs::engine::GetImmediateContext();
+			TexturePair specularHistory;
 			for (UINT i = 0; i < 2; ++i) {
-				a_resources.specular[i] = CreateComputeTexture(a_width, a_height, DXGI_FORMAT_R16G16B16A16_FLOAT, std::format("SSGI/Specular[{}]", i));
-				context->ClearUnorderedAccessViewFloat(a_resources.specular[i]->uav.get(), clear);
+				specularHistory[i] = CreateComputeTexture(a_width, a_height, DXGI_FORMAT_R16G16B16A16_FLOAT, std::format("SSGI/Specular[{}]", i));
+				context->ClearUnorderedAccessViewFloat(specularHistory[i]->uav.get(), clear);
 			}
+			a_resources.specular = std::move(specularHistory);
 		} else if (!specular) {
 			a_resources.specular = {};
 		}
@@ -379,8 +391,7 @@ namespace cs::features
 			_failed = true;
 			return;
 		}
-		if (!_prepare || !_noise || !_constants || !EnsureResources() ||
-			std::ranges::any_of(_shaders, [](const auto& a_shader) { return !a_shader; }))
+		if (!_compiled || !_noise || !_constants || !_consumer || !EnsureResources())
 			return;
 		const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
 		_cameraReady = camera.has_value();
@@ -398,7 +409,7 @@ namespace cs::features
 		auto* motion = cs::engine::GetRenderTargetSRV(RT::kGBufferMotionVectors);
 		_motionAvailable = motion != nullptr;
 		_tiledAvailable = diffuseB != nullptr;
-		if (!camera || !depth || !normals || !material || !motion ||
+		if (!camera || !depth || !normals || !material || (_working.enableTemporalDenoiser && !motion) ||
 			(_working.enableGI && (!albedo || !emissive || !diffuse || !specular || (tiled && (!diffuseB || !specularB)))) ||
 			!cs::render::IsSharedDataReady()) {
 			QueueReset("missing_inputs");
@@ -506,7 +517,8 @@ namespace cs::features
 
 	void ScreenSpaceGI::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
 	{
-		a_fo4.EnabledScreenSpaceGI = 1u;
+		// A known producer failure must not change grass colours in DFPrepass.
+		a_fo4.EnabledScreenSpaceGI = !_failed.load();
 	}
 
 	void ScreenSpaceGI::UpdateConsumer(bool a_enabled, bool a_tiled)

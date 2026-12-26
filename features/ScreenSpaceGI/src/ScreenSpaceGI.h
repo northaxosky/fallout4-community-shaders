@@ -73,6 +73,7 @@ namespace cs::features
 		const Settings& _settings = _live.Get();
 		// The preset must never mutate the live settings or their saved defaults.
 		Settings _working{};
+		bool _compiled = false;
 		bool _presetGI = false;
 		bool _rejectSelf = false;
 		bool _complexAO = true;
