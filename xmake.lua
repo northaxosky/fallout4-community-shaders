@@ -487,7 +487,7 @@ target("RuntimeShaderTests", function()
     add_deps("ShaderStage", "ShaderTestSupport")
     use_shader_test_cache()
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
-    add_files("tests/RuntimeShaderTests.cpp", "tests/GradingTests.cpp", "tests/WorldShaderTests.cpp", "tests/BorderTests.cpp", "tests/BloomTests.cpp", "tests/CameraTests.cpp", "tests/ExposureTests.cpp")
+    add_files("tests/RuntimeShaderTests.cpp", "tests/GradingTests.cpp", "tests/WorldShaderTests.cpp", "tests/BorderTests.cpp", "tests/BloomTests.cpp", "tests/CameraTests.cpp", "tests/ExposureTests.cpp", "tests/OpticsTests.cpp")
     add_files("features/PostProcessing/src/GradePreset.cpp", "features/PostProcessing/src/PhysicalGlare.cpp", "features/PostProcessing/src/FlareConvolution.cpp",
               "features/PostProcessing/src/BokehMask.cpp", "src/Utils/Bitmap.cpp")
     add_sysincludedirs("extern/Streamline/external/json/include")
@@ -499,6 +499,9 @@ target("RuntimeShaderTests", function()
     add_syslinks("d3d11", "ole32", "windowscodecs")
     add_tests("WorldShaders", {
         runargs = { "--world", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
+    })
+    add_tests("Optics", {
+        runargs = { "--optics", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
     })
     add_tests("Exposure", {
         runargs = { "--exposure", path.join(os.projectdir(), "build/ShaderStage/Shaders") }

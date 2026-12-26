@@ -318,26 +318,32 @@ namespace
 
 void CheckCamera(const std::filesystem::path& root);
 void CheckExposure(const std::filesystem::path& root);
+void CheckOptics(const std::filesystem::path& root);
 int TestGrading(const std::filesystem::path& a_root);
 int TestWorldShaders(const std::filesystem::path& a_root);
 int main(int a_argc, char** a_argv)
 {
-	if (a_argc == 3 && std::string_view(a_argv[1]) == "--grading")
-		return TestGrading(a_argv[2]);
-	if (a_argc == 3 && (std::string_view(a_argv[1]) == "--camera" || std::string_view(a_argv[1]) == "--exposure")) {
+	if (a_argc == 3) {
+		const std::string_view test(a_argv[1]);
 		try {
-			if (std::string_view(a_argv[1]) == "--camera")
+			if (test == "--grading")
+				return TestGrading(a_argv[2]);
+			if (test == "--world")
+				return TestWorldShaders(a_argv[2]);
+			if (test == "--camera")
 				CheckCamera(a_argv[2]);
-			else
+			else if (test == "--exposure")
 				CheckExposure(a_argv[2]);
+			else if (test == "--optics")
+				CheckOptics(a_argv[2]);
+			else
+				throw std::invalid_argument("Unknown shader test");
 			return 0;
 		} catch (const std::exception& e) {
 			std::fprintf(stderr, "%s\n", e.what());
 			return 1;
 		}
 	}
-	if (a_argc == 3 && std::string_view(a_argv[1]) == "--world")
-		return TestWorldShaders(a_argv[2]);
 	if (a_argc != 2) {
 		std::fprintf(stderr, "Usage: RuntimeShaderTests <shader-root>\n");
 		return 1;
