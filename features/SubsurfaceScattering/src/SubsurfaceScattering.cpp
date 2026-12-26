@@ -245,7 +245,7 @@ namespace cs::features
 		namespace pt = cs::engine::prepass_technique;
 		auto* self = GetSingleton();
 		const auto* accumulator = a_call.accumulator;
-		if (!a_passes || !a_call.geometry || !accumulator || accumulator->renderMode != RE::BSShaderManager::etRenderMode::kDeferredGBuffer || !self->CanRun())
+		if (!a_passes || !a_call.geometry || !accumulator || accumulator->renderMode != RE::BSShaderManager::etRenderMode::kDeferredGBuffer || !self->CanCollectBounds())
 			return;
 		static const auto prepassVtable = REL::Relocation<std::uintptr_t>{ RE::VTABLE::BSDFPrePassShader[0] }.address();
 		// FO4: skin replays from command buffers; bound it from the pass list.

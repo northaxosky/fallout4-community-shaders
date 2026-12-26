@@ -84,7 +84,10 @@ namespace cs::features
 		void UpdateKernels();
 		void UpdateConstants(const cs::engine::WorldCameraRecord&, const cs::render::PixelRect& a_rect);
 		cs::render::PixelRect ResolveSkinRect();
-		bool CanRun() const noexcept { return IsEnabled() && !_unsupported && !_failed && (_diffusion || !Lighting().skin.value_or(false)); }
+		// Accumulation workers may collect bounds, but only the render thread
+		// can inspect the current lighting settings and shader pointers.
+		bool CanCollectBounds() const noexcept { return IsEnabled() && !_unsupported && !_failed; }
+		bool CanRun() const noexcept { return CanCollectBounds() && (_diffusion || !Lighting().skin.value_or(false)); }
 		bool SkinDrawnThisFrame() const noexcept { return _skinFrame.load(std::memory_order_relaxed) == cs::engine::GetFrameCount(); }
 		void ApplyNativeControls();
 		void RestoreNativeControls() noexcept;
