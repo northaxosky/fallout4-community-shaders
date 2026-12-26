@@ -2,6 +2,7 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "NativeAO.h"
 #include "Render/Engine.h"
 #include "ScreenSpaceGIConstants.h"
 #include "ScreenSpaceGISettings.h"
@@ -63,7 +64,7 @@ namespace cs::features
 		void UpdateConstants(const cs::engine::WorldCameraRecord&, UINT, UINT);
 		void QueueReset(const char*) noexcept;
 		void OnPostDeferredLights();
-		void ApplyVanillaSSAO();
+		void ApplyVanillaSSAO() noexcept;
 		void BindComposition(ID3D11DeviceContext*);
 		void UpdateConsumer(bool a_enabled, bool a_tiled);
 		FeatureDebugTexture GetOcclusionDebugTexture() const;
@@ -88,7 +89,7 @@ namespace cs::features
 		winrt::com_ptr<ID3D11ComputeShader> _prepare;
 		std::array<winrt::com_ptr<ID3D11ComputeShader>, 7> _shaders;
 		DirectX::XMFLOAT4X4 _previousViewInverse{};
-		std::optional<bool> _vanillaSSAOSnapshot;
+		ssgi::NativeAOControl _nativeAO;
 		std::atomic_bool _resourcesReady{ false }, _produced{ false };
 		std::atomic_bool _recompile{ true }, _queuedReset{ true };
 		std::atomic_bool _tiled{ false }, _cameraReady{ false }, _failed{ false };

@@ -72,26 +72,22 @@ namespace cs::features
 			return;
 		}
 		cs::engine::RegisterPostDeferredLightsImpl(*this, [] { GetSingleton()->OnPostDeferredLights(); GetSingleton()->Prepass(); });
-		if (!cs::engine::RegisterPostDeferredPrePass(*this, [] { GetSingleton()->ApplyVanillaSSAO(); }))
-			L->warn("Vanilla SSAO control could not register; the engine's AO stays as configured.");
+		// A module resident solely for presets never owns native AO. A standalone
+		// module must return both switches on the render thread even if a callback
+		// on another thread quarantines it before the next prepass.
+		if (!IsPresetOnly() && !cs::engine::RegisterPostDeferredPrePass([] { GetSingleton()->ApplyVanillaSSAO(); }))
+			L->warn("Could not register the native AO callback. Fallout 4 retains control.");
 	}
 
-	void ScreenSpaceGI::ApplyVanillaSSAO()
+	void ScreenSpaceGI::ApplyVanillaSSAO() noexcept
 	{
 		auto* sao = cs::engine::GetScalableAOCompute();
 		if (!sao)
 			return;
-		if (!_vanillaSSAOSnapshot)
-			_vanillaSSAOSnapshot = sao->saoToggleState;
-		// FO4: DrawModel and console commands rewrite both native AO bits.
-		// A preset adds its own AO. Keep the game's configured AO state stable
-		// across preset switches instead of disabling it when the pass starts.
-		const bool vanilla = !IsEnabled() || Lighting().occlusion.value_or(false) || _settings.enableVanillaSSAO;
-		const bool applied = vanilla && *_vanillaSSAOSnapshot;
-		sao->saoToggleState = applied;
-		// Stays active: with applied clear, SAO_CS still builds the SSLR depth pyramid.
-		sao->isActive = sao->saoEnabled || applied;
-		_vanillaSSAOApplied = applied;
+		const bool suppress = IsHealthy() && IsEnabled() && !Lighting().occlusion.value_or(false) &&
+		                      !_settings.enableVanillaSSAO && !_failed.load() && _resourcesReady.load();
+		_nativeAO.Update(sao->saoToggleState, sao->isActive, sao->saoEnabled, suppress);
+		_vanillaSSAOApplied = sao->saoToggleState;
 	}
 
 	void ScreenSpaceGI::ResolveLighting()
@@ -572,12 +568,13 @@ namespace cs::features
 
 	void ScreenSpaceGI::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	{
+		if (!IsPresetOnly())
+			a_sink.Field("vanilla_ssao_applied", _vanillaSSAOApplied.load());
 		a_sink.Field("bounce_scale", _indirect.load());
 		a_sink.Field("resources_ready", _resourcesReady.load())
 			.Field("resource_init_failed", _failed.load())
 			.Field("ao_produced", _produced.load())
 			.Field("ao_denoised", _produced && _temporal.load())
-			.Field("vanilla_ssao_applied", _vanillaSSAOApplied.load())
 			.Field("bounce_produced", _produced && _bounce.load())
 			.Field("bounce_denoised", _produced && _bounce.load() && _blur.load())
 			.Field("normal_bound", _binds > 0 && _produced)
