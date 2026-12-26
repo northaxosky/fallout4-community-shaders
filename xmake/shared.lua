@@ -60,7 +60,7 @@ function main(target)
             "features/Post Processing/Shaders/PostProcessing/PhysicalLensFlare/area.resolve.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalLensFlare/beam.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalLensFlare/beam.trace.cs.hlsl",
-            "features/Post Processing/Shaders/PostProcessing/PhysicalLensFlare/exposure.hlsli",
+            -- FO4 owns exposure.hlsli to use the cinematic meter for lens visibility.
             "features/Post Processing/Shaders/PostProcessing/PhysicalLensFlare/flare.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalLensFlare/ghost_wave.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/PhysicalLensFlare/optics.hlsli",
