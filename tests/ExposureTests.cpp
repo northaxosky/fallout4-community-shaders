@@ -230,6 +230,56 @@ namespace
 			return actual;
 		}
 
+		void MeterContinuity()
+		{
+			using cs::features::post_processing::SceneHistory;
+			using Step = SceneHistory::MeterStep;
+			const auto low = Source(73, 67, [](UINT, UINT) { return Pixel{ .02f, .02f, .02f, 1 }; });
+			const auto high = Source(73, 67, [](UINT, UINT) { return Pixel{ .115f, .115f, .115f, 1 }; });
+			constexpr float dt = 1.f / 60;
+			const auto ramp = [&](bool release) {
+				SceneHistory history;
+				std::array<float, 5> levels{};
+				for (UINT frame = 0; frame < levels.size(); ++frame) {
+					// Releasing focus, lens or glare invalidates the views on consecutive
+					// frames. A second cinematic draw can also rebuild them in this frame.
+					if (release && frame > 0 && frame < 4)
+						history.rendered.reset();
+					const auto step = history.Next(frame, true, false, false);
+					if (step != (frame ? Step::Advance : Step::Reset))
+						throw std::runtime_error("Unexpected meter reset after releasing scene views");
+					levels[frame] = Measure(frame ? high : low, step == Step::Reset, dt);
+					history.Complete(frame, step);
+					if (!history.Cached(frame, true) || history.Cached(frame, false))
+						throw std::runtime_error("Incorrect meter view cache");
+					if (release) {
+						history.rendered.reset();
+						if (history.Cached(frame, true) || history.Next(frame, true, false, frame == 0) != Step::Reuse)
+							throw std::runtime_error("Repeated draw advanced adaptation");
+					}
+				}
+				if (history.Next(4, true, true, false) != Step::Reset ||
+					history.Next(5, true, false, true) != Step::Reset ||
+					history.Next(6, true, false, false) != Step::Reset ||
+					history.Next(5, false, false, false) != Step::Off)
+					throw std::runtime_error("Resize, cut, skipped frame or disabled meter");
+				history.Complete(5, Step::Off);
+				if (!history.Cached(5, false) || history.Next(6, true, false, false) != Step::Reset)
+					throw std::runtime_error("Re-enabled meter kept an old reading");
+				history.Complete(6, Step::Reset);
+				history = {};
+				if (history.Next(7, true, false, false) != Step::Reset)
+					throw std::runtime_error("Lost inputs retained a stale reading");
+				return levels;
+			};
+			const auto uninterrupted = ramp(false);
+			const auto released = ramp(true);
+			std::printf("Meter continuity %.7f -> %.7f -> %.7f, after releasing views %.7f\n",
+				uninterrupted.front(), uninterrupted[1], uninterrupted.back(), released.back());
+			if (released != uninterrupted || released[1] <= released[0] || released[1] >= released.back())
+				throw std::runtime_error("Scene view invalidation altered the adaptation ramp");
+		}
+
 		void History()
 		{
 			const auto uniform = [&](float v, UINT w = 73, UINT h = 67) {
@@ -634,6 +684,7 @@ namespace
 		Results Run()
 		{
 			History();
+			MeterContinuity();
 			Chart(1, 1);
 			Chart(3, 3);
 			Chart(8, 1);
