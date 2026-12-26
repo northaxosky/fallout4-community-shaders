@@ -1018,10 +1018,12 @@ namespace cs::features::post_processing
 	LensImaging::~LensImaging() = default;
 
 	void LensImaging::Draw(ID3D11DeviceContext* context, const LensSettings& optics, const Settings& settings,
-		ID3D11ShaderResourceView* scene, ID3D11ShaderResourceView* adaptation, ID3D11Buffer* meter, float dt)
+		ID3D11ShaderResourceView* scene, const LensExposure& exposure, float dt)
 	{
 		// Isolate the spectral draws, including the indirect arguments, from the cinematic draw.
-		_pipeline->Render(settings, optics, scene, adaptation, meter, dt);
+		if (HasHighlights())
+			exposure.BindGame(context, _pipeline->commands.get());
+		_pipeline->Render(settings, optics, scene, exposure.adaptation, exposure.meter, dt);
 		winrt::com_ptr<ID3D11CommandList> list;
 		DX::ThrowIfFailed(_pipeline->commands->FinishCommandList(FALSE, list.put()));
 		context->ExecuteCommandList(list.get(), TRUE);

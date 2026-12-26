@@ -23,6 +23,30 @@ namespace cs::features::post_processing
 		bool operator==(const LensSettings&) const = default;
 	};
 
+	// The meter and local constants live through the cinematic draw. The
+	// deferred list retains its own references to the game's PS inputs.
+	struct LensExposure
+	{
+		ID3D11ShaderResourceView* adaptation;
+		ID3D11Buffer* meter;
+		ID3D11Buffer* local;
+
+		void BindGame(ID3D11DeviceContext* context, ID3D11DeviceContext* commands) const
+		{
+			winrt::com_ptr<ID3D11ShaderResourceView> average;
+			winrt::com_ptr<ID3D11Buffer> cinematic;
+			context->PSGetShaderResources(2, 1, average.put());
+			context->PSGetConstantBuffers(2, 1, cinematic.put());
+			// Only a complete t2/b2 pair enables the game-specific route.
+			auto* image = cinematic ? average.get() : nullptr;
+			auto* parameters = cinematic.get();
+			ID3D11Buffer* settings[]{ local, adaptation ? meter : nullptr };
+			commands->CSSetShaderResources(7, 1, &image);
+			commands->CSSetConstantBuffers(3, 1, &parameters);
+			commands->CSSetConstantBuffers(8, 2, settings);
+		}
+	};
+
 	class LensImaging
 	{
 	public:
@@ -31,7 +55,7 @@ namespace cs::features::post_processing
 		bool HasHighlights() const noexcept;
 		~LensImaging();
 		void Draw(ID3D11DeviceContext* context, const LensSettings& optics, const Settings& settings,
-			ID3D11ShaderResourceView* scene, ID3D11ShaderResourceView* adaptation, ID3D11Buffer* meter, float dt);
+			ID3D11ShaderResourceView* scene, const LensExposure& exposure, float dt);
 		ID3D11ShaderResourceView* Map() const;
 		void Bind(ID3D11DeviceContext* context) const;
 		static void Clear(ID3D11DeviceContext* context);

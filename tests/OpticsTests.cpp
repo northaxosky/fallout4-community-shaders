@@ -1,4 +1,5 @@
 #include "GradingData.h"
+#include "LensImaging.h"
 #include "PhysicalGlare.h"
 #include "PostProcessingValues.h"
 #include "Render/SharedDataLayout.h"
@@ -781,6 +782,158 @@ namespace
 			outputs.fill(nullptr);
 			ctx->CSSetUnorderedAccessViews(0, 6, outputs.data(), nullptr);
 			ctx->CSSetShaderResources(0, 7, inputs.data());
+		}
+
+		void CheckLensExposure()
+		{
+			auto* device = commands.device;
+			auto* ctx = commands.context;
+			constexpr auto file = "PostProcessing/PhysicalLensFlare/flare.cs.hlsl";
+			const auto extract = commands.Compute(root, file, "Extract");
+			const auto prepare = commands.Compute(root, file, "PrepareRegions");
+			const auto split = commands.Compute(root, file, "ExtractLayers");
+			const auto select = commands.Compute(root, file, "SelectSources");
+			const auto project = commands.Compute(root, "PostProcessing/PhysicalLensImaging/diffraction_sources.cs.hlsl", "BuildWaveSources");
+			const auto meterPS = commands.Pixel(root, Path(FO4CS_TEST_SHADER_DIR) / "Exposure.hlsl", "PSLensMeter", { { "ENABLE_LL", "1" } });
+			constexpr UINT width = 64, height = 36, count = width * height;
+			constexpr UINT lights[]{ 10 * width + 10, 18 * width + 32, 26 * width + 54 };
+			std::vector<Pixel> pixels(count);
+			for (UINT i = 0; i < std::size(lights); ++i) {
+				const float l = 2.f * (i + 1);
+				pixels[lights[i]] = { l, l, l, 1 };
+			}
+			const Pixel avg{ .5f };
+			const D3D11_SUBRESOURCE_DATA sceneData{ pixels.data(), width * sizeof(Pixel) }, avgData{ &avg, sizeof(Pixel) };
+			const Surface scene(device, width, height, rgba, 0, &sceneData);
+			const Surface average(device, 1, 1, rgba, 0, &avgData);
+			const Surface output(device, width, height, rgba, D3D11_BIND_RENDER_TARGET);
+			const Storage adaptation(device, std::vector<float>{ .125f });
+			using Source = std::array<Pixel, 2>;
+			const Storage candidates(device, std::vector<Source>(2 * count)), selected(device, std::vector<Source>(16));
+			const Storage regions(device, std::vector<Pixel>(count));
+			std::vector<Source> source(16);
+			source[0] = { Pixel{ 1.f / count, 0, 0, 0 }, Pixel{ .5f, .5f, 0, 0 } };
+			const Storage point(device, source), projected(device, std::vector<Pixel>(16 * 7));
+			std::vector<Pixel> weights(12);
+			weights[3][3] = .1f;
+			const Storage kernel(device, weights);
+			lens::DiffractionParameters wave{};
+			wave.imageWidth = width;
+			wave.imageHeight = height;
+			wave.enabled = 1;
+			wave.starburst = {};
+			for (auto& scale : wave.sampling)
+				scale = { .1f, .1f };
+
+			ComPtr<ID3D11DeviceContext> deferred;
+			Verify(device->CreateDeferredContext(0, &deferred));
+			constexpr float key = .18f, full = key / .125f;
+			const auto check = [&](const char* name, float target, float strength, bool outdoor, float gain,
+								   float manual = -1.f, bool badLimits = false, bool game = true, float compensation = 1.f) {
+				const bool automatic = target > 0;
+				glass::Parameters lens{};
+				lens.width = width;
+				lens.height = height;
+				lens.autoExposure = float(automatic);
+				lens.manualExposure = manual >= 0 ? manual : 1;
+				lens.threshold = key * 8;
+				std::array<Pixel, 5> meter{};
+				meter[0] = { 0, 0, .125f, 1 };
+				meter[1][1] = compensation;
+				meter[2][1] = target;
+				meter[3] = { strength, float(outdoor) };
+				commands.Constants(3, meter);
+				std::array<Pixel, 5> cinematic{};
+				cinematic[1] = { .25f, badLimits ? .5f : .1f, .18f };
+				commands.Constants(2, cinematic);
+				std::array<Pixel, 5> local{};
+				if (manual >= 0) {
+					local[0][0] = manual;
+					local[3] = { std::bit_cast<float>(width), std::bit_cast<float>(height) };
+				}
+				commands.Constants(8, local);
+				auto* measured = automatic ? adaptation.srv.Get() : nullptr;
+				auto* image = game ? average.srv.Get() : nullptr;
+				ctx->PSSetShaderResources(2, 1, &image);
+				ctx->PSSetShaderResources(64, 1, &measured);
+				ComPtr<ID3D11Buffer> meterCB, localCB;
+				ctx->PSGetConstantBuffers(3, 1, &meterCB);
+				if (manual >= 0)
+					ctx->PSGetConstantBuffers(8, 1, &localCB);
+				const LensExposure exposure{ measured, meterCB.Get(), localCB.Get() };
+				exposure.BindGame(ctx, deferred.Get());
+				auto* command = deferred.Get();
+				const Passes lensPasses{ device, command };
+				lensPasses.Constants(0, lens);
+				auto* exposureCB = automatic ? meterCB.Get() : nullptr;
+				command->CSSetConstantBuffers(1, 1, &exposureCB);
+				command->CSSetShaderResources(0, 1, scene.srv.GetAddressOf());
+				command->CSSetShaderResources(5, 1, &measured);
+				command->CSSetUnorderedAccessViews(0, 1, candidates.uav.GetAddressOf(), nullptr);
+				command->CSSetUnorderedAccessViews(4, 1, regions.uav.GetAddressOf(), nullptr);
+				const auto dispatch = [&](ID3D11ComputeShader* shader, UINT x = 1, UINT y = 1) {
+					command->CSSetShader(shader, nullptr, 0);
+					command->Dispatch(x, y, 1);
+				};
+				dispatch(extract.Get(), width, height);
+				dispatch(prepare.Get());
+				dispatch(split.Get(), width, height);
+				command->CSSetUnorderedAccessViews(1, 1, selected.uav.GetAddressOf(), nullptr);
+				dispatch(select.Get());
+
+				lensPasses.Constants(2, wave);
+				ID3D11UnorderedAccessView* writes[5]{ projected.uav.Get() };
+				command->CSSetUnorderedAccessViews(0, 5, writes, nullptr);
+				ID3D11ShaderResourceView* inputs[]{ nullptr, point.srv.Get(), nullptr, kernel.srv.Get() };
+				command->CSSetShaderResources(0, 4, inputs);
+				dispatch(project.Get());
+				ComPtr<ID3D11CommandList> list;
+				Verify(command->FinishCommandList(FALSE, &list));
+				ctx->ExecuteCommandList(list.Get(), TRUE);
+				if (game) {
+					commands.Draw(meterPS.Get(), output, scene.srv.Get());
+					const auto exposed = output.Read<Pixel>(ctx);
+					for (UINT i : lights)
+						Expect(exposed[i][0], pixels[i][0] * gain, .00002, "Cinematic gain");
+				}
+				const auto owners = regions.Read<Pixel>(commands);
+				const auto sources = selected.Read<Source>(commands);
+				const float cutoff = lens.threshold / std::max(gain, 1e-20f);
+				UINT active = 0;
+				for (const auto& src : sources)
+					active += src[0][0] > 0;
+				std::printf("Lens %s gain %.7g threshold %.7g expected %.7g selected %u\n", name, gain, owners[0][0], cutoff, active);
+				Expect(owners[0][0], cutoff, .00001 * std::max(1.f, cutoff), "Selected lens threshold");
+				UINT expected = 0;
+				for (UINT i : lights) {
+					const bool lit = pixels[i][0] > cutoff;
+					expected += lit;
+					if ((owners[i][2] > 0 || owners[i][3] > 0) != lit)
+						throw std::runtime_error("Incorrect lens source membership");
+				}
+				Expect(active, expected, 0, "Selected lights");
+				const auto bounds = projected.Read<Pixel>(commands)[6];
+				const float radius = .5f + std::clamp(std::sqrt(gain * .1f / 1e-5f), 3.2f, 825.f);
+				Expect(bounds[2] - width / 2.f, radius, .0003, "Exposed diffraction radius");
+			};
+			check("mix", key, .35f, false, .25f * std::pow(full / .25f, .35f));
+			check("full", key, 1, false, full);
+			check("outdoor", key, 1, true, .25f);
+			check("invalid limits", key, .35f, true, full, -1, true);
+			check("camera", Settings::kCameraTarget, 1, false, Settings::kCameraTarget / .125f * 1.5f, -1, false, true, 1.5f);
+			check("game", 0, 0, false, .25f);
+			check("manual", 0, 0, false, .5f, .5f);
+			check("black", 0, 0, false, 0, 0);
+			check("no game meter", key, .35f, false, full, -1, false, false);
+			check("no game manual", 0, 0, false, .5f, .5f, false, false);
+			ID3D11ShaderResourceView* none{};
+			ctx->PSSetShaderResources(2, 1, &none);
+			ctx->PSSetShaderResources(64, 1, &none);
+			ID3D11Buffer* empty{};
+			for (const auto slot : { 3u, 8u }) {
+				ctx->PSSetConstantBuffers(slot, 1, &empty);
+				ctx->CSSetConstantBuffers(slot, 1, &empty);
+			}
 		}
 
 		void ProjectSources(const Bands& field, const Bands& peaks, const Storage& kernel, lens::DiffractionParameters params)
@@ -2038,6 +2191,7 @@ namespace
 			const D3D11_SUBRESOURCE_DATA initial{ input.data(), w * sizeof(Pixel) };
 			const Surface scene(commands.device, w, h, rgba, 0, &initial);
 			if (!skyrim) {
+				CheckLensExposure();
 				CheckMappedGlare();
 				CheckGlareTransfer();
 			}
