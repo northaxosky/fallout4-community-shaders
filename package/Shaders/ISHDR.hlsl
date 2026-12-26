@@ -165,13 +165,28 @@ float3 DisplayMap(float3 color)
 
 float4 main(PS_INPUT input) : SV_Target0
 {
-	float3 scene = SceneTexture.Sample(SceneSampler, input.TexCoord).xyz;
+	float3 original = SceneTexture.Sample(SceneSampler, input.TexCoord).xyz;
 	float materialClass = PipboyMask.Sample(PipboyMaskSampler, input.TexCoord).w;
+	float3 scene = original;
+	float2 sceneUV = input.TexCoord;
+#		ifdef FO4_POST_PROCESSING
+	// Diffraction and bloom need the whole pixel quad. A neighbour may be
+	// covered by the Pip-Boy or the border, even in an unmasked draw at the edge.
+	float2 pixelWidth = fwidth(input.TexCoord);
+	uint sceneWidth, sceneHeight;
+	PostScene.GetDimensions(sceneWidth, sceneHeight);
+	[branch] if (DiffractionEnabled > 0 && !HasCamera)
+	{
+		if (sceneWidth && sceneHeight)
+			scene = SamplePhysicalLensWave(PostScene, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+		else
+			scene = SamplePhysicalLensWave(SceneTexture, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+	}
+#		endif
 	if (abs(materialClass * 255.0 - PipboyClass) < 0.25) {
-		return float4(scene, 1.0);
+		return float4(original, 1.0);
 	}
 
-	float2 sceneUV = input.TexCoord;
 #		ifdef FO4_POST_PROCESSING
 	float3 screen;
 	[branch] if (ScreenPixel(input.TexCoord, screen))
@@ -182,26 +197,18 @@ float4 main(PS_INPUT input) : SV_Target0
 #			endif
 		return result;
 	}
-	uint sceneWidth, sceneHeight;
-	PostScene.GetDimensions(sceneWidth, sceneHeight);
-	uint mapWidth, mapHeight, bands;
-	PostLens.GetDimensions(mapWidth, mapHeight, bands);
-	[branch] if (DiffractionEnabled > 0)
+	[branch] if (!DiffractionEnabled)
 	{
-		if (sceneWidth && sceneHeight)
-			scene = SamplePhysicalLensWave(PostScene, PostLens, PostLensSampler, input.TexCoord, sceneUV);
-		else
-			scene = SamplePhysicalLensWave(SceneTexture, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+		uint mapWidth, mapHeight, bands;
+		PostLens.GetDimensions(mapWidth, mapHeight, bands);
+		if (bands == 3) {
+			if (sceneWidth && sceneHeight)
+				scene = SamplePhysicalLensImage(PostScene, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+			else
+				scene = SamplePhysicalLensImage(SceneTexture, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+		} else if (sceneWidth && sceneHeight)
+			scene = PostScene.Load(int3(input.Position.xy, 0)).rgb;
 	}
-	else if (bands == 3)
-	{
-		if (sceneWidth && sceneHeight)
-			scene = SamplePhysicalLensImage(PostScene, PostLens, PostLensSampler, input.TexCoord, sceneUV);
-		else
-			scene = SamplePhysicalLensImage(SceneTexture, PostLens, PostLensSampler, input.TexCoord, sceneUV);
-	}
-	else if (sceneWidth && sceneHeight)
-		scene = PostScene.Load(int3(input.Position.xy, 0)).rgb;
 #		endif
 
 	float3 bloom;
@@ -235,7 +242,7 @@ float4 main(PS_INPUT input) : SV_Target0
 #		endif
 #		ifdef FO4_POST_PROCESSING
 	if (PostRadius > 0.0)
-		bloom = PostMix > 0.0 ? SamplePostBloom(sceneUV, fwidth(input.TexCoord), PostRadius, PostMix) : 0;
+		bloom = PostMix > 0.0 ? SamplePostBloom(sceneUV, pixelWidth, PostRadius, PostMix) : 0;
 	else
 #		endif
 		bloom = BloomTexture.Sample(BloomSampler, sceneUV * BloomUvScale).xyz;
