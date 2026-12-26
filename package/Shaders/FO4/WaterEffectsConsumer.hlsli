@@ -14,7 +14,7 @@ namespace WaterEffects
 #ifndef WATER_EFFECTS_FULLSCREEN_DEBUG
 	float3 GetCausticsMultFromViewPosition(float3 viewPosition, float2 pixelPos)
 	{
-		[branch] if (FO4SharedData::EnabledWaterEffects == 0) return 1.0.xxx;
+		[branch] if (FO4SharedData::EnabledWaterEffects == 0 || FO4SharedData::PresetCaustics == 0.0) return 1.0.xxx;
 		uint2 dimensions;
 		WaterCaustics.GetDimensions(dimensions.x, dimensions.y);
 		// FO4: an absent SRV keeps disabled or unready lighting neutral.
@@ -22,7 +22,8 @@ namespace WaterEffects
 			return 1.0.xxx;
 		// FO4: b4 supplies camera-relative coordinates, not the native draw anchor.
 		float3 position = FrameBuffer::ViewToWorld(viewPosition);
-		return ComputeCaustics(SharedData::GetWaterData(position), position, pixelPos);
+		float3 light = ComputeCaustics(SharedData::GetWaterData(position), position, pixelPos);
+		return max(0.0, 1.0 + (light - 1.0) * FO4SharedData::PresetCaustics);
 	}
 
 	bool TryGetDebugColorFromViewPosition(float3 viewPosition, out float4 color)

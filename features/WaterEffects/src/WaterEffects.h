@@ -47,6 +47,7 @@ namespace cs::features
 			return "Projects animated water caustics onto submerged surfaces lit by the sun and adds parallax depth to water normals.";
 		}
 
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::waterEffects; }
 		void Load() override;
 		void DrawSettings() override;
 		void Prepass() override;
