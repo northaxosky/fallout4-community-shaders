@@ -5,12 +5,19 @@
 #if defined(LIGHTING) && (defined(SKYLIGHTING) || defined(TERRAIN_SHADOWS) || defined(VOLUMETRIC_SHADOWS) || defined(CLOUD_SHADOWS) || defined(IBL))
 #	define FO4_EFFECT_LIGHTING
 #endif
-// FO4: soft falloff volume; TEXTURE implies TEXCOORD.
-#if !defined(LIGHTING) && defined(VC) && defined(NORMALS) && defined(TEXTURE) && defined(FALLOFF) && defined(SOFT) && defined(GRAYSCALE_TO_ALPHA) && defined(TERRAIN_SHADOWS)
-#	define FO4_EFFECT_FALLOFF_SHADOW
+// FO4: TEXTURE implies TEXCOORD. The palette and sky flags are compile-time descriptors.
+#if !defined(LIGHTING) && defined(VC) && defined(NORMALS) && defined(TEXTURE) && defined(FALLOFF) && defined(SOFT) && defined(GRAYSCALE_TO_ALPHA)
+#	if defined(TERRAIN_SHADOWS)
+#		define FO4_EFFECT_FALLOFF_SHADOW
+#	endif
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS) && !defined(GRAYSCALE_TO_COLOR) && !defined(SKY_OBJECT) && \
+		!defined(PARTICLES) && !defined(STRIP_PARTICLES) && !defined(MEMBRANE) && !defined(ADDBLEND) && !defined(MULTBLEND) && \
+		!defined(MULTBLEND_DECAL) && !defined(ALPHA_TEST) && !defined(SKINNED) && !defined(ENVCUBE_RAIN) && !defined(ENVCUBE_SNOW)
+#		define FO4_PRESET_VOLUMETRIC_FOG
+#	endif
 #endif
 
-#if defined(FO4_EFFECT_LIGHTING) || defined(FO4_EFFECT_FALLOFF_SHADOW)
+#if defined(FO4_EFFECT_LIGHTING) || defined(FO4_EFFECT_FALLOFF_SHADOW) || defined(FO4_PRESET_VOLUMETRIC_FOG)
 
 #	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/ForwardPosition.hlsli"
@@ -156,40 +163,46 @@ namespace FO4EffectLighting
 	}
 #	endif
 
-#	if defined(FO4_EFFECT_FALLOFF_SHADOW)
-	float3 GetLightingShadow(float3 color, float3 screenPosition, float depth)
+#	if defined(FO4_EFFECT_FALLOFF_SHADOW) || defined(FO4_PRESET_VOLUMETRIC_FOG)
+	// The long fog ray uses terrain and cloud shadows. The short lighting ray above also uses VSM.
+	float GetViewRayShadow(float3 worldPosition, float2 screenPosition, float depth)
 	{
-		// FO4: only terrain shadows this volume.
-		[branch] if (!SharedData::terraOccSettings.EnableTerrainShadow) return color;
-		float3 viewPosition = FO4Forward::ViewPosition(screenPosition);
-		float3 worldPosition = FrameBuffer::ViewToWorld(viewPosition);
+		bool enabled = false;
+#		ifdef TERRAIN_SHADOWS
+		enabled = SharedData::terraOccSettings.EnableTerrainShadow;
+#		endif
+#		ifdef CLOUD_SHADOWS
+		enabled = enabled || SharedData::cloudShadowsSettings.Opacity > 0.0;
+#		endif
+		const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
+		[branch] if (!enabled || !inWorld || SharedData::InInterior || SharedData::HideSky || SharedData::InMapMenu)
+			return 1.0;
 
 		static const uint sampleCount = 8;
 		static const float rcpSampleCount = 1.0 / float(sampleCount);
 
-		float noise = Random::InterleavedGradientNoise(screenPosition.xy, SharedData::FrameCount);
+		float noise = Random::InterleavedGradientNoise(screenPosition, SharedData::FrameCount);
 
 		// Enough for sky statics
 		float maxDistance = max(0, SharedData::GetScreenDepth(FO4Depth::ProjectionDepth(depth)));
 		float viewRayLength = 2048.0;
-		float3 viewDirection = normalize(worldPosition);
+		float3 viewDirection = worldPosition * rsqrt(max(dot(worldPosition, worldPosition), 1e-8));
 		float3 startPosition = worldPosition - viewDirection * viewRayLength;
 		float3 endPosition = worldPosition + viewDirection * min(maxDistance, viewRayLength);
 
-		float shadow = 1.0;
-
-		const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
-
-		if (inWorld && !SharedData::InInterior) {
-			shadow = 0.0;
-			for (uint i = 0; i < sampleCount; i++) {
-				float t = (float(i) + noise) * rcpSampleCount;
-				float3 samplePositionWS = lerp(startPosition, endPosition, t);
-				shadow += ShadowSampling::GetWorldShadow(samplePositionWS, FrameBuffer::CameraPosAdjust.xyz);
-			}
-			shadow *= rcpSampleCount;
+		float shadow = 0.0;
+		for (uint i = 0; i < sampleCount; i++) {
+			float t = (float(i) + noise) * rcpSampleCount;
+			float3 samplePositionWS = lerp(startPosition, endPosition, t);
+			shadow += ShadowSampling::GetWorldShadow(samplePositionWS, FrameBuffer::CameraPosAdjust.xyz);
 		}
+		return shadow * rcpSampleCount;
+	}
+#	endif
 
+#	if defined(FO4_EFFECT_FALLOFF_SHADOW)
+	float3 GetLightingShadow(float3 color, float3 worldPosition, float shadow)
+	{
 		// FO4: no shadowVariance output or EXP_HEIGHT_FOG attenuation; neither exists.
 		float3 sceneLight = ShadowSampling::GetSceneLightingColor(worldPosition);
 		float3 shadowedLight = max(sceneLight - ShadowSampling::GetDirectionalLighting() * (1.0 - shadow), 0.0);

@@ -13,7 +13,7 @@
 #		include "FO4/LightLimitFixForward.hlsli"
 #	endif
 // FO4: only lit or shadowed variants move the test; stock keeps its clip order.
-#	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW))
+#	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW) || defined(FO4_PRESET_VOLUMETRIC_FOG))
 #		define FO4_EFFECT_EARLY_ALPHA_TEST
 #	endif
 #	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
@@ -851,6 +851,11 @@ PSOutput main(PSInput input)
 #			endif
 #		endif
 
+#		if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	// FO4: the grayscale lookup has already folded in property alpha and the soft fade.
+	if (FO4SharedData::PresetMaterials)
+		baseColor.w = saturate(baseColor.w * SharedData::enbSettings.VolumetricFogOpacity);
+#		endif
 #		if defined(FO4_EFFECT_EARLY_ALPHA_TEST)
 	// Light only pixels that survive the alpha test.
 	FO4_EFFECT_ALPHA_TEST_REF
@@ -882,6 +887,47 @@ PSOutput main(PSInput input)
 		propertyColor += localLights;
 	}
 #				endif
+#			endif
+#			if defined(FO4_EFFECT_FALLOFF_SHADOW) || defined(FO4_PRESET_VOLUMETRIC_FOG)
+	// Only one eight-sample ray, even when the stock falloff and preset both request it.
+	bool shadeVolume = false;
+#				if defined(FO4_EFFECT_FALLOFF_SHADOW)
+	shadeVolume = LightingInfluence.x == 1.0 && SharedData::terraOccSettings.EnableTerrainShadow;
+#				endif
+#				if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	if (FO4SharedData::PresetMaterials)
+		shadeVolume = SharedData::enbSettings.VolumetricFogEnableShadows;
+#				endif
+	float3 volumePosition = 0.0;
+#				if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	[branch] if (shadeVolume || (FO4SharedData::PresetMaterials && SharedData::enbSettings.VolumetricFogEnableLighting))
+#				else
+	[branch] if (shadeVolume)
+#				endif
+		volumePosition = FO4Forward::WorldPosition(input.Position.xyz);
+	float volumeShadow = 1.0;
+	[branch] if (shadeVolume)
+		volumeShadow = FO4EffectLighting::GetViewRayShadow(volumePosition, input.Position.xy, depth);
+#			endif
+#			if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	[branch] if (FO4SharedData::PresetMaterials)
+	{
+		float3 scale = SharedData::enbSettings.VolumetricFogIntensity * SharedData::enbSettings.VolumetricFogColorFilter;
+		float curve = SharedData::enbSettings.VolumetricFogCurve;
+		[branch] if (SharedData::enbSettings.VolumetricFogEnableLighting)
+		{
+			float3 tint = BaseColor.xyz / max(max(max(BaseColor.x, BaseColor.y), BaseColor.z), 1.0);
+			float3 light = ShadowSampling::GetDirectionalLighting() * volumeShadow + ShadowSampling::GetAmbientLighting(volumePosition);
+			baseColor.xyz = pow(max(tint * baseTexColor.xyz, 0.0), curve) * light * scale * 0.5;
+			// Scene light replaces the authored light, regardless of LightingInfluence.
+			propertyColor = 1.0;
+		}
+		else
+		{
+			float shade = lerp(1.0 - SharedData::enbSettings.VolumetricFogShadowAmount, 1.0, volumeShadow);
+			baseColor.xyz = pow(max(baseColor.xyz, 0.0), curve) * shade * scale;
+		}
+	}
 #			endif
 	float3 propertyBaseColor = propertyColor;
 	propertyBaseColor *= baseColor.xyz;
@@ -921,18 +967,15 @@ PSOutput main(PSInput input)
 		lightColor *= SharedData::enbSettings.LightSpriteIntensity;
 	}
 #				endif
-#			elif defined(VC) && defined(NORMALS) && defined(TEXTURE) && defined(FALLOFF) && defined(SOFT) && defined(GRAYSCALE_TO_ALPHA) && !defined(GRAYSCALE_TO_COLOR) && !defined(LIGHTING) && !defined(MEMBRANE) && !defined(WEATHER)
-	if (FO4SharedData::PresetMaterials) {
-		if (SharedData::enbSettings.VolumetricFogCurve != 1.0)
-			lightColor = pow(max(lightColor, 0.0), SharedData::enbSettings.VolumetricFogCurve);
-		lightColor *= SharedData::enbSettings.VolumetricFogColorFilter * SharedData::enbSettings.VolumetricFogIntensity;
-		alpha *= SharedData::enbSettings.VolumetricFogOpacity;
-	}
 #			endif
 #		endif
 #		if defined(FO4_EFFECT_FALLOFF_SHADOW)
-	if (LightingInfluence.x == 1.0)
-		lightColor = FO4EffectLighting::GetLightingShadow(lightColor, input.Position.xyz, depth);
+#			if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	if (shadeVolume && !FO4SharedData::PresetMaterials)
+#			else
+	if (shadeVolume)
+#			endif
+		lightColor = FO4EffectLighting::GetLightingShadow(lightColor, volumePosition, volumeShadow);
 #		endif
 
 #		if defined(ADDBLEND)
