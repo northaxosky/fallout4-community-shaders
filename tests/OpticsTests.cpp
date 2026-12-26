@@ -4,7 +4,10 @@
 #include "Render/SubstrateSlots.h"
 #include "ShaderPass.h"
 
+#include "../extern/community-shaders-shared/src/Features/PostProcessing/PhysicalLensAperture.h"
+#include "../extern/community-shaders-shared/src/Features/PostProcessing/PhysicalLensBindings.h"
 #include "../extern/community-shaders-shared/src/Features/PostProcessing/PhysicalLensCamera.h"
+#include "../extern/community-shaders-shared/src/Features/PostProcessing/PhysicalLensGhostWave.h"
 #include "../extern/community-shaders-shared/src/Features/PostProcessing/PhysicalLensImagingGPU.h"
 
 #include <DirectXPackedVector.h>
@@ -25,6 +28,7 @@ namespace
 	using namespace cs::features::post_processing;
 	namespace lens = PhysicalLensImaging;
 	namespace glass = PhysicalLensOptics;
+	namespace ghostWave = PhysicalLensGhostWave;
 	using Path = std::filesystem::path;
 	using Pixel = std::array<float, 4>;
 	using Record = std::array<float, 8>;
@@ -231,6 +235,7 @@ namespace
 		bool skyrim, hardware;
 		ComPtr<ID3D11SamplerState> border, clamp;
 		ComPtr<ID3D11ComputeShader> trace, area;
+		ComPtr<ID3D11ShaderResourceView> ghostAtlas;
 		ComPtr<ID3D11PixelShader> composite, withFlare;
 		std::vector<Snapshot> images;
 
@@ -1037,7 +1042,6 @@ namespace
 			const std::vector<Pixel> spectral(16 * 16, Pixel{ .75f, .5f, .25f, 1 });
 			const D3D11_SUBRESOURCE_DATA data{ spectral.data(), 16 * sizeof(Pixel) };
 			const Surface field(device, 16, 16, rgba, 0, &data);
-			views[5] = field.srv.Get();
 			ComPtr<ID3D11DeviceContext> ctx;
 			Verify(device->CreateDeferredContext(0, &ctx));
 			const auto bind = [&](UINT reg, UINT channel, UINT level) {
@@ -1050,7 +1054,8 @@ namespace
 				ctx->PSSetConstantBuffers(reg, 1, band.GetAddressOf());
 			};
 
-			const auto run = [&](std::string name, float sigma, UINT mask, UINT level) {
+			Triple control{};
+			const auto run = [&](std::string name, float sigma, UINT mask, UINT level, bool cached = false) {
 				p.ghostDiffraction = sigma ? 0.f : .5f;
 				prepare(sigma);
 				const auto counts = indirect.Read<UINT>(commands);
@@ -1063,8 +1068,9 @@ namespace
 				ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 				ctx->IASetIndexBuffer(index.Get(), DXGI_FORMAT_R16_UINT, 0);
 				ctx->VSSetShader(vs.Get(), nullptr, 0);
+				views[5] = cached ? ghostAtlas.Get() : field.srv.Get();
 				ctx->VSSetShaderResources(0, 6, views.data());
-				ctx->PSSetShaderResources(5, 1, field.srv.GetAddressOf());
+				ctx->PSSetShaderResources(5, 1, &views[5]);
 				ctx->PSSetSamplers(0, 1, border.GetAddressOf());
 				ctx->VSSetSamplers(0, 1, border.GetAddressOf());
 				ctx->OMSetBlendState(additive.Get(), nullptr, ~0u);
@@ -1129,6 +1135,16 @@ namespace
 				if (tiles.Read<UINT>(commands) != occupied || *std::min_element(sum.begin(), sum.end()) <= 0)
 					throw std::runtime_error("Missing beam or wrong occupancy mask for " + name);
 				const auto centre = size / 2;
+				if (cached) {
+					std::printf("Optics ghost beam sum %.9g %.9g %.9g centre %.9g %.9g %.9g\n",
+						sum[0], sum[1], sum[2], image[centre], image[size + centre], image[2 * size + centre]);
+					for (UINT c = 0; c < 3; ++c)
+						if (sum[c] == control[c] || image[c * size + centre] <= 0)
+							throw std::runtime_error("Ghost diffraction cache did not affect the beam");
+					return;
+				}
+				if (!level)
+					control = sum;
 				std::printf("Optics beam %s b%u sigma %.0f mask %u sum %.9g %.9g %.9g centre %.9g %.9g %.9g\n",
 					name.c_str(), slot, sigma, mask, sum[0], sum[1], sum[2], image[centre], image[size + centre], image[2 * size + centre]);
 				if (!level) {
@@ -1166,11 +1182,196 @@ namespace
 				}
 			};
 			run("fine", 0, 0, 0);
+			if (ghostAtlas)
+				run("ghost", 0, 0, 0, true);
 			run("quarter", 4, 1, 1);
 			// The job requests both layers at sigma 64. Its integrated moment
 			// selects the second and suppresses the per-cell copy in the third.
 			run("middle", 64, 6, 2);
 			run("outer", 130, 4, 3);
+		}
+
+		// Use the shipping 512-point transform. The shared bake borrows
+		// scratch 0 and 2, leaving the direct-light spectrum in texture 1.
+		ComPtr<ID3D11ShaderResourceView> GhostAtlas(const Bands& first, const Bands& second, const Bands& direct,
+			const std::vector<Pixel>& before)
+		{
+			constexpr UINT n = ghostWave::Size;
+			static_assert(n == 512 && n == PhysicalLensAperture::Size);
+			constexpr auto file = "PostProcessing/PhysicalLensFlare/ghost_wave.cs.hlsl";
+			auto* device = commands.device;
+			auto* ctx = commands.context;
+			UINT format = 0;
+			Verify(device->CheckFormatSupport(rgba, &format));
+			D3D11_FEATURE_DATA_FORMAT_SUPPORT2 typed{ rgba };
+			const bool queried = SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &typed, sizeof(typed)));
+			std::printf("Optics ghost format %s mips %u typed load %u store %u queried %u\n", skyrim ? "Skyrim" : "FO4",
+				UINT(bool(format & D3D11_FORMAT_SUPPORT_MIP_AUTOGEN)), UINT(bool(typed.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD)),
+				UINT(bool(typed.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE)), UINT(queried));
+			const auto materialCS = commands.Compute(root, file, "BuildMaterial");
+			const auto fieldCS = commands.Compute(root, file, "BuildField");
+			const auto fftCS = commands.Compute(root, file, "Transform");
+			const auto sumCS = commands.Compute(root, file, "Accumulate");
+			const Surface material(device, n, n, rgba, D3D11_BIND_UNORDERED_ACCESS);
+			const D3D11_TEXTURE2D_DESC description{ n, n, 0, 1, rgba, { 1, 0 }, D3D11_USAGE_DEFAULT,
+				D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET, 0, D3D11_RESOURCE_MISC_GENERATE_MIPS };
+			ComPtr<ID3D11Texture2D> atlas;
+			ComPtr<ID3D11ShaderResourceView> srv;
+			ComPtr<ID3D11UnorderedAccessView> uav;
+			Verify(device->CreateTexture2D(&description, nullptr, &atlas));
+			Verify(device->CreateShaderResourceView(atlas.Get(), nullptr, &srv));
+			Verify(device->CreateUnorderedAccessView(atlas.Get(), nullptr, &uav));
+			D3D11_TEXTURE2D_DESC actual{};
+			atlas->GetDesc(&actual);
+			if (actual.MipLevels != 10)
+				throw std::runtime_error("Missing ghost mip levels");
+			const D3D11_BUFFER_DESC desc{ sizeof(ghostWave::Parameters), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER };
+			ComPtr<ID3D11Buffer> buffer;
+			Verify(device->CreateBuffer(&desc, nullptr, &buffer));
+			ComPtr<ID3D11DeviceContext> deferred;
+			if (!skyrim)
+				Verify(device->CreateDeferredContext(0, &deferred));
+
+			const auto previous = [&](ID3D11DeviceContext* context) {
+				context->PSSetShaderResources(5, 1, srv.GetAddressOf());
+				context->VSSetShaderResources(5, 1, srv.GetAddressOf());
+				context->CSSetShaderResources(0, 1, first.srv.GetAddressOf());
+				context->CSSetUnorderedAccessViews(0, 1, second.uav.GetAddressOf(), nullptr);
+			};
+			const auto bake = [&](ID3D11DeviceContext* context, const ghostWave::Parameters& params) {
+				context->OMSetRenderTargets(0, nullptr, nullptr);
+				ID3D11ShaderResourceView* empty[6]{};
+				context->PSSetShaderResources(0, 6, empty);
+				context->VSSetShaderResources(0, 6, empty);
+				ghostWave::Bake(context, { materialCS.Get(), fieldCS.Get(), fftCS.Get(), sumCS.Get() },
+					buffer.Get(), params, { first.srv.Get(), second.srv.Get() }, { first.uav.Get(), second.uav.Get() },
+					material.srv.Get(), material.uav.Get(), srv.Get(), uav.Get());
+			};
+			const auto restore = [&](const ghostWave::Parameters& params) {
+				ComPtr<ID3D11Buffer> oldCB, newCB;
+				ctx->CSGetConstantBuffers(1, 1, &oldCB);
+				previous(ctx);
+				if (skyrim) {
+					PhysicalLensInternal::OpticalBindings bindings(ctx);
+					bake(ctx, params);
+					// RasterPass restores pixel resources in the game.
+					ctx->PSSetShaderResources(5, 1, srv.GetAddressOf());
+				} else {
+					previous(deferred.Get());
+					bake(deferred.Get(), params);
+					ComPtr<ID3D11CommandList> list;
+					Verify(deferred->FinishCommandList(FALSE, &list));
+					ctx->ExecuteCommandList(list.Get(), TRUE);
+				}
+				ComPtr<ID3D11ShaderResourceView> ps, vs, cs;
+				ComPtr<ID3D11UnorderedAccessView> output;
+				ctx->PSGetShaderResources(5, 1, &ps);
+				ctx->VSGetShaderResources(5, 1, &vs);
+				ctx->CSGetShaderResources(0, 1, &cs);
+				ctx->CSGetUnorderedAccessViews(0, 1, &output);
+				ctx->CSGetConstantBuffers(1, 1, &newCB);
+				if (ps.Get() != srv.Get() || vs.Get() != srv.Get() || cs.Get() != first.srv.Get() ||
+					output.Get() != second.uav.Get() || oldCB.Get() != newCB.Get())
+					throw std::runtime_error("Ghost bake lost a prior resource binding");
+				ID3D11ShaderResourceView* empty = nullptr;
+				ID3D11UnorderedAccessView* unused = nullptr;
+				ctx->VSSetShaderResources(5, 1, &empty);
+				ctx->PSSetShaderResources(5, 1, &empty);
+				ctx->CSSetShaderResources(0, 1, &empty);
+				ctx->CSSetUnorderedAccessViews(0, 1, &unused, nullptr);
+			};
+
+			const auto run = [&](std::string name, const ghostWave::Parameters& params) {
+				restore(params);
+				const auto pupil = material.Read<Pixel>(ctx);
+				double energy = 0, clear = 0;
+				for (const auto& pixel : pupil) {
+					if (pixel[0] < 0 || pixel[0] > 1 || std::floor(pixel[0] * 16) != pixel[0] * 16 ||
+						pixel[1] < 0 || pixel[3] || (!params.surface[0] && (pixel[1] || pixel[2])))
+						throw std::runtime_error("Invalid ghost aperture coverage or attenuation");
+					const double intensity = double(pixel[0]) * pixel[0];
+					clear += intensity;
+					energy += intensity * std::exp(-2. * params.surface[0] * pixel[1]);
+				}
+				if (!(energy > 0) || (params.surface[0] && energy >= clear))
+					throw std::runtime_error("Missing pupil transmission or surface loss");
+
+				std::vector<Pixel> levels;
+				levels.reserve((4 * n * n - 1) / 3);
+				Triple flux{};
+				double peak = 0;
+				UINT previousOffset = 0;
+				for (UINT mip = 0; mip < actual.MipLevels; ++mip) {
+					const UINT side = n >> mip;
+					const Surface slice(device, side, side, rgba, 0);
+					ctx->CopySubresourceRegion(slice.texture.Get(), 0, 0, 0, 0, atlas.Get(), mip, nullptr);
+					const auto current = slice.Read<Pixel>(ctx);
+					for (UINT i = 0; i < current.size(); ++i) {
+						const auto& pixel = current[i];
+						if (pixel[3] || *std::min_element(pixel.begin(), pixel.end()) < 0)
+							throw std::runtime_error("Invalid ghost field intensity");
+						for (UINT c = 0; c < 3; ++c) {
+							if (mip == 0) {
+								flux[c] += pixel[c];
+								continue;
+							}
+							const UINT pitch = 2 * side, base = previousOffset + (i / side) * 2 * pitch + 2 * (i % side);
+							const double mean = .25 * (double(levels[base][c]) + levels[base + 1][c] +
+														  levels[base + pitch][c] + levels[base + pitch + 1][c]);
+							peak = std::max(peak, std::abs(pixel[c] - mean));
+							Expect(pixel[c], mean, 2e-6, "Ghost mip average");
+						}
+					}
+					previousOffset = UINT(levels.size());
+					levels.insert(levels.end(), current.begin(), current.end());
+				}
+				std::printf("Optics ghost %s energy %.12g clear %.12g RGB %.12g %.12g %.12g mip error %.9g\n",
+					name.c_str(), energy, clear, flux[0], flux[1], flux[2], peak);
+				for (double result : flux)
+					Expect(result, energy, 1e-5 * energy, "Fractional Fourier energy");
+				if (name != "restored") {
+					Save("material-" + name, pupil);
+					Save("atlas-" + name, levels);
+				}
+				return levels;
+			};
+
+			// Poison the first destination. Stage 0 must replace every texel.
+			ctx->ClearUnorderedAccessViewFloat(uav.Get(), Pixel{ 10, 20, 30, 40 }.data());
+			const ghostWave::Parameters plate{ { 8, 0, 0, 6.25f }, { 0, 4, 1, 0 } };
+			const auto clean = run("plate", plate);
+			if (!skyrim) {
+				const auto cpu = PhysicalLensAperture::NearField({ 8, 0, 0, 6.25, 0, 4, 1 });
+				double square = 0, maximum = 0;
+				for (size_t i = 0; i < cpu.size(); ++i)
+					for (UINT c = 0; c < 3; ++c) {
+						const double error = std::abs(double(cpu[i][c]) - clean[i][c]);
+						square += error * error;
+						maximum = std::max(maximum, error);
+					}
+				const double rms = std::sqrt(square / (3 * cpu.size()));
+				std::printf("Optics ghost CPU RMS %.12g maximum %.12g\n", rms, maximum);
+				Expect(rms, 0, 1e-4, "Ghost CPU fractional Fourier RMS");
+			}
+			lens::Model model;
+			double focal = 0;
+			if (!lens::Configure(0, 5.6, .5, lens::Infinity, model, focal))
+				throw std::runtime_error("Ghost prime prescription failed");
+			const ghostWave::Parameters prime{
+				{ float(glass::ApertureBladeCount(0)), float(model.minimumFNumber) / 5.6f, .2f, 5.6f },
+				{ .25f, float(model.focalLength / (2 * 5.6f)), 1, 0 }
+			};
+			const auto native = run("prime", prime);
+			if (!lens::ConfigureCamera(glass::PresetCount, 35, 4, 2000, 6, .65f, model, focal))
+				throw std::runtime_error("Ghost linked zoom prescription failed");
+			const ghostWave::Parameters linked{ { 6, -1.f - .65f, .4f, 4 },
+				{ .25f, float(35. / 8 * lens::CameraApertureExtent(6, .65f)), float(glass::PresetCount + 1), 0 } };
+			const auto zoom = run("linked", linked);
+			if (clean == native || native == zoom || zoom == clean || run("restored", plate) != clean)
+				throw std::runtime_error("Ghost cache did not follow the changed prescription");
+			if (direct.Read<Pixel>(commands) != before)
+				throw std::runtime_error("Ghost bake overwrote the direct-source spectrum");
+			return srv;
 		}
 
 		// The spectral filter integrates 69 wavelengths per output pixel.
@@ -1241,6 +1442,8 @@ namespace
 				std::printf("Optics spectrum band %u core %.12g tail %.12g scale %.12g\n", c, coreMass, tailMass, energy[2]);
 			}
 			ProjectSources(field, MaxDensity(field, atlas), kernel, params);
+			if (OpticsOption(L"FO4CS_OPTICS_GHOST"))
+				ghostAtlas = GhostAtlas(pupil, scratch, field, atlas);
 		}
 
 		// Reproduce the single-spectrum part of the detailed pupil cache.
@@ -1455,6 +1658,41 @@ namespace
 			Save("flare-tiles", converted);
 		}
 
+		// Every region in this chart owns both source components. The
+		// unconstrained 3x3 core therefore filters the entire RGB sample.
+		void WaveProbe(const std::vector<Pixel>& image, bool edge, UINT origin)
+		{
+			constexpr double kernel[]{ .25, .5, .25 };
+			double peak = 0;
+			UINT count = 0, largest = 0, first = 0, last = 0;
+			const auto value = [&](int x, int y, UINT c) {
+				if (!edge && (x < 0 || x >= int(w) || y < 0 || y >= int(h)))
+					return 0.f;
+				return Chart(UINT(std::clamp(x, 0, int(w) - 1)), UINT(std::clamp(y, 0, int(h) - 1)))[c];
+			};
+			for (UINT y = 0; y < h; ++y)
+				for (UINT x = 0; x < w; ++x)
+					for (UINT c = 0; c < 3; ++c) {
+						double sum = 0;
+						for (int j = -1; j <= 1; ++j)
+							for (int i = -1; i <= 1; ++i)
+								sum += kernel[i + 1] * kernel[j + 1] * value(int(x) + i, int(y) + j, c);
+						const double expected = Chart(x, y)[c] + sum * .16 + .03125;
+						const double diff = std::abs(image[(y + origin) * (w + origin) + x + origin][c] - expected);
+						if (diff > peak) {
+							peak = diff;
+							largest = y * w + x;
+						}
+						if (diff > .0001) {
+							++count;
+							first += x == 0 || y == 0;
+							last += x + 1 == w || y + 1 == h;
+						}
+					}
+			std::printf("Optics analytic %s %s origin %u above 1e-4 %u first %u last %u peak %.9g at %u,%u\n",
+				skyrim ? "Skyrim" : "FO4", edge ? "clamp" : "border", origin, count, first, last, peak, largest % w, largest / w);
+		}
+
 		std::vector<Snapshot> Run()
 		{
 			std::vector<Pixel> input(w * h);
@@ -1524,6 +1762,8 @@ namespace
 			// regular flare changes the route without adding any light of its own.
 			const Surface dark(commands.device, hw, hh, rgba, D3D11_BIND_RENDER_TARGET);
 			ctx->ClearRenderTargetView(dark.rtv.Get(), Pixel{}.data());
+			const bool repeat = OpticsOption(L"FO4CS_OPTICS_REPEAT");
+			bool unstable = false;
 			const auto draw = [&](const char* name, bool camera, bool ghost, bool glow, bool wave, bool flare = false) {
 				auto* sampler = flare ? clamp.Get() : border.Get();
 				ctx->PSSetSamplers(skyrim ? 0 : cs::render::kLensSamplerSlot.first, 1, &sampler);
@@ -1545,8 +1785,30 @@ namespace
 				params.enabled = wave ? (camera ? 2.f : 1.f) : 0.f;
 				params.starburst = { 10, .16f, 5.6f, 2 };
 				commands.Constants(skyrim ? 4 : 9, params);
-				commands.Draw(flare ? withFlare.Get() : composite.Get(), output, scene.srv.Get());
+				auto* ps = flare ? withFlare.Get() : composite.Get();
+				commands.Draw(ps, output, scene.srv.Get());
 				const auto image = output.Read<Pixel>(ctx);
+				if (repeat) {
+					commands.Draw(ps, output, scene.srv.Get());
+					const bool different = output.Read<Pixel>(ctx) != image;
+					std::printf("Optics repeat %s %s changed %u\n", skyrim ? "Skyrim" : "FO4", name, UINT(different));
+					unstable |= different;
+					if (wave && !camera) {
+						WaveProbe(image, flare, 0);
+						// Shift the same viewport by one pixel so the opposite edges
+						// of the crop lie on incomplete derivative quads.
+						const Surface shifted(commands.device, w + 1, h + 1, rgba, D3D11_BIND_RENDER_TARGET);
+						const D3D11_VIEWPORT viewport{ 1, 1, float(w), float(h), 0, 1 };
+						ctx->RSSetViewports(1, &viewport);
+						ctx->PSSetShaderResources(0, 1, scene.srv.GetAddressOf());
+						ctx->OMSetRenderTargets(1, shifted.rtv.GetAddressOf(), nullptr);
+						ctx->Draw(3, 0);
+						ctx->OMSetRenderTargets(0, nullptr, nullptr);
+						ID3D11ShaderResourceView* empty = nullptr;
+						ctx->PSSetShaderResources(0, 1, &empty);
+						WaveProbe(shifted.Read<Pixel>(ctx), flare, 1);
+					}
+				}
 				Save(name, image);
 				return image;
 			};
@@ -1596,6 +1858,8 @@ namespace
 				throw std::runtime_error("Optics negative control did not detect the wrong sampler");
 			ID3D11ShaderResourceView* empty[96]{};
 			ctx->PSSetShaderResources(0, 96, empty);
+			if (unstable)
+				throw std::runtime_error("Repeated optical composite changed");
 			return std::move(images);
 		}
 	};
@@ -1647,6 +1911,19 @@ void CheckOptics(const std::filesystem::path& root)
 		}
 		std::printf("Optics %s %s vs Skyrim, %zu of %zu channels differ, peak %.9g\n",
 			hardware ? "hardware" : "WARP", a.name.c_str(), changed, a.values.size(), peak);
+		if (changed && a.values.size() == w * h * 4) {
+			size_t first = 0, last = 0, at = 0;
+			for (size_t p = 0; p < a.values.size(); ++p)
+				if (a.values[p] != b.values[p]) {
+					const auto x = p / 4 % w, y = p / 4 / w;
+					first += x == 0 || y == 0;
+					last += x + 1 == w || y + 1 == h;
+					if (std::abs(a.values[p] - b.values[p]) == peak)
+						at = p;
+				}
+			std::printf("Optics mismatch %s first %zu last %zu peak at %zu,%zu band %zu FO4 %.9g Skyrim %.9g\n",
+				a.name.c_str(), first, last, at / 4 % w, at / 4 / w, at % 4, a.values[at], b.values[at]);
+		}
 		mismatch |= changed != 0;
 	}
 	if (mismatch)
