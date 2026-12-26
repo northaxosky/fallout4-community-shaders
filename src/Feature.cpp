@@ -496,11 +496,16 @@ namespace cs
 
 	void FeatureManager::PrepareAll()
 	{
+		_lightingSource = nullptr;
+		_lightingInputs.clear();
 		_loadedFeatures.clear();
 		for (auto* feature : _registeredFeatures) {
 			if (!std::ranges::contains(feature_config::kAllFeatureKeys, feature->GetConfigKey()))
 				L->error("Feature {} is missing from kAllFeatureKeys; it registers last", feature->GetName());
 			feature->SetState({});
+			feature->_dependencyOnly = false;
+			feature->_presetSwitch = Feature::Switch::User;
+			feature->_lighting = {};
 			feature->_enabled.store(feature->DefaultEnabled(), std::memory_order_release);
 		}
 
@@ -534,11 +539,25 @@ namespace cs
 
 				const auto* deactivation = compat::Find(*feature);
 				const bool desiredActive = feature_config::ParseActivation(key, *featureTable) && !deactivation;
+				if (desiredActive && feature->LightingSource())
+					_lightingSource = feature;
+				if (!deactivation && feature->LightingInput())
+					_lightingInputs.push_back(feature);
 				feature->SetState({ .desiredActive = desiredActive,
 					.runtimeState = desiredActive ? FeatureRuntimeState::kPending : FeatureRuntimeState::kInactive,
 					.detail = deactivation ? std::string(deactivation->rule.reason) : std::string{} });
 			} catch (...) {
 				failConfiguration(feature, util::CurrentExceptionMessage());
+			}
+		}
+		// Shader registrations close before a preset can be selected or reloaded.
+		// Keep its dependencies resident, without changing load or enabled in TOML.
+		if (_lightingSource) {
+			for (auto* feature : _lightingInputs) {
+				if (feature->GetState().runtimeState == FeatureRuntimeState::kInactive) {
+					feature->_dependencyOnly = true;
+					feature->SetState({ .desiredActive = true });
+				}
 			}
 		}
 	}
@@ -550,8 +569,28 @@ namespace cs
 
 	void FeatureManager::WriteSharedDataAll(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4)
 	{
+		// Resolve the preset before its consumers, including on repeated packs.
+		if (_lightingSource) {
+			auto& lighting = *_lightingSource->LightingSource();
+			lighting = {};
+			if (_lightingSource->IsHealthy() && _lightingSource->IsEnabled())
+				_lightingSource->WriteSharedData(a_feature, a_fo4);
+			for (auto* feature : _lightingInputs) {
+				if (!feature->IsHealthy())
+					continue;
+				const auto requested = lighting.*feature->LightingInput();
+				const bool before = feature->IsEnabled();
+				feature->_lighting = lighting;
+				feature->_presetSwitch.store(!requested ? Feature::Switch::User :
+											 *requested ? Feature::Switch::On :
+														  Feature::Switch::Off,
+					std::memory_order_release);
+				if (before != feature->IsEnabled())
+					feature->OnEnabledChanged(!before);
+			}
+		}
 		for (auto* feature : GetAll()) {
-			if (feature->IsEnabled())
+			if (feature != _lightingSource && feature->IsEnabled())
 				feature->WriteSharedData(a_feature, a_fo4);
 		}
 	}

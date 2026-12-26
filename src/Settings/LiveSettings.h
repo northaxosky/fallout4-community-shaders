@@ -169,14 +169,13 @@ namespace cs::settings
 		{
 			toml::table table;
 			std::scoped_lock lock(_mutex);
-			std::apply([&](const auto&... a_fields) {
+			kSchema.Apply([&](const auto&... a_fields) {
 				([&] {
 					if (a_fields.timing == ApplyTiming::kImmediate)
 						a_fields.Write(table, _current);
 				}(),
 					...);
-			},
-				kSchema.fields);
+			});
 			return table;
 		}
 
@@ -193,7 +192,7 @@ namespace cs::settings
 			}
 			std::set<std::string, std::less<>> named;
 			bool valid = true;
-			std::apply([&](const auto&... a_fields) {
+			kSchema.Apply([&](const auto&... a_fields) {
 				([&] {
 					if (!valid || !a_values.contains(a_fields.key))
 						return;
@@ -204,8 +203,7 @@ namespace cs::settings
 					named.emplace(a_fields.key);
 				}(),
 					...);
-			},
-				kSchema.fields);
+			});
 			if (!valid)
 				return std::nullopt;
 			if (_hooks.normalize) {
@@ -261,15 +259,14 @@ namespace cs::settings
 			auto edits = SerializeDelta(kSchema, _draft, Composed());
 			// Text commits when the edit completes, not per keystroke.
 			if (!flush) {
-				std::apply([&](const auto&... a_fields) {
+				kSchema.Apply([&](const auto&... a_fields) {
 					([&] {
 						using Member = typename std::remove_cvref_t<decltype(a_fields)>::ValueType;
 						if constexpr (std::same_as<Member, std::string>)
 							edits.erase(a_fields.key);
 					}(),
 						...);
-				},
-					kSchema.fields);
+				});
 			}
 			// A finished drag has no diff; deferred keys still flush.
 			if (edits.empty() && !(flush && (_posted || !_unsaved.empty())))
@@ -304,14 +301,13 @@ namespace cs::settings
 		{
 			std::vector<std::string_view> pending;
 			std::scoped_lock lock(_mutex);
-			std::apply([&](const auto&... a_fields) {
+			kSchema.Apply([&](const auto&... a_fields) {
 				([&] {
 					if (a_fields.timing != ApplyTiming::kImmediate && _current.*a_fields.member != _next.*a_fields.member)
 						pending.push_back(a_fields.description);
 				}(),
 					...);
-			},
-				kSchema.fields);
+			});
 			return pending;
 		}
 
@@ -338,14 +334,13 @@ namespace cs::settings
 		template <class Fn>
 		static void RestartOnly(Fn&& a_fn)
 		{
-			std::apply([&](const auto&... a_fields) {
+			kSchema.Apply([&](const auto&... a_fields) {
 				([&] {
 					if (a_fields.timing != ApplyTiming::kImmediate)
 						a_fn(a_fields);
 				}(),
 					...);
-			},
-				kSchema.fields);
+			});
 		}
 
 		bool Write(bool a_all)
@@ -359,14 +354,13 @@ namespace cs::settings
 					return true;
 				const auto values = Composed();
 				toml::table table;
-				std::apply([&](const auto&... a_fields) {
+				kSchema.Apply([&](const auto&... a_fields) {
 					([&] {
 						if ((a_all && a_fields.timing == ApplyTiming::kImmediate) || _unsaved.contains(a_fields.key))
 							a_fields.Write(table, values);
 					}(),
 						...);
-				},
-					kSchema.fields);
+				});
 				const std::vector<std::string_view> path(section.begin(), section.end());
 				const auto result = feature_config::UpdateOwnedSettings(path, table, feature_config::SectionWrite::kMerge);
 				if (!result) {

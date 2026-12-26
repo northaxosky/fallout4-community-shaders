@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -23,8 +24,12 @@ namespace cs::settings
 	using Float2 = std::array<float, 2>;
 	using Float3 = std::array<float, 3>;
 	using Color4 = std::array<float, 4>;
+	using Float8 = std::array<float, 8>;
+	template <class T>
+	concept FloatArray = std::same_as<T, Float2> || std::same_as<T, Float3> || std::same_as<T, Color4> || std::same_as<T, Float8>;
+
 	using StringList = std::vector<std::string>;
-	using Value = std::variant<bool, std::int64_t, std::uint64_t, float, double, std::string, Float2, Float3, Color4, StringList>;
+	using Value = std::variant<bool, std::int64_t, std::uint64_t, float, double, std::string, Float2, Float3, Color4, Float8, StringList>;
 
 	struct FieldView
 	{
