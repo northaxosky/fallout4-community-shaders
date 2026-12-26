@@ -16,6 +16,7 @@
 #include "RE/S/Sun.h"
 #include "RE/T/TESWeather.h"
 
+#include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/CinematicPass.h"
@@ -184,6 +185,8 @@ void cs::features::effects::SetPointer(const DMUI_PointerState& a_pointer)
 void Effects11::DrawSettings()
 {
 	Effects11Editor::GetSingleton().DrawLauncher();
+	cs::settings::SettingsEdit edit{ *this };
+	edit.Bind(live).Choice(&cs::features::effects::Settings::passes, { .label = "Preset passes" });
 }
 
 void Effects11::ToggleEnabled()
@@ -587,7 +590,7 @@ try {
 	winrt::com_ptr<ID3D11ShaderResourceView> clouds, terrain;
 	const auto* cloudSource = cs::features::CloudShadows::GetSingleton();
 	if (cloudSource->IsHealthy() && cloudSource->IsEnabled() && cloudSource->IsInjectionOperational() &&
-	    cs::engine::GetSkyReflectionCubeSRV())
+		cs::engine::GetSkyReflectionCubeSRV())
 		context->PSGetShaderResources(cs::render::kCloudShadowsSlot.first, 1, clouds.put());
 	const auto* terrainSource = cs::features::TerrainShadows::GetSingleton();
 	if (input.volume && terrainSource->IsHealthy() && terrainSource->IsEnabled() && terrainSource->IsInjectionOperational())
@@ -636,7 +639,11 @@ try {
 void Effects11::CaptureDrops()
 {
 	const auto frame = cs::render::GetFrameState().engineFrame;
-	if (dropRequest != frame || !IsEnabled() || !cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kEffects11))
+	if (dropRequest != frame || !IsEnabled())
+		return;
+	// A scene-only preview still needs the rain background, even with the game tonemap.
+	if (live.Get().UsesPost() ? !cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kEffects11) :
+								!WorldSettings::Get()->enableEffect)
 		return;
 	dropRequest = UINT64_MAX;
 	const cs::render::annotation::ScopedEvent event{ "Effects11::DropScene" };
@@ -687,7 +694,8 @@ void Effects11::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 	a_sink.Field("sky_updates", skyUpdates.load(std::memory_order_relaxed))
 		.Field("sky_updates_off_render_thread", skyUpdatesOffRenderThread.load(std::memory_order_relaxed))
 		.Field("sky_settings_frame", skySettingsFrame.load(std::memory_order_relaxed));
-	a_sink.Field("preset_ready", tonemapWanted.load(std::memory_order_acquire))
+	a_sink.Field("scene_active", WorldSettings::Get()->enableEffect)
+		.Field("preset_ready", tonemapWanted.load(std::memory_order_acquire))
 		.Field("preset_draws", presetDraws.load(std::memory_order_relaxed))
 		.Field("fallback_draws", fallbackDraws.load(std::memory_order_relaxed))
 		.Field("unfiltered_gamma_draws", gammaDraws.load(std::memory_order_relaxed));
@@ -736,7 +744,11 @@ void Effects11::CheckCommonData()
 		settingManager.SetTimeOfDayData(commonData.timeOfDay1, commonData.timeOfDay2);
 		settingManager.SetWeatherBlendFactors(effectManager.currentWeatherID, effectManager.previousWeatherID, commonData.weather[2]);
 
-		WorldSettings::Publish(frame, enableEffect, GetMainTargetRadianceLimit());
+		// Both halves use the same time and weather. The switch never changes the preset's INI.
+		if (live.Get().UsesScene())
+			WorldSettings::Publish(frame, enableEffect, GetMainTargetRadianceLimit());
+		else
+			WorldSettings::Clear();
 	}
 }
 
@@ -749,7 +761,7 @@ bool Effects11::WantsTonemapOwnership()
 	if (!effectManager.IsInitialized() || !effectManager.IsPresetLoaded())
 		return false;
 
-	return enableEffect && !effectManager.enbEffect.LeavesFrameToGame();
+	return enableEffect && live.Get().UsesPost() && !effectManager.enbEffect.LeavesFrameToGame();
 }
 
 bool Effects11::RenderTonemap(ID3D11DeviceContext* a_context)
