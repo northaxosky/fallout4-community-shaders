@@ -5,6 +5,7 @@
 #include <d3dcompiler.h>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 
 #include <DirectXTex.h>
 
@@ -1586,10 +1587,10 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 
 	// FO4: stock REACTOR's quad vertex shaders take SV_POSITION as their input, which the shared POSITION layout cannot feed. Such a
 	// pass gets the same quad under that semantic, and the shared layout is put back afterwards.
-	const auto [layouts, reflect] = positionLayoutCache.try_emplace(technique);
-	auto& positionLayouts = layouts->second;
-	if (reflect) {
-		positionLayouts.resize(techDesc.Passes);
+	auto layouts = positionLayoutCache.find(technique);
+	if (layouts == positionLayoutCache.end()) {
+		// Publish only a complete set. A null entry means the shared layout is valid.
+		std::vector<winrt::com_ptr<ID3D11InputLayout>> pending(techDesc.Passes);
 		for (UINT p = 0; p < techDesc.Passes; p++) {
 			auto* pass = technique->GetPassByIndex(p);
 			D3DX11_PASS_DESC passDesc{};
@@ -1606,11 +1607,16 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 					{ "SV_POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
 					{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 }
 				};
-				cs::engine::GetDevice()->CreateInputLayout(elements, 2, passDesc.pIAInputSignature, passDesc.IAInputSignatureSize, positionLayouts[p].put());
+				const auto hr = cs::engine::GetDevice()->CreateInputLayout(elements, 2, passDesc.pIAInputSignature, passDesc.IAInputSignatureSize, pending[p].put());
+				if (FAILED(hr))
+					throw std::runtime_error(std::format("{} pass {} could not create its SV_POSITION layout (0x{:08X}).",
+						GetName(), p, static_cast<uint32_t>(hr)));
 				break;
 			}
 		}
+		layouts = positionLayoutCache.emplace(technique, std::move(pending)).first;
 	}
+	const auto& positionLayouts = layouts->second;
 	const bool swapLayout = std::any_of(positionLayouts.begin(), positionLayouts.end(), [](const auto& a_layout) { return a_layout != nullptr; });
 	winrt::com_ptr<ID3D11InputLayout> sharedLayout;
 	if (swapLayout)
