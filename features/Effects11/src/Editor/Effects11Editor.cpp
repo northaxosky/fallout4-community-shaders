@@ -1554,9 +1554,10 @@ void Effects11Editor::ReloadShaders()
 	RefreshPresetPaths();
 	Util::ShaderPatches::Load();
 	Util::SettingsPatches::Load();
-	PresetManager::GetSingleton().ReloadActive();
-	dirty = false;
-	shaderReloadNeeded = false;
+	if (PresetManager::GetSingleton().ReloadActive()) {
+		dirty = false;
+		shaderReloadNeeded = false;
+	}
 }
 
 void Effects11Editor::RequestAction(PendingAction a_action)
@@ -1761,8 +1762,8 @@ void Effects11Editor::DrawPresetSelector()
 	{
 		const Util::DisableGuard disable(dirty);
 		if (Util::Button("Reload")) {
-			presetManager.ReloadActive();
-			shaderReloadNeeded = false;
+			if (presetManager.ReloadActive())
+				shaderReloadNeeded = false;
 			RefreshPresetPaths();
 		}
 	}

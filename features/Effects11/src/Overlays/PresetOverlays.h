@@ -8,8 +8,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "SettingManager.h"
 #include "OverlayTargets.h"
+#include "SettingManager.h"
 
 namespace Overlays
 {
@@ -34,6 +34,8 @@ namespace Overlays
 	public:
 		/** @brief The process-wide overlay manager. */
 		static Manager& GetSingleton();
+		/** @brief Keep the old bindings intact until the new shaders compile. */
+		Manager DetachForReload();
 
 		/** @brief Re-reads the active preset's list and overlay files and drops all stacks. Call before effects compile, so #define reads see them. */
 		void LoadFiles();

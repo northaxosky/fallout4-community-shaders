@@ -97,6 +97,15 @@ namespace Overlays
 		return it != list.active.end() ? static_cast<int>(it - list.active.begin()) : -1;
 	}
 
+	Manager Manager::DetachForReload()
+	{
+		Manager replacement;
+		replacement.seriesPath = seriesPath;
+		replacement.editTarget = editTarget;
+		replacement.generation = generation;
+		return std::exchange(*this, std::move(replacement));
+	}
+
 	void Manager::LoadFiles()
 	{
 		const auto newSeries = PresetManager::GetSingleton().GetENBSeriesPath();
