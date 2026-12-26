@@ -487,7 +487,7 @@ target("RuntimeShaderTests", function()
     add_deps("ShaderStage", "ShaderTestSupport")
     use_shader_test_cache()
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
-    add_files("tests/RuntimeShaderTests.cpp", "tests/GradingTests.cpp", "tests/WorldShaderTests.cpp", "tests/BorderTests.cpp")
+    add_files("tests/RuntimeShaderTests.cpp", "tests/GradingTests.cpp", "tests/WorldShaderTests.cpp", "tests/BorderTests.cpp", "tests/BloomTests.cpp")
     add_files("features/PostProcessing/src/GradePreset.cpp", "features/PostProcessing/src/PhysicalGlare.cpp", "features/PostProcessing/src/FlareConvolution.cpp",
               "features/PostProcessing/src/BokehMask.cpp", "src/Utils/Bitmap.cpp")
     add_sysincludedirs("extern/Streamline/external/json/include")
