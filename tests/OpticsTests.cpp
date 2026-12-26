@@ -27,6 +27,7 @@ namespace
 	namespace glass = PhysicalLensOptics;
 	using Path = std::filesystem::path;
 	using Pixel = std::array<float, 4>;
+	using Record = std::array<float, 8>;
 	using Pair = std::array<float, 2>;
 	using Half = std::array<std::uint16_t, 4>;
 	using Triple = std::array<double, 3>;
@@ -54,11 +55,11 @@ namespace
 		ComPtr<ID3D11UnorderedAccessView> uav;
 		UINT width, height;
 
-		Bands(ID3D11Device* device, UINT x, UINT y, DXGI_FORMAT format, UINT levels = 1) :
+		Bands(ID3D11Device* device, UINT x, UINT y, DXGI_FORMAT format, UINT levels = 1, UINT extra = 0) :
 			width(x), height(y)
 		{
 			D3D11_TEXTURE2D_DESC desc{ width, height, levels, 3, format, { 1, 0 }, D3D11_USAGE_DEFAULT,
-				D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS };
+				D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | extra };
 			Verify(device->CreateTexture2D(&desc, nullptr, &texture));
 			Verify(device->CreateShaderResourceView(texture.Get(), nullptr, &srv));
 			Verify(device->CreateUnorderedAccessView(texture.Get(), nullptr, &uav));
@@ -160,9 +161,9 @@ namespace
 		std::vector<float> values;
 	};
 
-	// Skyrim's composite uses b4 for diffraction. The Fallout 4 compiler
-	// reserves b4 for FrameBuffer, so only this reference uses Skyrim's FXC
-	// options and original include root. Verify the binding before drawing.
+	// Skyrim uses b4 for diffraction and b5 for beam channels. The FO4
+	// compiler reserves those slots, so compile these references with
+	// Skyrim's FXC options and verify their bindings before drawing.
 	struct SkyrimIncludes final : ID3DInclude
 	{
 		Path root;
@@ -188,19 +189,30 @@ namespace
 		HRESULT STDMETHODCALLTYPE Close(LPCVOID) override { return S_OK; }
 	};
 
-	ComPtr<ID3D11PixelShader> SkyrimComposite(ID3D11Device* device, const Path& root, bool flare)
+	ComPtr<ID3DBlob> SkyrimCode(const Path& root, const Path& file, const char* entry, bool vertex, const Defines& options)
 	{
 		SkyrimIncludes includes;
 		includes.root = root;
-		const auto file = root / "PostProcessing/Composite/composite.ps.hlsl";
-		const D3D_SHADER_MACRO defines[]{
-			{ "HAS_GLARE", "" }, { "HAS_PHYSICAL_LENS", "" }, { "ENABLE_LL", "" },
-			{ "PSHADER", "" }, { "WINPC", "" }, { "DX11", "" }, { flare ? "HAS_LENS_FLARE" : nullptr, "" }, {}
-		};
+		std::vector<D3D_SHADER_MACRO> macros;
+		for (const auto& [name, value] : options)
+			macros.push_back({ name, value });
+		macros.push_back({ vertex ? "VSHADER" : "PSHADER", "" });
+		macros.push_back({ "WINPC", "" });
+		macros.push_back({ "DX11", "" });
+		macros.push_back({});
 		ComPtr<ID3DBlob> code, errors;
-		if (FAILED(D3DCompileFromFile(file.c_str(), defines, &includes, "PSComposite", "ps_5_0",
+		if (FAILED(D3DCompileFromFile((root / file).c_str(), macros.data(), &includes, entry, vertex ? "vs_5_0" : "ps_5_0",
 				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors)))
-			throw std::runtime_error(errors ? static_cast<const char*>(errors->GetBufferPointer()) : "Skyrim PSComposite compile failed");
+			throw std::runtime_error(errors ? static_cast<const char*>(errors->GetBufferPointer()) : entry);
+		return code;
+	}
+
+	ComPtr<ID3D11PixelShader> SkyrimComposite(ID3D11Device* device, const Path& root, bool flare)
+	{
+		Defines options{ { "HAS_GLARE", "" }, { "HAS_PHYSICAL_LENS", "" }, { "ENABLE_LL", "" } };
+		if (flare)
+			options.emplace_back("HAS_LENS_FLARE", "");
+		const auto code = SkyrimCode(root, "PostProcessing/Composite/composite.ps.hlsl", "PSComposite", false, options);
 		ComPtr<ID3D11ShaderReflection> reflection;
 		Verify(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
 		D3D11_SHADER_INPUT_BIND_DESC binding{};
@@ -809,8 +821,8 @@ namespace
 			};
 			static_assert(sizeof(Job) == 32);
 			auto* device = commands.device;
-			using Record = std::array<float, 8>;
-			const Storage sources(device, std::vector<Record>{ { .25f, .125f, .0625f, 0, .5f, .5f, 0, 0 } });
+			Record light{ .25f, .125f, .0625f, 0, .5f, .5f, 0, 0 };
+			const Storage sources(device, std::vector<Record>{ light });
 			const Storage paths(device, std::vector<glass::GhostPath>{ path });
 			const Storage jobs(device, std::vector<Job>(glass::PathsPerSource + 1));
 			constexpr UINT vertices = glass::BeamDrawVertices;
@@ -845,8 +857,11 @@ namespace
 			};
 			anchors(3);
 			anchors(0);
-			Execute(expand.Get(), { nullptr, source, route, nullptr, nullptr, nullptr, plans.srv.Get() },
-				{ nullptr, nullptr, jobs.uav.Get(), nullptr, pupil.uav.Get() }, args, 32);
+			const auto expandGrid = [&] {
+				Execute(expand.Get(), { nullptr, source, route, nullptr, nullptr, nullptr, plans.srv.Get() },
+					{ nullptr, nullptr, jobs.uav.Get(), nullptr, pupil.uav.Get() }, args, 32);
+			};
+			expandGrid();
 			const auto job = jobs.Read<Job>(commands).front();
 			if (!std::isfinite(job.grid) || job.grid < 17 || job.grid > glass::Grid)
 				throw std::runtime_error("Plate grid outside the pupil buffer");
@@ -863,10 +878,13 @@ namespace
 			constexpr UINT plane = glass::PathsPerSource * 3 * glass::Vertices;
 			const Storage rays(device, std::vector<Pixel>(6 * plane)), bundles(device, std::vector<Record>(3));
 			const std::array<ID3D11ShaderResourceView*, 7> input{ nullptr, source, route, jobs.srv.Get(), pupil.srv.Get() };
-			Execute(traceBeams.Get(), input, { nullptr, rays.uav.Get() }, args);
-			Execute(shade.Get(), input, { nullptr, rays.uav.Get() }, args);
-			Execute(reduce.Get(), { rays.srv.Get(), source, route, jobs.srv.Get(), pupil.srv.Get() },
-				{ nullptr, nullptr, nullptr, nullptr, bundles.uav.Get() }, args, 48);
+			const auto traceGrid = [&] {
+				Execute(traceBeams.Get(), input, { nullptr, rays.uav.Get() }, args);
+				Execute(shade.Get(), input, { nullptr, rays.uav.Get() }, args);
+				Execute(reduce.Get(), { rays.srv.Get(), source, route, jobs.srv.Get(), pupil.srv.Get() },
+					{ nullptr, nullptr, nullptr, nullptr, bundles.uav.Get() }, args, 48);
+			};
+			traceGrid();
 			const auto nodes = rays.Read<Pixel>(commands);
 			const auto moments = bundles.Read<Record>(commands);
 			Save("plate-bundles", moments);
@@ -921,6 +939,238 @@ namespace
 				std::printf("Optics plate band %u grid %u raw %.12g flux %.12g coverage %.9g\n", c, grid, raw, flux, flux / raw);
 			}
 			Save("plate-rays", active);
+
+			const auto prepare = [&](float sigma) {
+				const float scale = sigma * p.focalLength / path.sensorMap[1];
+				const float dx = scale / p.outputWidth, dy = scale / p.outputHeight;
+				light[6] = dx * dx;
+				light[7] = dy * dy;
+				auto* ctx = commands.context;
+				ctx->UpdateSubresource(sources.data.Get(), 0, nullptr, light.data(), 0, 0);
+				ctx->UpdateSubresource(args, 0, nullptr, initial.data(), 0, 0);
+				commands.Constants(0, p);
+				Execute(pickJobs.Get(), { nullptr, source, route }, { nullptr, nullptr, jobs.uav.Get(), indirect.uav.Get() });
+				if (!sigma)
+					ctx->ClearUnorderedAccessViewUint(status.uav.Get(), std::array<UINT, 4>{}.data());
+				anchors(sigma ? 0 : 3);
+				expandGrid();
+				traceGrid();
+			};
+			RasterPlate(p, path, light, indirect, bundles, { rays.srv.Get(), source, route, jobs.srv.Get(), bundles.srv.Get() }, prepare);
+		}
+
+		void RasterPlate(glass::Parameters& p, const glass::GhostPath& path, const Record& light, const Storage& indirect,
+			const Storage& bundles, std::array<ID3D11ShaderResourceView*, 6> views, const auto& prepare)
+		{
+			constexpr auto file = "PostProcessing/PhysicalLensFlare/beam.hlsl";
+			const auto slot = skyrim ? 5u : 1u;
+			auto* device = commands.device;
+			// Skyrim binds the band at b5. FO4 reserves b5 for game data.
+			const auto code = [&](const char* name, bool vertex = false) {
+				Defines options;
+				if (vertex)
+					options.emplace_back("PHYSICAL_LENS_AREA_LAYERS", "1");
+				if (!skyrim)
+					options.emplace_back("b5", "b1");
+				const auto blob = skyrim ? SkyrimCode(root, file, name, vertex, options) :
+				                           Passes::Code(root, file, vertex ? "vs_5_0" : "ps_5_0", name, options);
+				ComPtr<ID3D11ShaderReflection> reflection;
+				Verify(D3DReflect(blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&reflection)));
+				D3D11_SHADER_INPUT_BIND_DESC binding{};
+				Verify(reflection->GetResourceBindingDescByName("GhostChannel", &binding));
+				if (binding.Type != D3D_SIT_CBUFFER || binding.BindPoint != slot)
+					throw std::runtime_error(std::string(name) + " used the wrong ghost channel slot");
+				return blob;
+			};
+			const auto vertex = code("VSMain", true);
+			ComPtr<ID3D11VertexShader> vs;
+			Verify(device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), nullptr, &vs));
+			const auto pixel = [&](const char* entry) {
+				const auto ps = code(entry);
+				ComPtr<ID3D11PixelShader> shader;
+				Verify(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &shader));
+				return shader;
+			};
+			const auto normal = pixel("PSMain"), violet = pixel("PSPackedViolet"), coarse = pixel("PSArea");
+			const auto indices = glass::BeamIndices();
+			const D3D11_BUFFER_DESC desc{ sizeof(indices), D3D11_USAGE_IMMUTABLE, D3D11_BIND_INDEX_BUFFER };
+			const D3D11_SUBRESOURCE_DATA init{ indices.data() };
+			ComPtr<ID3D11Buffer> index;
+			Verify(device->CreateBuffer(&desc, &init, &index));
+			D3D11_BLEND_DESC blend{};
+			auto& target = blend.RenderTarget[0];
+			target.BlendEnable = TRUE;
+			target.SrcBlend = target.DestBlend = target.SrcBlendAlpha = target.DestBlendAlpha = D3D11_BLEND_ONE;
+			target.BlendOp = target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+			ComPtr<ID3D11BlendState> additive;
+			Verify(device->CreateBlendState(&blend, &additive));
+			D3D11_RASTERIZER_DESC raster{};
+			raster.FillMode = D3D11_FILL_SOLID;
+			raster.CullMode = D3D11_CULL_NONE;
+			raster.DepthClipEnable = TRUE;
+			ComPtr<ID3D11RasterizerState> twoSided;
+			Verify(device->CreateRasterizerState(&raster, &twoSided));
+
+			// All four resolutions have a pixel centre exactly on the optical axis.
+			constexpr UINT width = 597, height = 341, size = width * height;
+			constexpr UINT nx = (width + 7) / 8, ny = (height + 7) / 8;
+			p.width = 2 * width - 1;
+			p.height = 2 * height - 1;
+			p.outputWidth = width;
+			p.outputHeight = height;
+			const Bands fine(device, width, height, DXGI_FORMAT_R32_FLOAT, 1, D3D11_BIND_RENDER_TARGET);
+			ComPtr<ID3D11RenderTargetView> channels[2];
+			for (UINT c = 0; c < 2; ++c) {
+				D3D11_RENDER_TARGET_VIEW_DESC slice{};
+				slice.Format = DXGI_FORMAT_R32_FLOAT;
+				slice.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+				slice.Texture2DArray = { 0, c, 1 };
+				Verify(device->CreateRenderTargetView(fine.texture.Get(), &slice, &channels[c]));
+			}
+			const Surface blue(device, width, height, DXGI_FORMAT_R32G32_FLOAT, D3D11_BIND_RENDER_TARGET);
+			const Surface red(device, width, height, DXGI_FORMAT_R32_FLOAT, 0);
+			const auto layer = [&](UINT div) { return Surface(device, width / div + 8, height / div + 8, rgba, D3D11_BIND_RENDER_TARGET); };
+			const Surface broad[]{ layer(4), layer(16), layer(64) };
+			const Storage tiles(device, std::vector<UINT>(nx * ny, 0x10001u));
+			// Known spectral transmission tests the PS slot independently of the VS.
+			const std::vector<Pixel> spectral(16 * 16, Pixel{ .75f, .5f, .25f, 1 });
+			const D3D11_SUBRESOURCE_DATA data{ spectral.data(), 16 * sizeof(Pixel) };
+			const Surface field(device, 16, 16, rgba, 0, &data);
+			views[5] = field.srv.Get();
+			ComPtr<ID3D11DeviceContext> ctx;
+			Verify(device->CreateDeferredContext(0, &ctx));
+			const auto bind = [&](UINT reg, UINT channel, UINT level) {
+				const UINT values[]{ channel, level, 0, 0 };
+				const D3D11_BUFFER_DESC cb{ sizeof(values), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER };
+				const D3D11_SUBRESOURCE_DATA source{ values };
+				ComPtr<ID3D11Buffer> band;
+				Verify(device->CreateBuffer(&cb, &source, &band));
+				ctx->VSSetConstantBuffers(reg, 1, band.GetAddressOf());
+				ctx->PSSetConstantBuffers(reg, 1, band.GetAddressOf());
+			};
+
+			const auto run = [&](std::string name, float sigma, UINT mask, UINT level) {
+				p.ghostDiffraction = sigma ? 0.f : .5f;
+				prepare(sigma);
+				const auto counts = indirect.Read<UINT>(commands);
+				if (counts[4] != 1 || counts[17] != (mask & 1) || counts[22] != (mask >> 1 & 1) || counts[27] != (mask >> 2 & 1))
+					throw std::runtime_error("Unexpected area dispatch for " + name);
+				ComPtr<ID3D11Buffer> params;
+				commands.context->CSGetConstantBuffers(0, 1, &params);
+				ctx->VSSetConstantBuffers(0, 1, params.GetAddressOf());
+				ctx->PSSetConstantBuffers(0, 1, params.GetAddressOf());
+				ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+				ctx->IASetIndexBuffer(index.Get(), DXGI_FORMAT_R16_UINT, 0);
+				ctx->VSSetShader(vs.Get(), nullptr, 0);
+				ctx->VSSetShaderResources(0, 6, views.data());
+				ctx->PSSetShaderResources(5, 1, field.srv.GetAddressOf());
+				ctx->PSSetSamplers(0, 1, border.GetAddressOf());
+				ctx->VSSetSamplers(0, 1, border.GetAddressOf());
+				ctx->OMSetBlendState(additive.Get(), nullptr, ~0u);
+				ctx->RSSetState(twoSided.Get());
+				const auto output = [&](ID3D11RenderTargetView* rtv, UINT x, UINT y) {
+					const D3D11_VIEWPORT viewport{ 0, 0, float(x), float(y), 0, 1 };
+					ctx->ClearRenderTargetView(rtv, Pixel{}.data());
+					ctx->RSSetViewports(1, &viewport);
+					ctx->OMSetRenderTargets(1, &rtv, nullptr);
+				};
+				const auto draw = [&](UINT c, UINT pass, UINT offset) {
+					bind(6 - slot, (c + 1) % 3, (pass + 1) % 4);  // Wrong but valid band in the unused slot.
+					bind(slot, c, pass);
+					ctx->DrawIndexedInstancedIndirect(indirect.data.Get(), offset);
+				};
+				for (UINT c = 0; c < 3; ++c) {
+					output(c == 2 ? blue.rtv.Get() : channels[c].Get(), width, height);
+					ctx->PSSetShader(c == 2 ? violet.Get() : normal.Get(), nullptr, 0);
+					draw(c, 0, 12);
+				}
+				ctx->PSSetShader(coarse.Get(), nullptr, 0);
+				for (UINT i = 0; i < 3; ++i) {
+					output(broad[i].rtv.Get(), broad[i].width, broad[i].height);
+					for (UINT c = 0; c < 3; ++c)
+						draw(c, i + 1, 64 + 20 * i);
+				}
+				ctx->OMSetRenderTargets(0, nullptr, nullptr);
+				ctx->CopySubresourceRegion(red.texture.Get(), 0, 0, 0, 0, fine.texture.Get(), 0, nullptr);
+				ID3D11ShaderResourceView* inputs[]{ indirect.srv.Get(), blue.srv.Get(), broad[0].srv.Get(), broad[1].srv.Get(), broad[2].srv.Get() };
+				ID3D11UnorderedAccessView* outputs[]{ fine.uav.Get(), tiles.uav.Get() };
+				ctx->CSSetShaderResources(0, 5, inputs);
+				ctx->CSSetSamplers(0, 1, border.GetAddressOf());
+				ctx->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
+				ctx->CSSetShader(area.Get(), nullptr, 0);
+				ctx->Dispatch(nx, ny, 1);
+				ComPtr<ID3D11CommandList> list;
+				Verify(ctx->FinishCommandList(FALSE, &list));
+				commands.context->ExecuteCommandList(list.Get(), TRUE);
+
+				const auto image = fine.Read<float>(commands);
+				const auto direct = red.Read<float>(commands.context);
+				const auto shortWave = blue.Read<Pair>(commands.context);
+				Save("beam-" + name, image);
+				std::vector<UINT> occupied(nx * ny, 0x10001u);
+				Triple sum{};
+				for (UINT i = 0; i < size; ++i) {
+					for (UINT c = 0; c < 3; ++c) {
+						const float value = image[c * size + i];
+						if (value < 0)
+							throw std::runtime_error("Negative beam energy");
+						sum[c] += value;
+						if (value > 0)
+							occupied[i % width / 8 + i / width / 8 * nx] |= 0x20000u;
+					}
+					if (!level) {
+						Expect(image[i], direct[i] + shortWave[i][1], 0, "Violet contribution to red");
+						Expect(image[2 * size + i], shortWave[i][0], 0, "Packed blue");
+						Expect(shortWave[i][1], shortWave[i][0] * path.spectrum[0][3], 1e-8, "Violet response");
+					} else if (direct[i] || shortWave[i] != Pair{})
+						throw std::runtime_error("Broad beam leaked into the fine target");
+				}
+				if (tiles.Read<UINT>(commands) != occupied || *std::min_element(sum.begin(), sum.end()) <= 0)
+					throw std::runtime_error("Missing beam or wrong occupancy mask for " + name);
+				const auto centre = size / 2;
+				std::printf("Optics beam %s b%u sigma %.0f mask %u sum %.9g %.9g %.9g centre %.9g %.9g %.9g\n",
+					name.c_str(), slot, sigma, mask, sum[0], sum[1], sum[2], image[centre], image[size + centre], image[2 * size + centre]);
+				if (!level) {
+					Save("beam-packed", shortWave);
+					const float axis[]{ direct[centre], image[size + centre], shortWave[centre][0] };
+					for (UINT c = 0; c < 3; ++c) {
+						const double power = path.sensorMap[2] * path.spectrum[c][2] * light[c];
+						const double gain = .5 + .5 * spectral[0][c];
+						Expect(axis[c], power * 36 * 24 / (16 * std::numbers::pi) * gain, 2e-6, "On-axis reflected density");
+					}
+				} else {
+					const auto raw = broad[level - 1].Read<Pixel>(commands.context);
+					Save("area-" + name, raw);
+					const auto& axis = raw[raw.size() / 2];
+					for (UINT c = 0; c < 3; ++c)
+						Expect(image[c * size + centre], axis[c], 1e-8, "Centred cubic reconstruction");
+					if (level > 1) {
+						// The broadest sources use a single normalised, truncated
+						// Gaussian. Evaluate its continuous value at the optical axis.
+						const auto moments = bundles.Read<Record>(commands);
+						Triple expected{};
+						for (UINT c = 0; c < 3; ++c) {
+							const auto& m = moments[c];
+							Expect(m[7], 1, 0, "Full moment weight");
+							const double x = m[0] * width * .5, y = m[1] * height * .5;
+							const double det = double(m[4]) * m[5] - double(m[6]) * m[6];
+							const double r2 = (m[5] * x * x + m[4] * y * y - 2 * m[6] * x * y) / det;
+							const double scale = (std::exp(-.5 * r2) - std::exp(-4.5)) / (1 - 5.5 * std::exp(-4.5));
+							expected[c] = light[c] * m[2] * m[3] * size * scale / (2 * std::numbers::pi * std::sqrt(det));
+						}
+						expected[0] += path.spectrum[0][3] * expected[2];
+						for (UINT c = 0; c < 3; ++c)
+							Expect(axis[c], expected[c], 2e-5 * expected[c], "On-axis broad beam");
+					}
+				}
+			};
+			run("fine", 0, 0, 0);
+			run("quarter", 4, 1, 1);
+			// The job requests both layers at sigma 64. Its integrated moment
+			// selects the second and suppresses the per-cell copy in the third.
+			run("middle", 64, 6, 2);
+			run("outer", 130, 4, 3);
 		}
 
 		// The spectral filter integrates 69 wavelengths per output pixel.
