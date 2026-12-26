@@ -2218,9 +2218,7 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		if (!effects.IsPresetLoaded())
 			return;
 		auto& stage = effects.enbEffect;
-		PORT_DIFFERS(stage.selectedTechniqueIndex == 0,
-			"T-047 Invalid technique lost the shader default. Earlier: TECHNIQUE=1.5 is not a whole number, so the technique marked UIDefault is "
-			"selected. Port: it is read as 1, the first technique.");
+		CHECK_MSG(stage.defaultTechniqueIndex == 1 && stage.selectedTechniqueIndex == 1, "TECHNIQUE=1.5 should preserve the marked default.");
 		CHECK_MSG(stage.techniqueDropdown.name == "Operator" && !stage.techniqueDropdown.visible, "The selector ignored its name or visibility.");
 		CHECK_MSG(std::ranges::any_of(stage.GetWarnings(), [](const std::string& a_warning) { return a_warning.contains("optional.png"); }), "A missing texture was not reported.");
 		CHECK_MSG(settings.GetValue<bool>("UseOriginalColorFilter", "EFFECT"), "A missing colour filter switch must preserve the game LUT.");
@@ -2237,7 +2235,7 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 		PORT_DIFFERS(Effect::GetVariableIniKey(*shade) == "Tone" && Effect::GetVariableIniKey(*other) == "Tone",
 			"T-054 Grouped or mixed-case controls did not reach the shader. Earlier: the controls are keyed Grade.Hue.Tone and Grade.Tone and read 0.5 and 0.8. Port: the group "
 			"markers of this fixture (an annotation spread over three lines, and two declarations on one line) are not matched, so both are keyed Tone and read 0.9.");
-		PORT_DIFFERS(mode->intValue == 3, "T-054 Mode=3x. Earlier: not a whole number, so the shader's 2 is kept. Port: read as 3.");
+		CHECK_MSG(mode->intValue == 2, "Mode=3x should keep the integer default.");
 		CHECK_MSG(!toggle->boolValue, "Toggle=nO was not read as false.");
 		const auto* active = Labelled(stage, "Active");
 		CHECK_MSG(active && active->isDefine && active->boolValue && !Logged(log, "Failed to parse value 'TrUe // define'"),
@@ -2250,6 +2248,17 @@ technique11 Second <string uiName="On"; bool uiDefault=true;> { PASS(ShadePS) }
 			CHECK(Activate("Mapping"));
 			TakeLog();
 		};
+		const auto selection = [&](const char* a_choice, const char* a_value, UINT a_technique, int a_mode) {
+			reopen(std::string("[enbeffect.fx]\r\nTECHNIQUE=") + a_choice + "\r\nMode=" + a_value + "\r\n");
+			const auto* selected = Control(stage, "Mode");
+			CHECK(stage.selectedTechniqueIndex == a_technique && selected && selected->intValue == a_mode);
+		};
+		selection("0", "-3", 0, -3);
+		selection("-12", "+4", 0, 4);
+		selection("999", "2147483648", 1, 2);
+		selection("1 // first", " 6 // decimal", 0, 6);
+		selection("1.5", "3x", 1, 2);
+		selection("1e2", "+-3", 1, 2);
 		reopen(run);
 		world.currentWeather = 0xAA;
 		world.previousWeather = 0;
