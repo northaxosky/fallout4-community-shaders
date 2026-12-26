@@ -21,7 +21,7 @@ Texture2DArray<float4> PostLens : register(t88);
 Texture2D<float4> PostGlare : register(t89);
 
 Texture3D<float4> GradingLUT : register(t62);
-Texture2D<float4> PostBloom : register(t63);
+#include "FO4/PostProcessing/Bloom.hlsli"
 StructuredBuffer<float> PostAdaptation : register(t64);
 
 // AutoExposureCB occupies c0-c2. Its padding holds the final bloom upsample.
@@ -72,16 +72,6 @@ float3 SampleBicubicCatmullRom(Texture2D<float4> tex, SamplerState samp, float2 
 
 	// The 4 corner taps have very small weights, skip for performance
 	return max(result, 0.0);
-}
-
-float3 SamplePostBloom(SamplerState samp, float2 uv)
-{
-	float3 color = 0;
-	float2 radius = SharedData::BufferDim.zw * PostRadius;
-	[unroll] for (int y = -1; y <= 1; ++y)
-		[unroll] for (int x = -1; x <= 1; ++x)
-			color += (1 << (!x + !y)) * 0.0625 * PostBloom.SampleLevel(samp, uv + float2(x, y) * radius, 0).rgb;
-	return color * PostMix;
 }
 
 float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 sceneUV, float exposure, float meterTarget, SamplerState linearClamp)
