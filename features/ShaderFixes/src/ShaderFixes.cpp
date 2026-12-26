@@ -1,11 +1,43 @@
 #include "ShaderFixes.h"
 
 #include "../../../package/Shaders/FO4/ShaderFixesFlags.h"
+#include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/SharedDataLayout.h"
 
+#include "RE/B/BSTextureDB.h"
+#include "RE/P/Precipitation.h"
+#include "RE/S/ShadowSceneNode.h"
+#include "RE/S/Sky.h"
+#include "RE/T/TES.h"
+#include "RE/T/TESWorldSpace.h"
+
 namespace cs::features
 {
+	namespace
+	{
+		struct SetWetnessEnvMap_Hook
+		{
+			// Re-setting the same worldspace passes no name, leaving the eye cube.
+			static void thunk(RE::Sky* a_this, const RE::BSFixedString& a_name)
+			{
+				const auto* tes = RE::TES::GetSingleton();
+				const auto* world = tes ? tes->worldSpace : nullptr;
+				func(a_this, world ? world->waterEnvMap.textureName : a_name);
+
+				// The engine waits forever on a cube that was already loaded and released.
+				auto* scene = engine::GetWorldShadowSceneNode();
+				if (!scene || !a_this->precip)
+					return;
+				RE::NiPointer<RE::NiTexture> cube;
+				RE::BSTextureDB::GetTextureFromHandle(cube, a_this->precip->wetnessEnvMapTexture);
+				if (cube)
+					scene->wetnessEnvMap = cube;
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
 	ShaderFixes* ShaderFixes::GetSingleton()
 	{
 		static ShaderFixes instance;
@@ -16,6 +48,8 @@ namespace cs::features
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this))
 			FailLoad("Shader Fixes shader contribution registration failed.");
+		else
+			stl::detour_thunk<SetWetnessEnvMap_Hook>(RE::ID::Sky::SetWetnessEnvMap);
 	}
 
 	void ShaderFixes::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
