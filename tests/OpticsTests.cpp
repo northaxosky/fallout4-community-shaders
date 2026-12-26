@@ -40,6 +40,12 @@ namespace
 			throw std::runtime_error(std::string(label) + " got " + std::to_string(actual) + ", expected " + std::to_string(expected));
 	}
 
+	bool OpticsOption(const wchar_t* key)
+	{
+		wchar_t option[2]{};
+		return GetEnvironmentVariableW(key, option, 2) == 1 && option[0] == L'1';
+	}
+
 	struct Bands
 	{
 		ComPtr<ID3D11Texture2D> texture;
@@ -47,10 +53,10 @@ namespace
 		ComPtr<ID3D11UnorderedAccessView> uav;
 		UINT width, height;
 
-		Bands(ID3D11Device* device, UINT x, UINT y, DXGI_FORMAT format) :
+		Bands(ID3D11Device* device, UINT x, UINT y, DXGI_FORMAT format, UINT levels = 1) :
 			width(x), height(y)
 		{
-			D3D11_TEXTURE2D_DESC desc{ width, height, 1, 3, format, { 1, 0 }, D3D11_USAGE_DEFAULT,
+			D3D11_TEXTURE2D_DESC desc{ width, height, levels, 3, format, { 1, 0 }, D3D11_USAGE_DEFAULT,
 				D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS };
 			Verify(device->CreateTexture2D(&desc, nullptr, &texture));
 			Verify(device->CreateShaderResourceView(texture.Get(), nullptr, &srv));
@@ -58,16 +64,17 @@ namespace
 		}
 
 		template <class T>
-		std::vector<T> Read(const Passes& commands) const
+		std::vector<T> Read(const Passes& commands, UINT level = 0) const
 		{
 			D3D11_TEXTURE2D_DESC desc{};
 			texture->GetDesc(&desc);
 			if (sizeof(T) != (desc.Format == rgba ? sizeof(Pixel) : sizeof(float)))
 				throw std::runtime_error("Unexpected optics array format");
-			Surface slice(commands.device, width, height, desc.Format, 0);
+			Surface slice(commands.device, width >> level, height >> level, desc.Format, 0);
 			std::vector<T> result;
 			for (UINT i = 0; i < 3; ++i) {
-				commands.context->CopySubresourceRegion(slice.texture.Get(), 0, 0, 0, 0, texture.Get(), i, nullptr);
+				commands.context->CopySubresourceRegion(slice.texture.Get(), 0, 0, 0, 0,
+					texture.Get(), D3D11CalcSubresource(level, i, desc.MipLevels), nullptr);
 				const auto layer = slice.Read<T>(commands.context);
 				result.insert(result.end(), layer.begin(), layer.end());
 			}
@@ -81,11 +88,23 @@ namespace
 		ComPtr<ID3D11ShaderResourceView> srv;
 		ComPtr<ID3D11UnorderedAccessView> uav;
 
-		template <class T>
-		Storage(ID3D11Device* device, const std::vector<T>& input, bool raw = false)
+		enum class Kind
 		{
+			Structured,
+			Raw,
+			Dispatch
+		};
+
+		template <class T>
+		Storage(ID3D11Device* device, const std::vector<T>& input, Kind kind = Kind::Structured)
+		{
+			const bool raw = kind != Kind::Structured;
 			D3D11_BUFFER_DESC desc{ UINT(sizeof(T) * input.size()), D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE };
 			desc.MiscFlags = raw ? D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS : D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+			if (kind == Kind::Dispatch) {
+				desc.MiscFlags |= D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
+				desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+			}
 			if (!raw) {
 				desc.StructureByteStride = sizeof(T);
 				desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
@@ -99,6 +118,14 @@ namespace
 				view.BufferEx.NumElements = desc.ByteWidth / 4;
 				view.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
 				Verify(device->CreateShaderResourceView(data.Get(), &view, &srv));
+				if (kind == Kind::Dispatch) {
+					D3D11_UNORDERED_ACCESS_VIEW_DESC out{};
+					out.Format = view.Format;
+					out.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+					out.Buffer.NumElements = view.BufferEx.NumElements;
+					out.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+					Verify(device->CreateUnorderedAccessView(data.Get(), &out, &uav));
+				}
 			} else {
 				Verify(device->CreateShaderResourceView(data.Get(), nullptr, &srv));
 				Verify(device->CreateUnorderedAccessView(data.Get(), nullptr, &uav));
@@ -110,7 +137,7 @@ namespace
 		{
 			D3D11_BUFFER_DESC source{};
 			data->GetDesc(&source);
-			if (sizeof(T) != source.StructureByteStride || source.ByteWidth % sizeof(T))
+			if (sizeof(T) != (source.StructureByteStride ? source.StructureByteStride : sizeof(UINT)) || source.ByteWidth % sizeof(T))
 				throw std::runtime_error("Unexpected optics buffer layout");
 			const D3D11_BUFFER_DESC desc{ source.ByteWidth, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ };
 			ComPtr<ID3D11Buffer> staging;
@@ -188,14 +215,14 @@ namespace
 	{
 		Passes commands;
 		Path root;
-		bool skyrim;
+		bool skyrim, hardware;
 		ComPtr<ID3D11SamplerState> border, clamp;
 		ComPtr<ID3D11ComputeShader> trace, area;
 		ComPtr<ID3D11PixelShader> composite, withFlare;
 		std::vector<Snapshot> images;
 
-		Optics(Passes test, Path shaders, bool reference) :
-			commands(test), root(std::move(shaders)), skyrim(reference)
+		Optics(Passes test, Path shaders, bool reference, bool realDevice) :
+			commands(test), root(std::move(shaders)), skyrim(reference), hardware(realDevice)
 		{
 			commands.context->ClearState();
 			commands.Triangle(root);
@@ -254,8 +281,8 @@ namespace
 			auto& values = images.emplace_back(Snapshot{ label, {} }).values;
 			values.reserve(pixels.size() * sizeof(T) / sizeof(float));
 			for (const auto& pixel : pixels) {
-				if constexpr (std::is_same_v<T, float>)
-					values.push_back(pixel);
+				if constexpr (std::is_arithmetic_v<T>)
+					values.push_back(float(pixel));
 				else
 					values.insert(values.end(), pixel.begin(), pixel.end());
 			}
@@ -406,6 +433,202 @@ namespace
 			ctx->CSSetShaderResources(1, 1, &clear);
 		}
 
+		Bands MaxDensity(const Bands& field, const std::vector<Pixel>& atlas)
+		{
+			constexpr auto file = "PostProcessing/PhysicalLensImaging/diffraction.cs.hlsl";
+			const auto build = commands.Compute(root, file, "BuildWaveMax");
+			const auto reduce = commands.Compute(root, file, "ReduceWaveMax");
+			Bands maxima(commands.device, 64, 64, DXGI_FORMAT_R32_FLOAT, 7);
+			ComPtr<ID3D11ShaderResourceView> input = field.srv;
+			for (UINT mip = 0; mip < 7; ++mip) {
+				const UINT size = 64 >> mip, groups = mip ? (size + 7) / 8 : size;
+				D3D11_UNORDERED_ACCESS_VIEW_DESC out{};
+				maxima.uav->GetDesc(&out);
+				out.Texture2DArray.MipSlice = mip;
+				ComPtr<ID3D11UnorderedAccessView> target;
+				Verify(commands.device->CreateUnorderedAccessView(maxima.texture.Get(), &out, &target));
+				Propagate(mip ? reduce.Get() : build.Get(), input.Get(), target.Get(), 3, groups, groups, 3);
+				const auto peak = maxima.Read<float>(commands, mip);
+				Save("peak-" + std::to_string(mip), peak);
+				// Every culling level must cover the maximum density of its full
+				// footprint. Compute this directly from the blue atlas channel.
+				std::vector<float> expected(peak.size());
+				for (UINT i = 0; i < atlas.size(); ++i) {
+					auto& v = expected.at(((i / 512) >> (mip + 3)) * size + ((i % 512) >> (mip + 3)));
+					v = std::max(v, atlas[i][2]);
+				}
+				if (peak != expected)
+					throw std::runtime_error("Wave culling lost a density maximum");
+				D3D11_SHADER_RESOURCE_VIEW_DESC next{};
+				maxima.srv->GetDesc(&next);
+				next.Texture2DArray.MostDetailedMip = mip;
+				next.Texture2DArray.MipLevels = 1;
+				Verify(commands.device->CreateShaderResourceView(maxima.texture.Get(), &next, input.ReleaseAndGetAddressOf()));
+			}
+			return maxima;
+		}
+
+		void ProjectSources(const Bands& field, const Bands& peaks, const Storage& kernel, lens::DiffractionParameters params)
+		{
+			constexpr auto file = "PostProcessing/PhysicalLensImaging/diffraction_sources.cs.hlsl";
+			const auto project = commands.Compute(root, file, "BuildWaveSources");
+			const auto classify = commands.Compute(root, file, "BuildWaveTiles");
+			const auto entry = hardware ? "BuildWaveTail" : "PointEmitter";
+			const auto source = hardware ? Path("PostProcessing/PhysicalLensImaging/diffraction_tail.cs.hlsl") :
+			                               Path(FO4CS_TEST_SHADER_DIR) / "OpticsEmitter.hlsl";
+			std::printf("Optics emitter %s via %s\n", skyrim ? "Skyrim" : "FO4", entry);
+			const auto scatter = commands.Compute(root, source, entry);
+			auto* ctx = commands.context;
+			auto* device = commands.device;
+			const auto execute = [&](ID3D11ComputeShader* cs, std::array<ID3D11ShaderResourceView*, 6> inputs,
+									 std::array<ID3D11UnorderedAccessView*, 4> outputs, ID3D11Buffer* args = nullptr) {
+				ctx->CSSetShaderResources(0, 6, inputs.data());
+				ctx->CSSetUnorderedAccessViews(0, args ? 1 : 4, outputs.data(), nullptr);
+				// Glare leaves a wrap sampler here. Restore the lens pass's border
+				// sampler before evaluating the point spread function.
+				if (args)
+					ctx->CSSetSamplers(0, 1, border.GetAddressOf());
+				ctx->CSSetShader(cs, nullptr, 0);
+				if (args)
+					ctx->DispatchIndirect(args, 0);
+				else
+					ctx->Dispatch(1, 1, 1);
+				inputs.fill(nullptr);
+				outputs.fill(nullptr);
+				ctx->CSSetUnorderedAccessViews(0, 4, outputs.data(), nullptr);
+				ctx->CSSetShaderResources(0, 6, inputs.data());
+			};
+
+			// Keep the 1080p optical scale on a small patch with a partial tile.
+			// The red map compresses x, the blue map is sheared and green is identity.
+			static_assert(cols <= 8 && rows <= 8);
+			params.imageWidth = w;
+			params.imageHeight = h;
+			const Bands map(device, 2, 2, rgba);
+			for (UINT band = 0; band < 3; ++band) {
+				std::array<Pixel, 4> points{};
+				for (UINT i = 0; i < 4; ++i) {
+					const float x = float(i % 2), y = float(i / 2);
+					const float u = band == 0 ? .25f + .5f * x : band == 1 ? x :
+					                                                         x + .25f * (y - .5f);
+					points[i] = { u, y, band == 0 ? .75f : band == 1 ? 1.f :
+																	   .5f,
+						0 };
+				}
+				ctx->UpdateSubresource(map.texture.Get(), band, nullptr, points.data(), 2 * sizeof(Pixel), 0);
+			}
+			constexpr float vx = 1.f / 16384, vy = vx / 2, covariance = vy / 2;
+			using Source = std::array<Pixel, 2>;
+			std::vector<Source> lights(16);
+			lights[0] = { Pixel{ .25f, .125f, .0625f, covariance }, Pixel{ .375f, .5f, vx, vy } };
+			lights[1] = lights[2] = lights[0];
+			lights[1][1][2] = .01f;  // Too broad for the finite-source approximation.
+			PhysicalLensOptics::Parameters optics{};
+			optics.width = w;
+			optics.height = h;
+			optics.maxSources = 2;  // Exclude the third light even though it is valid.
+			const auto weights = kernel.Read<Pixel>(commands);
+			const Storage sources(device, lights), projected(device, std::vector<Pixel>(16 * 7));
+			std::vector<Pixel> owners(64 * 36);
+			owners[18 * 64 + 24][2] = 1;
+			const Storage regions(device, owners), adaptation(device, std::vector<float>{ 4096 });
+			constexpr UINT count = cols * rows;
+			const Storage masks(device, std::vector<UINT>(count)), work(device, std::vector<UINT>(count));
+			const Storage dispatch(device, std::vector<UINT>(4), Storage::Kind::Dispatch);
+			const Bands image(device, w, h, DXGI_FORMAT_R32_FLOAT);
+			const auto illuminate = [&](const Storage& flags, const Storage& indices, const Storage& args) {
+				ctx->ClearUnorderedAccessViewFloat(image.uav.Get(), Pixel{}.data());
+				execute(scatter.Get(), { projected.srv.Get(), flags.srv.Get(), field.srv.Get(), indices.srv.Get(), args.srv.Get() },
+					{ image.uav.Get() }, args.data.Get());
+				return image.Read<float>(commands);
+			};
+
+			const auto run = [&](std::string name, bool mapped, bool automatic, float power) {
+				params.enabled = mapped ? 2.f : 1.f;
+				params.starburst[1] = power;
+				optics.autoExposure = automatic ? 1.f : 0.f;
+				commands.Constants(0, optics);
+				commands.Constants(1, std::array<Pixel, 3>{ Pixel{ 0, 0, .001f, 8192 }, Pixel{ 0, 1 }, Pixel{ 0, .125f } });
+				commands.Constants(2, params);
+				auto* camera = mapped ? map.srv.Get() : nullptr;
+				auto* average = automatic ? adaptation.srv.Get() : nullptr;
+				execute(project.Get(), { camera, sources.srv.Get(), nullptr, kernel.srv.Get(), peaks.srv.Get(), average },
+					{ projected.uav.Get() });
+				const auto output = projected.Read<Pixel>(commands);
+				Save("project-" + name, output);
+				for (UINT c = 0; c < 3; ++c) {
+					const auto& light = output[c * 2];
+					const auto& variance = output[c * 2 + 1];
+					const double scale = mapped ? (c == 0 ? 1.5 : c == 1 ? 1. :
+																		   .5) :
+					                              1.;
+					const double dx = mapped ? (c == 0 ? 4 * vx : c == 1 ? vx :
+																		   vx + vy / 16 - covariance / 2) :
+					                           vx;
+					Expect(light[0], (mapped && power > 0 && c == 0 ? .25 : .375) * w, .0001, "Projected x");
+					Expect(light[1], .5 * h, .0001, "Projected y");
+					Expect(light[2], lights[0][0][c] * w * h * power * weights[c * 4 + 3][2] * scale, .0001, "Projected flux");
+					Expect(light[3], power > 0 ? 1 : 0, 0, "Projected validity");
+					Expect(variance[0], power > 0 ? dx * w * w : 0, 1e-5, "Projected variance x");
+					Expect(variance[1], power > 0 ? vy * h * h : 0, 1e-5, "Projected variance y");
+					for (UINT i = 1; i < 16; ++i)
+						Expect(output[i * 7 + 2 * c][3], 0, 0, "Spurious projected source");
+				}
+
+				const UINT initial[]{ 0, 12, 0, 0 };
+				ctx->UpdateSubresource(dispatch.data.Get(), 0, nullptr, initial, 0, 0);
+				execute(classify.Get(), { nullptr, camera, projected.srv.Get(), regions.srv.Get(), peaks.srv.Get(), average },
+					{ nullptr, masks.uav.Get(), dispatch.uav.Get(), work.uav.Get() });
+				const auto tiles = masks.Read<UINT>(commands), args = dispatch.Read<UINT>(commands);
+				Save("tiles-" + name, tiles);
+				Save("dispatch-" + name, args);
+				std::vector<UINT> active;
+				UINT cores = 0;
+				for (UINT i = 0; i < count; ++i) {
+					if (tiles[i] & ~0x10001u)
+						throw std::runtime_error("Unexpected diffraction tile owner");
+					if (tiles[i] & 1u)
+						active.push_back(i);
+					cores += tiles[i] >> 16;
+				}
+				if ((power > 0) != (cores > 0) || (!power && !active.empty()) || args[0] != active.size() ||
+					args[1] != (power > 0 ? 12u : 3u) || args[2] != UINT(!active.empty()) || args[3] != active.size())
+					throw std::runtime_error("Incorrect diffraction dispatch");
+				// Atomic appends need not be in raster order.
+				auto order = work.Read<UINT>(commands);
+				order.resize(active.size());
+				std::sort(order.begin(), order.end());
+				if (order != active)
+					throw std::runtime_error("Indirect wave work list differs from mask");
+
+				const auto culled = illuminate(masks, work, dispatch);
+				Save("rays-" + name, culled);
+				// Recompute every tile without the visibility test. No omitted
+				// sample may exceed the shader's exposed radiance threshold.
+				std::vector<UINT> all(count);
+				for (UINT i = 0; i < count; ++i)
+					all[i] = i;
+				const auto dense = illuminate(Storage(device, std::vector<UINT>(count, 1)), Storage(device, all),
+					Storage(device, std::vector<UINT>{ count, 12, 1, count }, Storage::Kind::Dispatch));
+				Save("dense-" + name, dense);
+				double total = 0, lost = 0;
+				for (UINT i = 0; i < dense.size(); ++i) {
+					const auto tile = (i % w) / 16 + (i / w % h) / 16 * cols;
+					Expect(culled[i], tiles[tile] & 1 ? dense[i] : 0, 0, "Indirect tail");
+					total += culled[i];
+					lost = std::max(lost, double(std::abs(dense[i] - culled[i])) * (automatic ? .125 / 4096 : 1));
+				}
+				std::printf("Optics culling %s core %u tail %zu of %u energy %.12g omitted peak %.12g\n",
+					name.c_str(), cores, active.size(), count, total, lost);
+				if (lost > 1e-5 || (!automatic && (power > 0) != (total > 0)))
+					throw std::runtime_error("Diffraction tail energy or culling tolerance failed");
+			};
+			run("direct", false, false, .02f);
+			run("mapped", true, false, .02f);
+			run("dim", true, true, .02f);
+			run("off", true, false, 0);
+		}
+
 		// The spectral filter integrates 69 wavelengths per output pixel.
 		// Keep the larger cache test optional on the software device.
 		void Spectrum(const Bands& pupil, const Bands& scratch)
@@ -473,6 +696,7 @@ namespace
 						Expect(weights[4 * c + v][u], centre[v][u] / coreMass, 1e-6, "Spectral convolution");
 				std::printf("Optics spectrum band %u core %.12g tail %.12g scale %.12g\n", c, coreMass, tailMass, energy[2]);
 			}
+			ProjectSources(field, MaxDensity(field, atlas), kernel, params);
 		}
 
 		// Reproduce the single-spectrum part of the detailed pupil cache.
@@ -553,8 +777,7 @@ namespace
 			for (UINT i = 0; i < 4; ++i)
 				Expect(spectrum[(mid - 1 + i / 2) * n + mid - 1 + i % 2][1], sectors[i], 1e-6, "Pupil quadrant");
 			std::printf("Optics pupil area %.12g expected %.12g DC %.12g total %.12g\n", areaMeasured, areaExpected, dc, total);
-			wchar_t option[2]{};
-			if (GetEnvironmentVariableW(L"FO4CS_OPTICS_SPECTRUM", option, 2) == 1 && option[0] == L'1')
+			if (OpticsOption(L"FO4CS_OPTICS_SPECTRUM"))
 				Spectrum(b, a);
 		}
 
@@ -578,7 +801,12 @@ namespace
 			return total / pairs;
 		}
 
-		enum class Gate { Native, Full, Limited };
+		enum class Gate
+		{
+			Native,
+			Full,
+			Limited
+		};
 
 		std::vector<Pixel> Camera(const char* name, Bands& map, int preset, double fNumber, double focus, Gate gate = Gate::Native)
 		{
@@ -651,7 +879,7 @@ namespace
 			input.back() = { 3, 1 };
 			const D3D11_SUBRESOURCE_DATA initial{ input.data(), hw * sizeof(Pair) };
 			const Surface blue(commands.device, hw, hh, DXGI_FORMAT_R32G32_FLOAT, 0, &initial);
-			const Storage args(commands.device, std::vector<UINT>(32), true);
+			const Storage args(commands.device, std::vector<UINT>(32), Storage::Kind::Raw);
 			auto* ctx = commands.context;
 			ctx->ClearUnorderedAccessViewFloat(fine.uav.Get(), Pixel{}.data());
 			ID3D11ShaderResourceView* views[]{ args.srv.Get(), blue.srv.Get() };
@@ -831,9 +1059,20 @@ void CheckOptics(const std::filesystem::path& root)
 	using namespace cs::shader_test;
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> ctx;
-	Verify(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &ctx));
+	const bool hardware = OpticsOption(L"FO4CS_OPTICS_SPECTRUM") && OpticsOption(L"FO4CS_OPTICS_HARDWARE");
+	const auto driver = hardware ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP;
+	Verify(D3D11CreateDevice(nullptr, driver, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &ctx));
+	if (hardware) {
+		ComPtr<IDXGIDevice> dxgi;
+		ComPtr<IDXGIAdapter> adapter;
+		DXGI_ADAPTER_DESC desc{};
+		Verify(device.As(&dxgi));
+		Verify(dxgi->GetAdapter(&adapter));
+		Verify(adapter->GetDesc(&desc));
+		std::printf("Optics hardware adapter %ls (%04x:%04x)\n", desc.Description, desc.VendorId, desc.DeviceId);
+	}
 	const Passes commands{ device.Get(), ctx.Get() };
-	const auto actual = Optics(commands, root, false).Run();
+	const auto actual = Optics(commands, root, false, hardware).Run();
 	constexpr auto key = L"FO4CS_SKYRIM_SHADER_ROOT";
 	const auto size = GetEnvironmentVariableW(key, nullptr, 0);
 	if (!size)
@@ -844,7 +1083,7 @@ void CheckOptics(const std::filesystem::path& root)
 	path.resize(size - 1);
 	if (std::filesystem::equivalent(root, path))
 		throw std::runtime_error("Optics reference must be a separate Skyrim shader tree");
-	const auto original = Optics(commands, path, true).Run();
+	const auto original = Optics(commands, path, true, hardware).Run();
 	if (actual.size() != original.size() || actual.empty())
 		throw std::runtime_error("Optics image count differs");
 	bool mismatch = false;
@@ -859,7 +1098,8 @@ void CheckOptics(const std::filesystem::path& root)
 			peak = std::max(peak, std::abs(a.values[k] - b.values[k]));
 			changed += a.values[k] != b.values[k];
 		}
-		std::printf("Optics WARP %s vs Skyrim, %zu of %zu channels differ, peak %.9g\n", a.name.c_str(), changed, a.values.size(), peak);
+		std::printf("Optics %s %s vs Skyrim, %zu of %zu channels differ, peak %.9g\n",
+			hardware ? "hardware" : "WARP", a.name.c_str(), changed, a.values.size(), peak);
 		mismatch |= changed != 0;
 	}
 	if (mismatch)
