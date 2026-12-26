@@ -516,7 +516,7 @@ namespace
 		context->CSSetSamplers(0, 2, samplers);
 		context->CSSetShaderResources(0, 11, views);
 		for (const bool temporal : { false, true }) {
-			cs::shader_test::Defines flags{ { "SSGI_HISTORY", "" }, { "GI", "" } };
+			cs::shader_test::Defines flags{ { "SSGI_HISTORY", "" }, { "GI", "" }, { "THREE_QUARTER_RES", "" } };
 			if (temporal)
 				flags.emplace_back("TEMPORAL_DENOISER", "");
 			const auto shader = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Working.cs.hlsl", "main", flags);
@@ -547,6 +547,69 @@ namespace
 					++samples;
 				}
 			}
+			if (!temporal)
+				continue;
+
+			// At z=96 one working pixel is 24 world units. Give tap (4,3)
+			// a distinct history so a stationary lookup cannot pass by accident.
+			data.NDCToViewMul = { 2, -2, 0, 0 };
+			data.NDCToViewAdd = { -1, 1, 0, 0 };
+			data.DepthFadeRange = { 256, 512 };
+			data.DepthDisocclusion = .5f;
+			DirectX::XMStoreFloat4x4(&data.PrevInvViewMat, DirectX::XMMatrixIdentity());
+			passes.Constants(1, data);
+			std::vector<XMFLOAT3PK> previous(pitch * pitch, XMFLOAT3PK(96, .5f, .5f));
+			std::vector<std::uint8_t> ages(pitch * pitch, 4);
+			std::vector<std::uint16_t> occlusion(pitch * pitch, 16384);
+			previous[pitch + 6] = XMFLOAT3PK(512, .5f, .5f);
+			ages[3 * pitch + 4] = 8;
+			occlusion[3 * pitch + 4] = 49152;
+			const auto geometryIn = source(rgb, previous);
+			const auto ageIn = source(DXGI_FORMAT_R8_UNORM, ages);
+			const auto aoIn = source(DXGI_FORMAT_R16_UNORM, occlusion);
+			const auto shifted = source(DXGI_FORMAT_R16G16_FLOAT, std::vector<std::array<std::uint16_t, 2>>(pitch * pitch, { XMConvertFloatToHalf(.125f), 0 }));
+			Surface aoOut(device.Get(), pitch, pitch, DXGI_FORMAT_R16_UNORM, D3D11_BIND_UNORDERED_ACCESS);
+			const auto probe = [&](const char* name, bool moving, float previousOffset, float clipShift, float clipW, int expectedCount) {
+				render::FrameDataCB camera{};
+				camera.CameraViewInverse = data.PrevInvViewMat;
+				camera.CameraPosAdjust.x = 1024;
+				camera.CameraPreviousPosAdjust.x = 1024 + previousOffset;
+				auto& projection = camera.CameraPreviousViewProjUnjittered;
+				projection = data.PrevInvViewMat;
+				projection._13 = clipShift;
+				projection._43 = clipW;
+				projection._44 = 0;
+				passes.Constants(render::kFrameDataSlot, camera);
+				ID3D11ShaderResourceView* history[]{ geometryIn.srv.Get(), moving ? shifted.srv.Get() : motion.srv.Get(), ageIn.srv.Get(), aoIn.srv.Get() };
+				ID3D11UnorderedAccessView* targets[]{ radiance.uav.Get(), frames.uav.Get(), aoOut.uav.Get() };
+				context->ClearUnorderedAccessViewFloat(frames.uav.Get(), guard.data());
+				context->ClearUnorderedAccessViewFloat(aoOut.uav.Get(), guard.data());
+				context->CSSetShaderResources(3, 4, history);
+				context->CSSetUnorderedAccessViews(0, 3, targets, nullptr);
+				context->Dispatch(1, 1, 1);
+				ID3D11UnorderedAccessView* release[3]{};
+				context->CSSetUnorderedAccessViews(0, 3, release, nullptr);
+				const auto age = frames.Read<std::uint8_t>(context.Get());
+				const auto ao = aoOut.Read<std::uint16_t>(context.Get());
+				const auto expect = [&](int x, int y, int count, int value) {
+					const int i = y * pitch + x;
+					if (age[i] != count || std::abs(int(ao[i]) - value) > 1)
+						throw std::runtime_error(std::string("SSGI reprojection ") + name + " (" + std::to_string(x) + "," + std::to_string(y) +
+												 ") frames " + std::to_string(age[i]) + " AO " + std::to_string(ao[i]));
+					++samples;
+				};
+				expect(3, 3, expectedCount, moving ? 49152 : 16384);
+				if (moving) {
+					expect(5, 1, 1, 0);  // Previous depth lies behind the receiver.
+					expect(7, 3, 1, 0);  // Motion leaves the active rectangle.
+				}
+			};
+			probe("stationary surface", true, -24, 0, 1, 9);
+			probe("moving object", true, 0, 0, 1, 2);
+			// Invalid static projections fall back to raw motion, which is zero
+			// here. Using their projected UV would wrongly cap the age at two.
+			probe("outside frame", false, 0, 2, 1, 5);
+			probe("behind camera", false, 0, 0, -1, 5);
 		}
 		ID3D11ShaderResourceView* empty[11]{};
 		ID3D11SamplerState* none[2]{};
