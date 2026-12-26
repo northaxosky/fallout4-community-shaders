@@ -28,7 +28,7 @@ public:
 
 	std::string GetFeatureSummary() const override
 	{
-		return "Effects 11 loads ENBSeries-compatible FX post-processing. Install multiple presets under Data/F4SE/Plugins/CommunityShaders/Effects11/Presets/<Name>/ (each with enbseries.ini + enbseries/), or use a classic root/Data enbseries install as Legacy. Hotswap does not modify root files.";
+		return "Effects 11 runs ENBSeries-compatible shaders. In Data/F4SE/Plugins/CommunityShaders, use Effects11/Presets/<Name>/ for standalone presets or Presets/<Name>/ for unified packs. Legacy reads an existing enbseries installation in the game folder or Data. Switching presets leaves those files untouched.";
 	}
 
 	bool enableEffect = false;

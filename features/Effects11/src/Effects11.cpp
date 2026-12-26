@@ -322,7 +322,7 @@ void Effects11::OnD3D11Ready(IDXGIAdapter*, ID3D11Device*)
 	rayFrame = UINT64_MAX;
 	dropScene = {};
 	dropRequest = UINT64_MAX;
-	// FO4: F4CS has no preset packs, so the feature's own setting names the preset; without one the default stays.
+	// The stored ID distinguishes a unified pack from a standalone preset with the same name.
 	auto& presetManager = PresetManager::GetSingleton();
 	presetManager.DiscoverPresets();
 	selectedPreset = live.Get().preset;
