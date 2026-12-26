@@ -300,8 +300,11 @@ bool Effect::Load()
 		char choice[1024];
 		const auto length = overrides.ReadString(section.c_str(), "TECHNIQUE", "", choice, sizeof(choice), ini);
 		if (length && length < sizeof(choice) - 1) {
-			if (auto index = ParseControlInteger(choice))
-				selectedTechniqueIndex = static_cast<uint32_t>(std::clamp(*index, 1, static_cast<int>(uiTechniques.size())) - 1);
+			if (auto index = ParseControlInteger(choice)) {
+				const int number = *index < 0 ? 1 : *index;
+				const int offset = SupportsNoTechnique() ? 0 : 1;
+				selectedTechniqueIndex = static_cast<uint32_t>(std::clamp(number - offset, 0, static_cast<int>(uiTechniques.size()) - 1));
+			}
 		}
 	}
 
@@ -426,7 +429,7 @@ std::vector<std::pair<std::string, std::string>> Effect::SerializeValues() const
 			}
 		}
 	}
-	add("TECHNIQUE", std::to_string(selectedTechniqueIndex + 1u));
+	add("TECHNIQUE", std::to_string(selectedTechniqueIndex + (SupportsNoTechnique() ? 0u : 1u)));
 	return values;
 }
 
@@ -1127,6 +1130,17 @@ void Effect::LoadUITechniques()
 				uiTechniques.push_back({ techName, uiName });
 			}
 		}
+	}
+
+	// FO4: lens technique zero draws nothing, even with EnableLens on. Keep real techniques
+	// one-based on disk and preserve the existing fallback for a shader without UI annotations.
+	if (SupportsNoTechnique() && !techniques.empty()) {
+		if (uiTechniques.empty()) {
+			const auto& name = techniques.begin()->first;
+			uiTechniques.push_back({ name, name });
+		}
+		uiTechniques.insert(uiTechniques.begin(), UITechnique{ "", "None" });
+		++defaultIndex;
 	}
 
 	if (defaultIndex < uiTechniques.size())

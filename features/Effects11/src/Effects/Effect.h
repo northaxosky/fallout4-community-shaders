@@ -56,6 +56,7 @@ public:
 
 	// Technique selection
 	std::string GetSelectedTechnique() const;
+	virtual bool SupportsNoTechnique() const { return false; }
 
 	// Pure virtual methods for derived classes to implement
 	virtual std::string GetName() const = 0;
@@ -225,7 +226,7 @@ public:
 	};
 	TechniqueDropdownMeta techniqueDropdown;
 
-	// UI technique selection (indexed by uint, only includes annotated techniques)
+	// UI technique selection, including the optional None entry at index zero
 	std::vector<UITechnique> uiTechniques;
 	uint32_t selectedTechniqueIndex = 0;
 	uint32_t defaultTechniqueIndex = 0;  ///< The technique marked UIDefault, else the first
