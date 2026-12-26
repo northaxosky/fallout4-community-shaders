@@ -180,6 +180,7 @@ namespace
 		void CheckGIFilter();
 		void CheckGIPyramid(int quarters, const char* mode);
 		void CheckGIHistory();
+		void CheckGIBounds();
 
 		WorldInputs input;
 		Pixel technique{};
@@ -713,8 +714,154 @@ namespace
 		ID3D11ShaderResourceView* empty[11]{};
 		ID3D11SamplerState* none[2]{};
 		context->CSSetShaderResources(0, 11, empty);
+		CheckGIBounds();  // Uses the same point and linear clamp samplers.
 		context->CSSetSamplers(0, 2, none);
 		context->CSSetShader(nullptr, nullptr, 0);
+	}
+
+	void WorldFixture::CheckGIBounds()
+	{
+		using cs::shader_test::Surface;
+		using namespace DirectX::PackedVector;
+		using Pair = std::array<std::uint16_t, 2>;
+		using Luma = std::array<std::uint16_t, 4>;
+		constexpr UINT pitch = 16, width = 13, height = 11;
+		constexpr auto rgb = DXGI_FORMAT_R11G11B10_FLOAT, rg = DXGI_FORMAT_R16G16_FLOAT;
+		constexpr auto rgba = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		const auto source = [&](DXGI_FORMAT format, const auto& pixels) {
+			const D3D11_SUBRESOURCE_DATA initial{ pixels.data(), UINT(pitch * sizeof(pixels[0])) };
+			return Surface(device.Get(), pitch, pitch, format, 0, &initial);
+		};
+
+		// A front-facing plane at z=100 covers eight world units per full pixel.
+		// Extend its geometry beyond the crop so depth cannot hide a stale tap.
+		cs::features::ssgi::Constants data{};
+		data.TexDim = { float(pitch), float(pitch) };
+		data.RcpTexDim = { 1.f / pitch, 1.f / pitch };
+		data.FrameDim = { float(width), float(height) };
+		data.RcpFrameDim = { 1.f / width, 1.f / height };
+		data.NDCToViewMul = { 1.04f, -.88f, 0, 0 };
+		data.NDCToViewAdd = { -.52f, .44f, 0, 0 };
+		data.DepthFadeRange = { 256, 512 };
+		data.DepthDisocclusion = .2f;
+		data.MaxAccumFrames = 16;
+		data.BlurRadius = data.DistanceNormalisation = 2;
+		data.GIStrength = 1;
+		DirectX::XMStoreFloat4x4(&data.PrevInvViewMat, DirectX::XMMatrixIdentity());
+		passes.Constants(1, data);
+		render::FrameDataCB camera{};
+		camera.CameraViewInverse = data.PrevInvViewMat;
+		camera.CameraProj._11 = 2.f / data.NDCToViewMul.x;
+		camera.CameraProj._22 = -2.f / data.NDCToViewMul.y;
+		camera.CameraProj._33 = camera.CameraProj._43 = 1;
+		camera.CameraProj._34 = -1;
+		camera.CameraPreviousViewProjUnjittered = camera.CameraProj;
+		std::vector<std::uint16_t> depth(pitch * pitch, XMConvertFloatToHalf(100));
+		const D3D11_SUBRESOURCE_DATA plane{ depth.data(), UINT(pitch * sizeof(depth[0])) };
+		const D3D11_SUBRESOURCE_DATA levels[]{ plane, plane, plane };
+		const D3D11_TEXTURE2D_DESC desc{ pitch, pitch, 3, 1, DXGI_FORMAT_R16_FLOAT, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE };
+		ComPtr<ID3D11Texture2D> z;
+		ComPtr<ID3D11ShaderResourceView> depthView;
+		Check(device->CreateTexture2D(&desc, levels, &z));
+		Check(device->CreateShaderResourceView(z.Get(), nullptr, &depthView));
+		const auto normal = source(rg, std::vector<Pair>(pitch * pitch, { XMConvertFloatToHalf(.5f), XMConvertFloatToHalf(.5f) }));
+		const auto geometryIn = source(rgb, std::vector<XMFLOAT3PK>(pitch * pitch, XMFLOAT3PK(100, .5f, .5f)));
+		const auto scene = source(rgb, std::vector<XMFLOAT3PK>(pitch * pitch, XMFLOAT3PK(1, 1, 1)));
+		const auto ndc = source(DXGI_FORMAT_R32_FLOAT, std::vector<float>(pitch * pitch, .99f));
+		Surface light(device.Get(), pitch, pitch, rgb, D3D11_BIND_UNORDERED_ACCESS);
+		Surface frames(device.Get(), pitch, pitch, DXGI_FORMAT_R8_UNORM, D3D11_BIND_UNORDERED_ACCESS);
+		Surface occlusion(device.Get(), pitch, pitch, DXGI_FORMAT_R16_UNORM, D3D11_BIND_UNORDERED_ACCESS);
+		Surface luma(device.Get(), pitch, pitch, rgba, D3D11_BIND_UNORDERED_ACCESS);
+		Surface chroma(device.Get(), pitch, pitch, rg, D3D11_BIND_UNORDERED_ACCESS);
+
+		const auto run = [&](UINT quarters, const char* mode, float dx, float dy) {
+			const UINT w = width * quarters / 4, h = height * quarters / 4;
+			camera.CameraPreviousPosAdjust = { -8 * dx, 8 * dy, 0, 0 };
+			passes.Constants(render::kFrameDataSlot, camera);
+			const auto motion = source(rg, std::vector<Pair>(pitch * pitch, { XMConvertFloatToHalf(dx / width), XMConvertFloatToHalf(dy / height) }));
+			std::vector<std::uint8_t> ages(pitch * pitch, 14);
+			std::vector<std::uint16_t> ao(pitch * pitch, 49152);
+			std::vector<Luma> y(pitch * pitch, { XMConvertFloatToHalf(32), 0, 0, 0 });
+			std::vector<Pair> c(pitch * pitch, { XMConvertFloatToHalf(-8), XMConvertFloatToHalf(4) });
+			for (UINT row = 0; row < h; ++row) {
+				for (UINT col = 0; col < w; ++col) {
+					const auto i = row * pitch + col;
+					ages[i] = 8;
+					ao[i] = 16384;
+					y[i][0] = XMConvertFloatToHalf(i == 0 ? 2.f : 1.f);
+					c[i] = { XMConvertFloatToHalf(.25f), XMConvertFloatToHalf(-.125f) };
+				}
+			}
+			const auto ageIn = source(DXGI_FORMAT_R8_UNORM, ages);
+			const auto aoIn = source(DXGI_FORMAT_R16_UNORM, ao);
+			const auto yIn = source(rgba, y);
+			const auto cIn = source(rg, c);
+			for (int pass = 0; pass < 3; ++pass) {
+				const bool history = pass == 0, temporal = pass != 2;
+				const char* name = history ? "SSGI_HISTORY" : "SSGI_BLUR";
+				cs::shader_test::Defines flags{ { name, "" }, { "GI", "" } };
+				if (mode)
+					flags.emplace_back(mode, "");
+				if (temporal)
+					flags.emplace_back("TEMPORAL_DENOISER", "");
+				const auto shader = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Working.cs.hlsl", "main", flags);
+				ID3D11ShaderResourceView* historyInputs[]{ scene.srv.Get(), depthView.Get(), normal.srv.Get(), geometryIn.srv.Get(), motion.srv.Get(), ageIn.srv.Get(), aoIn.srv.Get(), yIn.srv.Get(), cIn.srv.Get(), nullptr, ndc.srv.Get() };
+				ID3D11ShaderResourceView* blurInputs[]{ depthView.Get(), normal.srv.Get(), ageIn.srv.Get(), yIn.srv.Get(), cIn.srv.Get() };
+				ID3D11UnorderedAccessView* historyOutputs[]{ light.uav.Get(), frames.uav.Get(), occlusion.uav.Get(), luma.uav.Get(), chroma.uav.Get() };
+				ID3D11UnorderedAccessView* blurOutputs[]{ frames.uav.Get(), luma.uav.Get(), chroma.uav.Get() };
+				constexpr Pixel guard{ 16, 8, 4, 1 };
+				for (auto* view : historyOutputs)
+					context->ClearUnorderedAccessViewFloat(view, guard.data());
+				context->CSSetShaderResources(0, history ? 11 : 5, history ? historyInputs : blurInputs);
+				context->CSSetUnorderedAccessViews(0, history ? 5 : 3, history ? historyOutputs : blurOutputs, nullptr);
+				context->CSSetShader(shader.Get(), nullptr, 0);
+				context->Dispatch(2, 2, 1);
+				ID3D11ShaderResourceView* empty[11]{};
+				ID3D11UnorderedAccessView* release[5]{};
+				context->CSSetShaderResources(0, 11, empty);
+				context->CSSetUnorderedAccessViews(0, 5, release, nullptr);
+
+				const auto age = frames.Read<std::uint8_t>(context.Get());
+				const auto mask = occlusion.Read<std::uint16_t>(context.Get());
+				const auto colors = luma.Read<Luma>(context.Get());
+				const auto hues = chroma.Read<Pair>(context.Get());
+				// At (0,0) only Poisson taps 0 and 7 project onto the plane.
+				// Both see unit luma, while the centre has luma two.
+				const auto gaussian = [](float r) { return std::exp(-.66f * r * r); };
+				const float scaleX = quarters == 3 ? float(w) / width : quarters * .25f;
+				const float scaleY = quarters == 3 ? float(h) / height : quarters * .25f;
+				const float corner = history ? 1.f + (1.f - dx * scaleX) * (1.f - dy * scaleY) :
+				                               1.f + 1.f / (1.f + gaussian(.6461146f) + gaussian(.8346850f));
+				for (UINT i = 0; i < pitch * pitch; ++i) {
+					const bool active = i % pitch < w && i / pitch < h;
+					const float value = XMConvertHalfToFloat(colors[i][0]);
+					const float co = XMConvertHalfToFloat(hues[i][0]), cg = XMConvertHalfToFloat(hues[i][1]);
+					bool valid = value == guard[0] && co == guard[0] && cg == guard[1];
+					if (active) {
+						valid = std::abs(co - .25f) < .001f && std::abs(cg + .125f) < .001f;
+						if (i == 0)
+							valid &= std::abs(value - corner) < .002f;
+						else if (history)
+							valid &= std::abs(value - 1) < .001f;
+						else
+							valid &= value >= .999f && value < 2;
+					}
+					if (!valid || age[i] != (active && temporal ? (history ? 9 : 8) : 255) ||
+						std::abs(int(mask[i]) - (active && history ? 16384 : 65535)) > 1)
+						throw std::runtime_error(std::string(name) + (temporal ? " temporal " : " spatial ") + (mode ? mode : "full") +
+												 " crop (" + std::to_string(i % pitch) + "," + std::to_string(i / pitch) + ") frames " + std::to_string(age[i]) +
+												 " AO " + std::to_string(mask[i]) + " luma " + std::to_string(value));
+					++samples;
+				}
+			}
+		};
+		// Half a working pixel of motion crosses both fractional edges at half
+		// scale and the bottom edge at quarter scale. Keep full and 3/4 as controls.
+		run(2, "HALF_RES", 1, 1);
+		run(1, "QUARTER_RES", 0, 2);
+		run(3, "THREE_QUARTER_RES", .25f, .25f);
+		run(4, nullptr, .25f, .25f);
 	}
 
 	void CheckLighting(WorldFixture& test)
