@@ -73,14 +73,28 @@ git log --no-merges --format="%h %s" <old pin>..<new pin> -- src/Features src/En
 - No test checks `numthreads`, dispatch shape, unlisted bindings or define meaning. Check every
   dispatch and bind site by hand.
 - NA means FO4 lacks the feature or the engine path. Cite the `docs\FEATURES.md` row.
+  The record also says whether FO4 should adopt it. The user decides on each such commit.
 - A fix pin may already carry a commit. `git log -- extern\community-shaders-shared` lists every
   pin.
 - A PORT lands with the sync. An NA or a divergence gets its line in `docs\FEATURES.md` or
   `docs\deviations\`.
 - Add a `docs\FEATURES.md` row for each new upstream feature. Delete each Pending row in
   `docs\deviations\` that the sync resolves.
-- For a long list, split the commits by area across parallel read-only subagents. Give each the
-  verdict rules above.
+- Rebase the sync on the FO4 default branch before the audit and again before landing. Recheck each
+  NA whose feature landed in between.
+- For a long list, run the audit with the Workflow tool.
+
+The workflow runs three phases on each batch of about 30 commits, split by area:
+
+1. **Audit.** One read-only agent gets the verdict rules above. It returns one record per commit:
+   sha, verdict, reason, adopt.
+2. **Second read.** A fresh agent gets the same rules and the batch's NA commits as sha and title
+   only. It reads each whole diff and returns the same record. It never sees the first one.
+3. **Settle.** One agent gets the commits whose verdict or adopt answer differs, with both records,
+   and decides each from the code.
+
+- The workflow fails when a listed sha has no record.
+- The ports stay outside the workflow. They edit overlapping files and share one build.
 
 ## 4. Land
 
