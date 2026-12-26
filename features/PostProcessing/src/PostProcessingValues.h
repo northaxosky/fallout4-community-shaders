@@ -66,6 +66,43 @@ namespace cs::features::post_processing
 		}
 	};
 
+	// Releasing a cached scene view does not discard the adaptation buffer.
+	struct SceneHistory
+	{
+		enum class MeterStep
+		{
+			Off,
+			Reset,
+			Advance,
+			Reuse
+		};
+
+		std::optional<unsigned> rendered, measured;
+
+		bool Cached(unsigned frame, bool meter) const noexcept
+		{
+			return rendered == frame && (measured == frame) == meter;
+		}
+
+		MeterStep Next(unsigned frame, bool meter, bool resized, bool cut) const noexcept
+		{
+			if (!meter)
+				return MeterStep::Off;
+			if (!resized && measured == frame)
+				return MeterStep::Reuse;
+			return resized || cut || !measured || *measured + 1 != frame ? MeterStep::Reset : MeterStep::Advance;
+		}
+
+		void Complete(unsigned frame, MeterStep step) noexcept
+		{
+			rendered = frame;
+			if (step == MeterStep::Off)
+				measured.reset();
+			else
+				measured = frame;
+		}
+	};
+
 	struct FocusFrame
 	{
 		unsigned number;
