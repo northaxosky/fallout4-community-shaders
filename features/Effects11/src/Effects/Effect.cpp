@@ -1,9 +1,11 @@
 #include "Effect.h"
 #include <REX/TScopeExit.h>
+#include <charconv>
 #include <cmath>
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 
@@ -27,6 +29,28 @@
 namespace
 {
 	auto* L = cs::log::Get("cs.feature.effects11");
+
+	// A malformed selection keeps the shader default. Win32 profile reads
+	// accept numeric prefixes, which can select a different technique.
+	std::optional<int> ParseControlInteger(std::string a_value)
+	{
+		PresetIni::StripComment(a_value);
+		const auto first = a_value.find_first_not_of(" \t\r\n");
+		if (first == a_value.npos)
+			return std::nullopt;
+		auto* begin = a_value.data() + first;
+		const auto* end = a_value.data() + a_value.find_last_not_of(" \t\r\n") + 1;
+		if (*begin == '+') {
+			++begin;
+			if (begin == end || *begin < '0' || *begin > '9')
+				return std::nullopt;
+		}
+		int value{};
+		const auto [ptr, ec] = std::from_chars(begin, end, value);
+		if (ec == std::errc{} && ptr == end)
+			return value;
+		return std::nullopt;
+	}
 
 	// FO4: the bytecode of identical preprocessed source is kept for the session, at most 32 entries
 	// and 16 MiB of source plus bytecode, so reloading a preset does not recompile it; the effect object is still created anew.
@@ -233,12 +257,11 @@ bool Effect::Load()
 	}
 
 	if (!uiTechniques.empty()) {
-		uint32_t techniqueFromIni = static_cast<uint32_t>(overrides.ReadInt(section.c_str(), "TECHNIQUE", selectedTechniqueIndex + 1, ini));
-		if (techniqueFromIni > 0) {
-			uint32_t maxIndex = static_cast<uint32_t>(uiTechniques.size() - 1);
-			selectedTechniqueIndex = (techniqueFromIni - 1 < maxIndex) ? (techniqueFromIni - 1) : maxIndex;
-		} else {
-			selectedTechniqueIndex = 0;
+		char choice[1024];
+		const auto length = overrides.ReadString(section.c_str(), "TECHNIQUE", "", choice, sizeof(choice), ini);
+		if (length && length < sizeof(choice) - 1) {
+			if (auto index = ParseControlInteger(choice))
+				selectedTechniqueIndex = static_cast<uint32_t>(std::clamp(*index, 1, static_cast<int>(uiTechniques.size())) - 1);
 		}
 	}
 
@@ -1291,9 +1314,11 @@ void Effect::LoadVariableFromString(UIVariable& uiVar, const std::string& value)
 			}
 			break;
 		case UIVariableType::Int:
-			uiVar.intValue = std::stoi(value);
-			if (uiVar.effectVariable)
-				uiVar.effectVariable->AsScalar()->SetInt(uiVar.intValue);
+			if (auto number = ParseControlInteger(value)) {
+				uiVar.intValue = *number;
+				if (uiVar.effectVariable)
+					uiVar.effectVariable->AsScalar()->SetInt(uiVar.intValue);
+			}
 			break;
 		case UIVariableType::Bool:
 			{
