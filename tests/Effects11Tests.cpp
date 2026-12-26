@@ -856,9 +856,11 @@ technique11 PostProcess2 { PASS(VerifyOriginal) }
 
 		const auto files = SyntheticFiles();
 		Write(PresetRoot("") / "enbseries" / "enbeffect.fx", "invalid shader");
-		Activate("");  // expected not to load, as the next check says
+		const auto goodEffect = effects.enbEffect.effect;
+		CHECK(!Activate(""));
 		TakeLog();
-		CHECK_MSG(!effects.IsPresetLoaded() && !Render(&scene).drawn, "Invalid shader accepted.");
+		CHECK_MSG(effects.IsPresetLoaded() && effects.enbEffect.effect == goodEffect && Render(&scene).drawn,
+			"A rejected shader lost the active effect.");
 		Write(PresetRoot("") / "enbseries" / "enbeffect.fx", files.at("enbeffect.fx"));
 
 		// UseOriginalPostProcessing: without ORIGINALPOSTPROCESS the game keeps the frame; with it that technique draws and the post pass still runs.
@@ -1368,9 +1370,8 @@ technique11 Draw { PASS(P) }
 			for (int i = 0; i < depth; ++i)
 				Write(root / "enbseries" / std::format("n{}.fxh", i), i + 1 < depth ? std::format("#include \"n{}.fxh\"\n", i + 1) : std::string("#define NESTED 1\n"));
 			Write(root / "enbseries" / "enbeffect.fx", "#include \"n0.fxh\"\n" + effect);
-			Activate("Edits");  // expected not to load, as the next check says
+			nested += Activate("Edits") ? "y" : "n";
 			TakeLog();
-			nested += effects.IsPresetLoaded() ? "y" : "n";
 		}
 		std::cout << "  20 to 33 nested includes load: " << nested << '\n';
 		PORT_DIFFERS(nested == "yyyyyyyyyyyynn", "X-001 include nesting. Earlier: 32 nested includes load. Port: 31 load, 32 do not.");
@@ -1674,23 +1675,25 @@ technique11 Second <string UIName="Enabled";> { PASS(Shade) }
 		CHECK_MSG(frame.drawn && Near(First(frame).r, 0.75f, 0.002f), "Restored include was not used again.");
 
 		Write(root / "enbseries" / "nested" / "options.fxh", "#error Broken preset during rescan\n");
-		Activate("Controls");  // expected not to load, as the next check says
+		const auto lastWorking = stage.effect;
+		CHECK(!Activate("Controls"));
 		TakeLog();
 		frame = Render(&scene);
-		PORT_DIFFERS(!effects.IsPresetLoaded() && !frame.drawn,
-			"T-072, T-073 A reload that fails. Earlier: the preset that was running keeps drawing. Port: the chain is unloaded and the game draws "
-			"until a reload succeeds.");
+		CHECK_MSG(effects.IsPresetLoaded() && frame.drawn && stage.effect == lastWorking && Near(First(frame).r, 0.75f, 0.002f),
+			"T-072, T-073 A broken include must leave the previous shaders drawing.");
+		CHECK(!PresetManager::GetSingleton().GetSwitchError().empty());
+		CHECK(Near(settings.GetInterpolatedTimeOfDayValue("Amount", "LENS"), 2.0f, 1e-4f));
 		Write(root / "enbseries" / "nested" / "options.fxh", options);
 		CHECK(Activate("Controls"));
 		TakeLog();
-		CHECK_MSG(effects.IsPresetLoaded() && Render(&scene).drawn, "Fixed preset did not replace the old host.");
+		CHECK_MSG(effects.IsPresetLoaded() && stage.effect != lastWorking && Render(&scene).drawn, "Fixed preset did not replace the old host.");
 
 		Write(UserOverrides("Controls"), saved + "[enbeffect.fx]\r\nprofile=42\r\n");
-		Activate("Controls");  // expected not to load, as the next check says
+		const auto restored = stage.effect;
+		CHECK(!Activate("Controls"));
 		TakeLog();
-		PORT_DIFFERS(!effects.IsPresetLoaded(),
-			"T-077 Bad define replaced the working preset. Earlier: a define value that does not compile (Profile=42) is refused when saved and the "
-			"running preset stays. Port: it is saved, and the next load fails and leaves the game drawing.");
+		CHECK_MSG(effects.IsPresetLoaded() && stage.effect == restored && Render(&scene).drawn,
+			"T-077 A bad define on disk must leave the last working shaders loaded.");
 		fs::remove(UserOverrides("Controls"));
 		CHECK(Activate("Controls"));
 		TakeLog();
@@ -2260,7 +2263,9 @@ technique11 Draw { PASS(P) }
 					  effects.enbEffect.GetFilePath() == series / "enbeffect.fx",
 			"Nested and root FX were mixed.");
 		Write(series / "enbeffect.fx", "#error No fallback to the loose shader\n");
-		CHECK(!Activate("RootFX") && !effects.IsPresetLoaded());
+		const auto nestedShader = effects.enbEffect.effect;
+		CHECK(!Activate("RootFX") && effects.IsPresetLoaded() && effects.enbEffect.effect == nestedShader);
+		CHECK_MSG(Near(First(Render(&scene)).r, 0.25f), "A failed reload selected the loose shader.");
 		TakeLog();
 		fs::remove(root.parent_path() / "outside.fxh");
 		RemovePreset("RootFX");
