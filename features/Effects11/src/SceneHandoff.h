@@ -16,6 +16,10 @@ namespace E11Handoff
 		Count
 	};
 
+	/** @brief Runtime ownership shared by the feature, the preset selector and the editor. */
+	bool IsHandedOff(Feature feature);
+	void SetHandedOff(Feature feature, bool value);
+
 	/** @brief The feature's CS short name, which is also its sceneControl manifest key. */
 	std::string_view GetShortName(Feature feature);
 	/** @brief The feature with this CS short name, or null when Effects 11 does not replace it. */

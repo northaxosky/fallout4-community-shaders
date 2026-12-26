@@ -1,14 +1,16 @@
 #include "SceneHandoff.h"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <cassert>
 #include <nlohmann/json.hpp>
-
-#include "Effects11.h"
 
 namespace E11Handoff
 {
 	namespace
 	{
+		std::array<std::atomic_bool, static_cast<size_t>(Feature::Count)> activeHandoffs{};
 		constexpr std::array<std::string_view, static_cast<size_t>(Feature::Count)> kShortNames{
 			"ImageBasedLighting",
 			"CloudShadows"
@@ -28,13 +30,18 @@ namespace E11Handoff
 			E11Setting{ Feature::CloudShadows, "CLOUDSHADOWS", {} },
 			E11Setting{ Feature::CloudShadows, "EFFECT", "EnableCloudShadows" },
 		};
+	}
 
-		/** @brief Whether CS replaces this feature's E11 settings. */
-		bool ReplacesE11Settings(Feature feature)
-		{
-			// FO4: F4CS features are singletons, and there is no Procedural Aurora to make an exception for.
-			return Effects11::GetSingleton()->IsHandedOff(feature);
-		}
+	bool IsHandedOff(Feature feature)
+	{
+		assert(feature < Feature::Count);
+		return activeHandoffs[static_cast<size_t>(feature)].load(std::memory_order_relaxed);
+	}
+
+	void SetHandedOff(Feature feature, bool value)
+	{
+		assert(feature < Feature::Count);
+		activeHandoffs[static_cast<size_t>(feature)].store(value, std::memory_order_relaxed);
 	}
 
 	std::string_view GetShortName(Feature feature)
@@ -55,7 +62,7 @@ namespace E11Handoff
 	bool IsE11SettingHandedOff(std::string_view category, std::string_view key)
 	{
 		return std::ranges::any_of(kE11Settings, [&](const E11Setting& setting) {
-			return setting.category == category && (setting.key.empty() || setting.key == key) && ReplacesE11Settings(setting.feature);
+			return setting.category == category && (setting.key.empty() || setting.key == key) && IsHandedOff(setting.feature);
 		});
 	}
 
@@ -63,7 +70,7 @@ namespace E11Handoff
 	{
 		auto manifest = nlohmann::json::object();
 		for (size_t i = 0; i < kShortNames.size(); ++i) {
-			if (Effects11::GetSingleton()->IsHandedOff(static_cast<Feature>(i)))
+			if (IsHandedOff(static_cast<Feature>(i)))
 				manifest[std::string(kShortNames[i])] = true;
 		}
 		return manifest;
@@ -77,7 +84,7 @@ namespace E11Handoff
 				const auto entry = sceneControl.find(std::string(kShortNames[i]));
 				handedOff = entry != sceneControl.end() && entry->is_boolean() && entry->get<bool>();
 			}
-			Effects11::GetSingleton()->SetHandedOff(static_cast<Feature>(i), handedOff);
+			SetHandedOff(static_cast<Feature>(i), handedOff);
 		}
 	}
 }
