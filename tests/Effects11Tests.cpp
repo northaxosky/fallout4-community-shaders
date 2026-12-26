@@ -1446,6 +1446,54 @@ technique11 Draw { PASS(P) }
 		ResetWorld();
 	}
 
+	void TestDrawFailures()
+	{
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		const auto scene = Flat(8, .25f);
+		// Force the alternate quad layout to fail. Both the first draw and a retry
+		// must decline the frame, even if an earlier pass used a valid layout.
+		const std::string incompatible = R"(
+float4 Quad(float3 p : SV_POSITION, float2 uv : TEXCOORD0, float3 n : NORMAL) : SV_Position {
+	return float4(p + n * uv.x, 1);
+}
+float4 White() : SV_Target { return 1; }
+technique11 Draw {
+	pass BadInput { SetVertexShader(CompileShader(vs_5_0, Quad())); SetPixelShader(CompileShader(ps_5_0, White())); }
+}
+)";
+		WritePreset("DrawFailures", "[GLOBAL]\nUseEffect=true\n", { { "enbeffect.fx", incompatible } });
+		CHECK(Activate("DrawFailures"));
+		CHECK(effects.enbEffect.IsCompiled());
+		CHECK_MSG(!Render(&scene).drawn, "An incompatible SV_POSITION layout counted as a draw.");
+		CHECK_MSG(!Render(&scene).drawn, "An invalid input layout was cached as the shared layout.");
+		RemovePreset("DrawFailures");
+
+		const std::string valid = std::string(CommonFxh) + R"(
+float4 P() : SV_Target { return .5; }
+technique11 Draw { PASS(P) }
+)";
+		WritePreset("CopyFailures", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableDithering=true\n", { { "enbeffect.fx", valid } });
+		CHECK(Activate("CopyFailures"));
+		CHECK(Render(&scene).drawn);
+		// A default-usage buffer cannot be mapped for a CPU write-discard.
+		D3D11_BUFFER_DESC desc{};
+		desc.ByteWidth = 16;
+		desc.Usage = D3D11_USAGE_DEFAULT;
+		desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		winrt::com_ptr<ID3D11Buffer> buffer;
+		winrt::check_hresult(GetWorld().device->CreateBuffer(&desc, nullptr, buffer.put()));
+		const auto original = effects.ditherConstantBuffer;
+		effects.ditherConstantBuffer = buffer;
+		CHECK_MSG(!Render(&scene).drawn, "A failed dither upload left the output marked valid.");
+		effects.ditherConstantBuffer = nullptr;
+		CHECK_MSG(!Render(&scene).drawn, "The final copy ran without its constants.");
+		effects.ditherConstantBuffer = original;
+		CHECK_MSG(Render(&scene, nullptr, nullptr, nullptr, true).drawn, "A failed copy prevented a same-frame retry.");
+		RemovePreset("CopyFailures");
+		ResetWorld();
+	}
+
 	void TestStageHistory()
 	{
 		ResetWorld();
@@ -3297,6 +3345,7 @@ int main(int a_argc, char** a_argv)
 		{ "overrides", [] { TestOverrides(); } },
 		{ "histories", [] { TestHistory(); } },
 		{ "stage histories", [] { TestStageHistory(); } },
+		{ "draw failures", [] { TestDrawFailures(); } },
 		{ "controls", [] { TestControls(); } },
 		{ "climate", [] { TestClimate(); } },
 		{ "dither", [] { TestDither(); } },
