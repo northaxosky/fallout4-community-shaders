@@ -30,6 +30,6 @@
 | Divergence | The toggle hotkey changes the post-processing mode | It turns the preset's `UseEffect` around until it is pressed again or `UseEffect` changes, without changing or saving it | F4CS has no such mode |
 | Pending | Sky, cloud, fog, ambient, point-light, sun, sprite, particle, fire and water controls, and volumetric rays | Shown in the editor and published in b6 `enbSettings`, not applied | Their consumers in FO4's lighting, sky and water shaders are not ported |
 | Pending | All of `enbSettings` is published | The scattering color and dust tint, the billboard sizes with the sun disc terms, and the volumetric light scale and color read zero | The sun color grade is not ported, how FO4 keeps the billboard bounds is unknown, and it has no volumetric lighting |
-| Pending | `[RAIN]` keys | Not usable | Real Rain is not ported |
+| Divergence | `[RAIN]` keys use Real Rain | The editor controls FO4 exterior drops through the scene preset and effect shaders | Interior scenes suppress drops. Overlay locks and preset handoff still apply |
 | Pending | Adapted luminance published to the engine | Not published | No typed FO4 target is known |
 | Pending | Presets page, preset export and handing settings back to CS features | The feature page selects, rescans and reloads presets | FO4 has no unified preset catalog |
