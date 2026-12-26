@@ -62,9 +62,7 @@ void PresetOverrides::Load(const std::filesystem::path& a_path, const std::files
 	for (std::string line; std::getline(file, line);) {
 		if (line.starts_with("\xEF\xBB\xBF"))
 			line.erase(0, 3);
-		const auto comment = line.find("//");
-		if (comment != line.npos && (comment == 0 || line[comment - 1] == ' ' || line[comment - 1] == '\t'))
-			line.erase(comment);
+		PresetIni::StripComment(line);
 		line = Trim(line.substr(0, line.find(';')));
 		if (line.empty() || line.starts_with('#'))
 			continue;

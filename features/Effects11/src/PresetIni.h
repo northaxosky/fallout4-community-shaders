@@ -16,6 +16,15 @@ class PresetIni
 public:
 	explicit PresetIni(const std::filesystem::path& a_path);
 
+	static void StripComment(std::string& text)
+	{
+		const auto start = text.find("//");
+		if (start != text.npos && (!start || text[start - 1] == ' ' || text[start - 1] == '\t')) {
+			text.erase(start);
+			text.erase(text.find_last_not_of(" \t") + 1);
+		}
+	}
+
 	const std::filesystem::path& GetPath() const { return path; }
 
 	/** @brief The section names in file order; a repeated name is listed once, as only its first section is read. */
