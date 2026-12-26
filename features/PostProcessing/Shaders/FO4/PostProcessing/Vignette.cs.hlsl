@@ -6,6 +6,7 @@ RWTexture2D<float4> Output : register(u0);
 cbuffer VignetteCB : register(b1)
 {
 	float4 Lens;
+	float2 InverseSize;
 };
 
 [numthreads(8, 8, 1)] void main(uint3 tid : SV_DispatchThreadID) {
@@ -14,6 +15,6 @@ cbuffer VignetteCB : register(b1)
 	if (any(tid.xy >= size))
 		return;
 
-	float2 uv = (float2(tid.xy) + 0.5) / float2(size);
+	float2 uv = (float2(tid.xy) + 0.5) * InverseSize;
 	Output[tid.xy] = float4(Scene[tid.xy].rgb * VignetteFactor(uv, Lens.xyz), 1.0);
 }

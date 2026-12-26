@@ -32,7 +32,7 @@ namespace cs::features::post_processing
 		// FO4 allocates only the mip levels consumed by the blur. Separate SRVs keep
 		// the source level out of the UAV binding for the next dispatch.
 		levels = {};
-		blurMip = render::MipChainLength(a_width, a_height, kBlurMip + 1) - 1;
+		blurMip = LocalExposureMip(a_width, a_height);
 		for (UINT i = 0; i <= blurMip; ++i)
 			levels[i] = render::CreateComputeTexture(std::max(1u, a_width >> i), std::max(1u, a_height >> i), DXGI_FORMAT_R16_FLOAT, std::format("LocalExposure/Log{}", i));
 
