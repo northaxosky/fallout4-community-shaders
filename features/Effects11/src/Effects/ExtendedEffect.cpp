@@ -471,18 +471,16 @@ bool ExtendedEffect::SaveWeatherOverrides()
 	std::erase_if(dirtyWeatherFiles, [&](const auto& a_file) {
 		const auto& [fileName, dirtyKeys] = a_file;
 		std::filesystem::path filePath = PresetManager::GetSingleton().GetENBSeriesPath() / fileName;
-		bool written = true;
+		std::vector<PresetEdit> edits;
 		for (const auto& [key, sourceWeatherID] : dirtyKeys) {
 			auto valuesIt = weatherData.find(sourceWeatherID);
 			if (valuesIt == weatherData.end())
 				continue;
 			auto it = valuesIt->second.find(key);
-			if (it != valuesIt->second.end() && !overrides.WriteString(section.c_str(), key.c_str(), it->second.c_str(), filePath)) {
-				L->warn("[EFFECTS11] Failed to write key '{}' to weather file '{}'", key, Util::PathHelpers::ToUtf8(filePath));
-				written = false;
-			}
+			if (it != valuesIt->second.end())
+				edits.emplace_back(section, key, it->second);
 		}
-		written &= overrides.Save();
+		const bool written = overrides.Save(filePath, edits);
 		if (written)
 			L->info("[EFFECTS11] Saved {} weather override(s) to '{}' for effect '{}'", dirtyKeys.size(), Util::PathHelpers::ToUtf8(filePath), GetName());
 		return written;
