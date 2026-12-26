@@ -213,9 +213,6 @@ public:
 
 	bool performanceMode = false;
 
-	// Execute a single effect with perf events and common variable setup
-	void ExecuteEffect(EffectBase& effect, uint32_t enableSettingID = 0xFFFFFFFF);
-
 	// Texture copy using pixel shader
 	/** @return false if nothing was drawn. A custom shader can supply its own b0 in place of the dither parameters. */
 	bool CopyTexture(ID3D11ShaderResourceView* source, ID3D11RenderTargetView* destination, bool dither = true,
@@ -245,14 +242,16 @@ private:
 	bool WillEffectRun(EffectBase& effect, uint32_t enableSettingID);
 	/** @brief Sizes textureOriginal and textureOutput to the validated cinematic scene. */
 	bool CreateSceneTextures(const D3D11_TEXTURE2D_DESC& sceneDesc, bool& a_resized);
+	using StageList = std::array<std::pair<EffectBase*, uint32_t>, 7>;
 	/** @brief Every preset effect with its [EFFECT] enable setting, in execution order. */
-	std::array<std::pair<EffectBase*, uint32_t>, 7> Stages();
+	StageList Stages();
+	void ExecuteEffect(EffectBase& effect);
 	/** @brief Whether an effect that will run this frame binds the camera matrices. */
 	bool NeedsCamera();
 	/** @brief The game's bloom, copied with its last active texels extended when the game renders it into part of its texture. */
 	ID3D11ShaderResourceView* PadGameBloom(ID3D11ShaderResourceView* a_bloom);
-	/** @brief Clears the side targets and the adaptation and depth of field histories. */
-	void ResetHistory();
+	/** @brief Clear all histories on a camera cut, or just the resources written by a changed stage. */
+	void ResetHistory(EffectBase* a_stage = nullptr);
 	/** @brief In a skyless interior, replaces the weather pair with the weather groups of the cell's and rooms' lighting templates. */
 	void SelectInteriorTemplates(float& a_transition);
 
@@ -261,6 +260,7 @@ private:
 	std::string drawError;
 	std::string loadError;
 	std::optional<uint32_t> lastFrame;
+	std::array<std::optional<uint32_t>, std::tuple_size_v<StageList>> previousTechniques{};
 	TextureManager::Texture texturePaddedBloom;
 	struct DepthReads
 	{

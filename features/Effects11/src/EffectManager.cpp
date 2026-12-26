@@ -602,11 +602,8 @@ void EffectManager::RegisterSettings()
 	ids.enableRain = settingManager.GetSettingID("Enable", "RAIN");
 }
 
-void EffectManager::ExecuteEffect(EffectBase& a_effect, uint32_t enableSettingID)
+void EffectManager::ExecuteEffect(EffectBase& a_effect)
 {
-	if (!WillEffectRun(a_effect, enableSettingID))
-		return;
-
 #ifdef ENABLE_ENB_EXTENDER
 	a_effect.ApplyWeatherBlending();
 	a_effect.ApplyTimeOfDayInterpolation();
@@ -719,22 +716,35 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	if (historyReset)
 		ResetHistory();
 
-	// FO4: the Fallout 4 prepass runs first, so depth of field and every later stage read its result.
-	ExecuteEffect(enbEffectPrePass, ids.usePrePass);
-	ExecuteEffect(enbDepthOfField, ids.useDepthOfField);
+	// FO4: a stage can stop while the rest of the chain keeps running. Clear its
+	// history before any other pass can read it, including on a technique switch.
+	// A helper disabled by a shader control may deliberately hold the meter.
+	const auto stages = Stages();
+	decltype(previousTechniques) active{};
+	for (size_t i = 0; i < stages.size(); ++i) {
+		const auto& [effect, setting] = stages[i];
+		if (WillEffectRun(*effect, setting))
+			active[i] = effect->selectedTechniqueIndex;
+		if (!historyReset && previousTechniques[i] != active[i])
+			ResetHistory(effect);
+	}
 
-	if ((WillEffectRun(enbBloom, ids.useBloom) || WillEffectRun(enbLens, ids.useLens) || WillEffectRun(enbAdaptation, ids.useAdaptation)) &&
-		!textureManager.UpdateDownsampledTexture(textureOriginal.srv.get()))
-		return false;
-
-	ExecuteEffect(enbBloom, ids.useBloom);
-	ExecuteEffect(enbLens, ids.useLens);
-	ExecuteEffect(enbAdaptation, ids.useAdaptation);
-	ExecuteEffect(enbEffect);
-	// A side target is not a tone-mapped image. Leave the linear scene for ISHDR, including on a failed draw.
-	if (!enbEffect.IsCompiled() || !enbEffect.WroteImage())
-		return false;
-	ExecuteEffect(enbEffectPostPass, ids.usePostPass);
+	// The prepass and depth of field finish before the first downsample consumer.
+	bool downsampled = false;
+	for (size_t i = 0; i < stages.size(); ++i) {
+		auto* effect = stages[i].first;
+		if (active[i]) {
+			if (!downsampled && (effect == &enbBloom || effect == &enbLens || effect == &enbAdaptation)) {
+				if (!textureManager.UpdateDownsampledTexture(textureOriginal.srv.get()))
+					return false;
+				downsampled = true;
+			}
+			ExecuteEffect(*effect);
+		}
+		// A side target is not a tone-mapped image. Leave the linear scene for ISHDR on a failed draw.
+		if (effect == &enbEffect && (!active[i] || !enbEffect.WroteImage()))
+			return false;
+	}
 
 	auto* textureSDRTemp = textureManager.GetCommonTexture("TextureSDRTemp");
 	bool wroteOutput = false;
@@ -746,8 +756,10 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 			cs::render::profiling::EndPass();
 	}
 
-	if (wroteOutput)
+	if (wroteOutput) {
 		lastFrame = frameState.engineFrame;
+		previousTechniques = active;
+	}
 
 	return wroteOutput;
 }
@@ -1343,7 +1355,7 @@ bool EffectManager::WillEffectRun(EffectBase& a_effect, uint32_t enableSettingID
 	return a_effect.IsCompiled() && (enableSettingID == 0xFFFFFFFF || SettingManager::GetSingleton().GetValue<bool>(enableSettingID));
 }
 
-std::array<std::pair<EffectBase*, uint32_t>, 7> EffectManager::Stages()
+EffectManager::StageList EffectManager::Stages()
 {
 	return { { { &enbEffectPrePass, ids.usePrePass }, { &enbDepthOfField, ids.useDepthOfField }, { &enbBloom, ids.useBloom }, { &enbLens, ids.useLens },
 		{ &enbAdaptation, ids.useAdaptation }, { &enbEffect, 0xFFFFFFFF }, { &enbEffectPostPass, ids.usePostPass } } };
@@ -1451,19 +1463,30 @@ ID3D11ShaderResourceView* EffectManager::PadGameBloom(ID3D11ShaderResourceView* 
 
 // FO4: Skyrim's histories only start again when an effect is applied; here they also start after a resize, a game
 // reset and a skipped frame, clearing the side targets, which can hold history such as lens droplets.
-void EffectManager::ResetHistory()
+void EffectManager::ResetHistory(EffectBase* a_stage)
 {
 	auto context = cs::engine::GetImmediateContext();
 	auto& textureManager = TextureManager::GetSingleton();
 
 	static constexpr float clearColor[4] = {};
-	for (const auto& targetName : RenderTargets) {
-		if (auto* texture = textureManager.FindCommonTexture(targetName))
+	const auto clear = [&](const std::string& name) {
+		if (auto* texture = textureManager.FindCommonTexture(name); texture && texture->rtv)
 			context->ClearRenderTargetView(texture->rtv.get(), clearColor);
+	};
+	if (a_stage) {
+		for (const auto& [name, sequence] : a_stage->techniques)
+			for (const auto& pass : sequence)
+				if (!pass.renderTargetName.empty())
+					clear(pass.renderTargetName);
+	} else {
+		for (const auto& target : RenderTargets)
+			clear(target);
 	}
 
-	enbAdaptation.ResetHistory();
-	enbDepthOfField.ResetHistory();
+	if (!a_stage || a_stage == &enbAdaptation)
+		enbAdaptation.ResetHistory();
+	if (!a_stage || a_stage == &enbDepthOfField)
+		enbDepthOfField.ResetHistory();
 }
 
 void EffectManager::UpdateCommonVariablesForEffect(Effect& effect)
