@@ -83,7 +83,7 @@ private:
 	void DrawCategory(const std::string& a_category, const char* a_name, const char* a_description, const std::vector<const Setting*>& a_rows);
 	void DrawCategoryWeatherToggle(const std::string& a_category);
 	void DrawWeatherFileList();
-	void DrawSettingRow(const Setting& a_setting, bool a_categoryActive);
+	void DrawSettingRow(const Setting& a_setting);
 	void DrawTimeOfDayRows(const Setting& a_setting, const char* a_label, bool a_editable, bool& a_labelHovered);
 	void DrawColorTimeOfDayRow(const Setting& a_setting, const char* a_label, bool a_editable, bool& a_labelHovered);
 	void DrawSettingTooltip(const Setting& a_setting, const std::string& a_name, bool a_dependencyMet, const Overlays::RowInfo* a_overlayRow);

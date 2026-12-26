@@ -16,6 +16,7 @@
 #include "Overlays/PresetOverlays.h"
 #include "PresetManager.h"
 #include "Render/ShaderInjection.h"
+#include "SettingAccess.h"
 #include "SettingManager.h"
 #include "SettingsPatches.h"
 #include "ShaderPatches.h"
@@ -45,13 +46,7 @@ namespace
 			SettingManager::GetSingleton().SetValue<T>(a_setting.id, a_after);
 	}
 
-	/** @brief Whether the overlay edit target forbids editing this setting. */
-	bool IsOverlayLocked(uint32_t a_settingID)
-	{
-		auto& overlays = Overlays::Manager::GetSingleton();
-		const auto* row = overlays.GetSettingRow(a_settingID);
-		return overlays.AllRowsLocked() || (row && row->locked);
-	}
+	using Effects11UI::IsOverlayLocked;
 
 	constexpr uint32_t kInvalidSettingID = 0xFFFFFFFF;
 	constexpr float kPanelWidthRatio = 0.26f;
@@ -196,7 +191,7 @@ namespace
 		if (a_category == "LENS")
 			return { "Lens", "Overall lens effect amount handed to the shaders." };
 		if (a_category == "RAIN")
-			return { "Rain", "Motion stretch and transparency of rain drops." };
+			return { "Rain", "These settings affect outdoor raindrops when scene processing and the effect shaders are active." };
 		return {};
 	}
 
@@ -919,17 +914,12 @@ void Effects11Editor::DrawCategory(const std::string& a_category, const char* a_
 		}
 	}
 
-	// FO4: in Skyrim rain is drawn by Real Rain; F4CS has no such feature, so this section is never usable.
-	const bool usable = a_category != "RAIN";
-	if (!usable)
-		Util::Text::WrappedWarning("%s", "Rain is unavailable: Fallout 4 Community Shaders has no Real Rain feature");
-
 	if (weatherAware && !handedOff)
 		DrawCategoryWeatherToggle(a_category);
 
 	if (Effects11UI::BeginPropertyTable("##rows")) {
 		for (const auto* setting : a_rows)
-			DrawSettingRow(*setting, active && usable && !handedOff);
+			DrawSettingRow(*setting);
 		Effects11UI::EndPropertyTable();
 	}
 
@@ -1021,14 +1011,13 @@ void Effects11Editor::DrawWeatherFileList()
 	dmui::ui::Unindent();
 }
 
-void Effects11Editor::DrawSettingRow(const Setting& a_setting, bool a_categoryActive)
+void Effects11Editor::DrawSettingRow(const Setting& a_setting)
 {
 	auto& settingManager = SettingManager::GetSingleton();
 	const std::string name = Effects11UI::PrettifyName(a_setting.key);
-	const bool dependencyMet = a_setting.dependsOnKey.empty() || settingManager.GetValue<bool>(a_setting.dependsOnKey, a_setting.dependsOnCategory);
+	const auto [dependencyMet, editable] = Effects11UI::GetSettingAccess(a_setting);
 	auto& overlays = Overlays::Manager::GetSingleton();
 	const std::string label = overlays.GetSettingRow(a_setting.id) ? name + OverlayPanel::kOverlaidSuffix : name;
-	const bool editable = a_categoryActive && dependencyMet && !IsOverlayLocked(a_setting.id) && !E11Handoff::IsE11SettingHandedOff(a_setting.category, a_setting.key);
 
 	dmui::ui::PushID(static_cast<int>(a_setting.id));
 	bool labelHovered = false;
