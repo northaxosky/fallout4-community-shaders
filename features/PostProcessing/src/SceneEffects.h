@@ -75,10 +75,9 @@ namespace cs::features::post_processing
 			buffer::CachedConstantBuffer<Constants> constants;
 			winrt::com_ptr<ID3D11ComputeShader> setup, downsample, horizontal, vertical, grid;
 			winrt::com_ptr<ID3D11SamplerState> mirror;
-			static constexpr UINT kBlurMip = 5;
 			static constexpr UINT kTile = 64;
 			static constexpr UINT kDepth = 32;
-			std::array<std::unique_ptr<buffer::Texture2D>, kBlurMip + 1> levels;
+			std::array<std::unique_ptr<buffer::Texture2D>, kLocalExposureBlurMip + 1> levels;
 			std::unique_ptr<buffer::Texture2D> temp, blurred;
 			std::unique_ptr<buffer::Texture3D> moments;
 			UINT blurMip{};
@@ -170,6 +169,12 @@ namespace cs::features::post_processing
 		std::atomic<UINT> _flareGroups{};
 		ID3D11ShaderResourceView* _sceneViews[4]{};
 
+		struct Vignette
+		{
+			DirectX::XMFLOAT4 lens, inverseSize;
+		};
+		static_assert(sizeof(Vignette) == 32);
+
 		struct Bloom
 		{
 			float threshold, radius, coarse, current;
@@ -185,7 +190,7 @@ namespace cs::features::post_processing
 		buffer::CachedConstantBuffer<Meter> _meter;
 		buffer::CachedConstantBuffer<Bloom> _bloom;
 		winrt::com_ptr<ID3D11ComputeShader> _vignette;
-		buffer::CachedConstantBuffer<DirectX::XMFLOAT4> _lensShape;
+		buffer::CachedConstantBuffer<Vignette> _lensShape;
 		std::unique_ptr<buffer::Texture2D> _vignetted;
 		buffer::StructuredBuffer _bins{ buffer::StructuredBufferDesc<UINT>(256), 256 };
 		buffer::StructuredBuffer _adaptation{ buffer::StructuredBufferDesc<float>(1), 1 };

@@ -338,8 +338,11 @@ namespace cs::features::post_processing
 			try {
 				if (!_vignetted)
 					_vignetted = render::CreateComputeTexture(_width, _height, DXGI_FORMAT_R16G16B16A16_FLOAT, "PostProcessing/Vignette");
-				const float aspect = static_cast<float>(_height) / static_cast<float>(_width);
-				auto* lens = _lensShape.Update({ a_optics.vignetteRatio, aspect / a_settings.Anamorphism, a_settings.Power, 0.0f });
+				const float width = static_cast<float>(_width), height = static_cast<float>(_height);
+				auto* lens = _lensShape.Update({
+					{ a_optics.vignetteRatio, height / width / a_settings.Anamorphism, a_settings.Power, 0.0f },
+					{ 1.0f / width, 1.0f / height, 0.0f, 0.0f }
+				});
 				a_context->CSSetConstantBuffers(1, 1, &lens);
 				passes.Run(_vignette.get(), { a_scene }, { _vignetted->uav.get() }, _width, _height, 8, "PostProcessing::Vignette");
 				_sceneViews[0] = a_scene = _vignetted->srv.get();
