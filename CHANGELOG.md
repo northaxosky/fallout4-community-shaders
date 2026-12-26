@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Screen Space GI: bounce light keeps an even brightness across surface angles, shows less noise during camera turns and has the right color strength.
 - Extended Materials: object parallax no longer skips thin details and parallax shadows have softer edges; landscape height blending fades out with distance.
 - Terrain Variation: the varied tiling no longer shows a seam every four cells. The option for distant terrain is gone, as in upstream.
 - Shader Fixes: after a load or fast travel, wet ground reflects the worldspace's outdoor cube instead of the eye cube.

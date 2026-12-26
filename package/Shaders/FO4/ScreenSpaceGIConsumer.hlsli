@@ -24,7 +24,21 @@ namespace ScreenSpaceGI
 		return 1 - OcclusionTexture.Load(int3(int2(screenPosition), 0));
 	}
 
-	// Upstream d330bf12d DeferredCompositeCS.hlsl:46-56,123-180.
+	float GetSSGIDiffuseY(float4 ilYSh, float3 normalWS)
+	{
+		return max(0, SphericalHarmonics::FuncProductIntegral(ilYSh, SphericalHarmonics::EvaluateCosineLobe(normalWS)) / Math::PI);
+	}
+
+	// CoCg is stored at the scale of the diffuse luma.
+	float3 GetSSGIColor(int3 texel, float4 ilYSh, float3 normalWS, float ilY)
+	{
+		// Band 0 bounds the ratio when the normal differs from the GI pass.
+		const float minDiffuseY = max(GetSSGIDiffuseY(ilYSh, 0), EPSILON_DIVISION);
+		const float2 coCg = BounceChromaTexture.Load(texel) * (ilY / max(GetSSGIDiffuseY(ilYSh, normalWS), minDiffuseY));
+		return max(0, Color::YCoCgToRGB(float3(ilY, coCg)));
+	}
+
+	// Upstream a516c4f39 DeferredCompositeCS.hlsl SampleSSGI and main.
 	float3 ComposeDiffuse(float2 screenPosition, float3 viewPosition, float3x3 viewToWorld,
 		float3 albedo, float3 diffuseColor, float3 specularColor, float vertexAOStore)
 	{
@@ -38,9 +52,7 @@ namespace ScreenSpaceGI
 		float vertexAO = 1.0 - vertexAOStore;
 		ssgiAo = saturate(ssgiAo / max(vertexAO, EPSILON_DIVISION));
 		float4 ssgiIlYSh = BounceLumaTexture.Load(texel);
-		float ssgiIlY = SphericalHarmonics::SHHallucinateZH3Irradiance(ssgiIlYSh, normalWS);
-		float2 ssgiIlCoCg = BounceChromaTexture.Load(texel);
-		float3 ssgiIl = max(0, Color::YCoCgToRGB(float3(ssgiIlY, ssgiIlCoCg)));
+		float3 ssgiIl = GetSSGIColor(texel, ssgiIlYSh, normalWS, GetSSGIDiffuseY(ssgiIlYSh, normalWS));
 		// FO4: native HDR/albedo are linear; convert once at the upstream colour boundary.
 		float3 linAlbedo = albedo;
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
@@ -62,7 +74,7 @@ namespace ScreenSpaceGI
 		return diffuseColor + specularColor;
 	}
 
-	// Upstream d330bf12d DeferredCompositeCS.hlsl:58-76,273-289.
+	// Upstream a516c4f39 DeferredCompositeCS.hlsl SampleSSGISpecular and main.
 	float3 ComposeSpecular(float2 screenPosition, float3x3 viewToWorld,
 		float3 viewVS, float3 irradiance, float glossiness, float vertexAOStore)
 	{
@@ -85,9 +97,8 @@ namespace ScreenSpaceGI
 		}
 		else
 		{
-			float ilY = SphericalHarmonics::FuncProductIntegral(BounceLumaTexture.Load(texel), lobe);
-			float2 ilCoCg = BounceChromaTexture.Load(texel);
-			il = max(0, Color::YCoCgToRGB(float3(ilY, ilCoCg / Math::PI)));
+			float4 ilYSh = BounceLumaTexture.Load(texel);
+			il = GetSSGIColor(texel, ilYSh, normalWS, SphericalHarmonics::FuncProductIntegral(ilYSh, lobe));
 		}
 		irradiance *= ao;
 		il = Color::RGBToYCoCg(il);
