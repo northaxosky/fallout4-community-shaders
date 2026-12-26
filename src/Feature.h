@@ -81,12 +81,14 @@ namespace cs
 		virtual bool DefaultEnabled() const { return true; }
 		// The `load` value when the TOML has none; existing users get it too.
 		virtual bool DefaultLoaded() const { return false; }
-		// Effective state: the switch, unless shader ownership suspends the feature.
+		FeatureSwitch GetSwitchState() const noexcept
+		{
+			return { _presetSwitch.load(std::memory_order_acquire), _dependencyOnly, IsSuspended() };
+		}
 		bool IsEnabled() const noexcept
 		{
-			const auto mode = _presetSwitch.load(std::memory_order_acquire);
-			const bool active = mode == Switch::User ? !_dependencyOnly && IsSwitchedOn() : mode == Switch::On;
-			return active && !_suspended.load(std::memory_order_acquire);
+			const auto state = GetSwitchState();
+			return state.Effective(state.Editable() && IsSwitchedOn());
 		}
 		// The user's switch alone, for UI and persistence.
 		bool IsSwitchedOn() const noexcept
@@ -262,12 +264,7 @@ namespace cs
 		bool _loadFailed = false;
 		bool _loaded = false;
 		std::atomic_bool _enabled{ true };
-		enum class Switch
-		{
-			User,
-			On,
-			Off
-		};
+		using Switch = FeatureSwitch::Mode;
 		std::atomic<Switch> _presetSwitch{ Switch::User };
 		bool _dependencyOnly = false;
 		render::PresetLighting _lighting{};

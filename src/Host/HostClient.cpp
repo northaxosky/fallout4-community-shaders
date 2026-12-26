@@ -98,8 +98,19 @@ namespace cs::host
 			if (!a_feature.SupportsEnableToggle())
 				return;
 			bool enabled = a_feature.IsSwitchedOn();
+			const auto state = a_feature.GetSwitchState();
+			if (!state.Editable()) {
+				const char* reason = state.suspended                         ? "Custom shaders are off for a required pass." :
+				                     state.mode != FeatureSwitch::Mode::User ? "The scene preset controls this feature." :
+				                                                               "Loaded for presets only. Enable Load on startup and restart for manual control.";
+				dmui::ui::TextWrapped("Currently %s. %s Your saved choice is %s.", state.Effective(enabled) ? "on" : "off", reason, enabled ? "on" : "off");
+				return;
+			}
 			if (ui::EditSetting({ "enabled", { .label = "Enabled" } }, enabled, a_feature.DefaultEnabled()).changed) {
 				render::PostToFrame([&a_feature, enabled] {
+					// The preset may have taken control since this widget was drawn.
+					if (!a_feature.GetSwitchState().Editable())
+						return;
 					std::string error;
 					if (!FeatureManager::Get().CommitLiveSettings(
 							a_feature, toml::table{ { "enabled", enabled } }, settings::Scope::kImmediate,
