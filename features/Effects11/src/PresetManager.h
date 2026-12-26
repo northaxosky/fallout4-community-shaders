@@ -69,6 +69,10 @@ public:
 
 	/** @brief Active preset's enbseries directory (library or Legacy). */
 	std::filesystem::path GetENBSeriesPath() const;
+	/** @brief The directory containing the active preset's enbeffect.fx and its other stages. */
+	std::filesystem::path GetEffectDirectory() const;
+	/** @brief Resolves a relative asset inside the effect directory. Returns an empty path if it escapes. */
+	static std::filesystem::path ResolveAssetPath(const std::filesystem::path& directory, const std::filesystem::path& name);
 	/** @brief Active preset's enbseries.ini path (library or Legacy). */
 	std::filesystem::path GetENBSeriesIniPath() const;
 
@@ -124,7 +128,7 @@ public:
 	/** @brief Looks for presets on disk again. When the active one is gone its edits are saved and the default is loaded. @return Whether a preset was loaded. */
 	bool Rescan();
 
-	/** @brief Whether presetRoot has enbseries.ini and enbseries/enbeffect.fx; outReason says what is missing. */
+	/** @brief Checks for enbseries.ini, the enbseries folder and enbeffect.fx in either supported location. */
 	static bool ValidateLibraryPreset(const std::filesystem::path& presetRoot, std::string& outReason);
 
 	/** @brief Folder that currently holds the active enbseries.ini + enbseries/ (library or Legacy). */

@@ -247,7 +247,7 @@ bool PresetManager::ValidateLibraryPreset(const std::filesystem::path& presetRoo
 	const auto iniPath = presetRoot / kEnbSeriesIniName;
 	const auto seriesPath = presetRoot / kEnbSeriesDirName;
 
-	if (!std::filesystem::exists(iniPath)) {
+	if (!std::filesystem::is_regular_file(iniPath)) {
 		outReason = std::format("Missing {}", kEnbSeriesIniName);
 		return false;
 	}
@@ -255,7 +255,7 @@ bool PresetManager::ValidateLibraryPreset(const std::filesystem::path& presetRoo
 		outReason = std::format("Missing {} folder", kEnbSeriesDirName);
 		return false;
 	}
-	if (!std::filesystem::exists(seriesPath / kRequiredEffectFile)) {
+	if (!std::filesystem::is_regular_file(seriesPath / kRequiredEffectFile) && !std::filesystem::is_regular_file(presetRoot / kRequiredEffectFile)) {
 		outReason = std::format("Missing required {}", kRequiredEffectFile);
 		return false;
 	}
@@ -364,6 +364,31 @@ std::filesystem::path PresetManager::GetENBSeriesPath() const
 	if (const auto libraryRoot = GetActiveLibraryRoot(); !libraryRoot.empty())
 		return std::filesystem::absolute(libraryRoot / kEnbSeriesDirName);
 	return GetLegacyENBSeriesPath();
+}
+
+std::filesystem::path PresetManager::GetEffectDirectory() const
+{
+	// FO4: older presets keep all FX beside enbseries.ini. The primary shader selects one directory for every stage.
+	const auto series = GetENBSeriesPath();
+	const auto root = series.parent_path();
+	if (!std::filesystem::is_regular_file(series / kRequiredEffectFile) &&
+		std::filesystem::is_regular_file(root / kRequiredEffectFile) && IsValidEnbSeriesLayout(root / kEnbSeriesIniName, series))
+		return root;
+	return series;
+}
+
+std::filesystem::path PresetManager::ResolveAssetPath(const std::filesystem::path& directory, const std::filesystem::path& name)
+{
+	const auto relative = name.lexically_normal();
+	if (relative.empty() || relative.has_root_path() || *relative.begin() == "..")
+		return {};
+
+	// FO4: texture annotations and exists pragmas stay inside the same directory as shader includes, even through links.
+	const auto base = std::filesystem::weakly_canonical(directory);
+	const auto file = std::filesystem::weakly_canonical(directory / relative);
+	if (std::mismatch(base.begin(), base.end(), file.begin(), file.end()).first != base.end())
+		return {};
+	return directory / relative;
 }
 
 std::filesystem::path PresetManager::GetENBSeriesIniPath() const

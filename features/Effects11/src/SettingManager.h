@@ -116,6 +116,8 @@ struct Setting
 	SettingValue defaultValue;
 	SettingValue currentValue;
 	SettingValue lastSavedValue;
+	bool baseDefined = false;
+	bool lastSavedDefined = false;
 	float minValue = 0.0f;
 	float maxValue = 10.0f;
 	float step = 0.01f;
@@ -123,6 +125,9 @@ struct Setting
 	std::string dependsOnCategory;
 	std::vector<std::string> legacyKeys;
 	uint32_t hdrWeightingID = 0xFFFFFFFF;  ///< Colour time-of-day only: ID of its ENB "<key>HDRWeighting" bool
+
+	// FO4: overlays can change a previously absent base value without committing it.
+	bool HasBaseValue() const { return baseDefined || !(currentValue == lastSavedValue); }
 };
 
 class PresetIni;
@@ -154,6 +159,12 @@ public:
 	void SetValue(uint32_t id, const T& value);
 
 	uint32_t GetSettingID(std::string_view key, std::string_view category) const;
+
+	/** @brief Whether the preset or a user edit explicitly supplies a value, including false or zero. */
+	bool HasBaseValue(std::string_view key, std::string_view category) const;
+	/** @brief A scalar with an optional interior key, inheriting the exterior value when absent. */
+	float GetSceneFloat(std::string_view key, std::string_view category, std::string_view interiorKey = {}) const;
+	float GetNightWeight() const;
 
 	float GetInterpolatedTimeOfDayValue(std::string_view key, std::string_view category);
 	float3 GetInterpolatedColorTimeOfDayValue(std::string_view key, std::string_view category);
@@ -268,6 +279,11 @@ private:
 	static inline thread_local float threadWeatherBlend = -1.0f;
 	uint32_t multipleWeathersSettingID = 0xFFFFFFFF;
 
+	// FO4: older presets split this scalar into day, night and weather values.
+	uint32_t cloudEdgeID = 0xFFFFFFFF;
+	std::optional<TimeOfDayValue> cloudEdgePeriods;
+	std::unordered_map<uint32_t, TimeOfDayValue> cloudEdgeWeather;
+
 	float timeOfDay1[4] = { 0, 0, 0, 0 };
 	float timeOfDay2[4] = { 0, 0, 0, 0 };
 
@@ -293,6 +309,7 @@ private:
 
 	SettingValue InterpolateValues(const SettingValue& a, const SettingValue& b, float t) const;
 	float ComputeTimeOfDayInterpolation(const TimeOfDayValue& value) const;
+	float GetLegacyCloudEdge(bool rawValue, float weatherBlendOverride) const;
 	/** @brief Blends the periods by time-of-day weight; hdrWeighting also scales each weight by the period colour's luminance. */
 	float3 ComputeColorTimeOfDayInterpolation(const ColorTimeOfDayValue& value, bool hdrWeighting) const;
 	/** @return Bitmask of the periods the file set under any of its keys; scalars set every bit. */

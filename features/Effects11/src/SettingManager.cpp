@@ -104,6 +104,8 @@ void SettingManager::RegisterSettingInternal(Setting& setting)
 		if (existing.type == setting.type) {
 			setting.currentValue = existing.currentValue;
 			setting.lastSavedValue = existing.lastSavedValue;
+			setting.baseDefined = existing.baseDefined;
+			setting.lastSavedDefined = existing.lastSavedDefined;
 		} else {
 			L->warn("[SettingManager] Setting {}:{} re-registered with a different type, resetting to default", setting.category, setting.key);
 			setting.lastSavedValue = setting.currentValue;
@@ -123,6 +125,8 @@ void SettingManager::RegisterSettingInternal(Setting& setting)
 
 	if (setting.type == SettingType::Bool && setting.key == "EnableMultipleWeathers" && setting.category == "WEATHER")
 		multipleWeathersSettingID = setting.id;
+	if (setting.type == SettingType::Float && setting.key == "CloudsEdgeIntensity" && setting.category == "SKY")
+		cloudEdgeID = setting.id;
 }
 
 bool SettingManager::IsWeatherSystemEnabledInternal() const
@@ -365,6 +369,10 @@ T SettingManager::GetValueInternal(uint32_t id, bool rawValue, float weatherBlen
 	}
 
 	const auto& setting = allSettings[id];
+	if constexpr (std::is_same_v<T, float>) {
+		if (id == cloudEdgeID && !setting.HasBaseValue() && (cloudEdgePeriods || !cloudEdgeWeather.empty()))
+			return GetLegacyCloudEdge(rawValue, weatherBlendOverride);
+	}
 
 	auto safeGet = [](const SettingValue& v) -> T {
 		if (auto* p = std::get_if<T>(&v))
@@ -428,6 +436,7 @@ void SettingManager::SetValueInternal(uint32_t id, const T& value)
 		                               categorySettings.ignoreWeatherSystem;
 
 		if (shouldIgnoreWeather) {
+			setting.baseDefined = true;
 			setting.currentValue = value;
 			return;
 		}
@@ -438,6 +447,7 @@ void SettingManager::SetValueInternal(uint32_t id, const T& value)
 		auto& weatherManager = WeatherManager::GetSingleton();
 		auto* entry = weatherManager.FindWeatherEntry(targetWeatherID);
 		if (!entry) {
+			setting.baseDefined = true;
 			setting.currentValue = value;
 			return;
 		}
@@ -452,7 +462,48 @@ void SettingManager::SetValueInternal(uint32_t id, const T& value)
 		return;
 	}
 
+	setting.baseDefined = true;
 	setting.currentValue = value;
+}
+
+bool SettingManager::HasBaseValue(std::string_view key, std::string_view category) const
+{
+	std::shared_lock lock(mutex);
+	const auto id = GetSettingIDInternal(key, category);
+	return id < allSettings.size() && allSettings[id].HasBaseValue();
+}
+
+float SettingManager::GetNightWeight() const
+{
+	std::shared_lock lock(mutex);
+	return timeOfDay2[1];
+}
+
+float SettingManager::GetSceneFloat(std::string_view key, std::string_view category, std::string_view interiorKey) const
+{
+	std::shared_lock lock(mutex);
+	const auto baseID = GetSettingIDInternal(key, category);
+	if (baseID >= allSettings.size() || allSettings[baseID].type != SettingType::Float)
+		return 0.0f;
+	const auto id = interiorKey.empty() ? baseID : GetSettingIDInternal(interiorKey, category);
+	const float exterior = std::get<float>(allSettings[baseID].currentValue);
+	if (id >= allSettings.size() || allSettings[id].type != SettingType::Float)
+		return exterior;
+
+	const auto& setting = allSettings[id];
+	const float base = setting.HasBaseValue() ? std::get<float>(setting.currentValue) : exterior;
+	if (!setting.hasWeatherSupport || !IsWeatherSystemEnabledInternal())
+		return base;
+	const auto& options = categories.at(setting.category);
+	if (interiorKey.empty() ? options.ignoreWeatherSystem : options.ignoreWeatherSystemInterior)
+		return base;
+
+	// FO4: a missing interior key inherits the base exterior value before each weather overrides it.
+	const auto sample = [&](uint32_t weatherID) {
+		return GetWeatherDefinedMask(weatherID, id) ? std::get<float>(ResolveWeatherValue(weatherID, id)) : base;
+	};
+	const float blend = threadWeatherBlend >= 0.0f ? threadWeatherBlend : weatherBlendFactor;
+	return std::lerp(sample(lastWeatherID), sample(currentWeatherID), std::clamp(blend, 0.0f, 1.0f));
 }
 
 uint32_t SettingManager::GetSettingID(std::string_view key, std::string_view category) const
@@ -636,6 +687,29 @@ void SettingManager::SetWeatherBlendFactors(uint32_t newCurrentWeatherID, uint32
 	weatherBlendFactor = blendFactor;
 }
 
+static std::optional<TimeOfDayValue> ReadCloudEdgePeriods(const PresetIni& file, const Setting& setting, const std::optional<TimeOfDayValue>& base = {});
+
+float SettingManager::GetLegacyCloudEdge(bool rawValue, float weatherBlendOverride) const
+{
+	const auto& setting = allSettings[cloudEdgeID];
+	const float base = cloudEdgePeriods ? ComputeTimeOfDayInterpolation(*cloudEdgePeriods) : std::get<float>(setting.currentValue);
+	if (cloudEdgeWeather.empty() || !IsWeatherSystemEnabledInternal())
+		return base;
+	const auto& options = categories.at(setting.category);
+	const bool interior = timeOfDay2[2] + timeOfDay2[3] > 0.5f;
+	if (interior ? options.ignoreWeatherSystemInterior : options.ignoreWeatherSystem)
+		return base;
+
+	const auto sample = [&](uint32_t id) {
+		const auto it = cloudEdgeWeather.find(id);
+		return it == cloudEdgeWeather.end() ? base : ComputeTimeOfDayInterpolation(it->second);
+	};
+	const float live = threadWeatherBlend >= 0.0f ? threadWeatherBlend : weatherBlendFactor;
+	const float blend = weatherBlendOverride >= 0.0f ? weatherBlendOverride : live;
+	return rawValue ? sample(blend > 0.5f ? currentWeatherID : lastWeatherID) :
+	                  std::lerp(sample(lastWeatherID), sample(currentWeatherID), std::clamp(blend, 0.0f, 1.0f));
+}
+
 void SettingManager::LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs, const std::filesystem::path& filePath)
 {
 	// FO4: the user can have saved values for a weather file the author did not ship.
@@ -650,9 +724,13 @@ void SettingManager::LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs
 
 	// Snapshot allSettings under a short shared lock
 	std::vector<Setting> settingsCopy;
+	std::optional<TimeOfDayValue> edgeBase;
+	uint32_t edgeID;
 	{
 		std::shared_lock lock(mutex);
 		settingsCopy = allSettings;
+		edgeBase = cloudEdgePeriods;
+		edgeID = cloudEdgeID;
 	}
 
 	// Do all file I/O without holding any lock
@@ -662,6 +740,7 @@ void SettingManager::LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs
 		loadedValues[i] = settingsCopy[i].currentValue;
 	}
 	const PresetIni file(filePath);
+	const auto edges = edgeID < settingsCopy.size() ? ReadCloudEdgePeriods(file, settingsCopy[edgeID], edgeBase) : std::nullopt;
 	for (auto& setting : settingsCopy) {
 		if (setting.hasWeatherSupport) {
 			setting.defaultValue = setting.currentValue;
@@ -674,6 +753,10 @@ void SettingManager::LoadWeatherSettings(const std::vector<uint32_t>& weatherIDs
 	{
 		std::unique_lock lock(mutex);
 		for (uint32_t weatherID : weatherIDs) {
+			if (edges)
+				cloudEdgeWeather[weatherID] = *edges;
+			else
+				cloudEdgeWeather.erase(weatherID);
 			weatherData[weatherID] = loadedValues;
 			lastSavedWeatherData[weatherID] = loadedValues;
 			weatherDefined[weatherID] = definedValues;
@@ -786,6 +869,7 @@ void SettingManager::ReloadAllWeatherSettings()
 		std::unique_lock lock(mutex);
 		weatherData.clear();
 		weatherDefined.clear();
+		cloudEdgeWeather.clear();
 	}
 	auto& weatherManager = WeatherManager::GetSingleton();
 	weatherManager.Initialize();
@@ -810,9 +894,11 @@ void SettingManager::LoadFromFile(const std::filesystem::path& filePath)
 	// Snapshot settings and identify weather categories under brief shared lock
 	std::vector<Setting> settingsCopy;
 	std::vector<std::string> weatherCategories;
+	uint32_t edgeID;
 	{
 		std::shared_lock lock(mutex);
 		settingsCopy = allSettings;
+		edgeID = cloudEdgeID;
 		for (const auto& [catName, catData] : categories) {
 			for (const auto& [key, settingID] : catData.settings) {
 				if (allSettings[settingID].hasWeatherSupport) {
@@ -826,9 +912,12 @@ void SettingManager::LoadFromFile(const std::filesystem::path& filePath)
 	// Do all file I/O without holding any lock
 	const PresetIni file(absPath);
 	for (auto& setting : settingsCopy) {
-		LoadSettingFromFile(file, setting.category, setting.key, setting);
+		setting.baseDefined = LoadSettingFromFile(file, setting.category, setting.key, setting) != 0;
+		setting.lastSavedDefined = setting.baseDefined;
 		setting.lastSavedValue = setting.currentValue;
 	}
+
+	const auto edges = edgeID < settingsCopy.size() ? ReadCloudEdgePeriods(file, settingsCopy[edgeID]) : std::nullopt;
 
 	// Load weather ignore settings (I/O without lock)
 	struct WeatherIgnoreData
@@ -845,13 +934,17 @@ void SettingManager::LoadFromFile(const std::filesystem::path& filePath)
 		// FO4: the user's overrides are read over the author's file.
 		const auto& overrides = PresetManager::GetSingleton().GetOverrides();
 		char buffer[256];
-		overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "false", buffer, sizeof(buffer), file);
+		// FO4: skin settings opt into weather. A separate interior inherits the exterior switch by default.
+		const bool skin = category == "SUBSURFACESCATTERING";
+		data.ignoreWeatherSystem = skin;
+		overrides.ReadString(category.c_str(), "IgnoreWeatherSystem", "", buffer, sizeof(buffer), file);
 		bool parsed;
 		if (TryParseBool(buffer, parsed)) {
 			data.ignoreWeatherSystem = parsed;
 		}
 
-		overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "true", buffer, sizeof(buffer), file);
+		data.ignoreWeatherSystemInterior = !skin || data.ignoreWeatherSystem;
+		overrides.ReadString(category.c_str(), "IgnoreWeatherSystemInterior", "", buffer, sizeof(buffer), file);
 		if (TryParseBool(buffer, parsed)) {
 			data.ignoreWeatherSystemInterior = parsed;
 		}
@@ -863,6 +956,8 @@ void SettingManager::LoadFromFile(const std::filesystem::path& filePath)
 	{
 		std::unique_lock lock(mutex);
 		allSettings = std::move(settingsCopy);
+		cloudEdgePeriods = edges;
+		cloudEdgeWeather.clear();
 
 		// Apply weather ignore settings
 		for (const auto& data : weatherIgnoreResults) {
@@ -895,7 +990,7 @@ bool SettingManager::SaveToFile(const std::filesystem::path& filePath)
 	{
 		std::shared_lock lock(mutex);
 		for (const auto& setting : allSettings) {
-			if (!(setting.currentValue == setting.lastSavedValue))
+			if (setting.baseDefined != setting.lastSavedDefined || !(setting.currentValue == setting.lastSavedValue))
 				settingsToWrite.emplace_back(setting.category, setting.key, setting);
 		}
 
@@ -946,8 +1041,10 @@ bool SettingManager::SaveToFile(const std::filesystem::path& filePath)
 
 	// The snapshot takes the written values, not the live ones, which may have changed during the IO
 	std::unique_lock lock(mutex);
-	for (const auto& [category, key, setting] : settingsToWrite)
+	for (const auto& [category, key, setting] : settingsToWrite) {
 		allSettings[setting.id].lastSavedValue = setting.currentValue;
+		allSettings[setting.id].lastSavedDefined = setting.baseDefined;
+	}
 	for (const auto& [category, ignoreOut, ignoreIn] : weatherSupportFlags) {
 		auto& categoryData = categories.at(category);
 		categoryData.lastSavedIgnoreWeatherSystem = ignoreOut;
@@ -1027,6 +1124,29 @@ static bool ReadIniValue(const PresetIni& file, const std::string& section, cons
 		return false;
 	a_out.assign(buffer, length);
 	return true;
+}
+
+// FO4: a valid scalar, including a saved slider edit, supersedes the older period keys.
+static std::optional<TimeOfDayValue> ReadCloudEdgePeriods(const PresetIni& file, const Setting& setting, const std::optional<TimeOfDayValue>& base)
+{
+	if (setting.HasBaseValue())
+		return std::nullopt;
+	TimeOfDayValue periods{};
+	if (base)
+		periods = *base;
+	else
+		std::ranges::fill(periods.values, std::get<float>(setting.defaultValue));
+
+	std::string text;
+	float value;
+	bool found = false;
+	for (int i = 0; i < TimeOfDayValue::Total; ++i) {
+		if (ReadIniValue(file, setting.category, setting.key + kTimeOfDayNames[i], text) && TryParseFloat(text, value)) {
+			periods.values[i] = std::clamp(value, setting.minValue, setting.maxValue);
+			found = true;
+		}
+	}
+	return found ? std::optional{ periods } : std::nullopt;
 }
 
 /** @brief Parses exactly three comma-separated floats, clamping each to [a_min, a_max]. */
