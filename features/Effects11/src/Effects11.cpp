@@ -816,8 +816,10 @@ bool Effects11::RenderTonemap(ID3D11DeviceContext* a_context)
 		if (effectManager.ExecuteEffects(scene.get(), depth, bloom.get(), adaptation.get())) {
 			output = effectManager.textureOutput.srv.get();
 			cs::engine::BindInjectionShaderResources(a_context, cs::render::kEffectOutputSlot.first, 1, &output);
-			if (++presetDraws == 1)
+			if (++presetDraws == 1) {
+				const auto& weather = effectManager.gameWeather;
 				L->info("Bound preset output on the cinematic draw. Weather {:08X}, game hour {:.2f}.", weather.current, weather.hour);
+			}
 			const uint32_t frame = cs::render::GetFrameState().engineFrame;
 			auto& settingManager = SettingManager::GetSingleton();
 			if (settingManager.GetValue<bool>("DisableGameDepthOfField", "EFFECT"))
