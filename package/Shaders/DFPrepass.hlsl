@@ -1875,8 +1875,6 @@ struct PS_OUTPUT
 
 #	if defined(GRASS_COLLISION) && GRASS && VC
 #		include "FO4/FO4ShaderData.hlsli"
-// FO4: b5 holds the shared substrate, so the field constants bind at b11.
-#		define GRASS_COLLISION_CBUFFER_REGISTER b11
 #		include "GrassCollision/GrassCollision.hlsli"
 #	endif
 

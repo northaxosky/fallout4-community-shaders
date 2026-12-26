@@ -397,7 +397,7 @@ namespace cs::features
 
 	void GrassCollision::UpdateCollisionTexture(ID3D11DeviceContext* a_context)
 	{
-		engine::ComputeOMScope scope(a_context, 2, 0, 1, 1);
+		engine::ComputeOMScope scope(a_context, 2, 0, 2, 1);
 		ID3D11Buffer* buffers[1] = { _perFrame->CB() };
 		a_context->CSSetConstantBuffers(0, 1, buffers);
 
@@ -407,7 +407,8 @@ namespace cs::features
 		};
 		a_context->CSSetShaderResources(0, static_cast<UINT>(std::size(srvs)), srvs);
 
-		ID3D11UnorderedAccessView* uavs[] = { _collisionTexture->uav.get() };
+		// FO4: only Grass Optimizations reads the tile mask at u1.
+		ID3D11UnorderedAccessView* uavs[] = { _collisionTexture->uav.get(), nullptr };
 		a_context->CSSetUnorderedAccessViews(0, static_cast<UINT>(std::size(uavs)), uavs, nullptr);
 
 		a_context->CSSetShader(_collisionUpdateCS.get(), nullptr, 0);
