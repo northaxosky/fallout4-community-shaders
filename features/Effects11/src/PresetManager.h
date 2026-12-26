@@ -4,12 +4,14 @@
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
 
 #include "PresetIni.h"
+#include "SceneHandoff.h"
 
 // FO4: a preset's files stay as its author shipped them, so what Skyrim writes into the preset is kept as overrides in one ini
 // per preset under Documents ([section] for enbseries.ini and <effect>.fx.ini keys, [weatherNNN.section] for the weather
@@ -31,14 +33,21 @@ public:
 	bool WriteString(const char* a_section, const char* a_key, const char* a_value, const std::filesystem::path& a_file);
 	bool Save();
 
+	/** @brief An explicit per-pack choice. A missing or unrecognised value leaves the pack in control. */
+	std::optional<bool> GetSceneControl(E11Handoff::Feature a_feature) const;
+	bool WriteSceneControl(E11Handoff::Feature a_feature, std::optional<bool> a_value);
+
 private:
+	using SectionTable = std::map<std::string, std::map<std::string, std::string>>;
+	bool ReadSections(SectionTable& a_sections) const;
+	bool WriteSections(const SectionTable& a_sections) const;
 	std::string SectionFor(const std::filesystem::path& a_file, std::string_view a_section) const;
 	const std::string* Find(const std::filesystem::path& a_file, std::string_view a_section, std::string_view a_key) const;
 
 	mutable std::mutex mutex;
 	std::filesystem::path path;
 	std::filesystem::path seriesPath;
-	std::map<std::string, std::map<std::string, std::string>> sections;
+	SectionTable sections;
 	std::map<std::wstring, std::string> weatherSections;
 	bool readable = true;
 	bool dirty = false;
@@ -92,6 +101,14 @@ public:
 	std::filesystem::path GetOverridesFolder() const;
 	PresetOverrides& GetOverrides() { return overrides; }
 	void LoadOverrides();
+
+	/** @brief Only a loaded unified pack has persistent scene controls. */
+	bool IsUnifiedPackActive() const;
+	/** @brief Applies the current pack's defaults and user choices without reloading shaders. */
+	void LoadSceneControl();
+	/** @brief Saves one choice immediately. An empty value restores the pack default. */
+	bool SetSceneControl(E11Handoff::Feature feature, std::optional<bool> handedOff);
+	bool HasSceneControlError(E11Handoff::Feature feature) const { return sceneControlError == feature; }
 
 	/** @brief Rescans Legacy, library and unified pack folders and repairs an invalid active selection. */
 	void DiscoverPresets();
@@ -175,6 +192,8 @@ private:
 	PresetOverrides overrides;
 	std::string activePresetId = kLegacyPresetId;
 	std::string switchError;
+	std::optional<E11Handoff::Feature> sceneControlError;
 	std::filesystem::path loadedSeries;
+	std::string loadedPackId;
 	bool discovered = false;
 };

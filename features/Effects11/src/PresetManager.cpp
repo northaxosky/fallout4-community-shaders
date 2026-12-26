@@ -17,6 +17,7 @@
 namespace
 {
 	auto* L = cs::log::Get("cs.feature.effects11");
+	constexpr auto kSceneSection = "scenecontrol";
 
 	std::string Trim(std::string a_text)
 	{
@@ -47,20 +48,12 @@ namespace
 	}
 }
 
-void PresetOverrides::Load(const std::filesystem::path& a_path, const std::filesystem::path& a_seriesPath)
+bool PresetOverrides::ReadSections(SectionTable& a_sections) const
 {
-	std::scoped_lock lock(mutex);
-	path = a_path;
-	seriesPath = a_seriesPath;
-	sections.clear();
-	weatherSections.clear();
-	readable = true;
-	dirty = false;
-
 	std::error_code ec;
 	std::ifstream file(path);
-	if (!file && std::filesystem::exists(path, ec))
-		readable = false;
+	if (!file)
+		return !std::filesystem::exists(path, ec) && !ec;
 	std::string section;
 	for (std::string line; std::getline(file, line);) {
 		if (line.starts_with("\xEF\xBB\xBF"))
@@ -75,11 +68,21 @@ void PresetOverrides::Load(const std::filesystem::path& a_path, const std::files
 			auto value = Trim(line.substr(pos + 1));
 			if (value.size() > 1 && (value.front() == '"' || value.front() == '\'') && value.front() == value.back())
 				value = Trim(value.substr(1, value.size() - 2));
-			sections[section][NormaliseKey(line.substr(0, pos))] = std::move(value);
+			a_sections[section][NormaliseKey(line.substr(0, pos))] = std::move(value);
 		}
 	}
-	if (file.bad())
-		readable = false;
+	return !file.bad();
+}
+
+void PresetOverrides::Load(const std::filesystem::path& a_path, const std::filesystem::path& a_seriesPath)
+{
+	std::scoped_lock lock(mutex);
+	path = a_path;
+	seriesPath = a_seriesPath;
+	sections.clear();
+	weatherSections.clear();
+	readable = ReadSections(sections);
+	dirty = false;
 	if (!readable) {
 		sections.clear();
 		L->error("[Effects11] Could not read the preset overrides '{}'; they are left untouched and nothing is saved over them", Util::PathHelpers::ToUtf8(path));
@@ -180,11 +183,60 @@ void PresetOverrides::Swap(PresetOverrides& a_other)
 	std::swap(dirty, a_other.dirty);
 }
 
+std::optional<bool> PresetOverrides::GetSceneControl(E11Handoff::Feature a_feature) const
+{
+	std::scoped_lock lock(mutex);
+	const auto section = sections.find(kSceneSection);
+	if (section == sections.end() || a_feature >= E11Handoff::Feature::Count)
+		return std::nullopt;
+	const auto entry = section->second.find(Util::ToLower(std::string(E11Handoff::GetShortName(a_feature))));
+	if (entry == section->second.end())
+		return std::nullopt;
+	if (entry->second == "1" || Util::IEquals(entry->second, "true"))
+		return true;
+	if (entry->second == "0" || Util::IEquals(entry->second, "false"))
+		return false;
+	return std::nullopt;
+}
+
+bool PresetOverrides::WriteSceneControl(E11Handoff::Feature a_feature, std::optional<bool> a_value)
+{
+	std::scoped_lock lock(mutex);
+	if (a_feature >= E11Handoff::Feature::Count || dirty || !readable || path.empty())
+		return false;
+
+	// FO4: this immediate save shares a file with manual edits. Never flush a pending save
+	// or overwrite changes made outside the editor since the preset was loaded.
+	SectionTable updated;
+	if (!ReadSections(updated) || updated != sections)
+		return false;
+	const auto key = Util::ToLower(std::string(E11Handoff::GetShortName(a_feature)));
+	if (a_value) {
+		updated[kSceneSection][key] = *a_value ? "true" : "false";
+	} else if (const auto section = updated.find(kSceneSection); section != updated.end()) {
+		section->second.erase(key);
+		if (section->second.empty())
+			updated.erase(section);
+	}
+	if (!WriteSections(updated))
+		return false;
+	sections.swap(updated);
+	return true;
+}
+
 bool PresetOverrides::Save()
 {
 	std::scoped_lock lock(mutex);
 	if (!dirty)
 		return true;
+	if (!WriteSections(sections))
+		return false;
+	dirty = false;
+	return true;
+}
+
+bool PresetOverrides::WriteSections(const SectionTable& a_sections) const
+{
 	if (path.empty() || !readable) {
 		L->error("[Effects11] Preset overrides not saved: {}", path.empty() ? "the F4SE user folder is unavailable" : "the existing file could not be read");
 		return false;
@@ -195,7 +247,7 @@ bool PresetOverrides::Save()
 	auto temp = path;
 	temp += std::format(L".{}.tmp", GetCurrentProcessId());
 	std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-	for (const auto& [section, entries] : sections) {
+	for (const auto& [section, entries] : a_sections) {
 		out << '[' << section << "]\r\n";
 		for (const auto& [key, value] : entries)
 			out << key << '=' << value << "\r\n";
@@ -206,7 +258,6 @@ bool PresetOverrides::Save()
 		std::filesystem::remove(temp, ec);
 		return false;
 	}
-	dirty = false;
 	return true;
 }
 
@@ -532,6 +583,40 @@ void PresetManager::LoadOverrides()
 	overrides.Load(file, GetENBSeriesPath());
 }
 
+bool PresetManager::IsUnifiedPackActive() const
+{
+	return !loadedPackId.empty() && loadedPackId == activePresetId && EffectManager::GetSingleton().IsPresetLoaded();
+}
+
+void PresetManager::LoadSceneControl()
+{
+	sceneControlError.reset();
+	auto control = nlohmann::json::object();
+	if (const auto* pack = FindPreset(activePresetId); pack && pack->isUnifiedPack && loadedPackId == pack->id) {
+		if (pack->sceneControl.is_object())
+			control = pack->sceneControl;
+		for (size_t i = 0; i < static_cast<size_t>(E11Handoff::Feature::Count); ++i) {
+			const auto feature = static_cast<E11Handoff::Feature>(i);
+			if (const auto choice = overrides.GetSceneControl(feature))
+				control[std::string(E11Handoff::GetShortName(feature))] = *choice;
+		}
+	}
+	E11Handoff::ApplyManifest(control);
+}
+
+bool PresetManager::SetSceneControl(E11Handoff::Feature feature, std::optional<bool> handedOff)
+{
+	if (!IsUnifiedPackActive() || feature >= E11Handoff::Feature::Count)
+		return false;
+	if (!overrides.WriteSceneControl(feature, handedOff)) {
+		sceneControlError = feature;
+		L->warn("[Effects11] Could not save the scene control for '{}' in '{}'", E11Handoff::GetShortName(feature), activePresetId);
+		return false;
+	}
+	LoadSceneControl();
+	return true;
+}
+
 bool PresetManager::SetActivePreset(const std::string& id)
 {
 	if (!discovered)
@@ -568,16 +653,17 @@ bool PresetManager::LoadActive(bool keepCurrent)
 			return false;
 	} else {
 		loadedSeries.clear();
+		loadedPackId.clear();
 		if (!effects.RunLoad(load)) {
-			E11Handoff::ApplyManifest({});
+			LoadSceneControl();
 			return false;
 		}
 	}
 
 	// The scene belongs to the chain that compiled. A rejected replacement keeps the previous handoff.
 	loadedSeries = series;
-	if (const auto* preset = FindPreset(activePresetId))
-		E11Handoff::ApplyManifest(preset->sceneControl);
+	loadedPackId = activePresetId.starts_with(kUnifiedPackIdPrefix) ? activePresetId : std::string{};
+	LoadSceneControl();
 	return true;
 }
 
@@ -641,8 +727,8 @@ bool PresetManager::Rescan()
 	                        (previous->rootPath != active->rootPath || previous->packBase != active->packBase);
 	if (foundActive && !redirected && effects.HasPresetValues()) {
 		// A pack can change ownership without changing its shaders. Keep unsaved edits and histories.
-		E11Handoff::ApplyManifest(active->sceneControl);
 		presets = std::move(found);
+		LoadSceneControl();
 		discovered = true;
 		return false;
 	}
