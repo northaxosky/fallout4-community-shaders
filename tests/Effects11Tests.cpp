@@ -2611,6 +2611,96 @@ technique11 Draw { PASS(P) }
 		ResetWorld();
 	}
 
+	void TestSceneControl()
+	{
+		ResetWorld();
+		constexpr auto clouds = E11Handoff::Feature::CloudShadows;
+		constexpr auto ibl = E11Handoff::Feature::IBL;
+		auto& presets = PresetManager::GetSingleton();
+		auto& effects = EffectManager::GetSingleton();
+		auto& overrides = presets.GetOverrides();
+		const auto scene = Flat(8);
+		const auto packs = presetLibrary.parent_path().parent_path() / "Presets";
+		const auto owner = packs / "Owner";
+		const auto user = UserOverrides("Owner").parent_path().parent_path() / "Presets";
+		const auto file = user / "Owner.ini";
+		for (const auto& root : { owner, packs / "Peer" }) {
+			Write(root / "enbseries.ini", "[GLOBAL]\nUseEffect=true\n");
+			Write(root / "enbseries" / "enbeffect.fx", ConstantEffect);
+			Write(root / "preset.json", R"({"name":"Shared","sceneControl":{"CloudShadows":true,"ImageBasedLighting":false}})");
+		}
+		const auto originals = HashTree(packs);
+		Write(file, "[ENBEFFECT.FX]\nLevel=0.375\n[SceneControl]\nCloudShadows=unknown\n");
+		CHECK(Activate("pack:Owner") && presets.IsUnifiedPackActive());
+		CHECK(E11Handoff::IsHandedOff(clouds) && !overrides.GetSceneControl(clouds).has_value());
+		CHECK(!E11Handoff::IsHandedOff(ibl) && !presets.SetSceneControl(E11Handoff::Feature::Count, true));
+		CHECK(Near(First(Render(&scene)).r, 0.375f));
+
+		// Both directions persist immediately, without saving the live slider or replacing the compiled effect.
+		const auto original = effects.enbEffect.effect;
+		auto* level = Control(effects.enbEffect, "Level");
+		CHECK(level != nullptr);
+		if (level) {
+			level->floatValue = 0.75f;
+			effects.enbEffect.UpdateUIVariables();
+		}
+		CHECK(presets.SetSceneControl(clouds, false) && presets.SetSceneControl(ibl, true));
+		CHECK(!E11Handoff::IsE11SettingHandedOff("CLOUDSHADOWS") && E11Handoff::IsE11SettingHandedOff("EFFECT", "EnableImageBasedLighting"));
+		CHECK(overrides.GetSceneControl(clouds) == false && overrides.GetSceneControl(ibl) == true);
+		CHECK(effects.enbEffect.effect == original && Near(First(Render(&scene)).r, 0.75f));
+		const auto saved = ReadFile(file);
+		CHECK(saved.contains("cloudshadows=false") && saved.contains("imagebasedlighting=true") && saved.contains("level=0.375"));
+		CHECK(HashTree(packs) == originals);
+
+		// A locked destination rejects the atomic replacement. Neither the live flag nor a later save may leak the rejected choice.
+		const auto locked = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		CHECK(locked != INVALID_HANDLE_VALUE);
+		if (locked != INVALID_HANDLE_VALUE) {
+			const REX::TScopeExit close{ [&] { CloseHandle(locked); } };
+			CHECK(!presets.SetSceneControl(clouds, true) && presets.HasSceneControlError(clouds));
+			CHECK(!E11Handoff::IsHandedOff(clouds) && overrides.GetSceneControl(clouds) == false);
+		}
+		CHECK(overrides.Save() && ReadFile(file) == saved);
+		CHECK(presets.SetActivePreset("pack:Peer") && !presets.IsUnifiedPackActive() && !presets.SetSceneControl(ibl, false));
+		CHECK(presets.SetActivePreset("pack:Owner") && presets.SwitchPreset("pack:Peer", false));
+		CHECK(E11Handoff::IsHandedOff(clouds) && !E11Handoff::IsHandedOff(ibl) && !fs::exists(user / "Peer.ini"));
+		CHECK(presets.SwitchPreset("pack:Owner", false) && !presets.HasSceneControlError(clouds));
+		CHECK(!E11Handoff::IsHandedOff(clouds) && E11Handoff::IsHandedOff(ibl) && Near(First(Render(&scene)).r, 0.375f));
+
+		// Only the reset feature should track subsequent manifest edits.
+		CHECK(presets.SetSceneControl(clouds, std::nullopt) && E11Handoff::IsHandedOff(clouds));
+		CHECK(!ReadFile(file).contains("cloudshadows="));
+		Write(owner / "preset.json", R"({"sceneControl":{"CloudShadows":false,"ImageBasedLighting":false}})");
+		CHECK(!presets.Rescan() && presets.GetSwitchError().empty());
+		CHECK(!E11Handoff::IsHandedOff(clouds) && E11Handoff::IsHandedOff(ibl));
+		CHECK(presets.SetSceneControl(ibl, std::nullopt) && E11Handoff::ToManifest().empty());
+		CHECK(!ReadFile(file).contains("[scenecontrol]"));
+
+		// A changed user file must be reloaded before writing, and the next normal save must preserve the choices.
+		const std::string edited = "[SceneControl]\nCloudShadows=TRUE\n[ENBEFFECT.FX]\nLevel=0.25\n";
+		Write(file, edited);
+		CHECK(!presets.SetSceneControl(ibl, true) && ReadFile(file) == edited && E11Handoff::ToManifest().empty());
+		const auto shader = owner / "enbseries" / "enbeffect.fx";
+		Write(shader, "#error Broken scene replacement\n");
+		CHECK(!presets.ReloadActive() && E11Handoff::ToManifest().empty() && presets.IsUnifiedPackActive());
+		CHECK(!overrides.GetSceneControl(clouds).has_value() && Near(First(Render(&scene)).r, 0.375f));
+		Write(shader, ConstantEffect);
+		CHECK(presets.ReloadActive() && E11Handoff::IsHandedOff(clouds) && Near(First(Render(&scene)).r, 0.25f));
+		CHECK(presets.SetSceneControl(ibl, true) && Overlays::Manager::GetSingleton().SavePreset());
+		CHECK(presets.ReloadActive() && E11Handoff::ToManifest().size() == 2);
+		WritePreset("Owner", "[GLOBAL]\nUseEffect=true\n", { { "enbeffect.fx", ConstantEffect } });
+		WritePreset("", "[GLOBAL]\nUseEffect=true\n", { { "enbeffect.fx", ConstantEffect } });
+		CHECK(Activate("Owner") && !presets.IsUnifiedPackActive() && E11Handoff::ToManifest().empty());
+		CHECK(!presets.SetSceneControl(clouds, true) && !fs::exists(UserOverrides("Owner")));
+		CHECK(presets.SwitchPreset("", false) && !presets.SetSceneControl(ibl, true) && !fs::exists(UserOverrides("")));
+		fs::remove_all(packs);
+		fs::remove(file);
+		RemovePreset("Owner");
+		RemovePreset("");
+		TakeLog();
+		ResetWorld();
+	}
+
 	void TestPackRescan()
 	{
 		ResetWorld();
@@ -3735,6 +3825,7 @@ int main(int a_argc, char** a_argv)
 		{ "ini reader", [&] { TestIniReader(hasReactor ? reactor : fs::path()); } },
 		{ "root FX", [] { TestRootEffects(); } },
 		{ "unified presets", [] { TestUnifiedPresets(); } },
+		{ "scene control", [] { TestSceneControl(); } },
 		{ "pack rescan", [] { TestPackRescan(); } },
 		{ "pack paths", [] { TestPackPaths(); } },
 		{ "preset loading", [] { TestPresetLoading(); } },
