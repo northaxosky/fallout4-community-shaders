@@ -492,6 +492,7 @@ target("RuntimeShaderTests", function()
               "features/PostProcessing/src/BokehMask.cpp", "src/Utils/Bitmap.cpp")
     add_sysincludedirs("extern/Streamline/external/json/include")
     add_includedirs("features/PostProcessing/src")
+    add_files("tests/RaysTests.cpp", "features/Effects11/src/Rays.cpp")
     add_defines('FO4CS_TEST_SHADER_DIR="' .. (path.join(os.projectdir(), "tests", "shaders"):gsub("\\", "/")) .. '"')
     add_packages("vcpkg::tomlplusplus")
     add_packages("vcpkg::directxtex")
@@ -537,7 +538,7 @@ target("Effects11Tests", function()
         "tests/Effects11Tests.cpp",
         "tests/Effects11TestEngine.cpp",
         "tests/Effects11Tests.rc",
-        "features/Effects11/src/**.cpp|Effects11.cpp|SceneHandoff.cpp|Editor/Effects11Editor.cpp",
+        "features/Effects11/src/**.cpp|Effects11.cpp|Rays.cpp|SceneHandoff.cpp|Editor/Effects11Editor.cpp",
         "extern/community-shaders-shared/src/Profiler.cpp",
         "src/Utils/Bitmap.cpp",
         "src/Utils/FileSystem.cpp",
