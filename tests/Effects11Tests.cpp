@@ -1451,6 +1451,39 @@ technique11 Draw { PASS(P) }
 		ResetWorld();
 	}
 
+	void TestOriginalReload()
+	{
+		ResetWorld();
+		auto& effects = EffectManager::GetSingleton();
+		auto& presets = PresetManager::GetSingleton();
+		const auto scene = Flat(8), bloom = Flat(4, .375f), adaptation = Flat(1, .625f, 1, 1);
+		const std::string initial = "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableBloom=true\nEnableAdaptation=true\n";
+		const auto main = [](std::string_view colour) {
+			return std::string(CommonFxh) + "Texture2D TextureBloom;\nfloat4 P() : SV_Target { return float4(" +
+			       std::string(colour) + ", TextureBloom.Load(int3(0,0,0)).r, TextureAdaptation.Load(int3(0,0,0)).r, 1); }\ntechnique11 Draw { PASS(P) }";
+		};
+		const std::string helper = std::string(CommonFxh) + "float4 P() : SV_Target { return .5; }\ntechnique11 Draw { PASS(P) }";
+		WritePreset("InputSwitch", initial, { { "enbeffect.fx", main(".25") }, { "enbbloom.fx", helper }, { "enbadaptation.fx", helper } });
+		CHECK(Activate("InputSwitch") && effects.enbBloom.IsCompiled() && effects.enbAdaptation.IsCompiled());
+		CHECK(Near(First(Render(&scene)).r, .25f));
+		const auto root = PresetRoot("InputSwitch");
+		Write(root / "enbseries/enbeffect.fx", main(".75"));
+		Write(root / "enbseries/enbbloom.fx", "broken");
+		Write(root / "enbseries/enbadaptation.fx", "broken");
+		CHECK_MSG(!presets.ReloadActive(), "A broken active stage should leave the old chain running.");
+		CHECK(Near(First(Render(&scene)).r, .25f));
+		Write(root / "enbseries.ini", initial + "UseOriginalBloom=true\nUseOriginalAdaptation=true\n");
+		CHECK_MSG(presets.ReloadActive(), "A stage handed to the game blocked the new preset settings.");
+		const auto frame = Render(&scene, nullptr, &bloom, &adaptation);
+		std::cout << "  game inputs after reload " << Text(First(frame)) << '\n';
+		CHECK_MSG(frame.drawn && Near(First(frame).r, .75f) && Near(First(frame).g, .375f) && Near(First(frame).b, .625f),
+			"Reload did not use the new shader and both game inputs.");
+		CHECK(!Render(&scene).drawn);
+		TakeLog();
+		RemovePreset("InputSwitch");
+		ResetWorld();
+	}
+
 	void TestDrawFailures()
 	{
 		ResetWorld();
@@ -1603,6 +1636,7 @@ technique11 Draw1 <string RenderTarget="RenderTarget32";> { PASS(Keep) }
 technique11 Draw2 { PASS(Show) }
 technique11 Side <string UIName="Side"; string RenderTarget="RenderTargetRGBA64F";> { PASS(Nothing) }
 technique11 Odd <string UIName="Odd"; string RenderTarget="RenderTargetNone";> { PASS(Nothing) }
+technique11 ORIGINALPOSTPROCESS <string UIName="Original";> { PASS(Nothing) }
 )";
 		WritePreset("History", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableAdaptation=true\n[ADAPTATION]\nAdaptationTime=1\n",
 			{ { "common.fxh", CommonFxh }, { "enbadaptation.fx", adaptation }, { "enbeffect.fx", effect } });
@@ -1621,6 +1655,17 @@ technique11 Odd <string UIName="Odd"; string RenderTarget="RenderTargetNone";> {
 		frame = Render(&scene);
 		std::cout << "  third frame " << Text(First(frame)) << '\n';
 		CHECK_MSG(Near(First(frame).r, 0.4375f) && Near(First(frame).g, 0.125f), "Histories did not carry from frame to frame.");
+
+		// The override changes the executed technique without changing the editor selection.
+		const auto original = settings.GetSettingID("UseOriginalPostProcessing", "EFFECT");
+		settings.SetValue<bool>(original, true);
+		CHECK(Near(First(Render(&scene)).r, .5f));
+		CHECK(Near(First(Render(&scene)).r, .5f));
+		settings.SetValue<bool>(original, false);
+		frame = Render(&scene);
+		std::cout << "  after original post-processing " << Text(First(frame)) << '\n';
+		CHECK_MSG(frame.drawn && Near(First(frame).r, .25f) && Near(First(frame).g, .015625f, .001f),
+			"Switching the original technique kept an old side target or reset the separate meter.");
 
 		// A skipped frame.
 		++frameNumber;
@@ -2539,6 +2584,7 @@ technique11 Draw { PASS(P) }
 		fs::remove(overrideRoot / "Presets" / "Twin.ini");
 		fs::remove(UserOverrides("Twin"));
 		RemovePreset("Twin");
+		TakeLog();
 		ResetWorld();
 	}
 
@@ -3456,6 +3502,7 @@ int main(int a_argc, char** a_argv)
 		{ "histories", [] { TestHistory(); } },
 		{ "stage histories", [] { TestStageHistory(); } },
 		{ "draw failures", [] { TestDrawFailures(); } },
+		{ "original input reload", [] { TestOriginalReload(); } },
 		{ "controls", [] { TestControls(); } },
 		{ "climate", [] { TestClimate(); } },
 		{ "dither", [] { TestDither(); } },
