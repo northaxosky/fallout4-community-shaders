@@ -479,6 +479,11 @@ float HeightScaleOf(Texture2D<float4> a_texture, SamplerState a_sampler)
 		return 0.0;
 	return a_texture.SampleLevel(a_sampler, 0.5, mips - 1).a < 254.5 / 255.0 ? FO4DepthScale : 0.0;
 }
+// FO4: the host binds the draw's slice alone at t24.
+namespace Permutation
+{
+	static const uint4 HeightPyramidSlices = 0;
+}
 #	endif
 #	if defined(EMAT_OBJECT)
 // FO4: LANDSCAPE is always defined as 0/1; the kernel tests defined().
@@ -491,6 +496,7 @@ struct EMLandscapeInput
 {
 	float4 LandBlendWeights1;
 	float4 LandBlendWeights2;
+	float4 WorldPosition;
 };
 // FO4: no Terrain Helper displacement layers.
 namespace Permutation
@@ -522,6 +528,7 @@ namespace Permutation
 #		define TexLandTHDisp5Sampler g_tLandMaterial[3]
 #		define SampTerrainParallaxSampler g_sLandMaterial[0]
 #		include "ExtendedMaterials/ExtendedMaterials.hlsli"
+#		include "FO4/TerrainParallax.hlsli"
 #		undef PS_INPUT
 #		undef TexColorSampler
 #		undef TexLandColor2Sampler
@@ -763,10 +770,12 @@ struct PS_OUTPUT
 		tbnTr[1] = normalize(tbnTr[1]);
 		tbnTr[2] = normalize(tbnTr[2]);
 
-		float2 surfaceHeight = 0;
 #		if defined(FO4_WETNESS)
 		float2 wetnessUv = uv;
 #		endif
+		const float parallaxFarFade = smoothstep(0.75 * ExtendedMaterials::ParallaxCheapDistance, ExtendedMaterials::ParallaxCheapDistance, viewPosition.z);
+		const float parallaxShadowQuality = lerp(ExtendedMaterials::ParallaxNearShadowQuality, ExtendedMaterials::ParallaxFarShadowQuality, parallaxFarFade);
+		float2 surfaceHeight = float2(0.5, 0.0);
 #		if defined(EMAT_LANDSCAPE)
 		DisplacementParams displacementParams[6];
 		displacementParams[0].DisplacementScale = 1.f;
@@ -826,9 +835,8 @@ struct PS_OUTPUT
 			[branch] if (displacementParams.HeightScale > 0.0)
 			{
 				mipLevel = ExtendedMaterials::GetMipLevel(uv, g_tMaterial);
-				uv = ExtendedMaterials::GetParallaxCoords(viewPosition.z, uv, mipLevel, viewDirection, tbnTr, screenNoise, g_tMaterial, g_sMaterial, 3, displacementParams, applyMeshTV, meshOffset, surfaceHeight);
-				const float parallaxShadowQuality = viewPosition.z < ExtendedMaterials::ParallaxCheapDistance ? ExtendedMaterials::ParallaxNearShadowQuality : ExtendedMaterials::ParallaxFarShadowQuality;
-				[branch] if (SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0)
+				uv = ExtendedMaterials::GetParallaxCoords(viewPosition.z, uv, mipLevel, viewDirection, tbnTr, screenNoise, g_tMaterial, g_sMaterial, 3, ExtendedMaterials::HeightSourceMeshParallax, displacementParams, applyMeshTV, meshOffset, surfaceHeight);
+				[branch] if (SharedData::extendedMaterialSettings.EnableShadows)
 				{
 					float sh0;
 #		if defined(TERRAIN_VARIATION_MESH)
@@ -838,7 +846,7 @@ struct PS_OUTPUT
 					sh0 = g_tMaterial.SampleLevel(g_sMaterial, uv, mipLevel).a;
 #		endif
 					const float3 dirLightDirectionTS = mul(tbnTr, SharedData::DirLightDirection.xyz);
-					parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, g_tMaterial, g_sMaterial, 3, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);
+					parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, g_tMaterial, g_sMaterial, 3, ExtendedMaterials::HeightSourceMeshParallax, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);
 				}
 			}
 		}
@@ -862,6 +870,7 @@ struct PS_OUTPUT
 		EMLandscapeInput landInput;
 		landInput.LandBlendWeights1 = landWeightSum > 0.0 ? input.layerWeights / landWeightSum : input.layerWeights;
 		landInput.LandBlendWeights2 = 0.0;
+		landInput.WorldPosition = input.curr_pos_u;
 		[branch] if (SharedData::extendedMaterialSettings.EnableTerrainParallax)
 		{
 			float mipLevels[6];
@@ -878,43 +887,32 @@ struct PS_OUTPUT
 					.HeightScale *= HeightScaleOf(g_tLandMaterial[heightLayer], g_sLandMaterial[heightLayer]);
 
 			float weights[6];
-			weights[0] = weights[1] = weights[2] = weights[3] = weights[4] = weights[5] = 0.0;
+			weights[0] = landInput.LandBlendWeights1.x;
+			weights[1] = landInput.LandBlendWeights1.y;
+			weights[2] = landInput.LandBlendWeights1.z;
+			weights[3] = landInput.LandBlendWeights1.w;
+			weights[4] = weights[5] = 0.0;
 
 			const bool doTerrainPom = ExtendedMaterials::TerrainHasAnyDisplacement() &&
 		                              ExtendedMaterials::TerrainMaxWeightedHeightScale(landInput, displacementParams) > 0.01;
 			[branch] if (doTerrainPom)
 			{
-				uv = ExtendedMaterials::GetParallaxCoords(landInput, viewPosition.z, uv, mipLevels, terrainMaxTexDim, viewDirection, tbnTr, screenNoise, displacementParams, sharedOffset, surfaceHeight, weights);
-			}
-			else if (SharedData::extendedMaterialSettings.EnableHeightBlending)
-			{
-				float unusedHeight;
-				unusedHeight = ExtendedMaterials::GetTerrainHeight(screenNoise, landInput, uv, mipLevels, displacementParams, 1.0, landInput.LandBlendWeights1, landInput.LandBlendWeights2.xy, sharedOffset, weights);
-			}
-
-			if (SharedData::extendedMaterialSettings.EnableHeightBlending) {
-				input.layerWeights = float4(weights[0], weights[1], weights[2], weights[3]);
-				landInput.LandBlendWeights1 = input.layerWeights;
-			}
-
-			const float terrainDirectionalShadowQuality = viewPosition.z < ExtendedMaterials::ParallaxCheapDistance ? ExtendedMaterials::ParallaxNearShadowQuality : ExtendedMaterials::ParallaxFarShadowQuality;
-			const bool hasTerrainParallaxShadow =
-				viewPosition.z < ExtendedMaterials::ParallaxCheapDistance &&
-				ExtendedMaterials::TerrainHasAnyDisplacement() &&
-				ExtendedMaterials::TerrainMaxWeightedHeightScale(landInput, displacementParams) > 0.01;
-			// FO4: no G-buffer normal yet, so the geometric normal gates the sun angle.
-			const bool sunFacing = dot(tbnTr[2], SharedData::DirLightDirection.xyz) > 0.0;
-			[branch] if ((doTerrainPom || hasTerrainParallaxShadow) && sunFacing && SharedData::extendedMaterialSettings.EnableShadows && terrainDirectionalShadowQuality > 0.0)
-			{
-				float terrainShadowMipLevels[6];
-				[unroll] for (uint terrainMipIndex = 0; terrainMipIndex < 6; terrainMipIndex++)
-					terrainShadowMipLevels[terrainMipIndex] = min(mipLevels[terrainMipIndex], ExtendedMaterials::TerrainParallaxShadowMaxMipLevel);
-				float sh0;
-				if (ExtendedMaterials::ComputeTerrainParallaxShadowBaseHeight(landInput, uv, terrainShadowMipLevels, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, sh0)) {
-					const float3 dirLightDirectionTS = mul(tbnTr, SharedData::DirLightDirection.xyz);
-					parallaxShadow = ExtendedMaterials::EvaluateTerrainDirectionalParallaxShadowMultiplier(landInput, uv, terrainShadowMipLevels, dirLightDirectionTS, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, sh0);
+				ExtendedMaterials::FO4Terrain::Surface surface;
+				uv = ExtendedMaterials::FO4Terrain::GetParallaxCoords(landInput, viewPosition.z, uv, mipLevels, terrainMaxTexDim, viewDirection, tbnTr, screenNoise, displacementParams, sharedOffset, surface, surfaceHeight, weights);
+				// FO4: no G-buffer normal yet, so the geometric normal gates the sun angle.
+				[branch] if (SharedData::extendedMaterialSettings.EnableShadows && dot(tbnTr[2], SharedData::DirLightDirection.xyz) > 0.0)
+				{
+					parallaxShadow = ExtendedMaterials::FO4Terrain::GetDirectionalShadow(surface, uv, mul(tbnTr, SharedData::DirLightDirection.xyz), parallaxShadowQuality, screenNoise);
 				}
 			}
+			else if (SharedData::extendedMaterialSettings.EnableHeightBlending && viewPosition.z < 2048.0)
+			{
+				const float nearBlendToFar = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, viewPosition.z * viewPosition.z);
+				ExtendedMaterials::GetTerrainHeight(screenNoise, landInput, uv, mipLevels, displacementParams, sqrt(saturate(1.0 - nearBlendToFar)), landInput.LandBlendWeights1, landInput.LandBlendWeights2.xy, sharedOffset, weights);
+			}
+
+			if (SharedData::extendedMaterialSettings.EnableHeightBlending)
+				input.layerWeights = float4(weights[0], weights[1], weights[2], weights[3]);
 		}
 #		endif
 #		if defined(TERRAIN_VARIATION) && !INSTANCED

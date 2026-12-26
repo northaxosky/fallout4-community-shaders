@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Extended Materials: object parallax no longer skips thin details and parallax shadows have softer edges; landscape height blending fades out with distance.
 - Terrain Variation: the varied tiling no longer shows a seam every four cells. The option for distant terrain is gone, as in upstream.
 - Shader Fixes: after a load or fast travel, wet ground reflects the worldspace's outdoor cube instead of the eye cube.
 - Wetness Effects: new feature. Rain wets surfaces per pixel: covered spots stay dry, flat ground gathers puddles with ripples and splashes, walls carry running water and shores stay wet. Puddles, painted ones included, reflect the scene like water. Held items, metal and clothes keep their own finish under the rain.
