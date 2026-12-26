@@ -13,7 +13,7 @@ class ExtendedEffect : public Effect
 public:
 	/** @brief Loads per-weather values and builds the blending caches; runs after every compile. */
 	void LoadWeatherData();
-	void ApplyWeatherBlending(float blendFactor, uint32_t currentWeatherID, uint32_t lastWeatherID);
+	void ApplyWeatherBlending();
 	void SyncWeatherVarFromUI(size_t index, uint32_t weatherID);
 	void ApplyTimeOfDayInterpolation();
 	bool SaveWeatherOverrides() override;
@@ -60,6 +60,17 @@ private:
 	std::vector<WeatherVarSlot> weatherVarSlots;
 	std::vector<int> weatherSlotOfVariable;                                           ///< uiVariables index -> slot, or -1
 	std::unordered_map<uint32_t, std::vector<ParsedWeatherValue>> parsedWeatherData;  ///< One entry per slot for each weatherData ID
+
+	// The depth query must see the same weather as the later technique draw.
+	struct WeatherBlend
+	{
+		const std::vector<ParsedWeatherValue>* current = nullptr;
+		const std::vector<ParsedWeatherValue>* previous = nullptr;
+		float factor = 0.0f;
+		bool interior = false;
+	};
+	WeatherBlend CurrentWeatherBlend() const;
+	float BlendedComponent(const WeatherBlend& blend, size_t slotIndex, int component) const;
 
 	/** @brief Collects the weather slots and parses every weather's values into them. */
 	void RebuildWeatherCaches();

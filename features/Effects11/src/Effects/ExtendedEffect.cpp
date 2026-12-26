@@ -5,6 +5,7 @@
 #	include <sstream>
 
 #	include "../EffectManager.h"
+#	include "../Editor/Effects11Editor.h"
 #	include "../Editor/OverlayPanel.h"
 #	include "../IniSerialization.h"
 #	include "../Overlays/PresetOverlays.h"
@@ -69,8 +70,12 @@ bool ExtendedEffect::IsTechniqueEnabled(TechniqueInfo& info)
 			val = uiVar.intValue != 0;
 			break;
 		case UIVariableType::Float:
-			val = uiVar.floatValue != 0.0f;
-			break;
+			{
+				// NeedsDepth runs before the effect writes this frame's blended controls.
+				const int slot = static_cast<size_t>(idx) < weatherSlotOfVariable.size() ? weatherSlotOfVariable[idx] : -1;
+				val = (slot >= 0 ? BlendedComponent(CurrentWeatherBlend(), static_cast<size_t>(slot), 0) : uiVar.floatValue) != 0.0f;
+				break;
+			}
 		default:
 			val = true;
 			break;
@@ -341,41 +346,51 @@ void ExtendedEffect::SetWeatherValue(std::span<const uint32_t> weatherIDs, const
 	}
 }
 
-void ExtendedEffect::ApplyWeatherBlending(float blendFactor, uint32_t currentWeatherID, uint32_t lastWeatherID)
+ExtendedEffect::WeatherBlend ExtendedEffect::CurrentWeatherBlend() const
 {
-	const std::vector<ParsedWeatherValue>* currentValues = nullptr;
-	const std::vector<ParsedWeatherValue>* lastValues = nullptr;
+	const auto& manager = EffectManager::GetSingleton();
+	const auto& common = manager.GetCommonData();
+	WeatherBlend blend;
+	blend.interior = common.eInteriorFactor > 0.0f;
+	blend.factor = Effects11Editor::GetSingleton().IsOpen() ? (common.weather[2] > 0.5f ? 1.0f : 0.0f) : common.weather[2];
 	if (!parsedWeatherData.empty() && IsMultipleWeathersEnabled()) {
-		if (auto it = parsedWeatherData.find(currentWeatherID); it != parsedWeatherData.end())
-			currentValues = &it->second;
-		if (auto it = parsedWeatherData.find(lastWeatherID); it != parsedWeatherData.end())
-			lastValues = &it->second;
+		if (auto it = parsedWeatherData.find(manager.currentWeatherID); it != parsedWeatherData.end())
+			blend.current = &it->second;
+		if (auto it = parsedWeatherData.find(manager.previousWeatherID); it != parsedWeatherData.end())
+			blend.previous = &it->second;
 	}
-	assert(!currentValues || currentValues->size() == weatherVarSlots.size());
-	assert(!lastValues || lastValues->size() == weatherVarSlots.size());
+	assert(!blend.current || blend.current->size() == weatherVarSlots.size());
+	assert(!blend.previous || blend.previous->size() == weatherVarSlots.size());
+	return blend;
+}
 
-	// Undefined components fall back to the base value, as an absent or unparsable key did
-	auto pick = [](const std::vector<ParsedWeatherValue>* parsed, size_t slotIndex, int c, float fallback) {
-		return parsed && ((*parsed)[slotIndex].definedMask & (1u << c)) ? (*parsed)[slotIndex].values[c] : fallback;
+float ExtendedEffect::BlendedComponent(const WeatherBlend& blend, size_t slotIndex, int component) const
+{
+	const auto& slot = weatherVarSlots[slotIndex];
+	const auto& uiVar = uiVariables[slot.index];
+	const float base = slot.components == 1 ? uiVar.baseFloatValue : uiVar.baseVectorValue[component];
+	if (blend.interior && slot.exteriorWeather)
+		return base;
+
+	// An absent or unparsable component takes its base value.
+	const auto pick = [&](const std::vector<ParsedWeatherValue>* values) {
+		return values && ((*values)[slotIndex].definedMask & (1u << component)) ? (*values)[slotIndex].values[component] : base;
 	};
-	const bool interior = EffectManager::GetSingleton().GetCommonData().eInteriorFactor > 0.0f;
+	const float last = pick(blend.previous);
+	return last + blend.factor * (pick(blend.current) - last);
+}
 
+void ExtendedEffect::ApplyWeatherBlending()
+{
+	if (weatherVarSlots.empty())
+		return;
+	const auto blend = CurrentWeatherBlend();
 	for (size_t slotIndex = 0; slotIndex < weatherVarSlots.size(); ++slotIndex) {
 		const auto& slot = weatherVarSlots[slotIndex];
 		auto& uiVar = uiVariables[slot.index];
 		float* blended = slot.components == 1 ? &uiVar.floatValue : uiVar.vectorValue;
-		const float* base = slot.components == 1 ? &uiVar.baseFloatValue : uiVar.baseVectorValue;
-
-		// Still written indoors, to undo any weather value
-		const bool useWeather = !(interior && slot.exteriorWeather);
-		const auto* slotCurrentValues = useWeather ? currentValues : nullptr;
-		const auto* slotLastValues = useWeather ? lastValues : nullptr;
-
-		for (int c = 0; c < slot.components; ++c) {
-			const float currentVal = pick(slotCurrentValues, slotIndex, c, base[c]);
-			const float lastVal = pick(slotLastValues, slotIndex, c, base[c]);
-			blended[c] = lastVal + blendFactor * (currentVal - lastVal);
-		}
+		for (int c = 0; c < slot.components; ++c)
+			blended[c] = BlendedComponent(blend, slotIndex, c);
 
 		if (!uiVar.effectVariable)
 			continue;
