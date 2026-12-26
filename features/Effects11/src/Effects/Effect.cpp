@@ -1,4 +1,6 @@
 #include "Effect.h"
+#include <REX/TScopeExit.h>
+#include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <fstream>
 #include <sstream>
@@ -107,7 +109,7 @@ namespace
 	bool UsesPalette(const Effect& effect)
 	{
 		return effect.GetName() == "enbeffect.fx" && SettingManager::GetSingleton().GetValue<bool>("UsePaletteTexture", "COLORCORRECTION") &&
-		       std::filesystem::is_regular_file(PresetManager::GetSingleton().GetENBSeriesPath() / "enbpalette.bmp");
+		       std::filesystem::is_regular_file(PresetManager::ResolveAssetPath(effect.GetFilePath().parent_path(), "enbpalette.bmp"));
 	}
 
 	// FO4: some Fallout 4 presets detect Night Eye by comparing the image-space fade amount in Params01[5].w. The game's ISHDR owns the
@@ -141,7 +143,7 @@ namespace
 
 std::filesystem::path Effect::GetFilePath() const
 {
-	return PresetManager::GetSingleton().GetENBSeriesPath() / GetName();
+	return PresetManager::GetSingleton().GetEffectDirectory() / GetName();
 }
 
 bool Effect::Load()
@@ -498,6 +500,8 @@ bool Effect::LoadFXFile()
 	}
 	mainFile.close();
 
+	// FO4: the per-stage settings stay in enbseries even for FX at the preset root.
+	const auto iniFilePath = PresetManager::GetSingleton().GetENBSeriesPath() / (GetName() + ".ini");
 	if (ENBExtender::IsEncryptedSource(sourceCode)) {
 		uiDefines.clear();
 		std::string error;
@@ -506,13 +510,12 @@ bool Effect::LoadFXFile()
 			return false;
 		}
 		ReflectCompiledEffect();
-		ENBExtender::ResolveCompiledGroups(*this, filePath.parent_path() / (GetName() + ".ini"));
+		ENBExtender::ResolveCompiledGroups(*this, iniFilePath);
 		L->info("[EFFECTS11] Loaded encrypted FX file through ENB Extender: {}", Util::PathHelpers::ToUtf8(filePath));
 		return true;
 	}
 
-	auto enbseriesPath = filePath.parent_path();
-	auto iniFilePath = enbseriesPath / (GetName() + ".ini");
+	const auto effectDirectory = filePath.parent_path();
 	std::string iniSection = GetName();
 	std::transform(iniSection.begin(), iniSection.end(), iniSection.begin(), ::toupper);
 
@@ -523,7 +526,7 @@ bool Effect::LoadFXFile()
 		sourceCode.insert(0, "#define E_CC_PALETTE 1\n");
 	if (GetName() == "enbeffect.fx" && SettingManager::GetSingleton().GetValue<bool>("UseProceduralCorrection", "COLORCORRECTION"))
 		sourceCode.insert(0, "#define E_CC_PROCEDURAL 1\n");
-	ENBExtender::ConvertExtenderSyntax(sourceCode, enbseriesPath, uiDefines, iniFilePath, iniSection);
+	ENBExtender::ConvertExtenderSyntax(sourceCode, effectDirectory, uiDefines, iniFilePath, iniSection);
 
 	std::vector<std::string> stringifyMacros;
 	ENBExtender::StripStringifyDefines(sourceCode, stringifyMacros);
@@ -583,7 +586,7 @@ bool Effect::LoadFXFile()
 	bool compiled = false;
 
 	{
-		ENBExtender::PresetInclude ppInclude(enbseriesPath, uiDefines, iniFilePath, iniSection);
+		ENBExtender::PresetInclude ppInclude(effectDirectory, uiDefines, iniFilePath, iniSection);
 		auto pp = preprocess(sourceCode, &ppInclude);
 		if (!pp.empty()) {
 			auto allMacros = stringifyMacros;
@@ -600,15 +603,15 @@ bool Effect::LoadFXFile()
 	}
 
 	if (!compiled) {
-		std::vector<std::filesystem::path> dirs = { enbseriesPath };
+		std::vector<std::filesystem::path> dirs = { effectDirectory };
 		std::unordered_set<std::string> visited;
-		auto inlined = ENBExtender::InlineIncludes(sourceCode, enbseriesPath, iniFilePath, iniSection, dirs, visited, uiDefines);
+		auto inlined = ENBExtender::InlineIncludes(sourceCode, effectDirectory, iniFilePath, iniSection, dirs, visited, uiDefines);
 		ENBExtender::ExpandStringificationMacros(inlined);
 		compiled = tryPreprocessAndCompile(inlined, nullptr);
 	}
 
 	if (!compiled) {
-		ENBExtender::PresetInclude includeHandler(enbseriesPath, uiDefines, iniFilePath, iniSection);
+		ENBExtender::PresetInclude includeHandler(effectDirectory, uiDefines, iniFilePath, iniSection);
 		winrt::com_ptr<ID3DBlob> compiledShader, errorBlob;
 		// FO4: the same optimisation level as the first attempt.
 		HRESULT hr = D3DCompile(sourceCode.c_str(), sourceCode.size(), filePathStr.c_str(),
@@ -695,13 +698,12 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 			target = GetRenderTarget(techniqueInfo.renderTargetName, target);
 
 		if (sourceTexture && sourceTexture->IsValid()) {
-			// A named target can select the previous pass's output again. D3D11 unbinds overlapping inputs.
-			if (inputSRV && inputSRV == target->srv.get())
-				inputSRV = CopyPassInput(*target);
-			sourceTexture->SetResource(inputSRV);
+			// Keep the chain input intact when the current pass uses a private copy.
+			auto* source = inputSRV && inputSRV == target->srv.get() ? CopyPassInput(*target) : inputSRV;
+			sourceTexture->SetResource(source);
 		}
 
-		const bool rendered = RenderPasses(techniqueInfo.technique.get(), target->rtv.get(), passOffset);
+		const bool rendered = RenderPasses(techniqueInfo.technique.get(), *target, passOffset, &techniqueInfo);
 		passOffset += techniqueInfo.passCount;
 		if (!rendered)
 			continue;
@@ -718,20 +720,52 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 	return { wroteChain, targetInOutput, targetInTemp };
 }
 
-bool Effect::ExecuteTechnique(const std::string& techniqueName, TextureManager::Texture& output)
+ID3DX11EffectTechnique* Effect::GetEnabledHelper(const std::string& techniqueName)
 {
 	if (!IsCompiled() || !effect)
-		return false;
+		return nullptr;
 
-	auto technique = effect->GetTechniqueByName(techniqueName.c_str());
+	auto* technique = effect->GetTechniqueByName(techniqueName.c_str());
 	if (!technique || !technique->IsValid())
-		return false;
+		return nullptr;
 
-	// FO4: a helper technique switched off through its UIBinding draws nothing, so a preset can hold its meter.
+	// A preset can hold its meter by switching off the helper through its UIBinding.
 	if (const auto sequence = techniques.find(techniqueName); sequence != techniques.end() && !sequence->second.empty() && !IsTechniqueEnabled(sequence->second.front()))
-		return false;
+		return nullptr;
+	return technique;
+}
 
-	return RenderPasses(technique, output.rtv.get());
+bool Effect::ExecuteTechnique(const std::string& techniqueName, TextureManager::Texture& output)
+{
+	auto* technique = GetEnabledHelper(techniqueName);
+	return technique && RenderPasses(technique, output);
+}
+
+// Reflect live bindings, since many presets declare all targets in a common include.
+// If reflection fails, keep the input available.
+bool Effect::PassReadsResource(ID3DX11EffectPass* pass, const char* name)
+{
+	if (!pass || !pass->IsValid())
+		return false;
+	D3DX11_PASS_SHADER_DESC shaders[2]{};
+	if (FAILED(pass->GetVertexShaderDesc(&shaders[0])) || FAILED(pass->GetPixelShaderDesc(&shaders[1])))
+		return true;
+	for (const auto& shader : shaders) {
+		if (!shader.pShaderVariable || !shader.pShaderVariable->IsValid())
+			continue;
+		D3DX11_EFFECT_SHADER_DESC shaderDesc{};
+		if (FAILED(shader.pShaderVariable->GetShaderDesc(shader.ShaderIndex, &shaderDesc)))
+			return true;
+		if (!shaderDesc.pBytecode)
+			continue;
+		winrt::com_ptr<ID3D11ShaderReflection> reflection;
+		if (FAILED(D3DReflect(shaderDesc.pBytecode, shaderDesc.BytecodeLength, IID_PPV_ARGS(reflection.put()))))
+			return true;
+		D3D11_SHADER_INPUT_BIND_DESC input{};
+		if (SUCCEEDED(reflection->GetResourceBindingDescByName(name, &input)))
+			return true;
+	}
+	return false;
 }
 
 void Effect::SetupCustomTextures()
@@ -763,11 +797,11 @@ ID3D11ShaderResourceView* Effect::LoadTextureFromFile(const std::string& filenam
 	// FO4: a texture is read only from inside the preset, a missing one leaves its input unbound and is
 	// reported by path, and one that exists but cannot be read fails the load.
 	const auto relative = std::filesystem::path(filename).lexically_normal();
-	if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") {
+	const auto filepath = PresetManager::ResolveAssetPath(GetFilePath().parent_path(), relative);
+	if (filepath.empty()) {
 		errors.push_back("ResourceName must be relative to the preset.");
 		return nullptr;
 	}
-	std::filesystem::path filepath = PresetManager::GetSingleton().GetENBSeriesPath() / relative;
 	std::error_code ec;
 	if (!std::filesystem::exists(filepath, ec)) {
 		auto warning = std::format("Missing texture {}. Its shader input is unbound.", Util::PathHelpers::ToUtf8(relative.generic_u8string()));
@@ -872,6 +906,15 @@ void Effect::LoadTechniques()
 				info.renderTargetName.clear();
 			}
 			info.passCount = techDesc.Passes;
+			if (!info.renderTargetName.empty() && variables.contains(info.renderTargetName)) {
+				for (UINT p = 0; p < info.passCount; ++p) {
+					if (!PassReadsResource(technique->GetPassByIndex(p), info.renderTargetName.c_str()))
+						continue;
+					if (info.readsTarget.empty())
+						info.readsTarget.resize(info.passCount);
+					info.readsTarget[p] = true;
+				}
+			}
 
 			for (int bi = 0; bi < 16; ++bi) {
 				std::string bindVal = GetTechniqueAnnotation(technique, "UIBinding" + std::to_string(bi));
@@ -1419,8 +1462,9 @@ void Effect::UpdateExternBindings()
 	}
 }
 
-bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset)
+bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManager::Texture& output, uint32_t passOffset, const TechniqueInfo* info)
 {
+	auto* outputRTV = output.rtv.get();
 	if (!technique || !outputRTV || !effect)
 		return false;
 
@@ -1505,19 +1549,48 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetV
 	if (swapLayout)
 		context->IAGetInputLayout(sharedLayout.put());
 
+	// Only redirect an actual alias. A custom binding under the same name may point elsewhere.
+	ID3DX11EffectShaderResourceVariable* alias = nullptr;
+	winrt::com_ptr<ID3D11ShaderResourceView> original;
+	if (info && !info->readsTarget.empty()) {
+		auto* variable = GetCachedVariable(info->renderTargetName);
+		auto* srv = variable ? variable->AsShaderResource() : nullptr;
+		if (srv && srv->IsValid() && SUCCEEDED(srv->GetResource(original.put())) && original) {
+			winrt::com_ptr<ID3D11Resource> resource;
+			original->GetResource(resource.put());
+			if (resource.get() == output.texture.get())
+				alias = srv;
+		}
+	}
+
 	bool rendered = false;
 	for (UINT p = 0; p < techDesc.Passes; p++) {
-		if (profiler)
-			profiler->BeginPass(std::format("Effects11::{} Pass {}", GetName(), passOffset + p));
 		auto* pass = technique->GetPassByIndex(p);
-		if (pass && pass->IsValid() && SUCCEEDED(pass->Apply(0, context))) {
+		if (!pass || !pass->IsValid())
+			continue;
+		// Keep helper techniques distinct in both RenderDoc and the frame profiler.
+		const cs::render::annotation::ScopedEvent event{
+			std::format("Effects11::{}::{} Pass {}", GetName(), techDesc.Name ? techDesc.Name : "Unnamed", passOffset + p)
+		};
+		// The next pass may need the result of this one, so copy immediately before Apply.
+		const bool snapshot = alias && info->readsTarget[p];
+		if (snapshot) {
+			context->OMSetRenderTargets(0, nullptr, nullptr);
+			auto* copy = CopyPassInput(output);
+			context->OMSetRenderTargets(1, &outputRTV, nullptr);
+			if (!copy || FAILED(alias->SetResource(copy)))
+				continue;
+		}
+		const REX::TScopeExit restore{ [&] {
+			if (snapshot)
+				alias->SetResource(original.get());
+		} };
+		if (SUCCEEDED(pass->Apply(0, context))) {
 			if (swapLayout)
 				context->IASetInputLayout(positionLayouts[p] ? positionLayouts[p].get() : sharedLayout.get());
 			context->Draw(4, 0);
 			rendered = true;
 		}
-		if (profiler)
-			profiler->EndPass();
 	}
 	if (swapLayout)
 		context->IASetInputLayout(sharedLayout.get());

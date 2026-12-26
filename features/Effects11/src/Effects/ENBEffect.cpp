@@ -27,6 +27,7 @@ bool ENBEffect::LeavesFrameToGame() const
 
 void ENBEffect::Execute()
 {
+	wroteImage = false;
 	auto& textureManager = TextureManager::GetSingleton();
 
 	auto textureSDRTemp = textureManager.GetCommonTexture("TextureSDRTemp");
@@ -46,12 +47,9 @@ void ENBEffect::Execute()
 	// Execute with: input (16bit HDR), output (10bit SDR), temp (10bit SDR)
 	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetImageTechnique(), textureOriginal.srv.get(), *textureSDRTemp, *textureSDRTemp2);
 
-	if (executed && !inOutput) {
+	if (executed && !inOutput)
 		textureManager.SwapTextures("TextureSDRTemp", "TextureSDRTemp2");
-	} else if (!executed) {
-		// Side-target-only sequences leave TextureSDRTemp holding an earlier frame, so fall back to this one
-		EffectManager::GetSingleton().CopyTexture(textureOriginal.srv.get(), textureSDRTemp->rtv.get(), false);
-	}
+	wroteImage = executed;
 }
 
 void ENBEffect::UpdateEffectVariables()

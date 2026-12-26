@@ -10,6 +10,7 @@
 #else
 #	define BLEND 4
 #	define FO4_EFFECTS11
+#	include "FO4/FO4SharedData.hlsli"
 
 Texture2D<float4> EffectOutput : register(t83);
 #	include "ISHDR.hlsl"

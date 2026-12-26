@@ -41,14 +41,14 @@ public:
 	void SwapTextures(const std::string& name1, const std::string& name2);
 
 	// Downsampled texture methods
-	void UpdateDownsampledTexture(ID3D11ShaderResourceView* source);
+	bool UpdateDownsampledTexture(ID3D11ShaderResourceView* source);
 	ID3D11ShaderResourceView* GetDownsampleTexture() const;
 	ID3D11ShaderResourceView* GetDownsampleTextureBlurry() const;
 
 private:
 	void CreateDownsampleResources();
 	static DownsampleTexture CreateDownsampleTexture(DXGI_FORMAT format);
-	void DownsampleToFixed(ID3D11ShaderResourceView* source, DownsampleTexture& texture);
+	bool DownsampleToFixed(ID3D11ShaderResourceView* source, DownsampleTexture& texture);
 
 	std::unordered_map<std::string, Texture> commonTextureCache;
 	uint32_t sceneWidth = 0;

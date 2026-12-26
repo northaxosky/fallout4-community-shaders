@@ -5,7 +5,6 @@
 #include <winrt/base.h>
 
 #include "../TextureManager.h"
-#include "Profiler.h"
 
 class Effect
 {
@@ -69,9 +68,9 @@ public:
 		std::string renderTargetName;
 		std::vector<TechniqueBinding> bindings;
 		uint32_t passCount = 0;
+		// Only the passes that sample their own named render target need a snapshot.
+		std::vector<bool> readsTarget;
 	};
-
-	Profiler* profiler = nullptr;
 
 	winrt::com_ptr<ID3DX11Effect> effect;
 	std::unordered_map<std::string, std::vector<TechniqueInfo>> techniques;
@@ -281,7 +280,10 @@ public:
 	// Execute a technique sequence with ping-pong rendering
 	TechniqueSequenceResult ExecuteTechniqueSequence(const std::string& a_baseTechniqueName, ID3D11ShaderResourceView* a_input, TextureManager::Texture& a_output, TextureManager::Texture& a_temp);
 
-	/** @brief Renders a single technique into output. @return False when the effect or technique is missing or invalid and nothing was rendered. */
+	/** @brief Resolves a helper and its UIBinding for both depth selection and execution. */
+	ID3DX11EffectTechnique* GetEnabledHelper(const std::string& techniqueName);
+	static bool PassReadsResource(ID3DX11EffectPass* pass, const char* name);
+	/** @brief Renders a single technique into output. @return False if missing, disabled or invalid. */
 	bool ExecuteTechnique(const std::string& techniqueName, TextureManager::Texture& output);
 
 	// Allow EffectManager to setup common variables
@@ -301,7 +303,7 @@ public:
 	bool SetVectorVariable(const std::string& variableName, const void* data, uint32_t size);
 
 	void UpdateExternBindings();
-	bool RenderPasses(ID3DX11EffectTechnique* technique, ID3D11RenderTargetView* outputRTV, uint32_t passOffset = 0);
+	bool RenderPasses(ID3DX11EffectTechnique* technique, const TextureManager::Texture& output, uint32_t passOffset = 0, const TechniqueInfo* info = nullptr);
 
 	// UI annotation helpers (public for ENBExtender access)
 	std::string GetUIAnnotation(ID3DX11EffectVariable* variable, const std::string& annotationName);

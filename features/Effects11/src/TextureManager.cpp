@@ -73,8 +73,10 @@ TextureManager::Texture* TextureManager::GetCommonTexture(const std::string& nam
 		if (spec.name != name)
 			continue;
 		// FO4: full-size textures take the scene size from SetSceneSize; before the first frame gives one, the screen size read through the engine accessor stands in.
-		const uint32_t width = spec.size ? spec.size : sceneWidth ? sceneWidth : cs::engine::GetGraphicsState()->screenWidth;
-		const uint32_t height = spec.size ? spec.size : sceneHeight ? sceneHeight : cs::engine::GetGraphicsState()->screenHeight;
+		const uint32_t width = spec.size ? spec.size : sceneWidth ? sceneWidth :
+		                                                            cs::engine::GetGraphicsState()->screenWidth;
+		const uint32_t height = spec.size ? spec.size : sceneHeight ? sceneHeight :
+		                                                              cs::engine::GetGraphicsState()->screenHeight;
 		return &commonTextureCache.emplace(name, CreateTexture(width, height, spec.format, "TextureManager::" + name)).first->second;
 	}
 	return nullptr;
@@ -84,9 +86,8 @@ void TextureManager::SetSceneSize(uint32_t width, uint32_t height)
 {
 	if (!width || !height || (width == sceneWidth && height == sceneHeight))
 		return;
-	sceneWidth = width;
-	sceneHeight = height;
-	++sceneSizeGeneration;
+	// A failed resize may leave a mixture of extents. Force a recheck even if the next draw goes back to the old size.
+	sceneWidth = sceneHeight = 0;
 
 	for (const auto& spec : CommonTextureSpecs) {
 		auto* texture = spec.size ? nullptr : FindCommonTexture(std::string(spec.name));
@@ -97,6 +98,9 @@ void TextureManager::SetSceneSize(uint32_t width, uint32_t height)
 		if (desc.Width != width || desc.Height != height)
 			*texture = CreateTexture(width, height, spec.format, "TextureManager::" + std::string(spec.name));
 	}
+	sceneWidth = width;
+	sceneHeight = height;
+	++sceneSizeGeneration;
 }
 
 void TextureManager::SwapTextures(const std::string& name1, const std::string& name2)
@@ -301,10 +305,10 @@ TextureManager::DownsampleTexture TextureManager::CreateDownsampleTexture(DXGI_F
 	return fixedTexture;
 }
 
-void TextureManager::DownsampleToFixed(ID3D11ShaderResourceView* source, DownsampleTexture& texture)
+bool TextureManager::DownsampleToFixed(ID3D11ShaderResourceView* source, DownsampleTexture& texture)
 {
 	if (!source || !texture.rtv || !downsampleVS || !downsamplePS || !linearSampler || !texture.srvChain) {
-		return;
+		return false;
 	}
 
 	auto context = cs::engine::GetImmediateContext();
@@ -336,12 +340,17 @@ void TextureManager::DownsampleToFixed(ID3D11ShaderResourceView* source, Downsam
 	if (profiled)
 		cs::render::profiling::EndPass();
 
+	// The mip generator needs exclusive access to the whole chain, including the just-drawn level.
+	context->OMSetRenderTargets(0, nullptr, nullptr);
+	ID3D11ShaderResourceView* empty = nullptr;
+	context->PSSetShaderResources(0, 1, &empty);
 	context->GenerateMips(texture.srvChain.get());
+	return true;
 }
 
-void TextureManager::UpdateDownsampledTexture(ID3D11ShaderResourceView* source)
+bool TextureManager::UpdateDownsampledTexture(ID3D11ShaderResourceView* source)
 {
-	DownsampleToFixed(source, sharedDownsampleTexture);
+	return DownsampleToFixed(source, sharedDownsampleTexture);
 }
 
 ID3D11ShaderResourceView* TextureManager::GetDownsampleTexture() const
