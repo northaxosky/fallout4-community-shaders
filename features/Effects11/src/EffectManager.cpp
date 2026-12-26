@@ -1,7 +1,6 @@
 #include "EffectManager.h"
 
 #include "D3D11StateBackup.h"
-#include "Editor/Effects11Editor.h"
 #include "Effects11.h"
 #include "LightingSettings.h"
 #include "MaterialSettings.h"
@@ -58,6 +57,25 @@ namespace
 		"RenderTarget1024", "RenderTarget512", "RenderTarget256", "RenderTarget128",
 		"RenderTarget64", "RenderTarget32", "RenderTarget16"
 	};
+
+	// FO4: compare the actual views on the cinematic draw. A resize can invalidate just one of the inputs.
+	winrt::com_ptr<ID3D11Texture2D> ReadCinematicTexture(ID3D11ShaderResourceView* a_view, D3D11_TEXTURE2D_DESC& a_desc,
+		DXGI_FORMAT a_format = DXGI_FORMAT_UNKNOWN)
+	{
+		D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+		a_view->GetDesc(&view);
+		if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0 ||
+			(a_format != DXGI_FORMAT_UNKNOWN && view.Format != a_format))
+			return {};
+
+		winrt::com_ptr<ID3D11Resource> resource;
+		a_view->GetResource(resource.put());
+		auto texture = resource.try_as<ID3D11Texture2D>();
+		if (!texture)
+			return {};
+		texture->GetDesc(&a_desc);
+		return a_desc.SampleDesc.Count == 1 ? texture : nullptr;
+	}
 
 	// FO4: a technique needs the cinematic depth when a vertex or pixel shader of one of its passes binds TextureDepth.
 	bool TechniqueReadsDepth(ID3DX11EffectTechnique* a_technique)
@@ -219,6 +237,8 @@ void EffectManager::Apply()
 	// FO4: a reload gives a chain that failed while drawing another try, and its first frame starts the histories again.
 	drawError.clear();
 	lastFrame.reset();
+	// Reflection holds a reference to each compiled effect, including its textures.
+	depthReads.clear();
 
 	enbEffectPrePass.Apply();
 	enbDepthOfField.Apply();
@@ -541,8 +561,7 @@ void EffectManager::ExecuteEffect(EffectBase& a_effect, uint32_t enableSettingID
 		return;
 
 #ifdef ENABLE_ENB_EXTENDER
-	const float weatherBlend = Effects11Editor::GetSingleton().IsOpen() ? (commonData.weather[2] > 0.5f ? 1.0f : 0.0f) : commonData.weather[2];
-	a_effect.ApplyWeatherBlending(weatherBlend, currentWeatherID, previousWeatherID);
+	a_effect.ApplyWeatherBlending();
 	a_effect.ApplyTimeOfDayInterpolation();
 #endif
 	UpdateCommonVariablesForEffect(a_effect);
@@ -568,6 +587,17 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	if (!IsPresetLoaded())
 		return false;
 
+	D3D11_TEXTURE2D_DESC sceneDesc{};
+	const auto sceneTexture = ReadCinematicTexture(a_input, sceneDesc);
+	if (!sceneTexture)
+		return false;
+	if (a_depth) {
+		D3D11_TEXTURE2D_DESC depthDesc{};
+		if (!ReadCinematicTexture(a_depth, depthDesc, DXGI_FORMAT_R32_FLOAT) ||
+			depthDesc.Width != sceneDesc.Width || depthDesc.Height != sceneDesc.Height)
+			a_depth = nullptr;
+	}
+
 	// FO4: the game's curve draws the frame when the chain would read a depth, camera, bloom or luminance input the game did not give.
 	auto& settingManager = SettingManager::GetSingleton();
 	const bool originalBloom = settingManager.GetValue<bool>(ids.useOriginalBloom);
@@ -577,7 +607,7 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 		return false;
 
 	bool resized = false;
-	if (!CreateSceneTextures(a_input, resized))
+	if (!CreateSceneTextures(sceneDesc, resized))
 		return false;
 
 	// FO4: the game can draw the cinematic pass again within a frame; the chain runs once and the later draws read the output it left.
@@ -612,9 +642,7 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	// prepass scratch before its first use so the scene never aliases the output RTV.
 	auto& textureManager = TextureManager::GetSingleton();
 	auto* scene = colorCorrectionComputeShader ? &textureOriginal : textureManager.GetCommonTexture("TextureHDRTemp");
-	winrt::com_ptr<ID3D11Resource> inputResource;
-	a_input->GetResource(inputResource.put());
-	if (!scene || !CopyToTarget(inputResource.try_as<ID3D11Texture2D>().get(), a_input, scene->texture.get(), scene->rtv.get()))
+	if (!scene || !CopyToTarget(sceneTexture.get(), a_input, scene->texture.get(), scene->rtv.get()))
 		return false;
 
 	// Set our render state
@@ -678,22 +706,8 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 }
 
 // FO4: Skyrim's chain worked on the engine's kMAIN target and wrote the tonemap output target; here both are the chain's own.
-bool EffectManager::CreateSceneTextures(ID3D11ShaderResourceView* a_input, bool& a_resized)
+bool EffectManager::CreateSceneTextures(const D3D11_TEXTURE2D_DESC& sceneDesc, bool& a_resized)
 {
-	D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
-	a_input->GetDesc(&viewDesc);
-	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || viewDesc.Texture2D.MostDetailedMip != 0)
-		return false;
-
-	winrt::com_ptr<ID3D11Resource> resource;
-	a_input->GetResource(resource.put());
-	const auto scene = resource.try_as<ID3D11Texture2D>();
-	if (!scene)
-		return false;
-
-	D3D11_TEXTURE2D_DESC sceneDesc{};
-	scene->GetDesc(&sceneDesc);
-
 	// FO4: Fallout 4 can render the scene at another resolution than the output, so the common textures follow the scene texture before any effect asks for one.
 	TextureManager::GetSingleton().SetSceneSize(sceneDesc.Width, sceneDesc.Height);
 
@@ -1292,7 +1306,7 @@ std::array<std::pair<EffectBase*, uint32_t>, 7> EffectManager::Stages()
 bool EffectManager::NeedsDepth()
 {
 	for (const auto& [effect, enableSettingID] : Stages()) {
-		if (!WillEffectRun(*effect, enableSettingID) || !effect->GetEffect())
+		if (!WillEffectRun(*effect, enableSettingID) || !effect->GetEffect() || effect->HasCustomTexture("TextureDepth"))
 			continue;
 
 		auto& reads = depthReads[effect];

@@ -239,8 +239,8 @@ private:
 	void UpdateLightParameters();
 	/** @brief True if the effect is compiled and its enable setting (if any) is on. */
 	bool WillEffectRun(EffectBase& effect, uint32_t enableSettingID);
-	/** @brief Sizes textureOriginal and textureOutput to the cinematic scene. @return False when the scene is not a 2D texture. */
-	bool CreateSceneTextures(ID3D11ShaderResourceView* a_input, bool& a_resized);
+	/** @brief Sizes textureOriginal and textureOutput to the validated cinematic scene. */
+	bool CreateSceneTextures(const D3D11_TEXTURE2D_DESC& sceneDesc, bool& a_resized);
 	/** @brief Every preset effect with its [EFFECT] enable setting, in execution order. */
 	std::array<std::pair<EffectBase*, uint32_t>, 7> Stages();
 	/** @brief Whether an effect that will run this frame binds the camera matrices. */
