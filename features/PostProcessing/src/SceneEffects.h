@@ -180,7 +180,7 @@ namespace cs::features::post_processing
 			float threshold, radius, coarse, current;
 		};
 
-		void Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, bool a_reset, bool a_local, float a_deltaTime, const CameraOptics& a_optics);
+		void Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, bool a_local, float a_deltaTime, const CameraOptics& a_optics);
 		void Measure(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, bool a_reset);
 		void Blur(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, UINT a_levels);
 		void ReadMeter(ID3D11DeviceContext* a_context, bool a_requested);
@@ -199,7 +199,7 @@ namespace cs::features::post_processing
 		DXGI_FORMAT _format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		std::array<std::unique_ptr<buffer::Texture2D>, 9> _down, _up;
 		UINT _width = 0, _height = 0;
-		std::optional<UINT> _frame;
+		SceneHistory _history;
 		// Non-owning views into this frame's pyramid and exposure buffer.
 		ID3D11ShaderResourceView* _inputs[2]{};
 		std::atomic<std::array<float, 2>> _meterRange{};

@@ -114,7 +114,7 @@ namespace cs::features::post_processing
 		}
 		const bool focus = a_settings.depth_of_field && !_focusUnavailable && !frame.mainOrLoading;
 		if (!focus && _focus) {
-			_frame.reset();
+			_history.rendered.reset();
 			_focus.reset();
 		}
 		const bool highlights = a_settings.LensIntensity > 0 || a_settings.Diffraction;
@@ -122,7 +122,7 @@ namespace cs::features::post_processing
 		_looksMenu = false;
 		const bool resolve = focus || (lens && a_settings.FollowGameCamera && !_focusUnavailable);
 		if (!lens && _lens) {
-			_frame.reset();
+			_history.rendered.reset();
 			_lens.reset();
 		}
 		if (!resolve) {
@@ -137,23 +137,27 @@ namespace cs::features::post_processing
 		const bool glare = a_settings.physical_glare && !_glareUnavailable &&
 		                   (a_settings.GlareIntensity > 0 || PhysicalGlare::AnimatedPupil(a_settings));
 		if ((!glare || a_settings.GlareIntensity <= 0) && _glare && _glare->Packed()) {
-			_frame.reset();
+			_history.rendered.reset();
 			_sceneViews[3] = nullptr;
 			_glare->ReleaseTargets();
 		}
 		const bool flare = _flare && a_settings.lens_flare && a_settings.Intensity > 0;
 		if (!flare && _flare) {
+			if (_sceneViews[1])
+				_history.rendered.reset();
 			_flare->convolution.reset();
 			_flare->bright.reset();
 			_flare->reflections.reset();
 			_flare->temp.reset();
 			_flareGroups = 0;
 		}
-		if (!a_settings.vignette || a_settings.Power <= 0.0f)
+		if (_vignetted && (!a_settings.vignette || a_settings.Power <= 0.0f)) {
+			_history.rendered.reset();
 			_vignetted.reset();
+		}
 		const bool motion = _motion && a_settings.motion_blur;
 		if (!focus && !lens && !glare && !flare && !motion && !a_settings.UsesHistogram() && !a_settings.custom_bloom && !local) {
-			_frame.reset();
+			_history = {};
 			UseGameInputs(a_context);
 			return false;
 		}
@@ -162,12 +166,12 @@ namespace cs::features::post_processing
 		winrt::com_ptr<ID3D11Buffer> shared;
 		a_context->PSGetConstantBuffers(render::kSharedDataSlot, 1, shared.put());
 		if (!shared) {
-			_frame.reset();
+			_history = {};
 			_localActive = false;
 			UseGameInputs(a_context);
 			return false;
 		}
-		if (_frame != frame.engineFrame) {
+		if (!_history.Cached(frame.engineFrame, a_settings.UsesHistogram())) {
 			_localReady = false;
 			winrt::com_ptr<ID3D11ShaderResourceView> scene;
 			a_context->PSGetShaderResources(REX::FModule::IsRuntimeOG() ? 1 : 0, 1, scene.put());
@@ -179,7 +183,7 @@ namespace cs::features::post_processing
 			if (scene)
 				scene->GetDesc(&view);
 			if (!texture || view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0) {
-				_frame.reset();
+				_history = {};
 				_localActive = false;
 				UseGameInputs(a_context);
 				return false;
@@ -188,7 +192,7 @@ namespace cs::features::post_processing
 			D3D11_TEXTURE2D_DESC desc{};
 			texture->GetDesc(&desc);
 			const bool resized = _width != desc.Width || _height != desc.Height;
-			const bool reset = resized || frame.HasReset() || !_frame || *_frame + 1 != frame.engineFrame || !_inputs[1];
+			const auto meterStep = _history.Next(frame.engineFrame, a_settings.UsesHistogram(), resized, frame.HasReset());
 			// Remove the previous PS reads before reusing the outputs as UAVs.
 			BindLocal(a_context, nullptr);
 			LensImaging::Clear(a_context);
@@ -244,7 +248,7 @@ namespace cs::features::post_processing
 					_focusUnavailable = true;
 				}
 			}
-			Update(a_context, shared.get(), input, a_settings, reset, local, dt, camera);
+			Update(a_context, shared.get(), input, a_settings, meterStep, local, dt, camera);
 			_lensMetres = lens ? distance : 0.f;
 			if (lens) {
 				try {
@@ -282,7 +286,7 @@ namespace cs::features::post_processing
 				}
 			}
 			_localActive = _localReady && _local->hasBase;
-			_frame = frame.engineFrame;
+			_history.Complete(frame.engineFrame, meterStep);
 		}
 		if (_lens)
 			_lens->Bind(a_context);
@@ -304,7 +308,7 @@ namespace cs::features::post_processing
 		return _focusApplied;
 	}
 
-	void SceneEffects::Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, bool a_reset, bool a_local, float dt, const CameraOptics& a_optics)
+	void SceneEffects::Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, bool a_local, float dt, const CameraOptics& a_optics)
 	{
 		UINT levels = render::MipChainLength(_width, _height, 9);
 		while (levels > 1 && a_settings.MipBlendFactor[levels - 2] == 0)
@@ -319,7 +323,7 @@ namespace cs::features::post_processing
 		Meter params{
 			.area = camera && (a_settings.AdaptArea[0] == 0 || a_settings.AdaptArea[1] == 0) ? std::array{ 1.f, 1.f } : a_settings.AdaptArea,
 			.range = { Luminance(range[0]), Luminance(range[1]) },
-			.lerp = a_reset ? 1.0f : 1.0f - std::exp(-dt * a_settings.AdaptSpeed),
+			.lerp = a_meterStep == SceneHistory::MeterStep::Reset ? 1.0f : 1.0f - std::exp(-dt * a_settings.AdaptSpeed),
 			.compensation = std::exp2(compensation),
 			.purkinjeStart = a_settings.PurkinjeStartEV,
 			.purkinjeMax = a_settings.PurkinjeMaxEV,
@@ -348,10 +352,8 @@ namespace cs::features::post_processing
 				if (!_vignetted)
 					_vignetted = render::CreateComputeTexture(_width, _height, DXGI_FORMAT_R16G16B16A16_FLOAT, "PostProcessing/Vignette");
 				const float width = static_cast<float>(_width), height = static_cast<float>(_height);
-				auto* lens = _lensShape.Update({
-					{ a_optics.vignetteRatio, height / width / a_settings.Anamorphism, a_settings.Power, 0.0f },
-					{ 1.0f / width, 1.0f / height, 0.0f, 0.0f }
-				});
+				auto* lens = _lensShape.Update({ { a_optics.vignetteRatio, height / width / a_settings.Anamorphism, a_settings.Power, 0.0f },
+					{ 1.0f / width, 1.0f / height, 0.0f, 0.0f } });
 				a_context->CSSetConstantBuffers(1, 1, &lens);
 				passes.Run(_vignette.get(), { a_scene }, { _vignetted->uav.get() }, _width, _height, 8, "PostProcessing::Vignette");
 				_sceneViews[0] = a_scene = _vignetted->srv.get();
@@ -374,10 +376,13 @@ namespace cs::features::post_processing
 				_local.reset();
 			}
 		}
-		if (a_settings.UsesHistogram()) {
+		if (a_meterStep != SceneHistory::MeterStep::Off) {
 			_meterRange.store(range, std::memory_order_relaxed);
 			_imageSpaceMeter.store(imageSpace, std::memory_order_relaxed);
-			Measure(a_context, passes, a_scene, a_reset);
+			if (a_meterStep == SceneHistory::MeterStep::Reuse)
+				_inputs[1] = _adaptation.SRV();
+			else
+				Measure(a_context, passes, a_scene, a_meterStep == SceneHistory::MeterStep::Reset);
 			if (a_settings.camera_exposure)
 				_exposure.store(a_settings.ReadExposure(a_optics.fNumber, _luminance.load()));
 		}
@@ -486,7 +491,7 @@ namespace cs::features::post_processing
 
 	FeatureDebugTexture SceneEffects::Preview(Buffer buffer) const
 	{
-		if (!_frame)
+		if (!_history.rendered)
 			return {};
 		ID3D11ShaderResourceView* view = nullptr;
 		switch (buffer) {
