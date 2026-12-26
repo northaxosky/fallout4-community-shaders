@@ -184,7 +184,7 @@ bool EffectManager::Reload(const std::function<void()>& a_load, std::string& a_e
 		const auto old = previous.AllEffects();
 		for (size_t i = 0; i < current.size(); ++i) {
 			const auto* effect = current[i];
-			if (!effect->IsCompiled() && (effect->IsRequired() || (effect->IsFilePresent() && old[i]->IsCompiled()))) {
+			if (!effect->IsCompiled() && (effect->IsRequired() || (effect->IsFilePresent() && old[i]->IsCompiled() && !UsesGameInput(*effect)))) {
 				const auto& errors = effect->GetErrors();
 				throw std::runtime_error(effect->GetName() + ": " + (errors.empty() ? "could not load the effect" : errors.back()));
 			}
@@ -724,7 +724,7 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	for (size_t i = 0; i < stages.size(); ++i) {
 		const auto& [effect, setting] = stages[i];
 		if (WillEffectRun(*effect, setting))
-			active[i] = effect->selectedTechniqueIndex;
+			active[i] = effect == &enbEffect ? enbEffect.GetImageTechniqueIndex() : effect->selectedTechniqueIndex;
 		if (!historyReset && previousTechniques[i] != active[i])
 			ResetHistory(effect);
 	}
@@ -1345,14 +1345,16 @@ void EffectManager::UpdateLightParameters()
 	commonData.lightParameters[3] = visibility;
 }
 
+bool EffectManager::UsesGameInput(const EffectBase& a_effect) const
+{
+	// FO4: these stages read the game's textures even if the preset supplies its own files.
+	return (&a_effect == &enbBloom && SettingManager::GetSingleton().GetValue<bool>(ids.useOriginalBloom)) ||
+	       (&a_effect == &enbAdaptation && SettingManager::GetSingleton().GetValue<bool>(ids.useOriginalAdaptation));
+}
+
 bool EffectManager::WillEffectRun(EffectBase& a_effect, uint32_t enableSettingID)
 {
-	// FO4: UseOriginalBloom and UseOriginalAdaptation give those stages to the game, so the preset's own file does not run.
-	if ((&a_effect == &enbBloom && SettingManager::GetSingleton().GetValue<bool>(ids.useOriginalBloom)) ||
-		(&a_effect == &enbAdaptation && SettingManager::GetSingleton().GetValue<bool>(ids.useOriginalAdaptation)))
-		return false;
-
-	return a_effect.IsCompiled() && (enableSettingID == 0xFFFFFFFF || SettingManager::GetSingleton().GetValue<bool>(enableSettingID));
+	return a_effect.IsCompiled() && !UsesGameInput(a_effect) && (enableSettingID == 0xFFFFFFFF || SettingManager::GetSingleton().GetValue<bool>(enableSettingID));
 }
 
 EffectManager::StageList EffectManager::Stages()

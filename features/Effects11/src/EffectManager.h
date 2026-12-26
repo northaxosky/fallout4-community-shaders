@@ -238,6 +238,7 @@ private:
 	void UpdateCursorData();
 	/** @brief Fills ENB LightParameters with the sun's screen position in NDC (xy, -1..1, y up) and visibility (w). */
 	void UpdateLightParameters();
+	bool UsesGameInput(const EffectBase& a_effect) const;
 	/** @brief True if the effect is compiled and its enable setting (if any) is on. */
 	bool WillEffectRun(EffectBase& effect, uint32_t enableSettingID);
 	/** @brief Sizes textureOriginal and textureOutput to the validated cinematic scene. */
