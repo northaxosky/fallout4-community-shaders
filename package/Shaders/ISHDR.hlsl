@@ -189,16 +189,16 @@ float4 main(PS_INPUT input) : SV_Target0
 	[branch] if (DiffractionEnabled > 0)
 	{
 		if (sceneWidth && sceneHeight)
-			scene = SamplePhysicalLensWave(PostScene, PostLens, BloomSampler, input.TexCoord, sceneUV);
+			scene = SamplePhysicalLensWave(PostScene, PostLens, PostLensSampler, input.TexCoord, sceneUV);
 		else
-			scene = SamplePhysicalLensWave(SceneTexture, PostLens, BloomSampler, input.TexCoord, sceneUV);
+			scene = SamplePhysicalLensWave(SceneTexture, PostLens, PostLensSampler, input.TexCoord, sceneUV);
 	}
 	else if (bands == 3)
 	{
 		if (sceneWidth && sceneHeight)
-			scene = SamplePhysicalLensImage(PostScene, PostLens, BloomSampler, input.TexCoord, sceneUV);
+			scene = SamplePhysicalLensImage(PostScene, PostLens, PostLensSampler, input.TexCoord, sceneUV);
 		else
-			scene = SamplePhysicalLensImage(SceneTexture, PostLens, BloomSampler, input.TexCoord, sceneUV);
+			scene = SamplePhysicalLensImage(SceneTexture, PostLens, PostLensSampler, input.TexCoord, sceneUV);
 	}
 	else if (sceneWidth && sceneHeight)
 		scene = PostScene.Load(int3(input.Position.xy, 0)).rgb;
@@ -248,7 +248,7 @@ float4 main(PS_INPUT input) : SV_Target0
 #		ifdef FO4_POST_PROCESSING
 	float meterTarget;
 	exposure = PostExposure(exposure, Param.xyz, meterTarget);
-	float3 exposed = PostComposite(scene, bloom, input.Position.xy, sceneUV, exposure, meterTarget, BloomSampler);
+	float3 exposed = PostComposite(scene, bloom, input.Position.xy, sceneUV, exposure, meterTarget, PostLensSampler);
 #		else
 	float3 exposed = (scene + bloom) * exposure;
 #		endif

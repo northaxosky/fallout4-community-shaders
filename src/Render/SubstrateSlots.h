@@ -86,6 +86,7 @@ namespace cs::render
 
 	// Pixel, host-owned.
 	// Engine owns s0-s15; ShaderInjection binds this per draw, never per frame.
+	inline constexpr SlotBlock kLensSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 11, { "PostLensSampler" } };
 	inline constexpr SlotBlock kBloomSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 12, { "PostBloomSampler" } };
 	inline constexpr SlotBlock kLinearClampSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 13, { "LinearSampler" } };
 	// Stock Sky reads the world depth at the canonical slot under its own name.
@@ -184,7 +185,7 @@ namespace cs::render
 	// Every named run; ValidateSubstrateSlots checks reflected names against it.
 	inline constexpr std::array kSlotTable{
 		&kSubstrateBuffers, &kCanonicalDepthSlot, &kFullscreenDebugTextureSlot, &kForwardDrawSlot,
-		&kBloomSamplerSlot, &kLinearClampSamplerSlot, &kSkyDepthSlot, &kGradingLutSlot, &kExternalLutSlot, &kDisplayLutSlot, &kFinishingLutSlot, &kGradeCurveSlot, &kPostGradeSlot, &kPostInputsSlot, &kPostCompositeSlot, &kLocalExposureSlot, &kLocalExposureConstantsSlot,
+		&kLensSamplerSlot, &kBloomSamplerSlot, &kLinearClampSamplerSlot, &kSkyDepthSlot, &kGradingLutSlot, &kExternalLutSlot, &kDisplayLutSlot, &kFinishingLutSlot, &kGradeCurveSlot, &kPostGradeSlot, &kPostInputsSlot, &kPostCompositeSlot, &kLocalExposureSlot, &kLocalExposureConstantsSlot,
 		&kCloudShadowsSlot, &kCloudLayerCubeSlot,
 		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kOpticsSlot, &kOpticsConstantsSlot, &kPostSceneSlot, &kGhostSlot, &kDiffractionSlot, &kDiffractionConstantsSlot,
