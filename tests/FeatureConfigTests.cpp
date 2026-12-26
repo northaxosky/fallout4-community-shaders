@@ -10,6 +10,7 @@
 #include "ImageBasedLightingSettings.h"
 #include "LODBlendingSettings.h"
 #include "LightLimitFixSettings.h"
+#include "NativeAO.h"
 #include "PerformanceOverlaySettings.h"
 #include "PostProcessingSettings.h"
 #include "Render/TemporalRenderSettings.h"
@@ -1068,6 +1069,30 @@ exposure_ev = 2.0
 		CHECK(saved["features"]["PostProcessing"]["settings"]["use_gt7"].value<bool>() == false);
 	}
 
+	void TestNativeAO()
+	{
+		cs::features::ssgi::NativeAOControl policy;
+		for (bool toggle : { false, true }) {
+			for (bool active : { false, true }) {
+				bool applied = toggle, running = active;
+				policy.Update(applied, running, true, false);
+				CHECK(applied == toggle && running == active);
+				policy.Update(applied, running, true, true);
+				CHECK(!applied && running);
+				// Native DrawModel can set both flags again during the next frame.
+				applied = running = true;
+				policy.Update(applied, running, false, true);
+				CHECK(!applied && !running);
+				policy.Update(applied, running, true, false);
+				CHECK(applied == toggle && running == active);
+				applied = !toggle;
+				running = !active;
+				policy.Update(applied, running, true, false);
+				CHECK(applied != toggle && running != active);
+			}
+		}
+	}
+
 	void TestEffectPasses()
 	{
 		namespace effects = cs::features::effects;
@@ -1235,6 +1260,7 @@ int main()
 		TestInvalidDocument(registry, directory / "invalid.toml");
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
+		TestNativeAO();
 		TestEffectPasses();
 		TestSceneGrades();
 		TestPostProcessing(registry, directory / "post-processing.toml");
