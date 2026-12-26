@@ -24,15 +24,9 @@ namespace cs::features::post_processing
 			std::array<float, 4> border;
 			UINT width, height, camera, pad;
 		};
-		struct Border
-		{
-			DirectX::XMFLOAT4 color;
-			std::array<float, 4> scale;
-			DirectX::XMFLOAT4 dimensions;
-		};
-		static_assert(sizeof(Constants) == 80 && sizeof(Optics) == 48 && sizeof(Border) == 48);
+		static_assert(sizeof(Constants) == 80 && sizeof(Optics) == 48);
 
-		void ClearBorderMotion(ID3D11DeviceContext* a_context, const Optics& a_optics);
+		void ClearBorderMotion(ID3D11DeviceContext* a_context, ID3D11Buffer* a_optics, ID3D11ShaderResourceView* a_depth);
 
 		ID3D11ShaderResourceView* Draw(ID3D11DeviceContext* a_context, const Settings& a_settings, UINT a_width, UINT a_height);
 
@@ -41,7 +35,7 @@ namespace cs::features::post_processing
 		winrt::com_ptr<ID3D11PixelShader> _tonemap, _lens, _finish;
 		buffer::CachedConstantBuffer<Constants> _constants;
 		buffer::CachedConstantBuffer<Optics> _optics;
-		buffer::CachedConstantBuffer<Border> _border;
+		buffer::CachedConstantBuffer<DirectX::XMFLOAT4> _border;
 		winrt::com_ptr<ID3D11ComputeShader> _clearMotion;
 		std::unique_ptr<buffer::Texture2D> _color, _distorted;
 	};

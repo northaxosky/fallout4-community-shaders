@@ -53,7 +53,7 @@ namespace cs::features::post_processing
 		_finish = pixel(L"Data\\Shaders\\PostProcessing\\Camera\\camera_finish.ps.hlsl", "PostProcessing/Finish");
 		_constants.Create("PostProcessing/Camera");
 		_optics.Create("PostProcessing/Optics");
-		_clearMotion = util::CompileComputeShader("PostProcessing/BorderMotion", L"Data\\Shaders\\PostProcessing\\Border\\border_clear_mv.cs.hlsl");
+		_clearMotion = util::CompileComputeShader("PostProcessing/BorderMotion", L"Data\\Shaders\\FO4\\PostProcessing\\BorderMotion.cs.hlsl");
 		if (_clearMotion)
 			_border.Create("PostProcessing/BorderMotion");
 	}
@@ -84,15 +84,15 @@ namespace cs::features::post_processing
 		};
 		if (s.border && (s.DepthThreshold == 0 || depth))
 			data.border = s.Scale;
-		if (_clearMotion && std::ranges::any_of(data.border, [](float width) { return width > 0; }))
-			ClearBorderMotion(a_context, data);
 		auto* cb = _optics.Update(data);
+		if (_clearMotion && cb && std::ranges::any_of(data.border, [](float width) { return width > 0; }))
+			ClearBorderMotion(a_context, cb, depth);
 		ID3D11ShaderResourceView* views[]{ output, depth };
 		engine::BindInjectionShaderResources(a_context, render::kOpticsSlot, 2, views);
 		engine::BindInjectionConstantBuffers(a_context, render::kOpticsConstantsSlot, 1, &cb);
 	}
 
-	void Camera::ClearBorderMotion(ID3D11DeviceContext* a_context, const Optics& a_optics)
+	void Camera::ClearBorderMotion(ID3D11DeviceContext* a_context, ID3D11Buffer* a_optics, ID3D11ShaderResourceView* a_depth)
 	{
 		const auto* renderer = render::TemporalRenderer::GetSingleton();
 		if (!renderer || !renderer->HasPendingFrameGenerationInputs())
@@ -102,13 +102,21 @@ namespace cs::features::post_processing
 		auto& pipeline = render::TemporalPipeline::Get();
 		const auto capture = pipeline.GetFrameGenerationCaptureResources();
 		const auto [width, height] = renderer->GetRenderSize();
-		if (!capture.ready || !capture.depth.srv || !capture.motion.uav || !width || !height ||
+		if (!capture.ready || !capture.motion.uav || !width || !height ||
 			width > capture.width || height > capture.height)
+			return;
+
+		// ISHDR bypasses the border for Pip-Boy pixels, even at a zero depth threshold.
+		winrt::com_ptr<ID3D11ShaderResourceView> mask;
+		winrt::com_ptr<ID3D11SamplerState> sampler;
+		a_context->PSGetShaderResources(3, 1, mask.put());
+		a_context->PSGetSamplers(3, 1, sampler.put());
+		if (!mask || !sampler)
 			return;
 
 		const auto w = static_cast<float>(width);
 		const auto h = static_cast<float>(height);
-		auto* cb = _border.Update({ a_optics.color, a_optics.border, { w, h, 1.f / w, 1.f / h } });
+		auto* cb = _border.Update({ w, h, 1.f / w, 1.f / h });
 		if (!cb || !pipeline.AcquireFrameGenerationInputWrite())
 			return;
 
@@ -116,7 +124,12 @@ namespace cs::features::post_processing
 		auto* ctx = _commands.get();
 		ctx->CSSetShader(_clearMotion.get(), nullptr, 0);
 		ctx->CSSetConstantBuffers(1, 1, &cb);
-		ctx->CSSetShaderResources(0, 1, &capture.depth.srv);
+		ctx->CSSetConstantBuffers(render::kOpticsConstantsSlot, 1, &a_optics);
+		ctx->CSSetShaderResources(render::kOpticsSlot.first + 1, 1, &a_depth);
+		auto* maskView = mask.get();
+		auto* maskSampler = sampler.get();
+		ctx->CSSetShaderResources(3, 1, &maskView);
+		ctx->CSSetSamplers(3, 1, &maskSampler);
 		ctx->CSSetUnorderedAccessViews(0, 1, &capture.motion.uav, nullptr);
 		ctx->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
 		winrt::com_ptr<ID3D11CommandList> commands;

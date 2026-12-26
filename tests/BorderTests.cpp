@@ -100,7 +100,8 @@ void CheckBorders(const std::filesystem::path& root)
 		Check(device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &shader));
 		return shader;
 	};
-	auto motionShader = compile(root / "PostProcessing/Border/border_clear_mv.cs.hlsl");
+	auto upstreamMotion = compile(root / "PostProcessing/Border/border_clear_mv.cs.hlsl");
+	auto motionShader = compile(root / "FO4/PostProcessing/BorderMotion.cs.hlsl");
 	auto outputShader = compile(std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "Border.hlsl");
 	ComPtr<ID3D11ComputeShader> reference;
 	constexpr auto env = L"FO4CS_SKYRIM_SHADER_ROOT";
@@ -131,9 +132,28 @@ void CheckBorders(const std::filesystem::path& root)
 	const auto dispatch = [&](ID3D11ComputeShader* shader, BorderTexture& texture) {
 		ctx->CSSetShader(shader, nullptr, 0);
 		ctx->CSSetUnorderedAccessViews(0, 1, texture.output.GetAddressOf(), nullptr);
-		ctx->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+		ctx->Dispatch((pitch + 7) / 8, (rows + 7) / 8, 1);
 		ID3D11UnorderedAccessView* empty{};
 		ctx->CSSetUnorderedAccessViews(0, 1, &empty, nullptr);
+	};
+
+	BorderTexture mask(device.Get(), DXGI_FORMAT_R32G32B32A32_FLOAT, false);
+	mask.Fill(ctx, Pixel{});
+	D3D11_SAMPLER_DESC sampler{};
+	sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+	sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+	sampler.MaxAnisotropy = 1;
+	sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
+	sampler.MaxLOD = D3D11_FLOAT32_MAX;
+	ComPtr<ID3D11SamplerState> linear;
+	Check(device->CreateSamplerState(&sampler, &linear));
+	const auto clearMotion = [&](UINT w, UINT h) {
+		constants(1, Pixel{ float(w), float(h), 1.f / w, 1.f / h });
+		ctx->CSSetShaderResources(3, 1, mask.view.GetAddressOf());
+		ctx->CSSetSamplers(3, 1, linear.GetAddressOf());
+		motion.Fill(ctx, moving);
+		dispatch(motionShader.Get(), motion);
+		return motion.Read<Motion>(ctx);
 	};
 
 	constexpr Pixel sides{ .20f, .25f, .18f, .31f };
@@ -147,14 +167,14 @@ void CheckBorders(const std::filesystem::path& root)
 				constants(cs::render::kOpticsConstantsSlot, Optics{ color, scale, width, height, hasCamera ? 1u : 0u, 0 });
 				motion.Fill(ctx, moving);
 				ctx->CSSetShaderResources(0, 1, depth.view.GetAddressOf());
-				dispatch(motionShader.Get(), motion);
+				dispatch(upstreamMotion.Get(), motion);
 				actual.Fill(ctx, guard);
 				ctx->CSSetShaderResources(0, 1, image.view.GetAddressOf());
 				ID3D11ShaderResourceView* optics[]{ filtered.view.Get(), depth.view.Get() };
 				ctx->CSSetShaderResources(cs::render::kOpticsSlot, 2, optics);
 				dispatch(outputShader.Get(), actual);
 				const auto colors = actual.Read<Pixel>(ctx);
-				const auto vectors = motion.Read<Motion>(ctx);
+				const auto expectedMotion = motion.Read<Motion>(ctx);
 				if (reference) {
 					actual.Fill(ctx, guard);
 					ID3D11ShaderResourceView* resources[]{ hasCamera ? filtered.view.Get() : image.view.Get(), depth.view.Get() };
@@ -163,6 +183,9 @@ void CheckBorders(const std::filesystem::path& root)
 					if (colors != actual.Read<Pixel>(ctx))
 						throw std::runtime_error("Border colour differs from the Skyrim dispatch");
 				}
+				const auto vectors = clearMotion(width, height);
+				if (vectors != expectedMotion)
+					throw std::runtime_error("Native unmasked motion differs from the Skyrim dispatch");
 				for (UINT y = 0; y < rows; ++y) {
 					for (UINT x = 0; x < pitch; ++x) {
 						const auto i = y * pitch + x;
@@ -181,6 +204,67 @@ void CheckBorders(const std::filesystem::path& root)
 			}
 		}
 	}
-	std::printf("Border checks passed for %zu pixels including padding, RG16F motion and camera, Skyrim reference %s\n",
+
+	// Resolve actual FO4 world and first-person partitions. Raw .502 crosses below .5,
+	// while first-person .006 crosses above it with identity camera transforms.
+	ctx->ClearState();
+	constexpr std::array raw{ .502f, .508f, .002f, .006f };
+	constexpr std::array classes{ 0.f, 4.f, 4.125f, 3.625f, 4.375f };
+	std::array<Pixel, pitch * rows> masks{};
+	for (UINT i = 0; i < depths.size(); ++i) {
+		depths[i] = raw[i % raw.size()];
+		masks[i][3] = classes[(i / pitch + i % pitch) % classes.size()] / 255.f;
+	}
+	ctx->UpdateSubresource(depth.texture.Get(), 0, nullptr, depths.data(), pitch * sizeof(float), 0);
+	ctx->UpdateSubresource(mask.texture.Get(), 0, nullptr, masks.data(), pitch * sizeof(Pixel), 0);
+	struct Canonical
+	{
+		std::array<float, 16> nearInverse, worldProjection;
+		UINT allocation[2], active[2];
+	};
+	constexpr std::array<float, 16> identity{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	constants(0, Canonical{ identity, identity, { pitch, rows }, { pitch, rows } });
+	BorderTexture resolved(device.Get(), DXGI_FORMAT_R32_FLOAT, true);
+	auto resolve = compile(root / "FO4/CanonicalDepthCS.hlsl");
+	ctx->CSSetShaderResources(0, 1, depth.view.GetAddressOf());
+	dispatch(resolve.Get(), resolved);
+
+	for (float threshold : { 0.f, .5f }) {
+		const Pixel color{ crop[0], crop[1], crop[2], threshold };
+		constants(cs::render::kOpticsConstantsSlot, Optics{ color, sides, pitch, rows, 0, 0 });
+		auto* cinematic = threshold == 0 ? nullptr : resolved.view.Get();
+		ctx->CSSetShaderResources(cs::render::kOpticsSlot.first + 1, 1, &cinematic);
+		ctx->CSSetShaderResources(0, 1, image.view.GetAddressOf());
+		dispatch(outputShader.Get(), actual);
+		const auto colors = actual.Read<Pixel>(ctx);
+		ctx->CSSetShaderResources(0, 1, depth.view.GetAddressOf());
+		for (bool scaled : { false, true }) {
+			const UINT w = scaled ? width : pitch, h = scaled ? height : rows;
+			const auto vectors = clearMotion(w, h);
+			for (UINT i = 0; i < vectors.size(); ++i) {
+				const UINT x = i % pitch, y = i / pitch;
+				bool clear = false;
+				if (x < w && y < h) {
+					const UINT px = ((2 * x + 1) * pitch) / (2 * w);
+					const UINT py = ((2 * y + 1) * rows) / (2 * h);
+					const UINT pixel = py * pitch + px;
+					const float u = (px + .5f) / pitch, v = (py + .5f) / rows;
+					const bool edge = v < sides[0] || v > 1 - sides[1] || u < sides[2] || u > 1 - sides[3];
+					const float d = depths[pixel];
+					const float z = d <= .01f ? d * 100.f : d * 1.01f - .01f;
+					const bool covered = edge && (threshold == 0 || z > threshold);
+					if (colors[pixel] != (covered ? crop : source))
+						throw std::runtime_error("Cinematic border depth mismatch at " + std::to_string(pixel));
+					const float material = masks[pixel][3] * 255.f;
+					clear = covered && !(material > 3.75f && material < 4.25f);
+				}
+				if (vectors[i] != (clear ? Motion{} : moving))
+					throw std::runtime_error("Border motion mismatch at " + std::to_string(i) +
+						" for width " + std::to_string(w) + " and threshold " + std::to_string(threshold));
+				++checks;
+			}
+		}
+	}
+	std::printf("Border checks passed for %zu pixels including RG16F motion, camera, scaled depth and Pip-Boy, Skyrim colour reference %s\n",
 		checks, reference ? "checked" : "not supplied");
 }
