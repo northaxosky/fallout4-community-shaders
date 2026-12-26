@@ -116,7 +116,7 @@ namespace
 			volumeBound = volume;
 			if (volume) {
 				for (auto flag : { "BSEFFECT_PS_SOURCE", "EFFECTS11_MATERIALS", "VC", "NORMALS", "TEXTURE",
-				         "FALLOFF", "SOFT", "GRAYSCALE_TO_ALPHA" })
+						 "FALLOFF", "SOFT", "GRAYSCALE_TO_ALPHA" })
 					defs.emplace_back(flag, "1");
 			}
 			for (auto flag : flags)
@@ -136,7 +136,8 @@ namespace
 				defs.emplace_back("BSSKY_PIXEL_SHADER", "1");
 				defs.emplace_back("EFFECTS11_CLOUDS", "1");
 			}
-			const auto path = volume ? shaderRoot / "Effect.hlsl" : sky ? shaderRoot / "Sky.hlsl" : fixture;
+			const auto path = volume ? shaderRoot / "Effect.hlsl" : sky ? shaderRoot / "Sky.hlsl" :
+			                                                              fixture;
 			const auto ps = cs::shader_test::CompileToBlob(path, defs, "ps_5_0", &error, shaderRoot);
 			if (!ps)
 				throw std::runtime_error("World probe PS " + error);
@@ -444,6 +445,34 @@ namespace
 		for (UINT taps : { 4u, 8u }) {
 			run(taps, 1);
 			run(taps, 2);
+		}
+
+		// A quarantined producer may leave its previous b10 and textures bound.
+		// Either disabled bit must preserve both terms, even at the white corner.
+		const auto composite = passes.Pixel(shaderRoot, std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "ScreenSpaceGI.hlsl", "Composition",
+			{ { "PSHADER", "1" }, { "FO4CS_SUBSTRATE", "1" }, { "SSGI", "1" } });
+		Surface result(device.Get(), width, height, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET);
+		data.Combined = 1;
+		data.FilterTaps = 0;
+		for (UINT bits = 0; bits < 4; ++bits) {
+			render::FO4SharedDataCB shared{};
+			shared.EnabledScreenSpaceGI = bits & 1;
+			data.Enabled = bits >> 1;
+			passes.Constants(render::kFO4SharedDataSlot, shared);
+			passes.Constants(render::kSsgiConsumerSlot.first, data);
+			passes.Draw(composite.Get(), result, nullptr);
+			const auto pixels = result.Read<Pixel>(context.Get());
+			if (bits == 3) {
+				if (pixels.back()[0] != 0.f || pixels.front()[0] != 1.f)
+					throw std::runtime_error("SSGI composition failed with both switches enabled");
+				samples += 2;
+				continue;
+			}
+			for (const auto& pixel : pixels) {
+				if (pixel != Pixel{ 1.f, .375f, .75f, .375f })
+					throw std::runtime_error("SSGI changed stock lighting with switch mask " + std::to_string(bits));
+				++samples;
+			}
 		}
 		ID3D11ShaderResourceView* empty[4]{};
 		context->PSSetShaderResources(render::kSsgiCompositionSlot.first, 4, empty);
