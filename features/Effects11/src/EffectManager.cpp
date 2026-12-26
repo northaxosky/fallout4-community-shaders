@@ -163,6 +163,53 @@ bool EffectManager::RunLoad(const std::function<void()>& a_load)
 	return IsPresetLoaded();
 }
 
+bool EffectManager::Reload(const std::function<void()>& a_load, std::string& a_error)
+{
+	// Keep the live FX objects, including their histories, away from Unload and RestoreBeforeReload.
+	// The overlay resolver uses the addresses of the stages, so restore them in the same slots.
+	auto restoreSettings = SettingManager::GetSingleton().CaptureLoadedSettings();
+	auto& overlays = Overlays::Manager::GetSingleton();
+	auto previousOverlays = overlays.DetachForReload();
+	auto& weather = WeatherManager::GetSingleton();
+	auto previousWeather = std::exchange(weather, {});
+	auto& overrides = PresetManager::GetSingleton().GetOverrides();
+	PresetOverrides previousOverrides;
+	overrides.Swap(previousOverrides);
+	auto previous = std::exchange(static_cast<EffectStages&>(*this), {});
+	auto previousDepth = std::move(depthReads);
+	const auto previousFrame = lastFrame;
+	const bool loaded = RunLoad([&] {
+		a_load();
+		const auto current = AllEffects();
+		const auto old = previous.AllEffects();
+		for (size_t i = 0; i < current.size(); ++i) {
+			const auto* effect = current[i];
+			if (!effect->IsCompiled() && (effect->IsRequired() || (effect->IsFilePresent() && old[i]->IsCompiled()))) {
+				const auto& errors = effect->GetErrors();
+				throw std::runtime_error(effect->GetName() + ": " + (errors.empty() ? "could not load the effect" : errors.back()));
+			}
+		}
+	});
+	if (loaded)
+		return true;
+
+	a_error = std::format("The preset was not reloaded. The previous shaders are still active. {}", GetFailure());
+	// FX11 variables and techniques borrow the parent effect. Swap whole stages so the rejected
+	// variables are destroyed before their parent, just as they are in Effect::Unload.
+	std::swap(static_cast<EffectStages&>(*this), previous);
+	depthReads = std::move(previousDepth);
+	lastFrame = previousFrame;
+	loadError.clear();
+	drawError.clear();
+	restoreSettings();
+	overrides.Swap(previousOverrides);
+	weather = std::move(previousWeather);
+	overlays = std::move(previousOverlays);
+	Overlays::RebuildWeatherIndex();
+	L->warn("[EFFECTS11] {}", a_error);
+	return false;
+}
+
 void EffectManager::Initialize()
 {
 	TextureManager::GetSingleton().Initialize();

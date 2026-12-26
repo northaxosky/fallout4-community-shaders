@@ -44,7 +44,22 @@ enum class TimeOfDayFactorIndex : int
 	Count
 };
 
-class EffectManager
+// Only the seven stages change with a preset. Frame resources belong to the renderer.
+struct EffectStages
+{
+	ENBEffectPrePass enbEffectPrePass;
+	ENBDepthOfField enbDepthOfField;
+	ENBBloom enbBloom;
+	ENBLens enbLens;
+	ENBAdaptation enbAdaptation;
+	ENBEffect enbEffect;
+	ENBEffectPostPass enbEffectPostPass;
+
+	/** @brief Every preset effect, in execution order. */
+	auto AllEffects() { return std::to_array<EffectBase*>({ &enbEffectPrePass, &enbDepthOfField, &enbBloom, &enbLens, &enbAdaptation, &enbEffect, &enbEffectPostPass }); }
+};
+
+class EffectManager : public EffectStages
 {
 public:
 	static EffectManager& GetSingleton();
@@ -65,6 +80,7 @@ public:
 	// until a load succeeds.
 	/** @brief Runs a_load, which reads the preset from disk, and keeps the reason when it throws. @return Whether a preset is loaded after it. */
 	bool RunLoad(const std::function<void()>& a_load);
+	bool Reload(const std::function<void()>& a_load, std::string& a_error);
 
 	// Lifecycle
 	void Initialize();
@@ -78,18 +94,6 @@ public:
 
 	// Common variable management
 	void UpdateCommonVariablesForEffect(Effect& effect);
-
-public:
-	ENBEffectPrePass enbEffectPrePass;
-	ENBDepthOfField enbDepthOfField;
-	ENBBloom enbBloom;
-	ENBLens enbLens;
-	ENBAdaptation enbAdaptation;
-	ENBEffect enbEffect;
-	ENBEffectPostPass enbEffectPostPass;
-
-	/** @brief Every preset effect, in execution order. */
-	auto AllEffects() { return std::to_array<EffectBase*>({ &enbEffectPrePass, &enbDepthOfField, &enbBloom, &enbLens, &enbAdaptation, &enbEffect, &enbEffectPostPass }); }
 
 	// Common resources shared across effects
 	void CreateCommonResources();
