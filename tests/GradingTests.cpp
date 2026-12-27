@@ -3,6 +3,7 @@
 #include "GradePreset.h"
 #include "GradingData.h"
 #include "PhysicalGlare.h"
+#include "Render/Annotation.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "ShaderPass.h"
@@ -475,7 +476,24 @@ namespace
 		desc.Usage = D3D11_USAGE_STAGING;
 		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
 		Check(device->CreateTexture2D(&desc, nullptr, &copy));
-		const auto draw = [&] { return glare.Draw(context, view.Get(), s, s.ResolveOptics(1), width, height); };
+		const auto draw = [&] {
+			static unsigned begins, ends;
+			static bool valid;
+			begins = ends = 0;
+			valid = true;
+			cs::render::annotation::SetProfilerCallbacks(
+				[](std::string_view name) {
+					valid &= name == "PostProcessing::PhysicalGlare" && begins == ends;
+					++begins;
+					return true;
+				},
+				[] { ++ends; });
+			auto* result = glare.Draw(context, view.Get(), s, s.ResolveOptics(1), width, height, 0.016f);
+			cs::render::annotation::SetProfilerCallbacks(nullptr, nullptr);
+			if (!valid || begins != ends || begins != unsigned(result != nullptr))
+				throw std::runtime_error("Unexpected glare submission timing");
+			return result;
+		};
 		if (draw())
 			throw std::runtime_error("Glare enabled by default");
 
@@ -538,6 +556,11 @@ namespace
 			throw std::runtime_error("The lens aperture changed the pupil");
 		s.FFTResolution = 256;
 		check(true);
+		check(true);
+		s.TearFilmStrength = 0.5f;
+		s.GlareIntensity = 0;
+		if (draw())
+			throw std::runtime_error("A moving pupil alone submitted glare");
 	}
 
 	void CheckExternal(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& root)
