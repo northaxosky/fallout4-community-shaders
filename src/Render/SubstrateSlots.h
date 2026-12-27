@@ -98,9 +98,8 @@ namespace cs::render
 	// Reflections, environment, then the cube water and SSLR name themselves.
 	inline constexpr SlotBlock kDynamicCubemapsSlot{ SlotKind::kTexture, kSlotPixel, true, 30,
 		{ "EnvReflectionsTexture", "EnvTexture", "" } };
-	// Environment, reflections, then the box-mipped sharp twin.
-	inline constexpr SlotBlock kDynamicCubemapsCompositionSlot{ SlotKind::kTexture, kSlotPixel, true, 39,
-		{ "EnvTexture", "EnvReflectionsTexture", "SharpReflectionsTexture" } };
+	// The box-mipped sharp twin of the reflections cube.
+	inline constexpr SlotBlock kDynamicCubemapsCompositionSlot{ SlotKind::kTexture, kSlotPixel, true, 41, { "SharpReflectionsTexture" } };
 	// Rebound per prepass draw to the one slice its height texture owns.
 	inline constexpr SlotBlock kHeightPyramidSlot{ SlotKind::kTexture, kSlotPixel, true, 24, { "TexHeightPyramids" } };
 	inline constexpr SlotBlock kLlfStrictSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 3, { "StrictLightData" } };

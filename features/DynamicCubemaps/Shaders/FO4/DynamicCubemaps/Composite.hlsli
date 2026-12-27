@@ -4,12 +4,7 @@
 #include "FO4/ImageBasedLightingConsumer.hlsli"
 #include "FO4/SkylightingConsumer.hlsli"
 
-// FO4's composite feature resources occupy the lower slots.
-#define DYNAMIC_CUBEMAPS_ENVIRONMENT_REGISTER t39
-#define DYNAMIC_CUBEMAPS_REFLECTIONS_REGISTER t40
 #include "FO4/DynamicCubemaps/DynamicCubemaps.hlsli"
-#undef DYNAMIC_CUBEMAPS_ENVIRONMENT_REGISTER
-#undef DYNAMIC_CUBEMAPS_REFLECTIONS_REGISTER
 
 // FO4: IBL builds pair the specular lobe with visibility.
 #ifdef IBL
@@ -81,8 +76,7 @@ namespace DynamicCubemaps
 		else
 #endif
 		{
-			// DeferredCompositeCS.hlsl:263-293.
-			// FO4: upstream's INTERIOR permutation is the runtime interior flag.
+			// DeferredCompositeCS.hlsl:263-293; FO4: INTERIOR is a runtime flag.
 			[branch] if (SharedData::InInterior)
 			{
 				float envLum = Color::RGBToLuminance(EnvTexture.SampleLevel(probeSampler, direction, 15));

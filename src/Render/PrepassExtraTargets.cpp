@@ -379,6 +379,8 @@ namespace cs::engine
 
 		void ReleaseTargets(ID3D11DeviceContext* a_context, std::uint32_t a_count)
 		{
+			if (g_bindEpoch == UINT64_MAX)
+				return;
 			RebindReadyTargets(a_context, a_count, [](const Entry& a_entry, ID3D11RenderTargetView*& a_slot) {
 				const bool changed = a_slot == a_entry.texture->rtv.get();
 				if (changed)

@@ -5,9 +5,9 @@
 #include "Utils/ShaderCache/SourceCompile.h"
 #include "Utils/ShaderBytecodeInfo.h"
 
+#include "Utils/ShaderCache/ByteCodec.h"
 #include "Utils/ShaderCache/CacheRecord.h"
 #include "Utils/ShaderCache/CacheStorage.h"
-#include "Utils/ShaderCache/DigestCodec.h"
 #include "Utils/ShaderInclude.h"
 
 #include <algorithm>
@@ -292,7 +292,7 @@ namespace cs::shader_cache
 		writer.U32(a_recipe.flags1);
 		writer.U32(a_recipe.flags2);
 		writer.U64(a_identity.moduleLength);
-		WriteDigest(writer, a_identity.moduleDigest);
+		writer.Digest(a_identity.moduleDigest);
 		return sha256::Sha256Compute(bytes.data(), bytes.size());
 	}
 

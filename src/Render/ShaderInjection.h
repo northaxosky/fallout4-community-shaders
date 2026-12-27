@@ -335,7 +335,7 @@ namespace cs::engine
 	[[nodiscard]] bool ActiveShaderInjectionVariantBinds(
 		ShaderInjectionTarget a_target,
 		const render::SlotBlock& a_block) noexcept;
-	// Draws this injection frame that ran the native pixel shader.
+	// Shader binds this injection frame that kept the native pixel shader.
 	[[nodiscard]] std::uint64_t GetShaderInjectionNativeDraws(ShaderInjectionTarget a_target) noexcept;
 	ShaderInjectionTargetSnapshot GetShaderInjectionTargetSnapshot(ShaderInjectionTarget a_target);
 	ShaderInjectionSummary GetShaderInjectionSummary() noexcept;
