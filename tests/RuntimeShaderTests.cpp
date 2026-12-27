@@ -232,6 +232,7 @@ int main(int a_argc, char** a_argv)
 		std::printf("%s: %s\n", Describe(jobs[i]).c_str(), failures[i].c_str());
 	}
 	cs::shader_test::ReportCache();
+	cs::shader_test::TrimCache();
 	std::printf("Runtime shaders: %zu passed, %zu failed, %zu uncovered; %.3fs wall time (%u threads)\n",
 		jobs.size() - failed, failed, uncovered.size(), seconds, ParallelThreadCount());
 	return failed == 0 && uncovered.empty() ? 0 : 1;

@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+    # A docs-only push builds nothing and would cancel the code push before it.
+    paths-ignore:
+      - 'docs/**'
+      - '.claude/**'
+      - AGENTS.md
+      - CONTRIBUTING.md
   pull_request:
   workflow_dispatch:
 
@@ -123,6 +129,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/fetch-sdks.ps1 -CacheDirectory .sdk-cache
 
+      # vcpkg keys each archive on its own inputs, so a stale restore only misses.
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\vcpkg\archives
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('xmake.lua') }}
+          restore-keys: ${{ runner.os }}-vcpkg-
+
       - name: Configure
         env:
           RELEASE_IDENTITY: ${{ steps.release-info.outputs.identity }}
@@ -140,8 +154,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .shader-test-cache
-          key: ${{ runner.os }}-shader-tests-${{ github.sha }}
-          restore-keys: ${{ runner.os }}-shader-tests-
+          key: ${{ runner.os }}-shader-tests-v2-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-shader-tests-v2-
 
       # -j 1 serializes compilation too, so build in parallel first.
       - name: Build shader tests

@@ -5,6 +5,8 @@
 #include "Utils/ShaderCache/SourceCompile.h"
 #include "Utils/ShaderBytecodeInfo.h"
 
+#include "Utils/ShaderCache/ByteCodec.h"
+#include "Utils/ShaderCache/CacheRecord.h"
 #include "Utils/ShaderCache/CacheStorage.h"
 #include "Utils/ShaderInclude.h"
 
@@ -165,13 +167,13 @@ namespace cs::shader_cache
 			std::unordered_map<LPCVOID, OpenedFile> _openedFiles;
 		};
 
-		std::string ExtractErrorText(ID3DBlob* a_errors)
+		std::string ExtractText(ID3DBlob* a_blob)
 		{
 			std::string text;
-			if (!a_errors)
+			if (!a_blob)
 				return text;
-			const auto* data = static_cast<const char*>(a_errors->GetBufferPointer());
-			const auto size = a_errors->GetBufferSize();
+			const auto* data = static_cast<const char*>(a_blob->GetBufferPointer());
+			const auto size = a_blob->GetBufferSize();
 			if (data && size != 0) {
 				text.assign(data, size);
 				while (!text.empty() && text.back() == '\0')
@@ -179,13 +181,46 @@ namespace cs::shader_cache
 			}
 			return text;
 		}
+
+		std::vector<D3D_SHADER_MACRO> BuildMacros(const ShaderRecipe& a_recipe)
+		{
+			std::vector<D3D_SHADER_MACRO> macros;
+			macros.reserve(a_recipe.defines.size() + 1);
+			for (const auto& [name, value] : a_recipe.defines)
+				macros.push_back({ name.c_str(), value.c_str() });
+			macros.push_back({ nullptr, nullptr });
+			return macros;
+		}
+
+		// Debug info embeds the original files, so those compiles bypass the text.
+		bool EmbedsSource(const ShaderRecipe& a_recipe)
+		{
+			return (a_recipe.flags1 & D3DCOMPILE_DEBUG) != 0;
+		}
+
+		// Line numbers and blank lines do not reach optimized bytecode.
+		std::string StripLineLayout(std::string_view a_text)
+		{
+			std::string stripped;
+			stripped.reserve(a_text.size());
+			while (!a_text.empty()) {
+				const auto end = a_text.find('\n');
+				auto line = a_text.substr(0, end);
+				a_text.remove_prefix(end == a_text.npos ? a_text.size() : end + 1);
+				line = line.substr(0, line.find_last_not_of(" \t\r") + 1);
+				if (line.empty() || line.starts_with("#line"))
+					continue;
+				stripped.append(line).push_back('\n');
+			}
+			return stripped;
+		}
 	}
 
-	SourceCompileOutcome CompileSourceWithManifest(const ShaderRecipe& a_recipe)
+	PreprocessedSource PreprocessSource(const ShaderRecipe& a_recipe)
 	{
-		SourceCompileOutcome outcome;
+		PreprocessedSource outcome;
 
-		std::vector<std::uint8_t> rootBytes;
+		auto& rootBytes = outcome.root;
 		switch (ReadFileBytes(a_recipe.source, kMaxSourceBytes, rootBytes)) {
 		case FileReadStatus::kOk:
 			break;
@@ -206,34 +241,100 @@ namespace cs::shader_cache
 			sha256::Sha256Compute(rootBytes.data(), rootBytes.size());
 		outcome.manifest.rootLength = rootBytes.size();
 
-		std::vector<D3D_SHADER_MACRO> macros;
-		macros.reserve(a_recipe.defines.size() + 1);
-		for (const auto& [name, value] : a_recipe.defines)
-			macros.push_back({ name.c_str(), value.c_str() });
-		macros.push_back({ nullptr, nullptr });
-
+		const auto macros = BuildMacros(a_recipe);
 		TracingIncludeHandler handler(
 			rootBytes.data(),
 			outcome.manifest.rootLocator,
 			a_recipe.includeRoots,
 			outcome.manifest);
 
-		Microsoft::WRL::ComPtr<ID3DBlob> blob;
+		Microsoft::WRL::ComPtr<ID3DBlob> text;
 		Microsoft::WRL::ComPtr<ID3DBlob> errors;
-		const HRESULT result = D3DCompile(
+		const HRESULT result = D3DPreprocess(
 			rootBytes.data(),
 			rootBytes.size(),
 			outcome.manifest.rootLocator.c_str(),
 			macros.data(),
 			&handler,
-			a_recipe.entryPoint.c_str(),
-			a_recipe.profile.c_str(),
-			a_recipe.flags1,
-			a_recipe.flags2,
-			blob.GetAddressOf(),
+			text.GetAddressOf(),
 			errors.GetAddressOf());
+		if (FAILED(result) || !text) {
+			outcome.error = ExtractText(errors.Get());
+			if (outcome.error.empty())
+				outcome.error = "Unknown preprocessor error";
+			return outcome;
+		}
 
-		outcome.error = ExtractErrorText(errors.Get());
+		outcome.text = ExtractText(text.Get());
+		outcome.succeeded = true;
+		return outcome;
+	}
+
+	sha256::Sha256Result ComputeContentDigest(
+		const ShaderRecipe& a_recipe,
+		const PreprocessedSource& a_source,
+		const CompilerIdentity& a_identity)
+	{
+		std::vector<std::uint8_t> bytes;
+		ByteWriter writer(bytes);
+		writer.Text("FO4CS.shader-content");
+		if (EmbedsSource(a_recipe)) {
+			std::vector<std::uint8_t> manifest;
+			if (!SerializeDependencyManifest(a_source.manifest, manifest))
+				return {};
+			writer.Text(a_source.text);
+			writer.Bytes(manifest.data(), manifest.size());
+		} else {
+			writer.Text(StripLineLayout(a_source.text));
+		}
+		writer.Text(a_recipe.entryPoint);
+		writer.Text(a_recipe.profile);
+		writer.U32(a_recipe.flags1);
+		writer.U32(a_recipe.flags2);
+		writer.U64(a_identity.moduleLength);
+		writer.Digest(a_identity.moduleDigest);
+		return sha256::Sha256Compute(bytes.data(), bytes.size());
+	}
+
+	SourceCompileOutcome CompileSource(const ShaderRecipe& a_recipe, const PreprocessedSource& a_source)
+	{
+		SourceCompileOutcome outcome;
+		if (!a_source.succeeded) {
+			outcome.error = a_source.error;
+			return outcome;
+		}
+
+		const auto macros = BuildMacros(a_recipe);
+		DependencyManifest replayed;
+		TracingIncludeHandler handler(
+			a_source.root.data(),
+			a_source.manifest.rootLocator,
+			a_recipe.includeRoots,
+			replayed);
+
+		Microsoft::WRL::ComPtr<ID3DBlob> blob;
+		Microsoft::WRL::ComPtr<ID3DBlob> errors;
+		const auto compile = [&](bool a_original) {
+			return D3DCompile(
+				a_original ? static_cast<const void*>(a_source.root.data()) : a_source.text.data(),
+				a_original ? a_source.root.size() : a_source.text.size(),
+				a_source.manifest.rootLocator.c_str(),
+				a_original ? macros.data() : nullptr,
+				a_original ? &handler : nullptr,
+				a_recipe.entryPoint.c_str(),
+				a_recipe.profile.c_str(),
+				a_recipe.flags1,
+				a_recipe.flags2,
+				blob.ReleaseAndGetAddressOf(),
+				errors.ReleaseAndGetAddressOf());
+		};
+		const bool embeds = EmbedsSource(a_recipe);
+		HRESULT result = compile(embeds);
+		// Expanded text shifts the columns that errors report.
+		if (FAILED(result) && !embeds)
+			result = compile(true);
+
+		outcome.error = ExtractText(errors.Get());
 		if (FAILED(result) || !blob || blob->GetBufferSize() == 0) {
 			if (outcome.error.empty())
 				outcome.error = "Unknown error";
@@ -251,5 +352,10 @@ namespace cs::shader_cache
 		outcome.succeeded = true;
 		outcome.error.clear();
 		return outcome;
+	}
+
+	SourceCompileOutcome CompileSource(const ShaderRecipe& a_recipe)
+	{
+		return CompileSource(a_recipe, PreprocessSource(a_recipe));
 	}
 }

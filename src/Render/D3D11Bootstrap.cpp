@@ -116,11 +116,12 @@ namespace cs::d3d11
 			const auto counters =
 				shader_cache::GetShaderCacheCounters();
 			CacheL->info(
-				"shader cache: {} hit / {} absent / {} stale / {} rejected, {} written, root={}, compiler={}",
+				"shader cache: {} hit / {} absent / {} stale / {} rejected, {} reused, {} written, root={}, compiler={}",
 				counters.hit,
 				counters.absent,
 				counters.stale,
 				counters.rejected,
+				counters.reused,
 				counters.written,
 				util::PathToUtf8(shader_cache::DefaultCacheRoot()),
 				shader_cache::DescribeCompilerIdentity(
