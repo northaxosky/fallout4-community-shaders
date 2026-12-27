@@ -30,6 +30,7 @@
 #include "Render/ShaderInjection.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
+#include "Render/SharedDataLayout.h"
 #include "Render/SkyReflectionCube.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
@@ -628,9 +629,11 @@ namespace cs::features
 		_preview.Convert(a_context, _previewCS.get(), _cubeSRV.get(), cs::render::GetLinearClampSampler());
 	}
 
-	void CloudShadows::WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB&)
+	void CloudShadows::WriteSharedData(cs::render::SharedFeatureDataCB& a_feature, cs::render::FO4SharedDataCB& a_fo4)
 	{
-		a_feature.cloudShadowsSettings = { .Opacity = Lighting().cloudOpacity.value_or(_settings.Opacity) };
+		const auto& lighting = Lighting();
+		a_feature.cloudShadowsSettings = { .Opacity = lighting.cloudOpacity.value_or(_settings.Opacity) };
+		a_fo4.PresetCloudShadows = lighting.cloudShadows.value_or(false) && lighting.cloudOpacity.has_value();
 	}
 
 	std::span<const FeatureDebugView> CloudShadows::GetDebugViews() const noexcept
