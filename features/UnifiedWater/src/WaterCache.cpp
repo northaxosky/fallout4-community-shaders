@@ -4,9 +4,9 @@
 #include "Log.h"
 #include "Plugin.h"
 #include "RE/T/TESDataHandler.h"
-#include "Render/TerrainWater.h"
 #include "Utils/DirectoryScan.h"
 #include "Utils/WinApi.h"
+#include "World/CellReader.h"
 
 #include <bit>
 #include <cfloat>
@@ -230,7 +230,7 @@ namespace cs::features::unified_water
 		// FO4: an extra step; cells are read from the plugins, not the engine.
 		LoadWatchdog::SetStep("reading water cell records", "a plugin's worldspace CELL records can't be read (plugin file locked, damaged or very large)");
 		// FO4: snapshot unsynchronized native cursors before terrain streaming.
-		engine::water::CellReader reader;
+		engine::CellReader reader;
 		for (const auto world : GetValidWorldSpaces()) {
 			if (!world->editorID.c_str() || !*world->editorID.c_str())
 				continue;
