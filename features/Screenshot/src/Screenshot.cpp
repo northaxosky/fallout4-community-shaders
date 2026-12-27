@@ -107,7 +107,7 @@ namespace cs::features
 			FailLoad("Screenshot could not hook the engine screenshot step.");
 	}
 
-	std::expected<Screenshot::RequestId, Screenshot::CaptureRefusal> Screenshot::RequestCapture()
+	std::expected<Screenshot::RequestId, Screenshot::CaptureRefusal> Screenshot::RequestCapture(Range a_range)
 	{
 		if (!IsHealthy())
 			return std::unexpected(CaptureRefusal{ "Screenshot feature is not loaded", "communityshaders.feature(action='list') shows Screenshot.loaded" });
@@ -115,6 +115,7 @@ namespace cs::features
 		if (!controls || !controls->QueueScreenshot())
 			return std::unexpected(CaptureRefusal{ "A screenshot is already queued", "Retry on the next frame" });
 		const auto id = capture::NextRequestId();
+		_requestedRange.store(a_range, std::memory_order_relaxed);
 		_requested.store(id, std::memory_order_release);
 		return id;
 	}
@@ -156,10 +157,10 @@ namespace cs::features
 		_sceneKept = true;
 	}
 
-	ID3D11Texture2D* Screenshot::SelectSource(bool a_interface, bool& a_hdr)
+	ID3D11Texture2D* Screenshot::SelectSource(bool a_interface, Range a_range, bool& a_hdr)
 	{
 		auto* hdrDisplay = HDRDisplay::GetSingleton();
-		const bool wantHdr = hdrDisplay->IsHdrActive();
+		const bool wantHdr = a_range == Range::kDisplay && hdrDisplay->IsHdrActive();
 		if (!a_interface && !_sceneKept)
 			L->warn("No interface-free frame was available; saving the full frame.");
 		auto* scene = !a_interface && _sceneKept ? _scene->srv.get() : nullptr;
@@ -185,6 +186,8 @@ namespace cs::features
 	bool Screenshot::Capture()
 	{
 		const auto id = _requested.exchange(0, std::memory_order_acq_rel);
+		// The hotkey carries no request and follows the display.
+		const auto range = id != 0 ? _requestedRange.load(std::memory_order_relaxed) : Range::kDisplay;
 		const auto fail = [&](std::string a_error) {
 			Complete({ .id = id, .error = std::move(a_error) });
 			return false;
@@ -196,7 +199,7 @@ namespace cs::features
 
 		const auto settings = _settings;
 		bool hdr = false;
-		auto* source = SelectSource(!settings.captureWithoutInterface, hdr);
+		auto* source = SelectSource(!settings.captureWithoutInterface, range, hdr);
 		if (!source)
 			return fail("No frame was available to capture");
 
@@ -299,7 +302,7 @@ namespace cs::features
 				work = std::move(_encodeQueue.front());
 				_encodeQueue.pop_front();
 			}
-			CaptureCompletion done{ .id = work.id, .path = work.job.path, .error = screenshot_file::Save(work.job) };
+			CaptureCompletion done{ .id = work.id, .path = work.job.path, .hdr = work.job.hdr, .error = screenshot_file::Save(work.job) };
 			std::error_code ec;
 			if (done.error.empty())
 				done.bytes = std::filesystem::file_size(done.path, ec);
