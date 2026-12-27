@@ -77,6 +77,34 @@ namespace FO4EffectLighting
 #		endif
 	}
 
+#		if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS) && defined(CLOUD_SHADOWS) && defined(ENVMAP) && \
+			defined(NORMALS) && defined(TEXTURE) && defined(FALLOFF) && !defined(PARTICLES) && !defined(STRIP_PARTICLES) && \
+			!defined(VC) && !defined(SOFT) && !defined(RGB_FALLOFF) && !defined(GRAYSCALE_TO_COLOR) && !defined(GRAYSCALE_TO_ALPHA) && \
+			!defined(ADDBLEND) && !defined(MULTBLEND) && !defined(MULTBLEND_DECAL) && !defined(PREMULTIPLY_ALPHA) && \
+			!defined(MEMBRANE) && !defined(PIPBOY_SCREEN) && !defined(PARTICLE_DISTORTION) && !defined(ENVCUBE_RAIN) && !defined(ENVCUBE_SNOW)
+#			define FO4_PRESET_CLOUD_MATERIAL
+	// FO4: a preset cloud shadow changes sun visibility on reflective falloff materials.
+	// It must not replace DLightColor or rescale the part that ignores lighting.
+	bool PresetCloudOnly()
+	{
+#			if defined(IBL)
+		if (SharedData::iblSettings.EnableIBL)
+			return false;
+#			endif
+#			if defined(TERRAIN_SHADOWS)
+		if (SharedData::terraOccSettings.EnableTerrainShadow)
+			return false;
+#			endif
+#			if defined(VOLUMETRIC_SHADOWS)
+		if (FO4SharedData::EnabledVolumetricShadows)
+			return false;
+#			endif
+		return FO4SharedData::PresetMaterials && FO4SharedData::PresetCloudShadows &&
+			   SharedData::cloudShadowsSettings.Opacity > 0.0 && !SkylightingEnabled() &&
+			   (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld) != 0;
+	}
+#		endif
+
 	bool SceneLightingEnabled()
 	{
 		bool enabled = SkylightingEnabled() || SunShadowEnabled();
@@ -88,6 +116,10 @@ namespace FO4EffectLighting
 
 	float GetUnlitScale(float3 light)
 	{
+#		ifdef FO4_PRESET_CLOUD_MATERIAL
+		if (PresetCloudOnly())
+			return 1.0;
+#		endif
 		return SceneLightingEnabled() && !PresetSkyOnly() ? GetAuthoredColorScale(light) : 1.0;
 	}
 
@@ -148,6 +180,13 @@ namespace FO4EffectLighting
 		[branch] if (inWorld && ShadowSampling::HasDirectionalShadows() && SunShadowEnabled())
 			dirShadow = ShadowSampling::Get3DFilteredShadow(worldPosition.xyz, viewDirection, screenPosition.xy, unusedSurfaceShadow);
 
+#		ifdef FO4_PRESET_CLOUD_MATERIAL
+		if (PresetCloudOnly()) {
+			float3 direct, ambient;
+			ShadowSampling::ExtractLightingWithAmbient(dLightColor, sceneAmbientColor, direct, ambient);
+			return dLightColor - direct * (1.0 - saturate(dirShadow));
+		}
+#		endif
 		dirColor *= dirShadow;
 
 #		if defined(SKYLIGHTING)
