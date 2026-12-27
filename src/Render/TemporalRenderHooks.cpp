@@ -310,7 +310,8 @@ namespace cs::render
 			GuardedThunkBody("Upscaling composite override", [&] {
 				using RE::BSGraphics::RenderTargetID;
 				// kSSRBlurred1 is not copied: the SSLR proxy pass already left it in the proxy.
-				upscaling->dynamicResolution.BeginProxyPass({ RenderTargetID::kGBufferNormal,
+				upscaling->dynamicResolution.BeginProxyPass({ RenderTargetID::kGBufferAlbedoSpecular,
+					RenderTargetID::kGBufferNormal,
 					RenderTargetID::kAmbientOcclusion,
 					RenderTargetID::kGBufferEnvironment,
 					RenderTargetID::kGBufferAmbient,
