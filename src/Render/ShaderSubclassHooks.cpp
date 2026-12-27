@@ -201,6 +201,16 @@ namespace cs::engine
 		return t_skyPass;
 	}
 
+	void BindShaderVariant(const ScopedShaderDefine* a_define) noexcept
+	{
+		const auto variant = ResolveBoundShaderVariant(a_define);
+		if (!variant)
+			return;
+		const auto& state = GetActiveContext()->shadowState;
+		// The hooked entry would forget the binding outside a technique bind.
+		SetShadersHook::func(RE::BSGraphics::Renderer::GetSingleton(), variant->vertex, state.currentHullShader, state.currentDomainShader, variant->pixel);
+	}
+
 	void InstallShaderSubclassHooks()
 	{
 		std::call_once(g_installOnce, [] {

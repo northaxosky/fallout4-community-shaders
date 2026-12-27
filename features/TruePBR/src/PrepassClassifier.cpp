@@ -3,6 +3,7 @@
 #include "../Shaders/FO4/TruePBR/Record.h"
 #include "MaterialTags.h"
 #include "Render/PrepassLane.h"
+#include "ShaderDefines.h"
 
 #include "RE/B/BSLightingShaderProperty.h"
 
@@ -39,6 +40,6 @@ namespace cs::features::true_pbr
 	bool RegisterPrepassClassifier(Feature& a_owner, ShadingEnabled a_enabled)
 	{
 		g_shadingEnabled = a_enabled;
-		return engine::RegisterPrepassRecordClassifier(a_owner, &ClassifyRecord);
+		return engine::RegisterPrepassRecordClassifier(a_owner, &ClassifyRecord, kPrepassDraw);
 	}
 }

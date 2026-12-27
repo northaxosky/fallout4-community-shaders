@@ -30,6 +30,8 @@ namespace cs::telemetry
 
 namespace cs::engine
 {
+	struct ScopedShaderDefine;
+
 	enum class PrepassBakePath
 	{
 		kCommandBuffer,  // once, when the pass is created
@@ -122,7 +124,7 @@ namespace cs::engine
 		std::uint64_t baked = 0;          // draws whose lane was written
 		std::uint64_t unavailable = 0;    // the variant has no lane constant
 		std::uint64_t textured = 0;       // immediate draws that bound a record texture
-		std::uint64_t keptImmediate = 0;  // bakes skipped for record textures or a blended class
+		std::uint64_t keptImmediate = 0;  // bakes skipped for record draws
 		std::uint64_t blendedClaims = 0;  // immediate draws that claimed a blended class
 	};
 
@@ -134,8 +136,8 @@ namespace cs::engine
 
 	// Baked records ignore enablement; immediate draws skip disabled owners.
 	[[nodiscard]] bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassDrawFlag a_flag, PrepassDrawClassifier a_classifier);
-	// Runs regardless of enablement; shaders check the owner's enabled flag.
-	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier);
+	// Always runs; a record draw binds a_variant while the owner is enabled.
+	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, const ScopedShaderDefine& a_variant);
 	// What the current immediate draw bound; empty for a baked or vanilla draw.
 	struct PrepassDrawRecord
 	{

@@ -290,6 +290,8 @@ namespace cs::engine
 		std::uint32_t a_pixelShaderId,
 		RE::BSGraphics::VertexShader* a_nativeVertex,
 		RE::BSGraphics::PixelShader* a_nativePixel) noexcept;
+	// The bound pair with a_define (null: none); empty when already bound.
+	[[nodiscard]] std::optional<NativeGraphicsShaderBinding> ResolveBoundShaderVariant(const ScopedShaderDefine* a_define) noexcept;
 	RE::BSGraphics::ComputeShader* ResolveNativeComputeShaderBinding(
 		RE::BSGraphics::ComputeShader* a_nativeCompute) noexcept;
 	void ObserveNativeShader(

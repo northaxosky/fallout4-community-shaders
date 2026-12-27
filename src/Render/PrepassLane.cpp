@@ -9,6 +9,7 @@
 #include "Render/PrepassTechnique.h"
 #include "Render/ShaderHookSupport.h"
 #include "Render/ShaderObservers.h"
+#include "Render/ShaderSubclassHooks.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
@@ -67,6 +68,7 @@ namespace cs::engine
 		// Written only during Load, before rendering, so reads need no lock.
 		std::array<Registered<PrepassDrawClassifier>, kPrepassFlagSlots> g_flagClassifiers{};
 		Registered<PrepassRecordClassifier> g_recordClassifier;
+		const ScopedShaderDefine* g_recordVariant = nullptr;
 		std::uint32_t g_activeFlags = 0;
 		bool g_prepassLaneActive = false;
 		std::array<std::array<ClassifierCounts, kPrepassBakePaths>, kPrepassFlagSlots> g_classifierCounts;
@@ -96,8 +98,6 @@ namespace cs::engine
 			PrepassLanePayload payload;
 			std::int32_t offset;  // -1 when unresolved
 			bool landscape = false;
-			// Baked draws cannot carry plugin textures, so they stay immediate.
-			bool keepImmediate = false;
 			std::uint8_t blendedClass = 0;
 			RE::BSGraphics::TextureAddressMode addressMode = RE::BSGraphics::TextureAddressMode::kWrap_S_Wrap_T;
 			std::array<const RE::BSGraphics::Texture*, kObjectRecordTextureCount> textures{};
@@ -179,24 +179,24 @@ namespace cs::engine
 			return a_registration.classify && (a_path == PrepassBakePath::kCommandBuffer || a_registration.owner->IsEnabled());
 		}
 
+		[[nodiscard]] bool HasRecord(const PrepassLaneRequest& a_request) noexcept
+		{
+			return a_request.payload.recordId != 0 || std::ranges::any_of(a_request.layerLane, [](auto a_lane) { return a_lane != 0; });
+		}
+
 		// Decided with the slot writes, so the lane never claims an unbound slot.
 		void ResolveRecordTextures(const PrepassRecordLayer& a_layer, PrepassDrawContext& a_draw, PrepassLaneRequest& a_request) noexcept
 		{
-			const auto objectTextures = std::span(a_layer.textures).first<kObjectRecordTextureCount>();
-			if (std::ranges::none_of(objectTextures, [](const auto* a_texture) { return a_texture != nullptr; }))
-				return;
-			if (a_request.path == PrepassBakePath::kCommandBuffer) {
-				a_request.keepImmediate = true;
-				return;
-			}
 			for (std::size_t index = 0; index < kObjectRecordTextureCount; ++index) {
-				const auto* texture = objectTextures[index];
+				const auto* texture = a_layer.textures[index];
 				const auto* renderer = texture ? texture->rendererTexture : nullptr;
 				if (!renderer)
 					continue;
 				a_request.textures[index] = renderer;
 				a_request.payload.texturesBound |= 1u << index;
 			}
+			if (a_request.payload.texturesBound == 0)
+				return;
 			if (const auto* property = a_draw.LightingProperty(); property && property->material)
 				a_request.addressMode = static_cast<const RE::BSLightingShaderMaterialBase*>(property->material)->textureClampMode;
 		}
@@ -218,19 +218,6 @@ namespace cs::engine
 					a_request.layerLane[layer] |= PrepassLandscapeLane::DisplacementBit;
 				}
 			}
-		}
-
-		// A baked record binds its own blend state, so keep the draw immediate.
-		void ResolveBlendedClass(const PrepassRecord& a_record, PrepassLaneRequest& a_request) noexcept
-		{
-			if (a_request.path == PrepassBakePath::kCommandBuffer) {
-				a_request.keepImmediate = true;
-				return;
-			}
-			if (!g_recordClassifier.owner->IsEnabled())
-				return;
-			a_request.blendedClass = a_record.blendedClass;
-			a_request.payload.flags |= PrepassLaneFlag::BlendedClass;
 		}
 
 		// The shadow state stops at t15; landscape draws are always immediate.
@@ -311,12 +298,14 @@ namespace cs::engine
 			if (g_recordClassifier.classify) {
 				const auto record = g_recordClassifier.classify(draw);
 				request.payload.recordId = record.Object().id;
-				if (record.Object().id != 0)
-					ResolveRecordTextures(record.Object(), draw, request);
-				if (record.blendedClass != 0 && (request.descriptor & prepass_technique::kBlend) != 0)
-					ResolveBlendedClass(record, request);
-			}
-			if (request.payload.recordId != 0) {
+				// A record draw switches shaders, so it never bakes.
+				if (!HasRecord(request) || a_path == PrepassBakePath::kCommandBuffer)
+					return request;
+				ResolveRecordTextures(record.Object(), draw, request);
+				if ((request.descriptor & prepass_technique::kBlend) != 0 && g_recordClassifier.owner->IsEnabled()) {
+					request.blendedClass = record.blendedClass;
+					request.payload.flags |= PrepassLaneFlag::BlendedClass;
+				}
 				if (const auto* property = draw.LightingProperty())
 					request.payload.emissiveScaleBits = std::bit_cast<std::uint32_t>(property->emitColorScale);
 			}
@@ -341,6 +330,8 @@ namespace cs::engine
 				SetPrepassBlendedClass(request.blendedClass);
 				if (request.blendedClass != 0)
 					g_laneBlendedClaims.fetch_add(1, std::memory_order_relaxed);
+				if (HasRecord(request) && g_recordClassifier.owner->IsEnabled())
+					BindShaderVariant(g_recordVariant);
 				{
 					const util::ScopedValue scope{ t_prepassLane, &request };
 					func(a_self, a_pass);
@@ -353,10 +344,11 @@ namespace cs::engine
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// Baked draws run no geometry setup, so nothing may outlive its draw.
-		void ClearDrawRecord(RE::BSShader*, RE::BSRenderPass*) noexcept
+		// Later draws may skip technique or geometry setup; end it here.
+		void EndRecordDraw(RE::BSShader*, RE::BSRenderPass*) noexcept
 		{
 			g_drawRecord = {};
+			BindShaderVariant(nullptr);
 		}
 
 		void WriteImmediateLane(const RE::BSGraphics::ConstantGroup* a_group) noexcept
@@ -412,7 +404,7 @@ namespace cs::engine
 				if (!g_prepassLaneActive || !a_pass || IsLandscape(a_pass->passEnum))
 					return func(a_self, a_pass);
 				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer);
-				if (request.keepImmediate) {
+				if (HasRecord(request)) {
 					// The engine's own exclusion result: no buffer, the draw stays immediate.
 					g_laneKeptImmediate.fetch_add(1, std::memory_order_relaxed);
 					return nullptr;
@@ -487,12 +479,13 @@ namespace cs::engine
 		return path == PrepassBakePath::kCommandBuffer || PrepassTargetsOpen();
 	}
 
-	bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier)
+	bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, const ScopedShaderDefine& a_variant)
 	{
 		if (!InstallLaneHooks() || !a_classifier || g_recordClassifier.classify)
 			return false;
 		g_recordClassifier = { a_classifier, &a_owner };
-		ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { nullptr, &ClearDrawRecord });
+		g_recordVariant = &a_variant;
+		ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { nullptr, &EndRecordDraw });
 		g_prepassLaneActive = true;
 		return true;
 	}

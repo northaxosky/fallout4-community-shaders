@@ -456,6 +456,7 @@ namespace cs::engine
 		{
 			NativeGraphicsShaderBinding native;
 			NativeGraphicsShaderBinding replaced;
+			RE::BSShader* shader = nullptr;
 			std::shared_ptr<const NativeShaderFamilyContext> family;
 			ShaderInjectionTarget target = ShaderInjectionTarget::kCount;
 			std::uint32_t vertexId = 0;
@@ -593,7 +594,7 @@ namespace cs::engine
 		if (found == cache.entries.end()) {
 			miss = true;
 			try {
-				ResolvedBinding fresh{ .native = native, .replaced = native, .family = FindShaderFamily(a_shader), .vertexId = a_vertexShaderId, .pixelId = a_pixelShaderId, .scoped = t_scopedDefine };
+				ResolvedBinding fresh{ .native = native, .replaced = native, .shader = a_shader, .family = FindShaderFamily(a_shader), .vertexId = a_vertexShaderId, .pixelId = a_pixelShaderId, .scoped = t_scopedDefine };
 				if (fresh.family)
 					fresh.target = fresh.family->target;
 				found = cache.entries.emplace(key, std::move(fresh)).first;
@@ -631,15 +632,25 @@ namespace cs::engine
 		// The SetShaders binding, if the engine will still draw with it.
 		const ResolvedBinding* FindBoundPixelBinding() noexcept
 		{
-			const auto* bound = t_bound;
-			if (!bound || !bound->pixelVariant)
-				return nullptr;
 			// Direct state writes bypass SetShaders but not the shadow state.
 			const auto* state = GetEngineShadowState();
-			if (!state || state->currentPixelShader != bound->replaced.pixel)
-				return nullptr;
-			return bound;
+			return t_bound && state && state->currentPixelShader == t_bound->replaced.pixel ? t_bound : nullptr;
 		}
+
+		const ResolvedBinding* FindBoundPixelVariant() noexcept
+		{
+			const auto* bound = FindBoundPixelBinding();
+			return bound && bound->pixelVariant ? bound : nullptr;
+		}
+	}
+
+	std::optional<NativeGraphicsShaderBinding> ResolveBoundShaderVariant(const ScopedShaderDefine* a_define) noexcept
+	{
+		const auto* bound = FindBoundPixelBinding();
+		if (!bound || bound->scoped == a_define)
+			return std::nullopt;
+		const util::ScopedValue scope{ t_scopedDefine, a_define };
+		return ResolveNativeGraphicsShaderBinding(bound->shader, bound->vertexId, bound->pixelId, bound->native.vertex, bound->native.pixel);
 	}
 
 	util::ScopedValue<const ScopedShaderDefine*> ScopeShaderVariantDefine(const ScopedShaderDefine& a_define) noexcept
@@ -660,7 +671,7 @@ namespace cs::engine
 		// Output-only flushes skip the engine's slot masks.
 		if (a_outputStateOnly || !g_engineSamplerRestore.load(std::memory_order_relaxed))
 			return;
-		const auto* bound = a_dispatches ? FindBoundPixelBinding() : nullptr;
+		const auto* bound = a_dispatches ? FindBoundPixelVariant() : nullptr;
 		auto* variant = bound ? bound->pixelVariant.get() : nullptr;
 		// Keep overrides this variant last requested; the engine restores the rest.
 		auto& overrides = t_samplerOverrides;
@@ -700,7 +711,7 @@ namespace cs::engine
 	void DispatchInjectionsForBoundPixelShader(
 		ID3D11DeviceContext* a_context) noexcept
 	{
-		if (const auto* bound = FindBoundPixelBinding()) {
+		if (const auto* bound = FindBoundPixelVariant()) {
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
 			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));

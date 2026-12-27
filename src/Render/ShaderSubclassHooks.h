@@ -21,7 +21,12 @@ namespace RE
 
 namespace cs::engine
 {
+	struct ScopedShaderDefine;
+
 	void InstallShaderSubclassHooks();
+
+	// Render thread: binds the pair's a_define variant; null restores it.
+	void BindShaderVariant(const ScopedShaderDefine* a_define) noexcept;
 
 	// The last BSSkyShader::SetupGeometry pass on this thread.
 	[[nodiscard]] const RE::BSRenderPass* GetCurrentSkyPass() noexcept;

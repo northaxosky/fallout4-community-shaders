@@ -21,4 +21,22 @@ namespace cs::features::true_pbr
 	inline const engine::RegisterShaderContribution kRegisterShaderContribution{ "TruePBR", kShaderDefines };
 	inline const engine::RegisterShaderContribution kRegisterForwardCubemaps{ "TruePBRForwardCubemaps", kForwardCubemapShaderDefines };
 	inline const engine::RegisterShaderContribution kRegisterForwardParallax{ "TruePBRForwardParallax", kForwardParallaxShaderDefines };
+
+	// Skyrim's TruePbr descriptor bit: only record draws run the PBR shader.
+	inline const engine::ScopedShaderDefine kPrepassDraw{
+		.name = "FO4_TRUE_PBR_DRAW",
+		.target = engine::ShaderInjectionTarget::kDeferredPrepass,
+		.source = "DFPrepass",
+		.owner = &kShaderDefines
+	};
+
+	inline const engine::ScopedShaderDefine kForwardDraw{
+		.name = "FO4_TRUE_PBR_DRAW",
+		.target = engine::ShaderInjectionTarget::kBsLighting,
+		.source = "Lighting",
+		.owner = &kShaderDefines
+	};
+
+	inline const engine::RegisterScopedShaderDefine kRegisterPrepassDraw{ kPrepassDraw };
+	inline const engine::RegisterScopedShaderDefine kRegisterForwardDraw{ kForwardDraw };
 }

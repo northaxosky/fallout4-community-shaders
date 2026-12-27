@@ -5,7 +5,10 @@
 #include "Render/ForwardDraw.h"
 #include "Render/PrepassLane.h"
 #include "Render/ShaderInjection.h"
+#include "Render/ShaderObservers.h"
+#include "Render/ShaderSubclassHooks.h"
 #include "Render/SubstrateSlots.h"
+#include "ShaderDefines.h"
 #include "Utils/CSBuffer.h"
 
 #include "RE/B/BSGeometry.h"
@@ -61,6 +64,7 @@ namespace cs::features::true_pbr
 			const auto& object = record.Object();
 			if (object.id == 0)
 				return;
+			engine::BindShaderVariant(&kForwardDraw);
 			auto& lane = t_draw.constants.lane;
 			lane.recordId = object.id;
 			lane.emissiveScaleBits = std::bit_cast<std::uint32_t>(property->emitColorScale);
@@ -81,11 +85,17 @@ namespace cs::features::true_pbr
 				}
 			}
 		}
+
+		void EndForwardDraw(RE::BSShader*, RE::BSRenderPass*) noexcept
+		{
+			engine::BindShaderVariant(nullptr);
+		}
 	}
 
 	void SubscribeForwardDraws(Feature& a_owner)
 	{
 		render::forward_draw::Subscribe(&a_owner, "True PBR forward draws", { engine::ShaderInjectionTarget::kBsLighting }, &OnForwardDraw);
+		engine::ObserveShaderGeometry(engine::ShaderInjectionTarget::kBsLighting, { nullptr, &EndForwardDraw });
 	}
 
 	void CreateForwardDrawBuffer()
