@@ -98,7 +98,7 @@ namespace
 			context->PSSetShaderResources(slot, 1, view.GetAddressOf());
 		}
 
-		void BindVolume(std::initializer_list<const char*> flags)
+		void EffectCamera()
 		{
 			render::FrameDataCB camera{};
 			DirectX::XMStoreFloat4x4(&camera.CameraViewInverse, DirectX::XMMatrixIdentity());
@@ -106,6 +106,11 @@ namespace
 			camera.CameraPosAdjust.z = 256;
 			camera.DynamicResolutionParams1 = camera.DynamicResolutionParams2 = { 1, 1, 1, 1 };
 			Constants(render::kFrameDataSlot, camera);
+		}
+
+		void BindVolume(std::initializer_list<const char*> flags)
+		{
+			EffectCamera();
 			Bind(flags, false, true);
 		}
 
@@ -1284,6 +1289,87 @@ namespace
 		test.Expect("Cloud crossfade before curve", { .03125f, .0625f, .125f, .525f });
 	}
 
+	void CheckCloudMaterial(WorldFixture& test)
+	{
+		test.EffectCamera();
+		test.input = {};
+		test.input.color = { .5f, .5f, .5f, 1 };
+		test.input.fade = .5f;
+		test.host = {};
+		test.features = {};
+		test.frame = {};
+		test.frame.BufferDim = { 1, 1, 1, 1 };
+		test.frame.SunDirection = { 0, 0, 1, 0 };
+		test.frame.DirLightColor = { 1, 1, 1, 0 };
+		test.frame.HasDirectionalShadows = 1;
+		test.draw = {};
+		test.draw.ExtraShaderDescriptor = forward::kInWorld;
+		auto& lighting = test.features.linearLightingSettings;
+		lighting.directionalLightMult = lighting.ambientMult = lighting.effectLightingMult = 1;
+		test.Bind({ "PROBE_EFFECT_CLOUDS", "LIGHTING", "EFFECTS11_MATERIALS", "CLOUD_SHADOWS",
+			"NORMALS", "TEXTURE", "FALLOFF", "ENVMAP", "SKYLIGHTING", "IBL" });
+		test.Texture(render::kCloudShadowsSlot.first, { 1 }, true);
+
+		// Channels measure the light, a half-lit base, the unlit scale and preset ownership.
+		test.host.PresetMaterials = 1;
+		test.features.cloudShadowsSettings.Opacity = .5f;
+		test.Expect("Cloud handoff", { .5f, .5f, .5f, 0 });
+		test.host.PresetCloudShadows = 1;
+		test.Expect("Half-visible preset sun", { .25f, .625f, 1, 1 });
+		test.features.cloudShadowsSettings.Opacity = 1;
+		test.Expect("Occluded preset sun", { 0, .5f, 1, 1 });
+		test.Texture(render::kCloudShadowsSlot.first, { 0 }, true);
+		test.Expect("Unobstructed preset sun", { .5f, .75f, 1, 1 });
+		test.Texture(render::kCloudShadowsSlot.first, { 1 }, true);
+		test.features.cloudShadowsSettings.Opacity = 0;
+		test.Expect("Zero preset opacity", { .5f, .75f, 1, 0 });
+		test.features.cloudShadowsSettings.Opacity = .5f;
+		test.host.PresetMaterials = 0;
+		test.Expect("Effect material processing off", { .5f, .5f, .5f, 0 });
+		test.host.PresetMaterials = 1;
+		test.draw.ExtraShaderDescriptor = 0;
+		test.Expect("Outside the world", { 1, 1, 1, 0 });
+		test.draw.ExtraShaderDescriptor = forward::kInWorld;
+		test.frame.HasDirectionalShadows = 0;
+		test.Expect("Directional shadows unavailable", { .5f, .75f, 1, 1 });
+		test.frame.HasDirectionalShadows = 1;
+		constexpr float ambient = 1.f / .28209479f;
+		test.frame.AmbientSHR.x = test.frame.AmbientSHG.x = test.frame.AmbientSHB.x = ambient;
+		test.Expect("Clouds leave the ambient share", { .375f, .6875f, 1, 1 });
+		test.frame.AmbientSHR = test.frame.AmbientSHG = test.frame.AmbientSHB = {};
+		test.Bind({ "PROBE_EFFECT_CLOUDS", "LIGHTING", "EFFECTS11_MATERIALS", "CLOUD_SHADOWS",
+			"NORMALS", "TEXTURE", "FALLOFF", "ENVMAP", "PARTICLES" });
+		test.Expect("Particle excluded", { .5f, .5f, .5f, 0 });
+		test.Bind({ "PROBE_EFFECT_CLOUDS", "LIGHTING", "EFFECTS11_MATERIALS", "CLOUD_SHADOWS",
+			"NORMALS", "TEXTURE", "FALLOFF" });
+		test.Expect("No environment map", { .5f, .5f, .5f, 0 });
+		test.Bind({ "PROBE_EFFECT_CLOUDS", "LIGHTING", "EFFECTS11_MATERIALS", "CLOUD_SHADOWS",
+			"NORMALS", "TEXTURE", "FALLOFF", "ENVMAP", "VC" });
+		test.Expect("Vertex colour excluded", { .5f, .5f, .5f, 0 });
+		test.Bind({ "PROBE_EFFECT_CLOUDS", "LIGHTING", "EFFECTS11_MATERIALS", "CLOUD_SHADOWS",
+			"NORMALS", "TEXTURE", "FALLOFF", "ENVMAP", "ADDBLEND" });
+		test.Expect("Additive excluded", { .5f, .5f, .5f, 0 });
+
+		// Isolate the live predicate without requiring the other effects' resources.
+		test.input.mode = 1;
+		test.Bind({ "PROBE_EFFECT_CLOUDS", "LIGHTING", "EFFECTS11_MATERIALS", "CLOUD_SHADOWS",
+			"NORMALS", "TEXTURE", "FALLOFF", "ENVMAP", "IBL", "SKYLIGHTING", "VOLUMETRIC_SHADOWS", "TERRAIN_SHADOWS" });
+		test.Expect("Other consumers inactive", { 1, 0, 0, 1 });
+		test.features.iblSettings.EnableIBL = 1;
+		test.Expect("IBL active", { 0, 0, 0, 1 });
+		test.features.iblSettings.EnableIBL = 0;
+		test.host.EnabledSkylighting = 3;
+		test.Expect("Skylighting active", { 0, 0, 0, 1 });
+		test.host.EnabledSkylighting = 0;
+		test.features.terraOccSettings.EnableTerrainShadow = 1;
+		test.Expect("Terrain active", { 0, 0, 0, 1 });
+		test.features.terraOccSettings.EnableTerrainShadow = 0;
+		test.host.EnabledVolumetricShadows = 1;
+		test.Expect("Volumetric shadows active", { 0, 0, 0, 1 });
+		test.host.EnabledVolumetricShadows = 0;
+		test.Expect("Clouds alone again", { 1, 0, 0, 1 });
+	}
+
 	void CheckVolumetricFog(WorldFixture& test)
 	{
 		// 0x00805015 in both stock tables. b1 holds tint and light influence,
@@ -1393,6 +1479,7 @@ try {
 	CheckStars(test);
 	CheckDome(test);
 	CheckClouds(test);
+	CheckCloudMaterial(test);
 	CheckVolumetricFog(test);
 	test.CheckContactShadow();
 	test.CheckGIPrepare();

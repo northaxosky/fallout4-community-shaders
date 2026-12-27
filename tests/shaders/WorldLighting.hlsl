@@ -74,6 +74,22 @@ VS_OUTPUT main(uint id : SV_VertexID)
 #	endif
 	return output;
 }
+#elif defined(PROBE_EFFECT_CLOUDS)
+#	include "FO4/EffectLightingConsumer.hlsli"
+
+float4 main(float4 position : SV_Position) : SV_Target0
+{
+#	ifdef FO4_PRESET_CLOUD_MATERIAL
+	bool preset = FO4EffectLighting::PresetCloudOnly();
+#	else
+	bool preset = false;
+#	endif
+	if (ProbeMode == 1)
+		return float4(preset, 0, 0, 1);
+	float3 light = FO4EffectLighting::GetLightingColor(ProbeColor.rgb, position.xyz);
+	float3 unlit = FO4_EFFECT_UNLIT(float3(1, 1, 1), light);
+	return float4(light.r, lerp(unlit.g, light.g, ProbeFade), unlit.b, preset);
+}
 #else
 #	include "FO4/AmbientConsumer.hlsli"
 #	include "FO4/Fog.hlsli"
