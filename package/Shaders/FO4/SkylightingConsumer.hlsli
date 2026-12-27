@@ -71,12 +71,20 @@ namespace Skylighting
 		[branch] if (FO4SharedData::EnabledSkylighting == 0) return 1.0;
 		int3 texel = int3(int2(pixelPosition), 0);
 		float3 albedo = FO4GBufferViews::Albedo.Load(texel).xyz;
-		float skyOpacity = 1.0;
-		// FO4: upstream passes the exported indirect albedo.
-		FO4_TRUE_PBR_EXPORTED_ALBEDO(albedo, skyOpacity, pixelPosition, normalView, viewPosition);
 		// FO4: MRT4 alpha stores 1 - vertexAO, upstream's Masks2.x.
-		return GetAmbientScale(viewPosition, normalView, albedo, 1.0 - FO4GBufferViews::Emissive.Load(texel).w, skyOpacity);
+		return GetAmbientScale(viewPosition, normalView, albedo, 1.0 - FO4GBufferViews::Emissive.Load(texel).w, 1.0);
 	}
+
+#	ifdef FO4_TRUE_PBR
+	float3 GetAmbientScale(FO4TruePBR::Surface surface, float2 pixelPosition, float3 viewPosition, float3 normalView)
+	{
+		[branch] if (FO4SharedData::EnabledSkylighting == 0) return 1.0;
+		const int3 texel = int3(int2(pixelPosition), 0);
+		// Lighting.hlsl:3086-3095: upstream passes the exported indirect albedo.
+		const float3 albedo = surface.active ? surface.lobes.diffuse : FO4GBufferViews::Albedo.Load(texel).xyz;
+		return GetAmbientScale(viewPosition, normalView, albedo, 1.0 - FO4GBufferViews::Emissive.Load(texel).w, surface.foliageOpacity);
+	}
+#	endif
 
 	// FO4: composite reflections share upstream's lobe; positions are view space.
 	SpecularVisibility GetSpecularVisibilityRoughness(float3 viewPosition, float3 normalView, float roughness)
@@ -162,6 +170,14 @@ namespace Skylighting
 #	define FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView)
 #	define FO4_AMBIENT_SKYLIGHTING(ambient) (ambient)
 #	define FO4_SKYLIGHTING_SPECULAR_ROUGHNESS(viewPosition, normalView, roughness) FO4_SPECULAR_UNOCCLUDED
+#endif
+
+#if defined(SKYLIGHTING) && defined(FO4_TRUE_PBR)
+#	define FO4_TRUE_PBR_SKYLIGHTING_SET(surface, pixelPosition, viewPosition, normalView) \
+		Skylighting::AmbientScale = Skylighting::GetAmbientScale(surface, pixelPosition, viewPosition, normalView)
+#else
+#	define FO4_TRUE_PBR_SKYLIGHTING_SET(surface, pixelPosition, viewPosition, normalView) \
+		FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView)
 #endif
 
 // Sun lobes use probe visibility where upstream's SHADOW_VIS does.

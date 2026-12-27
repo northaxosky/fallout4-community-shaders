@@ -1,12 +1,18 @@
 // FO4: variants that can shade a record; the rest keep the vanilla path.
 #if defined(FO4_TRUE_PBR)
 #	if TEXTURE && !LANDSCAPE && !INSTANCED && !TESSELLATE_DISP_HEIGHT && !(HAIR || EYE || FACE || SKIN_TINT || GRADIENT_REMAP || LOD_LANDSCAPE || PIPBOY_SCREEN || MENU_SCREEN || DISMEMBERMENT_MEATCUFF || BONE_TINTING)
-#		define FO4_TRUE_PBR_BRANCH
+#		define FO4_TRUE_PBR_OBJECT_VARIANT
 #	elif LANDSCAPE && !INSTANCED && !COMBINED
+#		define FO4_TRUE_PBR_LANDSCAPE_VARIANT
+#	endif
+// The host sets FO4_TRUE_PBR_DRAW only while it draws a record.
+#	if defined(FO4_TRUE_PBR_DRAW) && defined(FO4_TRUE_PBR_OBJECT_VARIANT)
+#		define FO4_TRUE_PBR_BRANCH
+#	elif defined(FO4_TRUE_PBR_DRAW) && defined(FO4_TRUE_PBR_LANDSCAPE_VARIANT)
 #		define FO4_TRUE_PBR_LANDSCAPE
 #	endif
 // FO4: stock interpolates decoded vertex color; upstream decodes per pixel.
-#	if VC && (defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE))
+#	if VC && (defined(FO4_TRUE_PBR_OBJECT_VARIANT) || defined(FO4_TRUE_PBR_LANDSCAPE_VARIANT))
 #		define FO4_ENCODED_VERTEX_COLOR
 #	endif
 #endif
@@ -178,7 +184,7 @@
 // FO4: PARALLAX/LANDSCAPE map to prepass variants that carry world position.
 #	if defined(EXTENDED_MATERIALS) && !TESSELLATE_DISP_HEIGHT && !(defined(OG) && BLEND)
 // Lighting.hlsl:1659: a model-space mesh marches only when skinned.
-#		if TEXTURE && !LANDSCAPE && !(MODELSPACENORMALS && !(SKINNED && defined(FO4_TRUE_PBR_BRANCH))) && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || FACE || (TREE_ANIM && !defined(FO4_TRUE_PBR)) || GRASS || DISMEMBERMENT_MEATCUFF || PIPBOY_SCREEN || MENU_SCREEN)
+#		if TEXTURE && !LANDSCAPE && !(MODELSPACENORMALS && !(SKINNED && defined(FO4_TRUE_PBR_BRANCH))) && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || FACE || (TREE_ANIM && !defined(FO4_TRUE_PBR_BRANCH)) || GRASS || DISMEMBERMENT_MEATCUFF || PIPBOY_SCREEN || MENU_SCREEN)
 #			define EMAT
 #			define EMAT_OBJECT
 #		elif LANDSCAPE && !INSTANCED
@@ -190,6 +196,13 @@
 // Lighting.hlsl marches; grass takes RunGrass's single tap.
 #	if defined(FO4_TRUE_PBR_BRANCH) && (defined(EMAT_OBJECT) || (GRASS && defined(EXTENDED_MATERIALS) && !(defined(OG) && BLEND)))
 #		define FO4_TRUE_PBR_PARALLAX
+#	endif
+
+// A PBR pixel rewrites every output, so it skips the vanilla film.
+#	if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
+#		define FO4_VANILLA_FILM [branch] if (!pbrPixel)
+#	else
+#		define FO4_VANILLA_FILM
 #	endif
 
 #	include "FO4/FO4ShaderData.hlsli"
@@ -751,7 +764,10 @@ struct PS_OUTPUT
 		TruePBRRecord::Row pbrRow = (TruePBRRecord::Row)0;
 		[branch] if (FO4SharedData::EnabledTruePBR != 0 && (PrepassFeatureLane.y & 0xFFFF) != 0)
 			pbrRow = TruePBRRecord::Records[PrepassFeatureLane.y & 0xFFFF];
+		bool pbrSphereNormals = false;
 #		if GRASS
+		// RunGrass.hlsl:619-622; a tree key also sets Foliage, which is no switch.
+		pbrSphereNormals = (pbrRow.flags & (TruePBRRecord::Foliage | TruePBRRecord::Tree)) == TruePBRRecord::Foliage;
 		if ((pbrRow.flags & TruePBRRecord::Valid) != 0)
 			pbrRow.flags = TruePBRRecord::GrassFlags(pbrRow.flags);
 #		endif
@@ -761,13 +777,16 @@ struct PS_OUTPUT
 		const bool pbrThin = !BLEND && (pbrRow.flags & TruePBRRecord::ThinNormals) != 0;
 		const bool pbrBackFace = pbrPixel && input.isFrontFace == 0;
 		// Lighting.hlsl:1379-1403: the normalized fade flips at half its range.
-		const bool pbrFlip = pbrBackFace && (pbrThin || pbrViewPosition.z < 5120.0);
+		const bool pbrFlip = pbrBackFace && (pbrThin || pbrViewPosition.z < 5120.0) && !pbrSphereNormals;
 #		if !BLEND
 		const float3 pbrFaceNormal = PBR::GetThinSurfaceFaceNormal(pbrViewPosition, normalize(-pbrViewPosition), float3(0, 0, -1));
 #		endif
 #		if defined(FO4_TRUE_PBR_PARALLAX)
 		// FO4: the host binds t4 only for draws that have a displacement texture.
-		const bool pbrParallax = pbrPixel && SharedData::extendedMaterialSettings.EnableParallax && (PrepassFeatureLane.w & PrepassLaneTexture::Displacement) != 0;
+		bool pbrParallax = pbrPixel && SharedData::extendedMaterialSettings.EnableParallax && (PrepassFeatureLane.w & PrepassLaneTexture::Displacement) != 0;
+#			if GRASS
+		pbrParallax = pbrParallax && pbrRow.displacementScale > 0.0;
+#			endif
 #		endif
 #	elif defined(FO4_TRUE_PBR_LANDSCAPE)
 	// FO4: one PBR layer shades the whole quad PBR, as upstream's cell.
@@ -946,13 +965,13 @@ struct PS_OUTPUT
 #		endif
 #		if defined(FO4_TRUE_PBR_PARALLAX) && (ALPHA_TEST || BLEND)
 		// Lighting.hlsl:2085,3877: test and blend alpha use uvOriginal.
-		float pbrAlpha = 1.0;
+		float4 pbrBase = 1.0;
 		[branch] if (pbrParallax)
 		{
-			pbrAlpha = SAMPLE_MATERIAL(g_tAlbedo, g_sAlbedo, geometricUv).a;
+			pbrBase = SAMPLE_MATERIAL(g_tAlbedo, g_sAlbedo, geometricUv);
 #			if ALPHA_TEST
 			// Cut texels leave before the parallax reads.
-			clip(pbrAlpha * pbrVertexAlpha - EmissiveColor_row0.w);
+			clip(pbrBase.a * pbrVertexAlpha - EmissiveColor_row0.w);
 #			endif
 		}
 #		endif
@@ -962,8 +981,10 @@ struct PS_OUTPUT
 			uv += TruePBRParallax::GrassOffset(uv, input.curr_pos_u.xyz - ViewToWorld._14_24_34, pbrRow.displacementScale);
 #			if ALPHA_TEST
 			// RunGrass.hlsl:641-647: a shift out of the cutout is dropped.
-			if (SAMPLE_MATERIAL(g_tAlbedo, g_sAlbedo, uv).a * pbrVertexAlpha < EmissiveColor_row0.w)
+			const float4 shiftedBase = SAMPLE_MATERIAL(g_tAlbedo, g_sAlbedo, uv);
+			[flatten] if (shiftedBase.a * pbrVertexAlpha < EmissiveColor_row0.w)
 				uv = geometricUv;
+			else pbrBase.xyz = shiftedBase.xyz;
 #			endif
 		}
 #		endif
@@ -979,10 +1000,7 @@ struct PS_OUTPUT
 		}
 #		endif
 #		if defined(EMAT_OBJECT)
-		float2 pbrUvDelta = 0.0;
-		// Lighting.hlsl:1660-1683: where the ray enters the coat.
-		float3 pbrEntryNormal = 0.0;
-		bool pbrInterlayer = false;
+		TruePBRParallax::Relief pbrRelief = (TruePBRParallax::Relief)0;
 #		endif
 #	endif
 #	if defined(EMAT_OBJECT)
@@ -1018,14 +1036,10 @@ struct PS_OUTPUT
 #			else
 			const float pbrCoatStrength = pbrCoatSample.w;
 #			endif
-			const TruePBRParallax::Relief relief = TruePBRParallax::Trace(pbrRow, PrepassFeatureLane.w, pbrCoatStrength, geometricUv, viewPosition.z, viewDirection, SharedData::DirLightDirection.xyz, tbnTr,
+			pbrRelief = TruePBRParallax::Trace(pbrRow, PrepassFeatureLane.w, pbrCoatStrength, geometricUv, viewPosition.z, viewDirection, tbnTr,
 				screenNoise, g_tNormalMap, g_sNormalMap, displacementParams, applyMeshTV, meshOffset);
-			uv = relief.uv;
-			surfaceHeight = relief.surfaceHeight;
-			parallaxShadow = relief.shadow;
-			pbrInterlayer = relief.interlayer;
-			pbrEntryNormal = relief.entryNormal;
-			pbrUvDelta = uv - geometricUv;
+			uv = pbrRelief.uv;
+			surfaceHeight = pbrRelief.surfaceHeight;
 		}
 #		endif
 #	endif
@@ -1075,7 +1089,7 @@ struct PS_OUTPUT
 				{
 					[branch] if ((Permutation::ExtraFeatureDescriptor & (Permutation::ExtraFeatureFlags::THLand0HasDisplacement << heightLayer)) != 0)
 					{
-						layerHeightScale = FO4DepthScale * pbrLandRows[heightLayer].displacementScale;
+						layerHeightScale = pbrLandRows[heightLayer].displacementScale;
 						mipLevels[heightLayer] = TruePBRParallax::MipLevel(uv, g_tLandDisplacement[heightLayer]);
 						// The trace sizes its texels by layer 0, so mip and size match.
 						if (heightLayer == 0) {
@@ -1166,13 +1180,14 @@ struct PS_OUTPUT
 				landMaterial += landWeight * SAMPLE_MATERIAL(g_tLandMaterial, g_sLandMaterial, landMaterialUV)
 			                                     .xy;
 #		else
-				landMaterial += landWeight * SampleTerrain(g_tLandMaterial[landLayer], g_sLandMaterial[landLayer], uv, sharedOffset).xy;
+				const float4 landMaterialSample = SampleTerrain(g_tLandMaterial[landLayer], g_sLandMaterial[landLayer], uv, sharedOffset);
+				landMaterial += landWeight * landMaterialSample.xy;
 #		endif
 #		if defined(FO4_TRUE_PBR_LANDSCAPE)
 				// The lane rebinds a PBR layer's t8 + i with its RMAOS.
 				[branch] if (pbrPixel)
 				{
-					pbrLandRmaos += landWeight * TruePBRPrepass::LandscapeLayerRmaos(SampleTerrain(g_tLandMaterial[landLayer], g_sLandMaterial[landLayer], uv, sharedOffset), pbrLandRows[landLayer]);
+					pbrLandRmaos += landWeight * TruePBRPrepass::LandscapeLayerRmaos(landMaterialSample, pbrLandRows[landLayer]);
 					// LightingLandscape.hlsli:52-55: only glint layers add parameters.
 					if ((pbrLandRows[landLayer].flags & TruePBRRecord::Glint) != 0) {
 						pbrLandGlint += landWeight * pbrLandRows[landLayer].glint;
@@ -1184,6 +1199,7 @@ struct PS_OUTPUT
 		}
 #		undef SampleTerrain
 #		if defined(FO4_TRUE_PBR_LANDSCAPE)
+		const bool pbrLandGlints = pbrLandHasGlint && TruePBRGlint::LogDensity(pbrLandGlint) > 1.1;
 		// Before the LOD blend and vertex color; the PBR path applies its own.
 		const float3 pbrLandBase = landAlbedo;
 #		endif
@@ -1233,6 +1249,11 @@ struct PS_OUTPUT
 	float4 albedoSample = SAMPLE_MATERIAL(g_tEyeAlbedo, g_sAlbedo, float3(uv, g_bEyeInstances[input.instanceIndex].textureSlices.x));
 #	elif DISMEMBERMENT_MEATCUFF
 	float4 albedoSample = SAMPLE_MATERIAL(g_tAlbedo, g_sAlbedo, uv);
+#	elif defined(FO4_TRUE_PBR_PARALLAX) && GRASS && ALPHA_TEST
+	// The cutout test already read the base color.
+	float4 albedoSample = pbrBase;
+	[branch] if (!pbrParallax)
+		albedoSample = SAMPLE_MATERIAL(g_tAlbedo, g_sAlbedo, uv);
 #	elif TEXTURE
 	MESH_TV_SAMPLE(albedoSample, g_tAlbedo, g_sAlbedo, uv);
 #	else
@@ -1240,7 +1261,7 @@ struct PS_OUTPUT
 #	endif
 #	if defined(FO4_TRUE_PBR_PARALLAX) && (ALPHA_TEST || BLEND)
 		if (pbrParallax)
-			albedoSample.a = pbrAlpha;
+			albedoSample.a = pbrBase.a;
 #	endif
 #	if defined(FO4_TRUE_PBR_BRANCH) && ALPHA_TEST
 		// Stock tests after the other maps; cut texels need none of them.
@@ -1293,6 +1314,10 @@ struct PS_OUTPUT
 		MESH_TV_SAMPLE(normalMapSample, g_tNormalMap, g_sNormalMap, uv);
 #		else
 		float4 normalMapSample = 0.5;
+#		endif
+#		if defined(EMAT_OBJECT) && defined(FO4_TRUE_PBR_BRANCH)
+		[branch] if (pbrParallax)
+			parallaxShadow = TruePBRParallax::SunShadow(pbrRelief, normalMapSample.xyz, viewPosition.z, SharedData::DirLightDirection.xyz, tbnTr, screenNoise, applyMeshTV, meshOffset);
 #		endif
 #		if MODELSPACENORMALS
 #			if FACE
@@ -1722,12 +1747,11 @@ struct PS_OUTPUT
 #	endif
 
 		float3 nWorldFromTBN = normalize(float3(axisX, axisY, min(axisZ, 0.0)));
-#	if defined(FO4_TRUE_PBR_BRANCH)
-		// Lit normals that may face away keep their sign, as upstream.
-		const bool pbrSignedNormal = pbrThin || (pbrBackFace && !pbrFlip);
-		if (pbrSignedNormal)
+#	if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
+		// Visible normals can tilt past the view axis; upstream keeps the sign.
+		if (pbrPixel)
 			nWorldFromTBN = normalize(float3(axisX, axisY, axisZ));
-#		if !BLEND
+#		if defined(FO4_TRUE_PBR_BRANCH) && !BLEND
 		const float3 pbrNormalDx = ddx(nWorldFromTBN);
 		const float3 pbrNormalDy = ddy(nWorldFromTBN);
 #		endif
@@ -1736,8 +1760,20 @@ struct PS_OUTPUT
 #		if defined(FO4_TRUE_PBR_BRANCH)
 		// PBR hair stores its strand direction here, which takes no ripples.
 		const bool pbrHair = (pbrRow.flags & TruePBRRecord::HairMarschner) != 0;
-		[branch] if (pbrSignedNormal || pbrHair)
-			nWorldFromTBN = wet.water && !pbrHair ? FO4Wetness::FilmNormal(wet, worldToWet) : nWorldFromTBN;
+#		elif defined(FO4_TRUE_PBR_LANDSCAPE)
+		const bool pbrHair = false;
+#		endif
+#		if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
+#			if BLEND
+		const bool pbrFilm = false;
+#			elif LANDSCAPE
+		const bool pbrFilm = pbrPixel && wet.filmGloss > 0.0 && !pbrLandGlints;
+#			else
+		// Pixels without lobes have the bytes for upstream's own water lobe.
+		const bool pbrFilm = pbrPixel && wet.filmGloss > 0.0 && (pbrRow.flags & TruePBRRecord::ShadedLobes) == 0;
+#			endif
+		[branch] if (pbrPixel)
+			nWorldFromTBN = wet.water && !pbrHair && !pbrFilm ? FO4Wetness::FilmNormal(wet, worldToWet) : nWorldFromTBN;
 		else
 #		endif
 			FO4Wetness::ApplyFilmNormal(wet, worldToWet, nWorldFromTBN);
@@ -1747,8 +1783,8 @@ struct PS_OUTPUT
 #	endif
 		float octZ = sqrt(nWorldFromTBN.z * -8.0 + 8.0);
 		output.normalOct.xy = nWorldFromTBN.xy / octZ.xx + 0.5;
-#	if defined(FO4_TRUE_PBR_BRANCH)
-		if (pbrSignedNormal)
+#	if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
+		if (pbrPixel)
 			output.normalOct.xy = FO4GBuffer::EncodeViewNormal(nWorldFromTBN);
 #	endif
 #	if !HAIR || BLEND
@@ -1771,11 +1807,7 @@ struct PS_OUTPUT
 	float matSpan = cb2_material_id_and_smoothness.w - cb2_material_id_and_smoothness.z;
 	float matVal = matUseSpan ? (matGate * matSpan + cb2_material_id_and_smoothness.z) : (matGate * cb2_material_id_and_smoothness.w);
 #		if defined(FO4_WETNESS) && (!HAIR || BLEND)
-#			if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
-	// ApplyFilm weighs this by the vanilla specular; a record has its own.
-	const float pbrFilmSoaked = wet.darkening;
-#			endif
-	FO4Wetness::ApplyFilm(wet, matVal, output.auxA.x, output.auxA.y);
+	FO4_VANILLA_FILM FO4Wetness::ApplyFilm(wet, matVal, output.auxA.x, output.auxA.y);
 #		endif
 	output.material.z = sqrt(matVal * 0.02);
 #	endif
@@ -2009,9 +2041,12 @@ struct PS_OUTPUT
 		output.albedo.xyz *= (WetnessControl_Spec.w == -1.0) ? 1.0 : (1.0 - fadeScale);
 #	endif
 #	if defined(FO4_WETNESS) && (!HAIR || BLEND)
-		[branch] if (wet.water) output.albedo.xyz = FO4Wetness::WetAlbedo(output.albedo.xyz, wet.darkening, 1.0);
-		// Without an envmap slot the composite adds no cube lobe back.
-		output.albedo.xyz *= output.material.y > 0.5 / 255.0 ? 1.0 - wet.filmReflection : 1.0;
+		FO4_VANILLA_FILM
+		{
+			[branch] if (wet.water) output.albedo.xyz = FO4Wetness::WetAlbedo(output.albedo.xyz, wet.darkening, 1.0);
+			// Without an envmap slot the composite adds no cube lobe back.
+			output.albedo.xyz *= output.material.y > 0.5 / 255.0 ? 1.0 - wet.filmReflection : 1.0;
+		}
 #	endif
 
 #	if !BLEND
@@ -2121,28 +2156,31 @@ struct PS_OUTPUT
 			const bool nativeDarkens = WetnessControl_Spec.w != -1.0;
 			const uint lobeFlags = pbrRow.flags & TruePBRRecord::ShadedLobes;
 #		endif
+#		if !TREE_ANIM || GRASS  // Lighting.hlsl:902-904: animated trees stay dry.
 			// Native wetness: relative gloss, and upstream's porosity darkening.
 			const float dryGloss = svScrolls.x ? anchor.x * anchor.x : anchor.x;
 			surface.roughness = TruePBRPrepass::WetRoughness(surface.roughness, wetGloss, dryGloss);
 			float soaked = nativeDarkens ? saturate(wet.specular) * saturate(wet.specular) : 0.0;
-#		if defined(FO4_WETNESS)
-			soaked = max(soaked, pbrFilmSoaked);
-			// Metal's own lobe outshines the water, so its puddle mirrors less.
-			wet.puddleCoverage *= lerp(1.0, FO4Wetness::FilmShare(wet, surface.roughness, surface.f0, surface.metallic), surface.metallic);
-			float filmCoverage = FO4Wetness::FilmCoverage(wet, surface.roughness, surface.f0, surface.metallic);
-#			if defined(FO4_TRUE_PBR_BRANCH)
-			filmCoverage = pbrHair ? 0.0 : filmCoverage;
-#				if !BLEND && !GRASS
-			// Water lies on the coat, which takes the film below.
-			if ((lobeFlags & TruePBRRecord::TwoLayer) != 0)
-				filmCoverage *= 1.0 - saturate(pbrRow.coatStrength * pbrCoatSample.w);
+#			if defined(FO4_WETNESS)
+			soaked = max(soaked, wet.darkening);
+			[branch] if (!pbrFilm)
+			{
+				// Metal's own lobe outshines the water, so its puddle mirrors less.
+				wet.puddleCoverage *= lerp(1.0, FO4Wetness::FilmShare(wet, surface.roughness, surface.f0, surface.metallic), surface.metallic);
+				float filmCoverage = FO4Wetness::FilmCoverage(wet, surface.roughness, surface.f0, surface.metallic);
+#				if defined(FO4_TRUE_PBR_BRANCH)
+				filmCoverage = pbrHair ? 0.0 : filmCoverage;
+#					if !BLEND && !GRASS
+				// Water lies on the coat, which takes the film below.
+				if ((lobeFlags & TruePBRRecord::TwoLayer) != 0)
+					filmCoverage *= 1.0 - saturate(pbrRow.coatStrength * pbrCoatSample.w);
+#					endif
 #				endif
+				TruePBRPrepass::ApplyFilm(surface, filmCoverage, FO4Wetness::FilmF0);
+			}
 #			endif
-			surface.roughness = max(surface.roughness * (1.0 - filmCoverage), PBR::Constants::MinRoughness);
-			// Metal reflects through the film, so it keeps its F0.
-			surface.f0 = lerp(surface.f0, FO4Wetness::FilmF0, filmCoverage * (1.0 - surface.metallic));
-#		endif
 			surface.baseColor = FO4Wetness::WetAlbedo(surface.baseColor, soaked, TruePBRPrepass::Porosity(surface.metallic, lobeFlags));
+#		endif
 #		if LANDSCAPE && LAND_LOD_BLEND
 			// FO4: stock's LOD blend, toward a rough surface without specular.
 			float3 pbrLodColor = landLodAlbedo * landColorNoise;
@@ -2169,15 +2207,13 @@ struct PS_OUTPUT
 #				else
 				output.auxA.w = TruePBRRecord::ThinClassTag / 255.0;
 #				endif
-			if ((lobeFlags & TruePBRRecord::HairMarschner) != 0)
-				output.auxA.w = TruePBRRecord::HairClassTag / 255.0;
 			output.f0.w = TruePBRRecord::PackId(PrepassFeatureLane.y & TruePBRRecord::IdMask, input.isFrontFace != 0);
 #			endif
 #		endif
 			output.material = 0.0;
 #		if !BLEND
-			// Puddles keep the flat screen march; the composite's Resolve reads it.
-			output.material.x = wet.standingWater ? FO4GBufferViews::EncodePuddle(wet.puddleCoverage) : 0.0;
+			// The composite's Resolve reads the march, which a faint puddle skips.
+			output.material.x = wet.puddleCoverage > 0.1 ? FO4GBufferViews::EncodePuddle(wet.puddleCoverage) : 0.0;
 #		endif
 			float3 emission = 0.0;
 #		if defined(FO4_TRUE_PBR_BRANCH)
@@ -2214,13 +2250,20 @@ struct PS_OUTPUT
 			output.f0.xyz = surface.f0;
 #		if defined(FO4_TRUE_PBR_LANDSCAPE)
 			// FO4: the id is the glint marker; the bytes hold the blended layers.
-			[branch] if (pbrLandHasGlint && TruePBRGlint::LogDensity(pbrLandGlint) > 1.1)
+			[branch] if (pbrLandGlints)
 			{
 				TruePBRFeatureBytes::Samples features;
 				features.features0 = 1.0;
 				features.features1 = TruePBRGlint::Encode(TruePBRGlint::SelectCell(uint2(input.position.xy), geometricUv, pbrLandGlint), false, 0.0);
 				TruePBRFeatureBytes::Pack(features, output.albedo, output.material, output.auxA, output.aux);
 				output.f0.w = TruePBRRecord::PackId(TruePBRRecord::LandscapeGlintId, true);
+			}
+#		endif
+#		if defined(FO4_WETNESS) && !BLEND
+			[branch] if (pbrFilm)
+			{
+				TruePBRFeatureBytes::Pack(TruePBRFeatureBytes::EncodeFilm(wet.waterNormal, wet.filmGloss), output.albedo, output.material, output.auxA, output.aux);
+				output.f0.w = TruePBRRecord::PackId(TruePBRRecord::FilmId, true);
 			}
 #		endif
 #		if defined(FO4_TRUE_PBR_BRANCH) && !BLEND
@@ -2234,7 +2277,7 @@ struct PS_OUTPUT
 #			else
 				const float3 featureVertexColor = vertexColorWeight;
 #			endif
-				TruePBRFeatureBytes::Samples features = TruePBRFeatures::Sample(pbrRow, PrepassFeatureLane.w, featureUv, pbrCoatSample, featureVertexColor, dryBaseColor);
+				TruePBRFeatureBytes::Samples features = TruePBRFeatures::Sample(pbrRow, PrepassFeatureLane.w, featureUv, pbrCoatSample, featureVertexColor, dryBaseColor, surface.roughness);
 				[branch] if (TruePBRDebug::IsFeatureView())
 					TruePBRDebug::ApplyFeatures(features.features0.xyz, features.features1.xyz, output.albedo.xyz, output.specTint.xyz);
 #			if defined(FO4_WETNESS) && !GRASS
@@ -2247,8 +2290,8 @@ struct PS_OUTPUT
 				featureGeometry.frame = float3x3(tNorm, bNorm, nGeom) * (pbrFlip ? -1.0 : 1.0);
 #			endif
 #			if defined(EMAT_OBJECT)
-				featureGeometry.interlayer = pbrInterlayer;
-				featureGeometry.entryNormal = mul(pbrEntryNormal, viewToWorld);
+				featureGeometry.interlayer = pbrRelief.interlayer;
+				featureGeometry.entryNormal = mul(pbrRelief.entryNormal, viewToWorld);
 #			endif
 				featureGeometry.thin = pbrThin;
 				featureGeometry.faceNormal = pbrFaceNormal;
@@ -2262,7 +2305,7 @@ struct PS_OUTPUT
 				TruePBRDebug::ApplyMaterial(surface.baseColor, surface.roughness, surface.f0, surface.ao, output.albedo.xyz, output.specTint.xyz);
 #		if defined(EMAT_OBJECT)
 			[branch] if (TruePBRDebug::IsParallaxView())
-				TruePBRDebug::ApplyParallax(pbrUvDelta, auxParallaxShadow, output.albedo.xyz, output.specTint.xyz);
+				TruePBRDebug::ApplyParallax(uv - geometricUv, auxParallaxShadow, output.albedo.xyz, output.specTint.xyz);
 #		endif
 		}
 #		if BLEND

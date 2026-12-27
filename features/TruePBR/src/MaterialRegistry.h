@@ -55,11 +55,11 @@ namespace cs::features::true_pbr
 	class MaterialRegistry
 	{
 	public:
-		static constexpr std::size_t kCapacity = 32767;  // ids 1..32766
+		static constexpr std::size_t kCapacity = 32766;  // ids 1..32765
 
 		MaterialRegistry();
 
-		// Validation runs outside the lock.
+		// Normalizes the material first, outside the lock.
 		[[nodiscard]] std::expected<Ingested, Rejection> Ingest(std::string_view a_canonicalName, PbrMaterial a_material);
 
 		// Publishes a saved edit under a_id; earlier pointers stay valid.

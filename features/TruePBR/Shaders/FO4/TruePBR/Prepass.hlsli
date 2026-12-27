@@ -86,10 +86,10 @@ namespace TruePBRPrepass
 		float4 gloss;       // MRT3: gloss and the class
 	};
 
-	// Lighting.hlsl:4060; FO4: the class travels with gloss.
+	// Lighting.hlsl:4060; FO4: the lights read this, so its odds are linear.
 	Blended Blend(Surface a_surface, float a_coverage, float a_noise)
 	{
-		const float stochasticBlend = a_noise * a_noise < a_coverage ? 1.0 : 0.0;
+		const float stochasticBlend = a_noise < a_coverage ? 1.0 : 0.0;
 		Blended blended;
 		blended.albedo = float4(a_surface.baseColor, a_coverage);
 		blended.normalAlpha = stochasticBlend;
@@ -118,6 +118,13 @@ namespace TruePBRPrepass
 	float WetRoughness(float a_dryRoughness, float a_gloss, float a_dryGloss)
 	{
 		return a_dryGloss > 0.0 ? clamp(1.0 - (1.0 - a_dryRoughness) * a_gloss / a_dryGloss, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness) : a_dryRoughness;
+	}
+
+	// One lobe holds base and film; metal reflects through it and keeps its F0.
+	void ApplyFilm(inout Surface a_surface, float a_coverage, float a_filmF0)
+	{
+		a_surface.roughness = max(a_surface.roughness * (1.0 - a_coverage), PBR::Constants::MinRoughness);
+		a_surface.f0 = lerp(a_surface.f0, a_filmF0, a_coverage * (1.0 - a_surface.metallic));
 	}
 
 	// Lighting.hlsl:3526-3539.

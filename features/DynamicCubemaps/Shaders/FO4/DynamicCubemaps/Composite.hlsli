@@ -36,7 +36,7 @@ namespace DynamicCubemaps
 	};
 
 	Environment SampleEnvironmentDirection(float3 direction, float roughness, SamplerState probeSampler,
-		Skylighting::SpecularVisibility skylighting)
+		Skylighting::SpecularVisibility skylighting, float3 positionMS = 0.0)
 	{
 		Environment result;
 		result.environment = 0.0;
@@ -50,12 +50,14 @@ namespace DynamicCubemaps
 		float3 envSample = EnvTexture.SampleLevel(probeSampler, direction, level);
 		float3 fullSample = EnvReflectionsTexture.SampleLevel(probeSampler, direction, level);
 		float3 skySample = max(0.0, fullSample - envSample);
+		// DeferredCompositeCS.hlsl:216; FO4 scales by the DALC.
+		const float3 ambientSpecular = Color::RGBToLuminance(FO4SharedData::GetAmbientLinear(direction)) * Color::ReflectionNormalisationScale;
 #ifdef IBL
 		[branch] if (SharedData::iblSettings.EnableIBL)
 		{
 			if (SharedData::iblSettings.DALCMode >= 2) {
 				float envLum = Color::RGBToLuminance(EnvTexture.SampleLevel(probeSampler, direction, 15));
-				result.environment = ColorManagement::SceneToLinear(envSample / max(envLum, 0.001) * FO4SharedData::GetAmbientLinear(direction));
+				result.environment = ColorManagement::SceneToLinear(envSample / max(envLum, 0.001) * ambientSpecular);
 				result.environment *= SharedData::iblSettings.DALCAmount;
 #	ifdef SKYLIGHTING
 				if (SharedData::iblSettings.DALCMode == 3)
@@ -66,16 +68,20 @@ namespace DynamicCubemaps
 				result.environment = ColorManagement::SceneToLinear(envSample * ratio) *
 				                     SharedData::iblSettings.EnvIBLScale;
 			}
-			result.sky = ColorManagement::SceneToLinear(skySample) * SharedData::iblSettings.SkyIBLScale;
+			result.sky = SharedData::InInterior ? 0.0 : ColorManagement::SceneToLinear(skySample) * SharedData::iblSettings.SkyIBLScale;
+			float3 reflections = ColorManagement::SceneToLinear(fullSample) * SharedData::iblSettings.SkyIBLScale;
 #	ifdef SKYLIGHTING
 			result.sky *= skylighting.specular;
+			reflections *= skylighting.specular;
 #	endif
+			// The fallback is linear, so each part takes its own share.
+			result.environment = ImageBasedLighting::ApplyAmbientReflectionFallback(result.environment, 0.0, 0.0, positionMS);
+			result.sky = ImageBasedLighting::ApplyAmbientReflectionFallback(0.0, result.sky, reflections, positionMS);
 		}
 		else
 #endif
 		{
-			// DeferredCompositeCS.hlsl:263-293; FO4 scales by the DALC.
-			const float3 ambientSpecular = Color::RGBToLuminance(FO4SharedData::GetAmbientLinear(direction)) * Color::ReflectionNormalisationScale;
+			// DeferredCompositeCS.hlsl:263-293.
 			// FO4: upstream's INTERIOR permutation is the runtime interior flag.
 			[branch] if (SharedData::InInterior)
 			{
@@ -105,9 +111,6 @@ namespace DynamicCubemaps
 #endif
 			}
 		}
-		if (SharedData::InInterior) {
-			result.sky = 0.0;
-		}
 		return result;
 	}
 
@@ -117,7 +120,7 @@ namespace DynamicCubemaps
 		float3 viewWS = normalize(FrameBuffer::ViewToWorld(-surface.positionView, false));
 		float3 direction = reflect(-viewWS, normalWS);
 		return SampleEnvironmentDirection(direction, roughness, probeSampler,
-			FO4_SKYLIGHTING_SPECULAR_ROUGHNESS(surface.positionView, surface.normalView, roughness));
+			FO4_SKYLIGHTING_SPECULAR_ROUGHNESS(surface.positionView, surface.normalView, roughness), FrameBuffer::ViewToWorld(surface.positionView));
 	}
 }
 

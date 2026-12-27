@@ -20,11 +20,15 @@ float2 FO4SurfaceContactShadow(float3 position, float rawDepth, float lightAngle
 }
 
 // Lighting.hlsl:2961-2972: the visible face decides, not the bent normal.
-float2 FO4ThinSurfaceContactShadow(float3 position, float rawDepth, float faceLightAngle)
+float2 FO4ThinSurfaceContactShadow(float3 position, float rawDepth, float faceLightAngle, bool splitsTransmission)
 {
 	[branch] if (!FO4ScreenSpaceShadowApplies(rawDepth)) return 1.0.xx;
-	const float2 visibility = ScreenSpaceShadows::GetScreenSpaceShadows(position, 0.0.xx, 0.0);
-	return float2(ScreenSpaceShadows::GetThinSurfaceScreenSpaceShadow(position, 0.0.xx, 0.0, faceLightAngle),
-		faceLightAngle >= 0.0 ? visibility.x : visibility.y);
+	float2 shadow = ScreenSpaceShadows::GetThinSurfaceScreenSpaceShadow(position, 0.0.xx, 0.0, faceLightAngle);
+	[branch] if (!splitsTransmission)
+	{
+		const float2 visibility = ScreenSpaceShadows::GetScreenSpaceShadows(position, 0.0.xx, 0.0);
+		shadow.y = faceLightAngle >= 0.0 ? visibility.x : visibility.y;
+	}
+	return shadow;
 }
 #endif

@@ -25,6 +25,7 @@ namespace FO4Wetness
 		float specular;  // native wet gloss, spec, env strength and SSR bit
 		float albedo;    // albedo fade
 		float3 filmNormal;
+		float3 waterNormal;  // upstream's, for a film with its own lobe
 		float filmGloss;
 		float darkening;       // upstream wet albedo amount
 		float filmFacing;      // NdotV of the rippled film
@@ -41,6 +42,7 @@ namespace FO4Wetness
 		surface.specular = wetness;
 		surface.albedo = wetness;
 		surface.filmNormal = float3(0.0, 0.0, 1.0);
+		surface.waterNormal = float3(0.0, 0.0, 1.0);
 		surface.filmGloss = 0.0;
 		surface.darkening = 0.0;
 		surface.filmFacing = 1.0;
@@ -104,6 +106,59 @@ namespace FO4Wetness
 	float Shelter(float occlusion)
 	{
 		return saturate(occlusion * 2.0);
+	}
+
+	// FO4: the film hands over to the native wetness of LOD at this range.
+	float NearFactor(float viewDepth)
+	{
+		return smoothstep(4096.0 * 2.5, 0.0, viewDepth);
+	}
+
+	// Water never reflects into itself, so ripples stop at the horizon.
+	float FilmFacing(float3 filmNormal, float3 vertexNormal, float3 view)
+	{
+		float3 reflected = reflect(-view, filmNormal);
+		reflected = normalize(reflected + vertexNormal * max(0.05 - dot(reflected, vertexNormal), 0.0));
+		return saturate(dot(normalize(view + reflected), view));
+	}
+
+	// The film's part of the reflection of a surface that stores roughness and F0.
+	float FilmShare(Surface surface, float roughness, float3 f0, float metallic)
+	{
+		float2 brdf = BRDF::EnvBRDF(roughness, surface.filmFacing);
+		float smoothness = saturate(1.0 - roughness);
+		// Rough dielectrics yield to the film as on vanilla; metal keeps its lobe.
+		float authored = Color::RGBToLuminance(f0 * brdf.x + brdf.y) * lerp(smoothness * smoothness * smoothness, 1.0, metallic);
+		return surface.filmReflection / max(surface.filmReflection + authored, 1e-4);
+	}
+
+	// ApplyFilm's coverage for the same surface.
+	float FilmCoverage(Surface surface, float roughness, float3 f0, float metallic)
+	{
+		[branch] if (!surface.water) return 0.0;
+		return FilmShare(surface, roughness, f0, metallic) * saturate((roughness + surface.filmGloss - 1.0) / max(roughness, 1e-4));
+	}
+
+	// The ground's film under a projected decal, without drops or rain flow.
+	Surface ResolveProjectedFilm(float3 viewPosition, float3 shadingNormalView, float3 receiverNormalView)
+	{
+		Surface surface = Native(0.0);
+		[branch] if (!Enabled()) return surface;
+		surface.water = true;
+		float3 worldPosition = FrameBuffer::ViewToWorld(viewPosition);
+		float3 shadingNormal = normalize(FrameBuffer::ViewToWorld(shadingNormalView, false));
+		float3 vertexNormal = normalize(FrameBuffer::ViewToWorld(receiverNormalView, false));
+		float3 puddlePosition = worldPosition + FrameBuffer::CameraPosAdjust.xyz;
+		// An override of 0 stops the splashes, so the rain comes in as the addend.
+		float rain = SharedData::wetnessEffectsSettings.Wetness * saturate(max(SharedData::wetnessEffectsSettings.MinRainWetness, vertexNormal.z)) * SharedData::wetnessEffectsSettings.MaxRainWetness;
+		WetnessEffects::SurfaceWetnessState state = WetnessEffects::GetSurfaceWetnessState(worldPosition, puddlePosition, puddlePosition,
+			shadingNormal, vertexNormal, SharedData::GetWaterData(worldPosition).w, Occlusion(worldPosition, shadingNormal), NearFactor(viewPosition.z), 0.0, rain,
+			true, false);
+		surface.darkening = saturate(state.glossinessAlbedo);
+		surface.filmGloss = saturate(1.0 - state.roughness);
+		surface.filmFacing = FilmFacing(shadingNormal, vertexNormal, normalize(-worldPosition));
+		surface.filmReflection = FilmReflection(state.roughness, surface.filmFacing);
+		return surface;
 	}
 #endif
 
@@ -250,14 +305,6 @@ namespace FO4Wetness
 		return adjugate / dot(m[0], cross(m[1], m[2]));
 	}
 
-	// Water never reflects into itself, so ripples stop at the horizon.
-	float FilmFacing(float3 filmNormal, float3 vertexNormal, float3 view)
-	{
-		float3 reflected = reflect(-view, filmNormal);
-		reflected = normalize(reflected + vertexNormal * max(0.05 - dot(reflected, vertexNormal), 0.0));
-		return saturate(dot(normalize(view + reflected), view));
-	}
-
 	// Upstream Lighting.hlsl EvaluateWallRain, with the occlusion already known.
 	WetnessEffects::WallRainState ResolveRainFlow(Inputs input, float3 rainPosition, float3 worldDx, float3 worldDy, float3 rainDx, float3 rainDy, float occlusion, float nearFactor, bool splashes)
 	{
@@ -285,7 +332,7 @@ namespace FO4Wetness
 		float3 puddlePosition = input.worldPosition + FrameBuffer::CameraPosAdjust.xyz;
 		float3 ripplePosition = input.attachToModel ? input.modelPosition * modelDensity : puddlePosition;
 		float occlusion = Occlusion(input.worldPosition, input.shadingNormal);
-		float nearFactor = smoothstep(4096.0 * 2.5, 0.0, input.viewDepth);
+		float nearFactor = NearFactor(input.viewDepth);
 		float waterHeight = SharedData::GetWaterData(input.worldPosition).w;
 		float rainWetnessOverride = input.firstPerson   ? 0.0 :
 		                            input.skin          ? SharedData::wetnessEffectsSettings.SkinWetness * SharedData::wetnessEffectsSettings.Wetness :
@@ -305,6 +352,7 @@ namespace FO4Wetness
 		bool level = input.puddles && input.vertexNormal.z > SharedData::wetnessEffectsSettings.PuddleMaxAngle;
 		float relief = level ? 0.0 : (input.attachToModel ? BeadRelief : 1.0);
 		surface.filmNormal = normalize(lerp(input.shadingNormal, state.normal, relief));
+		surface.waterNormal = state.normal;
 		surface.filmGloss = saturate(1.0 - state.roughness);
 		surface.filmFacing = FilmFacing(state.normal, input.vertexNormal, normalize(-input.worldPosition));
 		surface.filmReflection = FilmReflection(state.roughness, surface.filmFacing);
@@ -346,23 +394,6 @@ namespace FO4Wetness
 		// FO4: decals blend specular but replace strength, so the lobe rides here.
 		specular = max(specular, saturate(lobe / max(strength, MinFilmStrength)));
 		strength = max(strength, lobe / max(specular, 1e-2));
-	}
-
-	// The film's part of the reflection of a surface that stores roughness and F0.
-	float FilmShare(Surface surface, float roughness, float3 f0, float metallic)
-	{
-		float2 brdf = BRDF::EnvBRDF(roughness, surface.filmFacing);
-		float smoothness = saturate(1.0 - roughness);
-		// Rough dielectrics yield to the film as on vanilla; metal keeps its lobe.
-		float authored = Color::RGBToLuminance(f0 * brdf.x + brdf.y) * lerp(smoothness * smoothness * smoothness, 1.0, metallic);
-		return surface.filmReflection / max(surface.filmReflection + authored, 1e-4);
-	}
-
-	// ApplyFilm's coverage for the same surface.
-	float FilmCoverage(Surface surface, float roughness, float3 f0, float metallic)
-	{
-		[branch] if (!surface.water) return 0.0;
-		return FilmShare(surface, roughness, f0, metallic) * saturate((roughness + surface.filmGloss - 1.0) / max(roughness, 1e-4));
 	}
 #endif
 }

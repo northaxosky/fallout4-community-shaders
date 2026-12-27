@@ -12,51 +12,50 @@
 #		define FO4_TRUE_PBR_SPECULAR false
 #	endif
 
-#	define FO4_TRUE_PBR_DECODE(surface, pixelPosition, material) \
-		FO4TruePBR::Surface surface = FO4TruePBR::Decode(pixelPosition, material)
-#	define FO4_TRUE_PBR_AMBIENT(surface, normalView, viewDirection, ambient) \
-		[branch] if (surface.active) ambient *= FO4TruePBR::IndirectDiffuseThroughput(surface, normalView, viewDirection)
-// Upstream's skylighting takes the exported indirect albedo.
-#	define FO4_TRUE_PBR_EXPORTED_ALBEDO(albedo, skyOpacity, pixelPosition, normalView, viewPosition) \
-		albedo = FO4TruePBR::ExportedAlbedo(pixelPosition, normalView, normalize(-(viewPosition)), albedo, skyOpacity)
-// SSGI's normal faces the viewer; the light passes took ambient at this one.
-#	define FO4_TRUE_PBR_LIT_NORMAL(normalView, pixelPosition) \
-		normalView = FO4TruePBR::LitNormal(pixelPosition, normalView)
-// Upstream's diffuse color holds hair light, so SSGI occludes it there.
-#	define FO4_TRUE_PBR_COMPOSE_HAIR(pixelPosition, diffuse, specular) \
-		[branch] if (FO4TruePBR::IsHair(pixelPosition))                 \
-		{                                                               \
-			diffuse += specular;                                        \
-			specular = 0.0;                                             \
+#	define FO4_TRUE_PBR_DECODE(surface, pixelPosition, material, normalView, viewPosition) \
+		FO4TruePBR::Surface surface = FO4TruePBR::DecodeLit(pixelPosition, material, normalView, normalize(-(viewPosition)))
+// Lighting.hlsl:3608-3638: the lobe's ambient and what passes the sheet.
+#	define FO4_TRUE_PBR_AMBIENT(surface, ambient, pixelPosition, normalView, viewPosition)                                                                  \
+		[branch] if (surface.active)                                                                                                                         \
+		{                                                                                                                                                    \
+			ambient *= surface.lobes.diffuse;                                                                                                                \
+			[branch] if (surface.thinNormals)                                                                                                                \
+				ambient += FO4Ambient::Transmitted(pixelPosition, viewPosition, normalView, surface.lobes.frontTransmission, surface.lobes.backTransmission, \
+					surface.foliageOpacity);                                                                                                                 \
 		}
-// Ambient of coat and fuzz where the base color is 0.
-#	define FO4_TRUE_PBR_AMBIENT_OVER_BLACK(color, ambient, baseColor) \
-		color += FO4TruePBR::AmbientOverBlack(ambient, baseColor)
+#	define FO4_TRUE_PBR_EXPORT_INDIRECT(normalView, albedo, skyOpacity, pixelPosition, viewPosition) \
+		FO4TruePBR::ExportIndirect(pixelPosition, normalize(-(viewPosition)), normalView, albedo, skyOpacity)
+// Once per pixel, ahead of its lights.
+#	define FO4_TRUE_PBR_PREPARE(surface, normalView, viewDirection) \
+		[branch] if (surface.active) FO4TruePBR::Prepare(surface, normalView, viewDirection)
 #	define FO4_TRUE_PBR_DIRECT(surface, normalView, viewDirection, lightDirection, lightColor, hasSpecular, diffuse, specular) \
-		[branch] if (surface.active) FO4TruePBR::Direct(surface, normalView, viewDirection, lightDirection, lightColor, 1.0, 1.0, 1.0, hasSpecular, diffuse, specular)
+		[branch] if (surface.active) FO4TruePBR::DirectLight(surface, normalView, viewDirection, lightDirection, lightColor, 1.0, 1.0, 1.0, hasSpecular, diffuse, specular)
 // Written last, past the native shadow multiply and specular gates.
-#	define FO4_TRUE_PBR_OUTPUT(surface, output, normalView, viewDirection, lightDirection, lightColor, detailedShadow, softShadow, hasSpecular)    \
-		[branch] if (surface.active)                                                                                                                \
-		{                                                                                                                                           \
-			float3 pbrDiffuse = 0.0;                                                                                                                \
-			float3 pbrUnscaled = 0.0;                                                                                                               \
-			[branch] if ((detailedShadow) != 0.0 || (softShadow) != 0.0)                                                                            \
-				FO4TruePBR::Direct(surface, normalView, viewDirection, lightDirection, (lightColor) * FO4_SUN_CAUSTICS, detailedShadow, softShadow, \
-					FO4_SUN_TRANSMISSION, hasSpecular, pbrDiffuse, pbrUnscaled);                                                                    \
-			output.diffuse.xyz = (FO4_PASS_AMBIENT + pbrDiffuse) / 3.0;                                                                             \
-			output.specular.xyz = pbrUnscaled;                                                                                                      \
+#	define FO4_TRUE_PBR_OUTPUT(surface, output, normalView, viewDirection, lightDirection, lightColor, detailedShadow, softShadow, hasSpecular)         \
+		[branch] if (surface.active)                                                                                                                     \
+		{                                                                                                                                                \
+			float3 pbrDiffuse = 0.0;                                                                                                                     \
+			float3 pbrSpecular = 0.0;                                                                                                                    \
+			[branch] if ((detailedShadow) != 0.0 || (softShadow) != 0.0)                                                                                 \
+			{                                                                                                                                            \
+				FO4TruePBR::Prepare(surface, normalView, viewDirection);                                                                                 \
+				FO4TruePBR::DirectLight(surface, normalView, viewDirection, lightDirection, (lightColor) * FO4_SUN_CAUSTICS, detailedShadow, softShadow, \
+					FO4_SUN_TRANSMISSION, hasSpecular, pbrDiffuse, pbrSpecular);                                                                         \
+			}                                                                                                                                            \
+			output.diffuse.xyz = (FO4_PASS_AMBIENT + pbrDiffuse) / 3.0;                                                                                  \
+			output.specular.xyz = pbrSpecular;                                                                                                           \
 		}
 // Native terms and G-buffer channels the TruePBR lobes do not use.
 #	define FO4_TRUE_PBR_OVERRIDE(surface, variable, value) \
 		[branch] if (surface.active) variable = value
+// The PBR output replaces the native BRDF, so its pixels skip it.
+#	define FO4_TRUE_PBR_NATIVE_BRDF(surface) (!surface.active)
 // Lighting.hlsl:2948: soft light takes the map before contact and parallax.
 #	define FO4_TRUE_PBR_NATIVE_SHADOW(surface, mapShadow, shadow) (surface.active ? (mapShadow) : (shadow))
-#	define FO4_TRUE_PBR_THIN_CONTACT(surface, contactShadow, position, rawDepth, lightDirection)                     \
-		[branch] if (surface.thinNormals)                                                                             \
-		{                                                                                                             \
-			contactShadow = FO4ThinSurfaceContactShadow(position, rawDepth, dot(surface.faceNormal, lightDirection)); \
-			contactShadow.y = FO4TruePBR::SplitsTransmission(surface) ? contactShadow.x : contactShadow.y;            \
-		}
+#	define FO4_TRUE_PBR_THIN_CONTACT(surface, contactShadow, position, rawDepth, lightDirection)                                                              \
+		[branch] if (surface.thinNormals)                                                                                                                      \
+			contactShadow = FO4ThinSurfaceContactShadow(position, rawDepth, dot(surface.faceNormal, lightDirection), FO4TruePBR::SplitsTransmission(surface)); \
+		else
 // Sun shadow maps darken leaves; local lights have no canopy rule.
 #	ifdef DIRECTIONAL
 #		define FO4_TRUE_PBR_FOLIAGE_SHADOW(surface, shadow, softShadow)                                  \
@@ -76,11 +75,22 @@
 			FO4_TRUE_PBR_FOLIAGE_SHADOW(surface, pbrShadow, pbrSoftShadow);                                                                                              \
 			FO4_TRUE_PBR_OUTPUT(surface, output, normalView, viewDirection, lightDirection, (lightColor) * FO4_UNSHADOWED_LIGHT, pbrShadow, pbrSoftShadow, hasSpecular); \
 		}
-// PBR light has no ceiling, so stock's open fog weight would square it.
-#	define FO4_TRUE_PBR_PIXEL(pixelPosition) FO4TruePBR::IsPixelAt(pixelPosition)
-// Composite stages; the includer adds FO4/TruePBR/Composite.hlsli.
-#	define FO4_TRUE_PBR_RESOLVE(materialClass, result, litColor, ssao, pixelPosition, probeSampler) \
-		[branch] if (FO4TruePBR::IsPixel(materialClass)) result = FO4TruePBR::Resolve(pixelPosition, litColor, ssao, probeSampler)
+// The diffuse light targets hold PBR light with its base color applied.
+#	define FO4_TRUE_PBR_LOAD_CLASS(materialClass, pixelPosition) \
+		const float materialClass = FO4GBufferViews::Material.Load(int3(int2(pixelPosition), 0)).w
+#	define FO4_TRUE_PBR_DIFFUSE_ALBEDO(materialClass, albedo) \
+		albedo = FO4TruePBR::IsPixel(materialClass) ? 1.0 : albedo
+// Native light no lobe shades still needs that base color.
+#	define FO4_TRUE_PBR_TINT(pixelPosition, diffuse) \
+		[branch] if (FO4TruePBR::IsPixelAt(pixelPosition)) diffuse *= FO4GBufferViews::Albedo.Load(int3(int2(pixelPosition), 0)).xyz
+#	define FO4_TRUE_PBR_PIXEL(materialClass) FO4TruePBR::IsPixel(materialClass)
+// Runs before SSAO; the includer adds FO4/TruePBR/Composite.hlsli.
+#	ifdef DYNAMIC_CUBEMAPS
+#		define FO4_TRUE_PBR_REFLECTION(materialClass, color, pixelPosition, probeSampler) \
+			[branch] if (FO4TruePBR::IsPixel(materialClass)) color += FO4TruePBR::Reflection(pixelPosition, probeSampler)
+#	else
+#		define FO4_TRUE_PBR_REFLECTION(materialClass, color, pixelPosition, probeSampler)
+#	endif
 // Runs before the native term rescales the hit; only level water marches.
 #	define FO4_TRUE_PBR_SCREEN_REFLECTION(materialClass, reflectionMask, hit, confidenceScale)              \
 		[branch] if (FO4TruePBR::IsPixel(materialClass) && FO4GBufferViews::IsStandingWater(reflectionMask)) \
@@ -90,21 +100,23 @@
 		[branch] if (FO4TruePBR::IsPixel(materialClass)) reflectionScale = 0.0
 #else
 #	define FO4_TRUE_PBR_SPECULAR false
-#	define FO4_TRUE_PBR_PIXEL(pixelPosition) false
-#	define FO4_TRUE_PBR_DECODE(surface, pixelPosition, material)
-#	define FO4_TRUE_PBR_AMBIENT(surface, normalView, viewDirection, ambient)
-#	define FO4_TRUE_PBR_EXPORTED_ALBEDO(albedo, skyOpacity, pixelPosition, normalView, viewPosition)
-#	define FO4_TRUE_PBR_LIT_NORMAL(normalView, pixelPosition)
-#	define FO4_TRUE_PBR_COMPOSE_HAIR(pixelPosition, diffuse, specular)
-#	define FO4_TRUE_PBR_AMBIENT_OVER_BLACK(color, ambient, baseColor)
+#	define FO4_TRUE_PBR_PIXEL(materialClass) false
+#	define FO4_TRUE_PBR_DECODE(surface, pixelPosition, material, normalView, viewPosition)
+#	define FO4_TRUE_PBR_AMBIENT(surface, ambient, pixelPosition, normalView, viewPosition)
+#	define FO4_TRUE_PBR_EXPORT_INDIRECT(normalView, albedo, skyOpacity, pixelPosition, viewPosition)
+#	define FO4_TRUE_PBR_LOAD_CLASS(materialClass, pixelPosition)
+#	define FO4_TRUE_PBR_DIFFUSE_ALBEDO(materialClass, albedo)
+#	define FO4_TRUE_PBR_TINT(pixelPosition, diffuse)
+#	define FO4_TRUE_PBR_PREPARE(surface, normalView, viewDirection)
 #	define FO4_TRUE_PBR_DIRECT(surface, normalView, viewDirection, lightDirection, lightColor, hasSpecular, diffuse, specular)
 #	define FO4_TRUE_PBR_OUTPUT(surface, output, normalView, viewDirection, lightDirection, lightColor, detailedShadow, softShadow, hasSpecular)
 #	define FO4_TRUE_PBR_OUTPUT_UNSHADOWED(surface, output, normalView, viewDirection, lightDirection, lightColor, hasSpecular)
 #	define FO4_TRUE_PBR_OVERRIDE(surface, variable, value)
+#	define FO4_TRUE_PBR_NATIVE_BRDF(surface) true
 #	define FO4_TRUE_PBR_NATIVE_SHADOW(surface, mapShadow, shadow) (shadow)
 #	define FO4_TRUE_PBR_THIN_CONTACT(surface, contactShadow, position, rawDepth, lightDirection)
 #	define FO4_TRUE_PBR_FOLIAGE_SHADOW(surface, shadow, softShadow)
-#	define FO4_TRUE_PBR_RESOLVE(materialClass, result, litColor, ssao, pixelPosition, probeSampler)
+#	define FO4_TRUE_PBR_REFLECTION(materialClass, color, pixelPosition, probeSampler)
 #	define FO4_TRUE_PBR_SCREEN_REFLECTION(materialClass, reflectionMask, hit, confidenceScale)
 #	define FO4_TRUE_PBR_NO_NATIVE_REFLECTION(materialClass, reflectionScale)
 #endif

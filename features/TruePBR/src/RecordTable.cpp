@@ -43,6 +43,8 @@ namespace cs::features::true_pbr
 				if (features & bit.feature)
 					flags |= bit.flag;
 			}
+			if ((features & feature::kFuzz) && a_material.fuzzRoughnessTexture && !a_material.Texture(PbrTexture::kDisplacement).empty())
+				flags |= TruePBRRecord::FuzzRoughnessTexture;
 			// A coat normal takes the channels of the face normal a tree needs.
 			if (a_material.tree && !(features & feature::kTwoLayer))
 				flags |= TruePBRRecord::Tree | (features & feature::kSubsurface ? TruePBRRecord::Foliage : 0u);
@@ -85,7 +87,7 @@ namespace cs::features::true_pbr
 		};
 	}
 
-	static_assert(TruePBRRecord::IdMask == PrepassLandscapeLane::IdMask && MaterialRegistry::kCapacity == TruePBRRecord::LandscapeGlintId);
+	static_assert(TruePBRRecord::IdMask == PrepassLandscapeLane::IdMask && MaterialRegistry::kCapacity == TruePBRRecord::FilmId);
 
 	RecordTable::RecordTable() = default;
 	RecordTable::~RecordTable() = default;

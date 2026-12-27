@@ -6,6 +6,7 @@
 #include "FO4/TruePBR/Adapter.hlsli"
 #include "FO4/TruePBR/FeatureBytes.hlsli"
 #include "FO4/TruePBR/Record.h"
+#include "WetnessEffects/WetnessEffects.hlsli"
 
 namespace FO4TruePBR
 {
@@ -17,12 +18,17 @@ namespace FO4TruePBR
 		bool active;
 		bool grass;
 		MaterialProperties material;
-		float3 coatNormal;    // at the undisplaced UV
+		float3 coatNormal;    // at the undisplaced UV; Prepare settles it
 		float interlayerEta;  // 1 does not refract
 		bool thinNormals;
 		float3 faceNormal;
 		float foliageOpacity;  // 1 leaves sun and sky occlusion alone
 		float3x3 glintFrame;
+		float3 filmNormal;
+		float filmGloss;  // 0 holds no water
+		float3 baseView;  // what the layer under a coat sees
+		PBR::ThinSurface sheet;
+		IndirectLobeWeights lobes;
 	};
 
 	bool IsPixel(float a_class)
@@ -61,12 +67,9 @@ namespace FO4TruePBR
 		}
 		[branch] if ((PBRFlags & PBR::Flags::Fuzz) != 0)
 		{
-			a_surface.material.FuzzColor = Color::LinearSRGBToWorking(a_row.fuzzColor);
-			// FO4: the face normal takes the fuzz color map's channels.
-			[branch] if (!a_surface.thinNormals)
-				a_surface.material.FuzzColor *= Color::LinearSRGBToWorking(TransferFunctions::Gamma22ToLinear(a_samples.features1.xyz));
+			a_surface.material.FuzzColor = Color::LinearSRGBToWorking(a_row.fuzzColor) * Color::LinearSRGBToWorking(TransferFunctions::Gamma22ToLinear(TruePBRFeatureBytes::FuzzColor(a_samples, PBRFlags)));
 			a_surface.material.FuzzWeight = a_row.fuzzWeight * a_samples.features1.w;
-			a_surface.material.FuzzRoughness = a_row.fuzzRoughness;
+			a_surface.material.FuzzRoughness = TruePBRFeatureBytes::FuzzRoughness(a_samples, PBRFlags, a_row.fuzzRoughness);
 		}
 		[branch] if ((PBRFlags & PBR::Flags::Glint) != 0)
 		{
@@ -88,7 +91,7 @@ namespace FO4TruePBR
 	}
 
 	// a_material is MRT3: R is 1 - roughness, W the class tag.
-	Surface Decode(float2 a_pixelPosition, float4 a_material)
+	Surface Decode(float2 a_pixelPosition, float4 a_material, float3 a_normal)
 	{
 		Surface surface = (Surface)0;
 		surface.active = IsPixel(a_material.w);
@@ -107,17 +110,23 @@ namespace FO4TruePBR
 			surface.material.F0 = f0.xyz;
 			surface.material.AO = aux.z;
 			const uint record = TruePBRRecord::UnpackId(f0.w);
-			[branch] if (record != 0)
+			const TruePBRFeatureBytes::Samples samples = TruePBRFeatureBytes::Unpack(albedo, FO4GBufferViews::Environment.Load(texel), a_material, aux);
+			[branch] if (record == TruePBRRecord::FilmId)
+			{
+				float3 normalWS;
+				TruePBRFeatureBytes::DecodeFilm(samples, normalWS, surface.filmGloss);
+				surface.filmNormal = normalize(FrameBuffer::WorldToView(normalWS, false));
+			}
+			else if (record != 0)
 			{
 				const uint flags = TruePBRRecord::Records[record].flags;
 				PBRFlags = (surface.grass ? TruePBRRecord::GrassFlags(flags) : flags) & TruePBRRecord::ShadedLobes;
 			}
 			[branch] if (PBRFlags != 0)
 			{
-				ApplyRecord(surface, TruePBRRecord::Records[record], TruePBRRecord::UnpackBackFace(f0.w),
-					TruePBRFeatureBytes::Unpack(albedo, FO4GBufferViews::Environment.Load(texel), a_material, aux));
+				ApplyRecord(surface, TruePBRRecord::Records[record], TruePBRRecord::UnpackBackFace(f0.w), samples);
 				[branch] if ((PBRFlags & PBR::Flags::Glint) != 0)
-					surface.glintFrame = TruePBRGlint::Frame(FO4GBuffer::DecodeViewNormal(FO4GBufferViews::Normal.Load(texel).xy));
+					surface.glintFrame = TruePBRGlint::Frame(a_normal);
 			}
 		}
 		return surface;
@@ -129,15 +138,59 @@ namespace FO4TruePBR
 		return clamp(abs(a_NdotV), PBR::IsThinSurfaceMaterial(PBRFlags) ? 0.0 : EPSILON_DOT_CLAMP, 1.0);
 	}
 
-	// Every lobe takes its material from here, direct and indirect.
-	MaterialProperties MakeMaterial(Surface a_surface, float3 a_normal, float3 a_viewDirection)
+	// Lighting.hlsl:2473-2474: only reflections face the viewer.
+	float3 ViewerNormal(Surface a_surface, float3 a_normal, float3 a_viewDirection)
 	{
-		MaterialProperties material = a_surface.material;
-		// Lighting.hlsl:3077-3081.
-		const float NdotV = dot(a_normal, a_viewDirection);
-		material.DirectSpecularEnergyCompensation = BRDF::GGXEnergyCompensation(material.Roughness, PBR::GetDirectSpecularNdotV(NdotV), material.F0);
-		material.Fuzz = PBR::CreateFuzzLayer(material, FuzzNdotV(NdotV));
-		return material;
+		return a_surface.thinNormals ? PBR::GetThinSurfaceNormal(a_normal, a_viewDirection) : a_normal;
+	}
+
+	WetnessEffects::SurfaceWetnessState Film(Surface a_surface)
+	{
+		return WetnessEffects::InitSurfaceWetnessState(a_surface.filmNormal, 1.0 - a_surface.filmGloss);
+	}
+
+	IndirectLobeWeights IndirectLobes(Surface a_surface, float3 a_normal, float3 a_viewDirection)
+	{
+		IndirectContext context = (IndirectContext)0;
+		context.worldNormal = ViewerNormal(a_surface, a_normal, a_viewDirection);
+		context.vertexNormal = context.worldNormal;
+		context.viewDir = a_viewDirection;
+
+		a_surface.material.Fuzz = PBR::CreateFuzzLayer(a_surface.material, FuzzNdotV(dot(a_normal, a_viewDirection)));
+		IndirectLobeWeights weights;
+		PBR::GetIndirectLobeWeights(weights, context, a_surface.material);
+		// Lighting.hlsl:3573-3575,4012: water reflects over what passes it.
+		[branch] if (a_surface.filmGloss > 0.0)
+		{
+			const float3 water = WetnessEffects::ApplySurfaceWetnessIndirectLobeWeights(weights.diffuse, weights.specular, Film(a_surface), a_viewDirection);
+			weights.specular += water;
+		}
+		return weights;
+	}
+
+	// Lighting.hlsl:1683,3074-3082: what every light of the pixel shares.
+	void Prepare(inout Surface a_surface, float3 a_normal, float3 a_viewDirection)
+	{
+		a_surface.baseView = a_viewDirection;
+		[branch] if (a_surface.interlayerEta < 1.0)
+			a_surface.baseView = -refract(-a_viewDirection, a_surface.coatNormal, a_surface.interlayerEta);
+		[branch] if ((PBRFlags & PBR::Flags::CoatNormal) == 0)
+			a_surface.coatNormal = a_normal;
+		const float NdotV = dot(a_normal, a_surface.baseView);
+		[branch] if (!PBR::IsThinSurfaceMaterial(PBRFlags))
+			a_surface.material.DirectSpecularEnergyCompensation = BRDF::GGXEnergyCompensation(a_surface.material.Roughness, PBR::GetDirectSpecularNdotV(NdotV), a_surface.material.F0);
+		a_surface.material.Fuzz = PBR::CreateFuzzLayer(a_surface.material, FuzzNdotV(NdotV));
+		PBR::CacheFuzzLTC(a_surface.material.Fuzz, a_normal, a_surface.baseView, FuzzNdotV(NdotV));
+		[branch] if (a_surface.grass)
+			a_surface.sheet = PBR::CreateThinSurface(a_surface.material, FuzzNdotV(NdotV), true, false);
+	}
+
+	Surface DecodeLit(float2 a_pixelPosition, float4 a_material, float3 a_normal, float3 a_viewDirection)
+	{
+		Surface surface = Decode(a_pixelPosition, a_material, a_normal);
+		[branch] if (surface.active)
+			surface.lobes = IndirectLobes(surface, a_normal, a_viewDirection);
+		return surface;
 	}
 
 	// Lighting.hlsl:2963-2972: contact shadows of a sheet cut the front side only.
@@ -146,64 +199,54 @@ namespace FO4TruePBR
 		return a_surface.thinNormals && !PBR::IsFoliageMaterial(PBRFlags);
 	}
 
-	// FO4: x pi matches legacy Lambert; the composite tints only a_diffuse.
-	void Direct(Surface a_surface, float3 a_normal, float3 a_viewDirection, float3 a_lightDirection, float3 a_lightColor,
-		float a_detailedShadow, float a_softShadow, float a_transmissionShadow, bool a_specular, out float3 a_diffuse, out float3 a_unscaled)
+	// FO4: x pi matches legacy Lambert. a_surface is prepared for this view.
+	void DirectLight(Surface a_surface, float3 a_normal, float3 a_viewDirection, float3 a_lightDirection, float3 a_lightColor,
+		float a_detailedShadow, float a_softShadow, float a_transmissionShadow, bool a_hasSpecular, out float3 a_diffuse, out float3 a_specular)
 	{
-		const float3 coatNormal = (PBRFlags & PBR::Flags::CoatNormal) != 0 ? a_surface.coatNormal : a_normal;
-		float3 baseView = a_viewDirection;
+		// Lighting.hlsl:2888-2891,3210-3213.
 		float3 baseLight = a_lightDirection;
-		// Lighting.hlsl:1683,2888-2891,3210-3213: the base layer sees refracted rays.
-		[branch] if (a_surface.interlayerEta < 1.0)
-		{
-			baseView = -refract(-a_viewDirection, a_surface.coatNormal, a_surface.interlayerEta);
-			if (dot(a_lightDirection, coatNormal) > 0.0)
-				baseLight = -refract(-a_lightDirection, coatNormal, a_surface.interlayerEta);
-		}
+		[branch] if (a_surface.interlayerEta < 1.0 && dot(a_lightDirection, a_surface.coatNormal) > 0.0)
+			baseLight = -refract(-a_lightDirection, a_surface.coatNormal, a_surface.interlayerEta);
 
 		DirectContext context = (DirectContext)0;
 		context.worldNormal = a_normal;
 		context.vertexNormal = a_normal;
-		context.viewDir = baseView;
+		context.viewDir = a_surface.baseView;
 		context.lightDir = baseLight;
-		context.halfVector = normalize(baseView + baseLight);
+		context.halfVector = normalize(a_surface.baseView + baseLight);
 		context.lightColor = a_lightColor;
 		context.detailedShadow = a_detailedShadow;
 		context.softShadow = a_softShadow;
 		const bool splitsTransmission = SplitsTransmission(a_surface);
 		context.frontTransmissionVisibility = splitsTransmission ? a_transmissionShadow : 1.0;
 		context.backTransmissionVisibility = a_surface.thinNormals && !a_surface.grass ? PBR::GetThinSurfaceBackTransmissionVisibility(a_surface.faceNormal, a_lightDirection) : 1.0;
-		context.coatWorldNormal = coatNormal;
+		context.coatWorldNormal = a_surface.coatNormal;
 		context.coatViewDir = a_viewDirection;
 		context.coatLightDir = a_lightDirection;
 		context.coatHalfVector = normalize(a_viewDirection + a_lightDirection);
 		// LightingEval.hlsli:40-47.
 		context.coatLightColor = a_lightColor * ((PBRFlags & PBR::Flags::InterlayerParallax) != 0 ? a_softShadow : a_detailedShadow);
 
-		MaterialProperties material = MakeMaterial(a_surface, a_normal, baseView);
-		PBR::CacheFuzzLTC(material.Fuzz, a_normal, baseView, FuzzNdotV(dot(a_normal, baseView)));
+		const MaterialProperties material = a_surface.material;
 		DirectLightingOutput lighting;
 		// RunGrass.hlsl:797: grass takes no micro shadows.
 		[branch] if (a_surface.grass)
-			PBR::GetDirectLightInputThinSurface(lighting, context, material, PBR::CreateThinSurface(material, FuzzNdotV(dot(a_normal, baseView)), true, false), true, GrassWrap);
+			PBR::GetDirectLightInputThinSurface(lighting, context, material, a_surface.sheet, true, GrassWrap);
 		else PBR::GetDirectLightInput(lighting, context, material, a_surface.glintFrame, 0.0);
-		a_diffuse = lighting.diffuse * Math::PI;
-		// Lighting.hlsl:3163,3611: transmission skips the base color.
-		a_unscaled = lighting.transmission * ((splitsTransmission ? 1.0 : a_transmissionShadow) * Math::PI);
-		if (a_specular)
-			a_unscaled += lighting.specular * Math::PI;
-		// Lighting.hlsl:3593-3599, split so the coat skips the base color.
-		[branch] if ((PBRFlags & PBR::Flags::ColoredCoat) != 0)
+		// LightingEval.hlsli:213-236.
+		[branch] if (a_surface.filmGloss > 0.0)
 		{
-			a_diffuse *= 1.0 - material.CoatStrength;
-			a_unscaled += material.CoatColor * lighting.coatDiffuse * (material.CoatStrength * Math::PI);
+			float3 water = 0.0;
+			WetnessEffects::ApplySurfaceWetnessDirectLighting(Film(a_surface), a_viewDirection, a_lightDirection, context.coatLightColor, 1.0, lighting.diffuse, lighting.specular, water);
+			lighting.specular += water;
 		}
-	}
-
-	// Lighting.hlsl:2473-2474: only reflections face the viewer.
-	float3 ViewerNormal(Surface a_surface, float3 a_normal, float3 a_viewDirection)
-	{
-		return a_surface.thinNormals ? PBR::GetThinSurfaceNormal(a_normal, a_viewDirection) : a_normal;
+		// Lighting.hlsl:3593-3611: only the base diffuse takes the base color.
+		a_diffuse = lighting.diffuse * material.BaseColor;
+		[branch] if ((PBRFlags & PBR::Flags::ColoredCoat) != 0)
+			a_diffuse = lerp(a_diffuse, material.CoatColor * lighting.coatDiffuse, material.CoatStrength);
+		a_diffuse += lighting.transmission * (splitsTransmission ? 1.0 : a_transmissionShadow);
+		a_diffuse *= Math::PI;
+		a_specular = a_hasSpecular ? lighting.specular * Math::PI : 0.0;
 	}
 
 	// Lighting.hlsl:3035-3048; a_leakCap is the probes' view of the sun.
@@ -220,46 +263,19 @@ namespace FO4TruePBR
 		return (PBR::IsFoliageMaterial(PBRFlags) || a_surface.grass) && (PBRFlags & PBR::Flags::Subsurface) != 0;
 	}
 
-	IndirectLobeWeights IndirectLobes(Surface a_surface, float3 a_normal, float3 a_viewDirection)
-	{
-		IndirectContext context = (IndirectContext)0;
-		context.worldNormal = ViewerNormal(a_surface, a_normal, a_viewDirection);
-		context.vertexNormal = context.worldNormal;
-		context.viewDir = a_viewDirection;
-
-		IndirectLobeWeights weights;
-		PBR::GetIndirectLobeWeights(weights, context, MakeMaterial(a_surface, a_normal, a_viewDirection));
-		return weights;
-	}
-
-	// FO4: the composite tints by base color; AmbientOverBlack covers black.
-	float3 IndirectDiffuseThroughput(Surface a_surface, float3 a_normal, float3 a_viewDirection)
-	{
-		const float3 base = a_surface.material.BaseColor;
-		return base > 0.0 ? IndirectLobes(a_surface, a_normal, a_viewDirection).diffuse / max(base, 1e-6) : 0.0;
-	}
-
-	float3 AmbientOverBlack(float3 a_ambient, float3 a_baseColor)
-	{
-		return a_baseColor > 0.0 ? 0.0 : a_ambient;
-	}
-
-	bool IsHair(float2 a_pixelPosition)
-	{
-		return Decode(a_pixelPosition, FO4GBufferViews::Material.Load(int3(int2(a_pixelPosition), 0))).active && (PBRFlags & PBR::Flags::HairMarschner) != 0;
-	}
-
-	float3 LitNormal(float2 a_pixelPosition, float3 a_normal)
-	{
-		return IsPixelAt(a_pixelPosition) ? FO4GBuffer::DecodeViewNormal(FO4GBufferViews::Normal.Load(int3(int2(a_pixelPosition), 0)).xy) : a_normal;
-	}
-
 	// Skylighting and SSGI take upstream's indirect diffuse weight.
-	float3 ExportedAlbedo(float2 a_pixelPosition, float3 a_normal, float3 a_viewDirection, float3 a_baseColor, out float a_skyOpacity)
+	void ExportIndirect(float2 a_pixelPosition, float3 a_viewDirection, inout float3 a_normal, inout float3 a_albedo, inout float a_skyOpacity)
 	{
-		const Surface surface = Decode(a_pixelPosition, FO4GBufferViews::Material.Load(int3(int2(a_pixelPosition), 0)));
-		a_skyOpacity = surface.foliageOpacity;
-		return surface.active ? IndirectLobes(surface, a_normal, a_viewDirection).diffuse : a_baseColor;
+		const int3 texel = int3(int2(a_pixelPosition), 0);
+		const float4 material = FO4GBufferViews::Material.Load(texel);
+		[branch] if (IsPixel(material.w))
+		{
+			// SSGI's normal faces the viewer; the light passes took ambient at this one.
+			a_normal = FO4GBuffer::DecodeViewNormal(FO4GBufferViews::Normal.Load(texel).xy);
+			const Surface surface = Decode(a_pixelPosition, material, a_normal);
+			a_albedo = IndirectLobes(surface, a_normal, a_viewDirection).diffuse;
+			a_skyOpacity = surface.foliageOpacity;
+		}
 	}
 }
 

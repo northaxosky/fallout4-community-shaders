@@ -511,6 +511,7 @@ PS_OUTPUT main(PS_INPUT input)
 	spec *= glossFactor;
 	spec *= glossSquaredScaled;
 	float3 modulated = spec * ambientPairSum + ambientAccum;
+	FO4_TRUE_PBR_REFLECTION(shadingData.z, modulated, input.position.xy, g_sIBLProbeCube);
 #	if AMBIENT_SSAO
 	float aoFactor = g_tSSAO.Sample(g_sSSAO, uvClamped).x;
 #	else
@@ -524,7 +525,6 @@ PS_OUTPUT main(PS_INPUT input)
 		output.color.xyz = ambientAccum * aoFactor + glossFactor * glossSquaredScaled * reflection;
 	}
 #	endif
-	FO4_TRUE_PBR_RESOLVE(shadingData.z, output.color.xyz, modulated, aoFactor, input.position.xy, g_sIBLProbeCube);
 	output.color.w = 1.0;
 	return output;
 }
@@ -893,6 +893,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float3 modulated =
 			ambientAccum + glossFactor * iblLitBlend * glossSquaredScaled * ambientPair;
 #	endif
+		FO4_TRUE_PBR_REFLECTION(shadingData.z, modulated, input.position.xy, g_sIblProbeCube);
 #	if FO4_AMBIENT_OCCLUSION
 #		if !defined(OG)
 		float ao = g_tSsao.Sample(g_sSsao, litSceneUv).x;
@@ -908,12 +909,11 @@ PS_OUTPUT main(PS_INPUT input)
 			aoColor = ambientAccum * ao + glossFactor * glossSquaredScaled * reflection;
 		}
 #	endif
-		FO4_TRUE_PBR_RESOLVE(shadingData.z, aoColor, modulated, ao, input.position.xy, g_sIblProbeCube);
 
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
 		output.color.xyz = FO4Fog::Apply(fog, aoColor, positionView,
 			dot(ViewToWorld_row2, float4(positionView, 1.0)) + PosAdjust.z,
-			FO4_TRUE_PBR_PIXEL(input.position.xy));
+			FO4_TRUE_PBR_PIXEL(shadingData.z));
 		output.color.w = 1.0;
 	} else {
 		output.color = float4(0.0, 0.0, 0.0, 0.0);
@@ -1082,8 +1082,7 @@ float3 composeAmbient(float2 coordinate, float3 directLighting, float glossFacto
 	float3 color = environment * glossFactor;
 	color *= gloss;
 	color = color * directLighting + centerColor;
-	const float3 unoccluded = color;
-	float occlusion = 1.0;
+	FO4_TRUE_PBR_REFLECTION(materialClass, color, pixelPosition, environmentSampler);
 #	if OUTPUTMASK
 #		if !defined(OG)
 	float outputMask =
@@ -1091,15 +1090,12 @@ float3 composeAmbient(float2 coordinate, float3 directLighting, float glossFacto
 							 outputMaskSampler, min(coordinate, screenSetup[5].xy))
 			.x;
 	color *= outputMask;
-	occlusion = outputMask;
 #		elif !FOGSTACK
 	// OG samples the output mask without the cb2[5].xy clamp.
-	occlusion = outputMaskTexture.Sample(outputMaskSampler, coordinate).x;
-	color *= occlusion;
+	color *= outputMaskTexture.Sample(outputMaskSampler, coordinate).x;
 #		else
 	// OG applies the pre-exclusion mask before adding wet reflections.
 	color *= outputMask;
-	occlusion = outputMask;
 #		endif
 #	endif
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
@@ -1116,7 +1112,6 @@ float3 composeAmbient(float2 coordinate, float3 directLighting, float glossFacto
 		        environment * glossFactor * gloss * VanillaPBR::LiveReflectionWeight(directLighting, liveMask);
 	}
 #	endif
-	FO4_TRUE_PBR_RESOLVE(materialClass, color, unoccluded, occlusion, pixelPosition, environmentSampler);
 	return color;
 }
 
@@ -1292,7 +1287,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenSetup[1], screenSetup[2]);
 		output = float4(FO4Fog::Apply(fog, color, viewPosition,
 							dot(ViewToWorld[2], float4(viewPosition, 1.0)) + PosAdjust.z,
-							FO4_TRUE_PBR_PIXEL(position.xy)),
+							FO4_TRUE_PBR_PIXEL(surface.z)),
 			1.0);
 	} else {
 		output = 0.0;
@@ -1488,16 +1483,13 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 #	endif
 			col = ((cube * k) * g2) * b3 + col;
 
-		const float3 unoccluded = col;
-		float occlusion = 1.0;
+		FO4_TRUE_PBR_REFLECTION(surf.z, col, svpos.xy, SampCube);
 #	if OUTPUTMASK
 #		if !defined(OG)
 		float mask = TexMask.Sample(SampMask, min(uv, SunColor_row3.xy)).x;
 #		endif
 		col = col * mask;
-		occlusion = mask;
 #	endif
-		FO4_TRUE_PBR_RESOLVE(surf.z, col, unoccluded, occlusion, svpos.xy, SampCube);
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
 #		if OUTPUTMASK
 		col += liveReflection * VanillaPBR::LiveReflectionWeight(b3, mask);
@@ -1508,7 +1500,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 
 		pos.w = 1.0;
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
-		result = float4(FO4Fog::Apply(fog, col, pos.xyz, dot(ViewToWorld[2], pos) + PosAdjust.z, FO4_TRUE_PBR_PIXEL(svpos.xy)), 0.5);
+		result = float4(FO4Fog::Apply(fog, col, pos.xyz, dot(ViewToWorld[2], pos) + PosAdjust.z, FO4_TRUE_PBR_PIXEL(surf.z)), 0.5);
 	} else {
 		result = float4(0.0, 0.0, 0.0, 0.0);
 	}
@@ -1595,11 +1587,14 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	endif
 	float2 uv = position.xy * VPOSOffset[0].xy;
 	float4 base = baseTexture.SampleLevel(baseSampler, uv, 0.0);
-#	ifdef SSGI
-	float3 ssgiAlbedo = base.xyz;
-#	endif
 #	if COMPOSITE_MATERIAL_5
 	float material = typeTexture.SampleLevel(typeSampler, uv, 0.0).w;
+#	else
+	FO4_TRUE_PBR_LOAD_CLASS(material, position.xy);
+#	endif
+	FO4_TRUE_PBR_DIFFUSE_ALBEDO(material, base.xyz);
+#	ifdef SSGI
+	float3 ssgiAlbedo = base.xyz;
 #	endif
 	float3 direct = directTexture.SampleLevel(directSampler, uv, 0.0).xyz;
 #	if TILED_LIGHTS
@@ -1805,6 +1800,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float2 uv = input.position.xy * VPOSOffset_row0.xy;
 
+#	if !COMPOSITE_HAS_TYPE
+	FO4_TRUE_PBR_LOAD_CLASS(matIdRaw, input.position.xy);
+#	endif
 #	if !COMPOSITE_HAS_TYPE || COMPOSITE_MATERIAL_5
 	float4 baseSample = g_tHdrBaseColor.SampleLevel(g_sBaseColor, uv, 0);
 	float3 baseColor = baseSample.xyz;
@@ -1813,6 +1811,7 @@ PS_OUTPUT main(PS_INPUT input)
 		g_tMaterialIdBuffer.SampleLevel(g_sMaterialId, uv, 0).w;
 	float matIdByte = matIdRaw * 255.0;
 #		endif
+	FO4_TRUE_PBR_DIFFUSE_ALBEDO(matIdRaw, baseColor);
 	float3 directDiff =
 		g_tDirectDiffuse.SampleLevel(g_sDirectDiffuse, uv, 0).xyz;
 #		if TILED_LIGHTS
@@ -1977,6 +1976,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	if COMPOSITE_HAS_TYPE && !COMPOSITE_MATERIAL_5
 		float4 baseSample = g_tHdrBaseColor.SampleLevel(g_sBaseColor, uv, 0);
 		float3 baseColor = baseSample.xyz;
+		FO4_TRUE_PBR_DIFFUSE_ALBEDO(matIdRaw, baseColor);
 		float3 directDiff = g_tDirectDiffuse.SampleLevel(g_sDirectDiffuse, uv, 0).xyz;
 #		if TILED_LIGHTS
 		float3 directSpec = g_tDirectSpecular.SampleLevel(g_sDirectSpecular, uv, 0).xyz;
@@ -2070,7 +2070,7 @@ PS_OUTPUT main(PS_INPUT input)
 			g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
-		float3 selectedFog = FO4Fog::Desaturate(fog, fogged, ambientWeighted, FO4_TRUE_PBR_PIXEL(input.position.xy));
+		float3 selectedFog = FO4Fog::Desaturate(fog, fogged, ambientWeighted, FO4_TRUE_PBR_PIXEL(matIdRaw));
 		float fogMixFactor = fogged.amount;
 
 #	if COMPOSITE_SCENE_BLEND
@@ -2320,6 +2320,7 @@ float4 main(PSInput input) : SV_Target0
 #	endif
 	float3 typeData = ShaderFixes::VanillaMaterial(typeTexture.SampleLevel(typeSampler, uv, 0.0)).xyw;
 #	if !COMPOSITE_MATERIAL_EXCLUSION
+	FO4_TRUE_PBR_DIFFUSE_ALBEDO(typeData.z, base.xyz);
 	float3 diffuse = diffuseTexture.SampleLevel(diffuseSampler, uv, 0.0).xyz;
 #		ifdef TILED_LIGHTS
 	diffuse += tileDiffuseTexture.SampleLevel(tileDiffuseSampler, uv, 0.0).xyz;
@@ -2461,6 +2462,7 @@ float4 main(PSInput input) : SV_Target0
 
 #	if COMPOSITE_MATERIAL_EXCLUSION
 		float4 base = baseTexture.SampleLevel(baseSampler, uv, 0.0);
+		FO4_TRUE_PBR_DIFFUSE_ALBEDO(typeData.z, base.xyz);
 		float3 diffuse = diffuseTexture.SampleLevel(diffuseSampler, uv, 0.0).xyz;
 #		ifdef TILED_LIGHTS
 		diffuse += tileDiffuseTexture.SampleLevel(tileDiffuseSampler, uv, 0.0).xyz;
@@ -2587,8 +2589,7 @@ float4 main(PSInput input) : SV_Target0
 #	endif
 			color = mad(reflectionColor * gloss * specularScale, diffuse, color);
 
-		const float3 unoccluded = color;
-		float occlusion = 1.0;
+		FO4_TRUE_PBR_REFLECTION(typeData.z, color, input.position.xy, probeSampler);
 #	if COMPOSITE_MODULATION
 #		if !defined(OG)
 		float2 modulationUV = min(uv, screenData[5].xy);
@@ -2599,9 +2600,7 @@ float4 main(PSInput input) : SV_Target0
 		float modulation = modulationTexture.Sample(modulationSampler, uv).x;
 #		endif
 		color *= modulation;
-		occlusion = modulation;
 #	endif
-		FO4_TRUE_PBR_RESOLVE(typeData.z, color, unoccluded, occlusion, input.position.xy, probeSampler);
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
 #		if COMPOSITE_MODULATION
 		const float liveAO = modulation;
@@ -2619,7 +2618,7 @@ float4 main(PSInput input) : SV_Target0
 #	if COMPOSITE_FOG_STACK
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenData[1], screenData[2]);
 		color = FO4Fog::Apply(fog, color, worldPosition,
-			dot(ViewToWorld[2], float4(worldPosition, 1.0)) + PosAdjust.z, FO4_TRUE_PBR_PIXEL(input.position.xy));
+			dot(ViewToWorld[2], float4(worldPosition, 1.0)) + PosAdjust.z, FO4_TRUE_PBR_PIXEL(typeData.z));
 #	endif
 
 #	ifdef COMPOSITE_ALPHA_ONE
@@ -3153,7 +3152,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenData[1], screenData[2]);
 		result = float4(FO4Fog::Apply(fog, composite, reconstructed.xyz,
 							dot(ViewToWorld[2], float4(reconstructed.xyz, 1.0)) + PosAdjust.z,
-							FO4_TRUE_PBR_PIXEL(position.xy)),
+							FO4_TRUE_PBR_PIXEL(material)),
 			0.5);
 	} else {
 		result = float4(0.0, 0.0, 0.0, 0.0);
@@ -3504,6 +3503,7 @@ PS_OUTPUT main(PS_INPUT input)
 	// FO4: a PBR group's t12 holds the record's RMAOS.
 	const float4 pbrRmaos = g_tDecalAux.SampleLevel(g_sDecalAux, projectedPosition.xy, decalLod);
 	TruePBRDecal::Shade(input.position.xy, projectedPosition.xy, decalLod, decalColor.xyz, pbrRmaos, alpha, pbrWetness * pbrWetness, 1.0,
+		reconstructedPosition.xyz, mappedNormal, recordNormal,
 		output.color, output.normal, output.material, output.auxiliary, output.emissive, output.aux, output.f0);
 #	endif
 	return output;
@@ -3893,6 +3893,7 @@ PS_OUTPUT main(PS_INPUT input)
 	// FO4: a PBR group's t12 holds the record's RMAOS.
 	const float4 pbrRmaos = g_tDecalAux.SampleLevel(g_sDecalAux, projectedPosition.xy, decalLod);
 	TruePBRDecal::Shade(input.position.xy, projectedPosition.xy, decalLod, decalColor.xyz, pbrRmaos, alpha, pbrWetness * pbrWetness, pbrShade,
+		reconstructedPosition.xyz, mappedNormal, recordNormal,
 		output.color, output.normal, output.material, output.auxiliary, output.emissive, output.aux, output.f0);
 #	endif
 	return output;

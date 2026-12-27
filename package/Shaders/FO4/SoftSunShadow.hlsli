@@ -77,8 +77,13 @@ namespace FO4SoftSunShadow
 			shadow *= lightMul;                              \
 			softShadow *= lightMul;                          \
 		}
-#	define FO4_SOFT_SUN_LOBES(output, shadow, softShadow, sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo) \
-		output.diffuse.xyz += FO4SoftSunShadow::LobeDelta(sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo, FO4_SOFT_SUN_CAUSTICS_TINT, shadow, softShadow) / 3.0
+#	if defined(SKYLIGHTING_SHADOW_VIS) || defined(FO4_UNLOADED_SOFT_SHADOW)
+#		define FO4_SOFT_SUN_LOBES(output, shadow, softShadow, sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo) \
+			output.diffuse.xyz += FO4SoftSunShadow::LobeDelta(sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo, FO4_SOFT_SUN_CAUSTICS_TINT, shadow, softShadow) / 3.0
+#	else
+// Only True PBR reads the soft shadow here; native lobes keep the pass one.
+#		define FO4_SOFT_SUN_LOBES(output, shadow, softShadow, sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo)
+#	endif
 #else
 #	define FO4_SOFT_SHADOW_OR(softShadow, fallback) (fallback)
 #	define FO4_SOFT_SHADOW_BEGIN(softShadow, viewPosition, normalView, albedoSample, matSample)

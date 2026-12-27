@@ -179,15 +179,15 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	float3 viewDirection = viewData.yzw;
 	float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 	float4 material = ShaderFixes::VanillaMaterial(materialStored);
-	FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material);
+	FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material, normalView, positionView);
 	FO4_TRUE_PBR_OVERRIDE(pbr, material.yz, 0.0);
 	FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
-	FO4_AMBIENT_SKYLIGHTING_SET(float2(pixel), positionView, normalView);
+	FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, float2(pixel), positionView, normalView);
 	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
-	FO4_TRUE_PBR_AMBIENT(pbr, normalView, viewDirection, diffuseAccum);
+	FO4_TRUE_PBR_AMBIENT(pbr, diffuseAccum, float2(pixel), normalView, positionView);
 	FO4_HAIR_AMBIENT(hair, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
 
 	float normalDotView = dot(normalView, viewDirection);
@@ -251,7 +251,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 			-positionView * positionViewInverseLength;
 		float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 		float4 material = ShaderFixes::VanillaMaterial(materialStored);
-		FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material);
+		FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material, normalView, positionView);
 		FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 #	endif
 
@@ -299,6 +299,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 			exp2(log2(1.0 - normalDotViewSaturated) * 0.01);
 #	endif
 
+		FO4_TRUE_PBR_PREPARE(pbr, normalView, viewDirection);
 		[loop] for (uint i = 0; i < lightCount; ++i)
 		{
 			TiledLight light = Lights[TileLists[tileIndex].Indices[i]];
@@ -313,7 +314,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 			float3 toLight = light.PositionRadius.xyz - positionView;
 			float distanceSquared = dot(toLight, toLight);
 			float3 diffuse = light.Color;
-			float3 specular;
+			float3 specular = 0.0;
 #	ifdef SHADER_FIXES
 			float attenuation = LightAttenuation(light, distanceSquared TILED_LLF_ARG);
 			// A zero attenuation zeroes every term the light adds.
@@ -384,7 +385,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 					{
 						specular = 0.0;
 					}
-				} else {
+				} else if (FO4_TRUE_PBR_NATIVE_BRDF(pbr)) {
 					float activeRoughness =
 						(light.Flags & 2u) != 0 ? 0.0 : roughness;
 					float3 diffuseFactors;
@@ -528,6 +529,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 				FO4_HAIR_LIGHT(hair, diffuse, specular, float2(pixel), positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
 			} else {
 				specular = 0.0;
+				FO4_TRUE_PBR_OVERRIDE(pbr, diffuse, diffuse * pbr.material.BaseColor);
 			}
 
 #	ifndef SHADER_FIXES

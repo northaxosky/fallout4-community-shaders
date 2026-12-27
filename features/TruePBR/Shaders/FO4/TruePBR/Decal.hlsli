@@ -34,14 +34,20 @@ namespace TruePBRDecal
 
 	// Rewrites a decal root's outputs; vanilla decals fade F0 and AO to neutral.
 	void Shade(float2 a_pixel, float2 a_uv, float a_lod, float3 a_baseSample, float4 a_rmaosSample, float a_coverage, float a_soaked, float a_shade,
+		float3 a_viewPosition, float3 a_shadingNormal, float3 a_receiverNormal,
 		inout float4 a_color, inout float4 a_normal, inout float4 a_material, inout float4 a_gloss, inout float4 a_emissive, out float4 a_aux, out float4 a_f0)
 	{
 		a_aux = float4(1.0, 0.0, 1.0, a_coverage);
 		a_f0 = float4(0.04, 0.04, 0.04, a_coverage);
 		[branch] if (!IsRecordGroup()) return;
 		const TruePBRRecord::Row row = TruePBRRecord::Records[DecalLane.x & 0xFFFF];
-		// Decals carry no vertex color and no gloss anchor, so roughness stays dry.
+		// Decals carry no vertex color and no anchor for native wet gloss.
 		FO4TruePBR::TruePBRPrepass::Surface surface = FO4TruePBR::TruePBRPrepass::Decode(a_baseSample, FO4TruePBR::TruePBRPrepass::ScaleRmaos(a_rmaosSample, row), 1.0);
+#ifdef WETNESS_EFFECTS
+		const FO4Wetness::Surface wet = FO4Wetness::ResolveProjectedFilm(a_viewPosition, a_shadingNormal, a_receiverNormal);
+		a_soaked = max(a_soaked, wet.darkening);
+		FO4TruePBR::TruePBRPrepass::ApplyFilm(surface, FO4Wetness::FilmCoverage(wet, surface.roughness, surface.f0, surface.metallic), FO4Wetness::FilmF0);
+#endif
 		surface.baseColor = FO4Wetness::WetAlbedo(surface.baseColor, a_soaked, FO4TruePBR::TruePBRPrepass::Porosity(surface.metallic, row.flags));
 		const float noise = Random::InterleavedGradientNoise(a_pixel, SharedData::FrameCount);
 		const FO4TruePBR::TruePBRPrepass::Blended blended = FO4TruePBR::TruePBRPrepass::Blend(surface, a_coverage, noise);

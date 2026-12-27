@@ -1,5 +1,6 @@
 // FO4: variants that can shade a record; the rest keep the vanilla path.
-#if defined(FO4_TRUE_PBR) && !(defined(GRADIENT_REMAP) || defined(MENU_SCREEN) || defined(FACE) || defined(SKIN_TINT) || defined(HAIR))
+// The host sets FO4_TRUE_PBR_DRAW only while it draws a record.
+#if defined(FO4_TRUE_PBR) && (!defined(BSLIGHTING_PS_SOURCE) || defined(FO4_TRUE_PBR_DRAW)) && !(defined(GRADIENT_REMAP) || defined(MENU_SCREEN) || defined(FACE) || defined(SKIN_TINT) || defined(HAIR))
 #	define FO4_TRUE_PBR_BRANCH
 #endif
 
@@ -186,6 +187,11 @@ PSOutput main(PSInput input)
 #	endif
 
 	float4 baseColor = diffuseTexture.Sample(diffuseSampler, uv);
+#	if defined(FO4_TRUE_PBR_BRANCH)
+	// Lighting.hlsl:2085: the test reads the undisplaced UV.
+	[branch] if (pbrDraw.marches)
+		baseColor.w = diffuseTexture.Sample(diffuseSampler, input.texCoord).w;
+#	endif
 
 #	ifdef MODELSPACENORMALS
 	float3 rawNormal =
@@ -291,132 +297,134 @@ PSOutput main(PSInput input)
 		shadow = 1.0;
 	}
 
-	float roughness = -geometryData[11].x + 1.0;
-	float NdotV = dot(viewDirection, normal);
-	float NdotL = dot(geometryData[0].xyz, normal);
-	float3 viewTangent = viewDirection - normal * NdotV;
-	float3 lightTangent = geometryData[0].xyz - normal * NdotL;
-	float cosPhi = dot(viewTangent, lightTangent);
-
-	float roughness2 = roughness * roughness;
-	float A = 1.0 - (roughness2 / (roughness2 + 0.57)) * 0.5;
-	float B = (roughness2 / (roughness2 + 0.09)) * 0.45;
-
-	float sinView = 1.0 - NdotV * NdotV;
-	float3 lightsDiffuse =
-		GetOrenNayar(NdotL, NdotV, cosPhi, sinView, A, B) * geometryData[1].xyz;
-
-	float NdotLSat = min(max(NdotL, 0.0), 1.0);
-	float NdotVSat = saturate(NdotV);
-	float rimBase = pow(1.0 - NdotVSat, 0.01);
-
-	float backscatter =
-		NdotLSat * (rimBase * saturate(dot(viewDirection, -geometryData[0].xyz)));
-	lightsDiffuse = lightsDiffuse * shadow + translucency * (backscatter * geometryData[1].xyz);
-
-#	ifdef ENVMAP
-	// This form preserves the native commutative-mul operand order.
-	float3 rimColor = lerp(
-		0.0.xxx,
-		baseTint * materialData[7].y,
-		saturate(-NdotL));
-#	else
-	float3 rimColor = baseTint * materialData[7].y * saturate(-NdotL);
-#	endif
-	lightsDiffuse = geometryData[1].xyz * rimColor + lightsDiffuse;
-
-	float softLight =
-		max(saturate((NdotL + materialData[7].x) / (materialData[7].x + 1.0)) - NdotLSat, 0.0);
-	lightsDiffuse = (softLight * geometryData[1].xyz) * baseTint + lightsDiffuse;
-	// Native applies the shadow a second time over the whole accumulation.
-	lightsDiffuse = shadow * lightsDiffuse;
-
-	float specular = GetSpecularDirectional(
-		viewDirection, geometryData[0].xyz, normal,
-		NdotLSat, NdotVSat, specularPower, specularScale);
-	float3 lightsSpecular = shadow * (NdotLSat * (specular * geometryData[1].xyz));
-
-	// Native uses x - frac(x), and the guard splits the accumulators.
-	float lightCount =
-		max(min(PointLightColor[0].w - frac(PointLightColor[0].w), 20.0), 0.0);
-	if (0.0 < lightCount) {
-		for (int lightIndex = 0; lightIndex < lightCount; lightIndex++) {
-			float3 lightVector =
-				PointLightPosition[lightIndex].xyz - input.worldPosition.xyz;
-			float lightLengthSq = dot(lightVector, lightVector);
-			float attenuation =
-				saturate(sqrt(lightLengthSq) / PointLightPosition[lightIndex].w);
-			attenuation = pow(1.0 - attenuation * attenuation, 2.2);
-			float3 lightDirection = lightVector * rsqrt(lightLengthSq);
-
-			float pointNdotL = dot(lightDirection, normal);
-			float3 pointTangent = lightDirection - normal * pointNdotL;
-			float pointCosPhi = dot(viewTangent, pointTangent);
-			float pointDiffuse =
-				GetOrenNayar(pointNdotL, NdotV, pointCosPhi, sinView, A, B);
-
-			float3 pointDiffuseColor = pointDiffuse * PointLightColor[lightIndex].xyz;
-			float attenuationSq = attenuation * attenuation;
-			lightsDiffuse = attenuationSq * pointDiffuseColor + lightsDiffuse;
-
-			float pointNdotLSat = min(max(pointNdotL, 0.0), 1.0);
-			float pointBack =
-				pointNdotLSat * (rimBase * saturate(dot(viewDirection, -lightDirection)));
-			lightsDiffuse = (translucency * (pointBack * PointLightColor[lightIndex].xyz)) *
-			                    attenuation +
-			                lightsDiffuse;
-
-			float pointSpecular = GetSpecularPoint(
-				viewDirection, lightDirection, normal,
-				pointNdotLSat, NdotVSat, specularPower, specularScale);
-			// Native overwrites the specular of every earlier light.
-			lightsSpecular = attenuation *
-			                 (pointNdotLSat * (pointSpecular * PointLightColor[lightIndex].xyz));
-		}
-	}
-
-#	ifdef GLOWMAP
-	float3 emitColor =
-		geometryData[3].yzw * glowTexture.Sample(glowSampler, uv).xyz;
-#	else
-	float3 emitColor = geometryData[3].yzw;
-#	endif
-
-#	ifdef ENVMAP
-	// The gloss term is 1/rsqrt(x), not sqrt(x).
-	float envLod = input.position.z * 0.001953125 + (1.0 - material.y) * 6.0;
-	float envMask = material.x * 3.0;
-	float envStrength =
-		envMask * min(1.0 / rsqrt(saturate(material.y - 0.3)), 1.0) * geometryData[11].y;
-	float3 envReflect = -(2.0 * NdotV * normal - viewDirection);
-	float3 envColor = environmentTexture.SampleLevel(
-											environmentSampler, envReflect, envLod)
-	                      .xyz *
-	                  envStrength * materialData[2].x;
-#	endif
-
-	float3 accumulated = lightsDiffuse + emitColor;
-
 	PSOutput psout;
-#	if defined(HAIR)
-	// Inlined, not hoisted: native schedules the lerp after the base multiply.
-	psout.color.xyz = accumulated * baseTint *
-	                      lerp(1.0.xxx, materialData[1].xyz, input.color.y) +
-	                  lightsSpecular;
-#	elif defined(GRADIENT_REMAP)
-	psout.color.xyz = accumulated * baseTint + lightsSpecular;
-#	else
-	psout.color.xyz = accumulated * baseTint * input.color.xyz + lightsSpecular;
-#	endif
-
-#	ifdef ENVMAP
-	psout.color.xyz = envColor * accumulated + psout.color.xyz;
-#	endif
-
 #	if defined(FO4_TRUE_PBR_BRANCH)
 	[branch] if (pbrDraw.active)
 		psout.color.xyz = TruePBRForward::Shade(pbrDraw, input, viewDirection, baseColor.xyz, materialSample, rawNormal, shadow);
+	else
 #	endif
+	{
+		float roughness = -geometryData[11].x + 1.0;
+		float NdotV = dot(viewDirection, normal);
+		float NdotL = dot(geometryData[0].xyz, normal);
+		float3 viewTangent = viewDirection - normal * NdotV;
+		float3 lightTangent = geometryData[0].xyz - normal * NdotL;
+		float cosPhi = dot(viewTangent, lightTangent);
+
+		float roughness2 = roughness * roughness;
+		float A = 1.0 - (roughness2 / (roughness2 + 0.57)) * 0.5;
+		float B = (roughness2 / (roughness2 + 0.09)) * 0.45;
+
+		float sinView = 1.0 - NdotV * NdotV;
+		float3 lightsDiffuse =
+			GetOrenNayar(NdotL, NdotV, cosPhi, sinView, A, B) * geometryData[1].xyz;
+
+		float NdotLSat = min(max(NdotL, 0.0), 1.0);
+		float NdotVSat = saturate(NdotV);
+		float rimBase = pow(1.0 - NdotVSat, 0.01);
+
+		float backscatter =
+			NdotLSat * (rimBase * saturate(dot(viewDirection, -geometryData[0].xyz)));
+		lightsDiffuse = lightsDiffuse * shadow + translucency * (backscatter * geometryData[1].xyz);
+
+#	ifdef ENVMAP
+		// This form preserves the native commutative-mul operand order.
+		float3 rimColor = lerp(
+			0.0.xxx,
+			baseTint * materialData[7].y,
+			saturate(-NdotL));
+#	else
+		float3 rimColor = baseTint * materialData[7].y * saturate(-NdotL);
+#	endif
+		lightsDiffuse = geometryData[1].xyz * rimColor + lightsDiffuse;
+
+		float softLight =
+			max(saturate((NdotL + materialData[7].x) / (materialData[7].x + 1.0)) - NdotLSat, 0.0);
+		lightsDiffuse = (softLight * geometryData[1].xyz) * baseTint + lightsDiffuse;
+		// Native applies the shadow a second time over the whole accumulation.
+		lightsDiffuse = shadow * lightsDiffuse;
+
+		float specular = GetSpecularDirectional(
+			viewDirection, geometryData[0].xyz, normal,
+			NdotLSat, NdotVSat, specularPower, specularScale);
+		float3 lightsSpecular = shadow * (NdotLSat * (specular * geometryData[1].xyz));
+
+		// Native uses x - frac(x), and the guard splits the accumulators.
+		float lightCount =
+			max(min(PointLightColor[0].w - frac(PointLightColor[0].w), 20.0), 0.0);
+		if (0.0 < lightCount) {
+			for (int lightIndex = 0; lightIndex < lightCount; lightIndex++) {
+				float3 lightVector =
+					PointLightPosition[lightIndex].xyz - input.worldPosition.xyz;
+				float lightLengthSq = dot(lightVector, lightVector);
+				float attenuation =
+					saturate(sqrt(lightLengthSq) / PointLightPosition[lightIndex].w);
+				attenuation = pow(1.0 - attenuation * attenuation, 2.2);
+				float3 lightDirection = lightVector * rsqrt(lightLengthSq);
+
+				float pointNdotL = dot(lightDirection, normal);
+				float3 pointTangent = lightDirection - normal * pointNdotL;
+				float pointCosPhi = dot(viewTangent, pointTangent);
+				float pointDiffuse =
+					GetOrenNayar(pointNdotL, NdotV, pointCosPhi, sinView, A, B);
+
+				float3 pointDiffuseColor = pointDiffuse * PointLightColor[lightIndex].xyz;
+				float attenuationSq = attenuation * attenuation;
+				lightsDiffuse = attenuationSq * pointDiffuseColor + lightsDiffuse;
+
+				float pointNdotLSat = min(max(pointNdotL, 0.0), 1.0);
+				float pointBack =
+					pointNdotLSat * (rimBase * saturate(dot(viewDirection, -lightDirection)));
+				lightsDiffuse = (translucency * (pointBack * PointLightColor[lightIndex].xyz)) *
+				                    attenuation +
+				                lightsDiffuse;
+
+				float pointSpecular = GetSpecularPoint(
+					viewDirection, lightDirection, normal,
+					pointNdotLSat, NdotVSat, specularPower, specularScale);
+				// Native overwrites the specular of every earlier light.
+				lightsSpecular = attenuation *
+				                 (pointNdotLSat * (pointSpecular * PointLightColor[lightIndex].xyz));
+			}
+		}
+
+#	ifdef GLOWMAP
+		float3 emitColor =
+			geometryData[3].yzw * glowTexture.Sample(glowSampler, uv).xyz;
+#	else
+		float3 emitColor = geometryData[3].yzw;
+#	endif
+
+#	ifdef ENVMAP
+		// The gloss term is 1/rsqrt(x), not sqrt(x).
+		float envLod = input.position.z * 0.001953125 + (1.0 - material.y) * 6.0;
+		float envMask = material.x * 3.0;
+		float envStrength =
+			envMask * min(1.0 / rsqrt(saturate(material.y - 0.3)), 1.0) * geometryData[11].y;
+		float3 envReflect = -(2.0 * NdotV * normal - viewDirection);
+		float3 envColor = environmentTexture.SampleLevel(
+												environmentSampler, envReflect, envLod)
+		                      .xyz *
+		                  envStrength * materialData[2].x;
+#	endif
+
+		float3 accumulated = lightsDiffuse + emitColor;
+
+#	if defined(HAIR)
+		// Inlined, not hoisted: native schedules the lerp after the base multiply.
+		psout.color.xyz = accumulated * baseTint *
+		                      lerp(1.0.xxx, materialData[1].xyz, input.color.y) +
+		                  lightsSpecular;
+#	elif defined(GRADIENT_REMAP)
+		psout.color.xyz = accumulated * baseTint + lightsSpecular;
+#	else
+		psout.color.xyz = accumulated * baseTint * input.color.xyz + lightsSpecular;
+#	endif
+
+#	ifdef ENVMAP
+		psout.color.xyz = envColor * accumulated + psout.color.xyz;
+#	endif
+	}
 
 	// clip, since FXC hoists an if/discard above the color write.
 #	ifdef TREE_ANIM

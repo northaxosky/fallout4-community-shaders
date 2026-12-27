@@ -28,12 +28,14 @@ namespace TruePBRRecord
 	static const uint Glint = 1u << 11;
 	static const uint Foliage = 1u << 13;
 	static const uint ThinSurface = 1u << 14;
+	// The displacement map's green channel holds the fuzz roughness.
+	static const uint FuzzRoughnessTexture = 1u << 15;
 	// FO4: the BGSM tree key, which stands in for upstream's TREE_ANIM.
 	static const uint Tree = 1u << 30;
 	// FO4: the row holds a record; upstream leaves this bit free.
 	static const uint Valid = 1u << 31;
 	// FO4: the lobes the light passes shade; the others stay off.
-	static const uint ShadedLobes = Subsurface | TwoLayer | ColoredCoat | InterlayerParallax | CoatNormal | Fuzz | HairMarschner | Glint | Foliage | ThinSurface | Tree;
+	static const uint ShadedLobes = Subsurface | TwoLayer | ColoredCoat | InterlayerParallax | CoatNormal | Fuzz | HairMarschner | Glint | Foliage | ThinSurface | FuzzRoughnessTexture | Tree;
 	static const uint ThinSurfaces = Foliage | ThinSurface;
 	// Upstream's thinSurfaceNormals (Lighting.hlsl:1365).
 	static const uint ThinNormals = ThinSurfaces | Tree;
@@ -42,15 +44,15 @@ namespace TruePBRRecord
 	static const uint ClassTag = 128;
 	// The same, where the stored normal may face away from the viewer.
 	static const uint ThinClassTag = 129;
-	// The same, where all direct light is in the specular target.
-	static const uint HairClassTag = 130;
 	// A thin surface shaded by upstream's grass rules.
-	static const uint GrassClassTag = 131;
+	static const uint GrassClassTag = 130;
 	// F0 target alpha of an opaque pixel: the record id, 0 for none.
 	static const uint IdMask = 0x7FFF;
 	static const uint BackFaceBit = 0x8000;
 	// The last id: a landscape pixel whose glint layers were blended.
 	static const uint LandscapeGlintId = IdMask;
+	// A pixel without lobes, whose feature bytes hold its water film.
+	static const uint FilmId = IdMask - 1;
 
 	struct Row
 	{
@@ -95,11 +97,6 @@ namespace TruePBRRecord
 	bool IsThinClassTag(float a_unorm)
 	{
 		return abs(a_unorm * 255.0 - ThinClassTag) < 0.25 || IsGrassClassTag(a_unorm);
-	}
-
-	bool IsHairClassTag(float a_unorm)
-	{
-		return abs(a_unorm * 255.0 - HairClassTag) < 0.25;
 	}
 
 	// TruePBR.cpp:1747-1774: grass is thin and takes subsurface and fuzz only.

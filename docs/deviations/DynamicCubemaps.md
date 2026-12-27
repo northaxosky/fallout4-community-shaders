@@ -2,7 +2,7 @@
 
 | Kind | Upstream | FO4 | Why |
 |---|---|---|---|
-| Forced | Authored 1x1 sentinel envmaps, Creator export and the Reflectance target select dynamic-reflection materials | Selection uses all surface water; native envmap materials keep their authored cube, and the live cube reaches materials only through [Vanilla PBR](VanillaPBR.md) | Native cube-array registration rejects widths below 128 and the G-buffer has no reflectance/F0 channel |
+| Forced | Authored 1x1 sentinel envmaps, Creator export and the Reflectance target select dynamic-reflection materials | Selection uses all surface water; native envmap materials keep their authored cube, and the live cube reaches materials through [Vanilla PBR](VanillaPBR.md) and [TruePBR](TruePBR.md) | Native cube-array registration rejects widths below 128 and the G-buffer has no reflectance/F0 channel |
 | Forced | Capture before the deferred composite | Capture runs after the Forward cloud group | FO4 draws the sky after the composite |
 | Forced | Capture the main color target | Geometry rebuilt as `3 * albedo * (diffuse A + diffuse B) + emissive`, plus the specular targets on Marschner hair, which hold its direct light; sky from scene color | FO4 has no diffuse-only target |
 | Forced | Sky depth reconstructs a finite far-plane position | Sky depth 1.0 is placed on the far-plane direction | FO4's world projection has an infinite far plane |
@@ -20,5 +20,5 @@
 | Forced | Water SSR hits add the previous frame's alpha-only target, reprojected, times `fAlphaWeight` | Not added | FO4 effect shaders write no separate alpha-only target |
 | Divergence | `ApplyReflections` is disabled, so SSR reaches water only | Puddles take the water march; other deferred surfaces keep native SSLR and its Hi-Z tracer | Upstream applies no reflections to deferred surfaces, so no surface slice remains to port |
 | N/A | Forward `Lighting.hlsl` sentinel path | | FO4 world and first-person emit no forward BSLighting passes |
-| Pending | Authored per-material selection and TruePBR/complex material reflectance | Needs an FO4 reflectance/selection contract and authored assets | |
+| Pending | Authored per-material selection and complex material reflectance | Needs an FO4 reflectance/selection contract and authored assets | |
 | Pending | Material authoring/export workflow replacing the Creator sentinel DDS export | Needs the selection contract first; 1x1 sentinel cubes cannot select native deferred materials | |

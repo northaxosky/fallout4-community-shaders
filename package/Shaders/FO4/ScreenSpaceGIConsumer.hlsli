@@ -44,7 +44,6 @@ namespace ScreenSpaceGI
 	{
 		[branch] if (!Enabled) return diffuseColor + specularColor;
 		FO4_HAIR_COMPOSE_DIFFUSE(screenPosition, viewPosition, albedo, diffuseColor, specularColor);
-		FO4_TRUE_PBR_COMPOSE_HAIR(screenPosition, diffuseColor, specularColor);
 		int3 texel = int3(int2(screenPosition), 0);
 		float3 normalVS = GBuffer::DecodeNormal(NormalTexture.Load(texel).xy);
 		float3 normalWS = normalize(mul(viewToWorld, normalVS));
@@ -56,16 +55,13 @@ namespace ScreenSpaceGI
 		float3 ssgiIl = GetSSGIColor(texel, ssgiIlYSh, normalWS, GetSSGIDiffuseY(ssgiIlYSh, normalWS));
 		// FO4: native HDR/albedo are linear; convert once at the upstream colour boundary.
 		// FO4: upstream exports the indirect diffuse weight on PBR pixels.
-		const float3 baseColor = albedo;
 		float skyOpacity = 1.0;
 		float3 ambientNormalVS = normalVS;
-		FO4_TRUE_PBR_LIT_NORMAL(ambientNormalVS, screenPosition);
-		FO4_TRUE_PBR_EXPORTED_ALBEDO(albedo, skyOpacity, screenPosition, ambientNormalVS, viewPosition);
+		FO4_TRUE_PBR_EXPORT_INDIRECT(ambientNormalVS, albedo, skyOpacity, screenPosition, viewPosition);
 		float3 linAlbedo = albedo;
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
 		// FO4: native diffuse folds in powered DALC without an upstream Masks.z channel.
 		float3 directionalAmbientColor = FO4Ambient::DiffuseAlbedo(viewPosition, normalize(mul(viewToWorld, ambientNormalVS)), albedo, vertexAO, skyOpacity);
-		FO4_TRUE_PBR_AMBIENT_OVER_BLACK(diffuseColor, directionalAmbientColor, baseColor);
 		diffuseColor = FO4Ambient::SplitOcclusion(diffuseColor, directionalAmbientColor, multiBounceSSGIAo, sqrt(multiBounceSSGIAo));
 		diffuseColor += ssgiIl * linAlbedo;
 		// Specular stays outside SSGI, as upstream.

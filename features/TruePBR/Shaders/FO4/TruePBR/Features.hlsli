@@ -3,25 +3,12 @@
 
 #include "FO4/TruePBR/FeatureBytes.hlsli"
 #include "FO4/TruePBR/Glint.hlsli"
-
-// The host binds these only for a record that reads them.
-#if defined(BSLIGHTING_PS_SOURCE)
-// FO4: the forward family owns t4 and t6; its maps share the diffuse sampler.
-Texture2D<float4> g_tPbrFeatures0 : register(t83);
-Texture2D<float4> g_tPbrFeatures1 : register(t84);
-#	define g_sPbrFeatures0 diffuseSampler
-#	define g_sPbrFeatures1 diffuseSampler
-#else
-Texture2D<float4> g_tPbrFeatures0 : register(t5);
-SamplerState g_sPbrFeatures0 : register(s5);
-Texture2D<float4> g_tPbrFeatures1 : register(t6);
-SamplerState g_sPbrFeatures1 : register(s6);
-#endif
+#include "FO4/TruePBR/RecordTextures.hlsli"
 
 namespace TruePBRFeatures
 {
 	// Lighting.hlsl:2543-2598; an unbound map samples as 1.
-	TruePBRFeatureBytes::Samples Sample(TruePBRRecord::Row a_row, uint a_bound, float2 a_uv, float4 a_coatSample, float3 a_vertexColor, float3 a_baseColor)
+	TruePBRFeatureBytes::Samples Sample(TruePBRRecord::Row a_row, uint a_bound, float2 a_uv, float4 a_coatSample, float3 a_vertexColor, float3 a_baseColor, float a_baseRoughness)
 	{
 		TruePBRFeatureBytes::Samples samples;
 		samples.features0 = a_coatSample;
@@ -42,6 +29,16 @@ namespace TruePBRFeatures
 			samples.features1 = SAMPLE_MATERIAL(g_tPbrFeatures1, g_sPbrFeatures1, a_uv);
 			[branch] if ((a_row.flags & TruePBRRecord::TwoLayer) == 0)
 				samples.features1.xyz = TransferFunctions::LinearToGamma22(samples.features1.xyz);
+		}
+		[branch] if ((a_row.flags & TruePBRRecord::Fuzz) != 0)
+		{
+			// Without the map the constant applies; a byte cannot hold its negative.
+			float roughness = a_row.fuzzRoughness < 0.0 ? a_baseRoughness : a_row.fuzzRoughness;
+#if !GRASS
+			[branch] if ((a_row.flags & TruePBRRecord::FuzzRoughnessTexture) != 0 && (a_bound & PrepassLaneTexture::Displacement) != 0)
+				roughness = SAMPLE_MATERIAL(g_tPbrDisplacement, g_sPbrDisplacement, a_uv).g;
+#endif
+			TruePBRFeatureBytes::StoreFuzz(samples, a_row.flags, roughness);
 		}
 		return samples;
 	}
@@ -79,7 +76,7 @@ namespace TruePBRFeatures
 			a_samples.features1.z = 1.0;
 #endif
 		[branch] if (a_geometry.thin)
-			a_samples.features1.xyz = float3(FO4GBuffer::EncodeViewNormal(a_geometry.faceNormal), 1.0);
+			a_samples.features1.xy = FO4GBuffer::EncodeViewNormal(a_geometry.faceNormal);
 #if !GRASS
 		[branch] if ((a_row.flags & TruePBRRecord::Glint) != 0)
 			a_samples.features1 = TruePBRGlint::Encode(TruePBRGlint::SelectCell(a_geometry.pixel, a_geometry.uv, a_row.glint), a_geometry.thin, a_samples.features1.xy);

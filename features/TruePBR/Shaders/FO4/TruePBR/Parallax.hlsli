@@ -15,14 +15,7 @@ namespace TruePBRParallax
 #endif
 
 #if defined(FO4_TRUE_PBR_PARALLAX)
-// FO4: the host binds this only for a record with displacement.
-#	if defined(BSLIGHTING_PS_SOURCE)
-Texture2D<float4> g_tPbrDisplacement : register(t82);
-#		define g_sPbrDisplacement diffuseSampler
-#	else
-Texture2D<float4> g_tPbrDisplacement : register(t4);
-SamplerState g_sPbrDisplacement : register(s4);
-#	endif
+#	include "FO4/TruePBR/RecordTextures.hlsli"
 #endif
 
 #if defined(FO4_TRUE_PBR_PARALLAX) && GRASS
@@ -45,35 +38,6 @@ namespace TruePBRParallax
 #if defined(EMAT_OBJECT)
 namespace TruePBRParallax
 {
-	struct Result
-	{
-		float2 uv;
-		float2 surfaceHeight;
-		float mipLevel;
-	};
-
-	// Lighting.hlsl:1689-1690; a_params carries the warping fix.
-	Result March(float2 a_uv, float a_viewZ, float3 a_viewDirection, float3x3 a_tbnTr, float a_noise, DisplacementParams a_params, bool a_applyMeshTV, StochasticOffsets a_meshOffset)
-	{
-		Result result;
-		result.mipLevel = MipLevel(a_uv, g_tPbrDisplacement);
-		result.uv = ExtendedMaterials::GetParallaxCoords(a_viewZ, a_uv, result.mipLevel, a_viewDirection, a_tbnTr, a_noise, g_tPbrDisplacement, g_sPbrDisplacement, 0, ExtendedMaterials::HeightSourceMeshParallax, a_params, a_applyMeshTV, a_meshOffset, result.surfaceHeight);
-		return result;
-	}
-
-	// Lighting.hlsl:1691-1693,3001,3013.
-	float SunShadow(Result a_march, float a_viewZ, float3 a_lightDirection, float3x3 a_tbnTr, float a_noise, DisplacementParams a_params, bool a_applyMeshTV, StochasticOffsets a_meshOffset)
-	{
-		const float shadowQuality = FO4Parallax::ShadowQuality(a_viewZ);
-		[branch] if (!SharedData::extendedMaterialSettings.EnableShadows || shadowQuality <= 0.0) return 1.0;
-		float sh0 = g_tPbrDisplacement.SampleLevel(g_sPbrDisplacement, a_march.uv, a_march.mipLevel).r;
-#	if defined(TERRAIN_VARIATION_MESH)
-		[branch] if (a_applyMeshTV)
-			sh0 = StochasticHeightChannel(g_tPbrDisplacement, g_sPbrDisplacement, a_march.uv, a_march.mipLevel, 0, a_meshOffset);
-#	endif
-		return ExtendedMaterials::GetParallaxSoftShadowMultiplier(a_march.uv, a_march.mipLevel, mul(a_tbnTr, a_lightDirection), sh0, g_tPbrDisplacement, g_sPbrDisplacement, 0, ExtendedMaterials::HeightSourceMeshParallax, shadowQuality, a_noise, a_params, a_applyMeshTV, a_meshOffset);
-	}
-
 	// a_tbnTr's rows are the axes; only a model-space map stores its Z.
 	float3 WorldNormal(float3 a_sample, float3x3 a_tbnTr)
 	{
@@ -88,61 +52,67 @@ namespace TruePBRParallax
 	{
 		float2 uv;
 		float2 surfaceHeight;
-		float shadow;
+		float mipLevel;
+		DisplacementParams params;
 		bool interlayer;
+		bool coatNormalMap;
+		float eta;
 		float3 entryNormal;  // where the ray enters an interlayer coat
 	};
 
-	// Lighting.hlsl:1660-1694; a_params carries the warping fix.
-	Relief Trace(TruePBRRecord::Row a_row, uint a_bound, float a_coatSample, float2 a_uv, float a_viewZ, float3 a_viewDirection, float3 a_lightDirection, float3x3 a_tbnTr, float a_noise,
+	// Lighting.hlsl:1660-1690; a_params carries the warping fix.
+	Relief Trace(TruePBRRecord::Row a_row, uint a_bound, float a_coatSample, float2 a_uv, float a_viewZ, float3 a_viewDirection, float3x3 a_tbnTr, float a_noise,
 		Texture2D<float4> a_normalMap, SamplerState a_normalSampler, DisplacementParams a_params, bool a_applyMeshTV, StochasticOffsets a_meshOffset)
 	{
 		Relief relief = (Relief)0;
-		a_params.HeightScale *= a_row.displacementScale;
+		relief.params = a_params;
+		relief.params.HeightScale *= a_row.displacementScale;
 #	if !BLEND
 		relief.interlayer = (a_row.flags & TruePBRRecord::InterlayerParallax) != 0;
-		const bool coatNormalMap = (a_row.flags & TruePBRRecord::CoatNormal) != 0 && (a_bound & PrepassLaneTexture::Features1) != 0;
-		float eta = 1.0;
 		[branch] if (relief.interlayer)
 		{
-			a_params.DisplacementScale = 0.5;
-			a_params.DisplacementOffset = -0.25;
-			eta = TruePBRRecord::InterlayerEta(a_row.coatSpecularLevel, a_row.coatStrength * a_coatSample);
-			[branch] if (coatNormalMap)
+			relief.params.DisplacementScale = 0.5;
+			relief.params.DisplacementOffset = -0.25;
+			relief.eta = TruePBRRecord::InterlayerEta(a_row.coatSpecularLevel, a_row.coatStrength * a_coatSample);
+			relief.coatNormalMap = (a_row.flags & TruePBRRecord::CoatNormal) != 0 && (a_bound & PrepassLaneTexture::Features1) != 0;
+			[branch] if (relief.coatNormalMap)
 				relief.entryNormal = normalize(mul(SAMPLE_MATERIAL(g_tPbrFeatures1, g_sPbrFeatures1, a_uv).xyz * 2.0 - 1.0, a_tbnTr));
 			else relief.entryNormal = WorldNormal(SAMPLE_MATERIAL(a_normalMap, a_normalSampler, a_uv).xyz, a_tbnTr);
-			a_viewDirection = -refract(-a_viewDirection, relief.entryNormal, eta);
+			a_viewDirection = -refract(-a_viewDirection, relief.entryNormal, relief.eta);
 		}
 #	endif
-		const Result march = March(a_uv, a_viewZ, a_viewDirection, a_tbnTr, a_noise, a_params, a_applyMeshTV, a_meshOffset);
-#	if !BLEND
-		[branch] if (relief.interlayer)
-		{
-			// Lighting.hlsl:2888-2891: light bends at the coat normal.
-			float3 coatNormal = relief.entryNormal;
-			[branch] if (!coatNormalMap)
-			{
-				float4 marchedNormal;
-#		if defined(TERRAIN_VARIATION_MESH)
-				[branch] if (a_applyMeshTV)
-					marchedNormal = StochasticEffectBias(a_normalMap, a_normalSampler, march.uv, a_meshOffset, SharedData::MipBias);
-				else
-#		endif
-					marchedNormal = SAMPLE_MATERIAL(a_normalMap, a_normalSampler, march.uv);
-#		if MODELSPACENORMALS
-				// Lighting.hlsl:1978 swizzles here; the entry normal above does not.
-				marchedNormal.xyz = marchedNormal.xzy;
-#		endif
-				coatNormal = WorldNormal(marchedNormal.xyz, a_tbnTr);
-			}
-			if (dot(a_lightDirection, coatNormal) > 0.0)
-				a_lightDirection = -refract(-a_lightDirection, coatNormal, eta);
-		}
-#	endif
-		relief.uv = march.uv;
-		relief.surfaceHeight = march.surfaceHeight;
-		relief.shadow = SunShadow(march, a_viewZ, a_lightDirection, a_tbnTr, a_noise, a_params, a_applyMeshTV, a_meshOffset);
+		relief.mipLevel = MipLevel(a_uv, g_tPbrDisplacement);
+		relief.uv = ExtendedMaterials::GetParallaxCoords(a_viewZ, a_uv, relief.mipLevel, a_viewDirection, a_tbnTr, a_noise, g_tPbrDisplacement, g_sPbrDisplacement, 0, ExtendedMaterials::HeightSourceMeshParallax, relief.params, a_applyMeshTV, a_meshOffset, relief.surfaceHeight);
+		// Lighting.hlsl:1802-1804: puddles lie flat on the coat.
+		if (relief.interlayer)
+			relief.surfaceHeight.y = 0.0;
 		return relief;
+	}
+
+	// Lighting.hlsl:1691-1693,3001,3013; a_normalSample is taken at a_relief.uv.
+	float SunShadow(Relief a_relief, float3 a_normalSample, float a_viewZ, float3 a_lightDirection, float3x3 a_tbnTr, float a_noise, bool a_applyMeshTV, StochasticOffsets a_meshOffset)
+	{
+		const float shadowQuality = FO4Parallax::ShadowQuality(a_viewZ);
+		[branch] if (!SharedData::extendedMaterialSettings.EnableShadows || shadowQuality <= 0.0) return 1.0;
+#	if !BLEND
+		[branch] if (a_relief.interlayer)
+		{
+#		if MODELSPACENORMALS
+			// Lighting.hlsl:1978 swizzles here; the entry normal does not.
+			a_normalSample = a_normalSample.xzy;
+#		endif
+			// Lighting.hlsl:2888-2891: light bends at the coat normal.
+			const float3 coatNormal = a_relief.coatNormalMap ? a_relief.entryNormal : WorldNormal(a_normalSample, a_tbnTr);
+			if (dot(a_lightDirection, coatNormal) > 0.0)
+				a_lightDirection = -refract(-a_lightDirection, coatNormal, a_relief.eta);
+		}
+#	endif
+		float sh0 = g_tPbrDisplacement.SampleLevel(g_sPbrDisplacement, a_relief.uv, a_relief.mipLevel).r;
+#	if defined(TERRAIN_VARIATION_MESH)
+		[branch] if (a_applyMeshTV)
+			sh0 = StochasticHeightChannel(g_tPbrDisplacement, g_sPbrDisplacement, a_relief.uv, a_relief.mipLevel, 0, a_meshOffset);
+#	endif
+		return ExtendedMaterials::GetParallaxSoftShadowMultiplier(a_relief.uv, a_relief.mipLevel, mul(a_tbnTr, a_lightDirection), sh0, g_tPbrDisplacement, g_sPbrDisplacement, 0, ExtendedMaterials::HeightSourceMeshParallax, shadowQuality, a_noise, a_relief.params, a_applyMeshTV, a_meshOffset);
 	}
 }
 #endif

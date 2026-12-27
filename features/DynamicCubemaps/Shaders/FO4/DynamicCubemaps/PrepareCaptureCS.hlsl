@@ -66,10 +66,12 @@ cbuffer PrepareData : register(b0)
 	// FO4 has no diffuse-only main target; the composite's inputs exclude reflected light.
 	if (depth < 1.0) {
 		float3 diffuse = DiffuseTexture.Load(sampleTexel).rgb + TiledDiffuseTexture.Load(sampleTexel).rgb;
-		radiance = 3.0 * AlbedoTexture.Load(sampleTexel).rgb * diffuse + EmissiveTexture.Load(sampleTexel).rgb;
-		// FO4: Marschner hair keeps its direct light in the specular targets.
 		const float materialClass = MaterialTexture.Load(sampleTexel).w;
-		[branch] if (FO4Hair::IsPixel(materialClass) || TruePBRRecord::IsHairClassTag(materialClass))
+		// FO4: PBR light holds its base color already.
+		const float3 albedo = TruePBRRecord::IsClassTag(materialClass) ? 1.0 : AlbedoTexture.Load(sampleTexel).rgb;
+		radiance = 3.0 * albedo * diffuse + EmissiveTexture.Load(sampleTexel).rgb;
+		// FO4: Marschner hair keeps its direct light in the specular targets.
+		[branch] if (FO4Hair::IsPixel(materialClass))
 			radiance += SpecularTexture.Load(sampleTexel).rgb + TiledSpecularTexture.Load(sampleTexel).rgb;
 	}
 	if (!all(isfinite(position)) || !all(isfinite(radiance)))

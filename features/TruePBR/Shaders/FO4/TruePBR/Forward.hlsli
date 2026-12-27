@@ -58,7 +58,7 @@ namespace TruePBRForward
 		TruePBRRecord::Row row;
 		float2 uv;
 		float4 coatSample;
-		float parallaxShadow;
+		bool marches;
 		bool interlayer;
 		float3 entryNormal;
 		float3 faceNormal;
@@ -72,7 +72,6 @@ namespace TruePBRForward
 		Draw draw = (Draw)0;
 		draw.uv = a_input.texCoord;
 		draw.coatSample = 1.0;
-		draw.parallaxShadow = 1.0;
 		draw.backFace = !a_input.isFrontFace;
 		draw.faceNormal = FO4TruePBR::PBR::GetThinSurfaceFaceNormal(a_input.worldPosition.xyz, a_viewDirection, a_viewDirection);
 		[branch] if (FO4SharedData::EnabledTruePBR != 0 && ForwardLane.y != 0)
@@ -90,15 +89,14 @@ namespace TruePBRForward
 		tbnTr[0] = normalize(tbnTr[0]);
 		tbnTr[1] = normalize(tbnTr[1]);
 		tbnTr[2] = normalize(tbnTr[2]);
-		const bool marches = draw.active && SharedData::extendedMaterialSettings.EnableParallax && (ForwardLane.w & PrepassLaneTexture::Displacement) != 0;
-		const DisplacementParams displacement = FO4Parallax::ObjectParams(a_input.worldPosition.xyz, tbnTr[2], a_viewDirection, marches);
-		[branch] if (marches)
+		draw.marches = draw.active && SharedData::extendedMaterialSettings.EnableParallax && (ForwardLane.w & PrepassLaneTexture::Displacement) != 0;
+		const DisplacementParams displacement = FO4Parallax::ObjectParams(a_input.worldPosition.xyz, tbnTr[2], a_viewDirection, draw.marches);
+		[branch] if (draw.marches)
 		{
 			const float noise = Random::InterleavedGradientNoise(a_input.position.xy, SharedData::FrameCount);
-			const TruePBRParallax::Relief relief = TruePBRParallax::Trace(draw.row, ForwardLane.w, draw.coatSample.w, a_input.texCoord, a_input.worldPosition.w, a_viewDirection, geometryData[0].xyz, tbnTr,
+			const TruePBRParallax::Relief relief = TruePBRParallax::Trace(draw.row, ForwardLane.w, draw.coatSample.w, a_input.texCoord, a_input.worldPosition.w, a_viewDirection, tbnTr,
 				noise, normalTexture, normalSampler, displacement, false, (StochasticOffsets)0);
 			draw.uv = relief.uv;
-			draw.parallaxShadow = relief.shadow;
 			draw.interlayer = relief.interlayer;
 			draw.entryNormal = relief.entryNormal;
 		}
@@ -132,7 +130,7 @@ namespace TruePBRForward
 		{
 			// Lighting.hlsl:2563-2566: this coat map ignores the march.
 			const float2 featureUv = (row.flags & TruePBRRecord::InterlayerParallax) != 0 ? a_input.texCoord : a_draw.uv;
-			TruePBRFeatureBytes::Samples features = TruePBRFeatures::Sample(row, ForwardLane.w, featureUv, a_draw.coatSample, vertexColor, base.baseColor);
+			TruePBRFeatureBytes::Samples features = TruePBRFeatures::Sample(row, ForwardLane.w, featureUv, a_draw.coatSample, vertexColor, base.baseColor, base.roughness);
 			const float3x3 frame = mul(a_viewSpace, a_draw.frame);
 			TruePBRFeatures::Geometry geometry = (TruePBRFeatures::Geometry)0;
 			geometry.normal = FO4GBuffer::EncodeViewNormal(a_normalView);
@@ -159,9 +157,9 @@ namespace TruePBRForward
 
 	float3 AddLight(FO4TruePBR::Surface a_surface, float3 a_normal, float3 a_view, float3 a_light, float3 a_color, float a_detailedShadow, float a_softShadow)
 	{
-		float3 diffuse, unscaled;
-		FO4TruePBR::Direct(a_surface, a_normal, a_view, a_light, a_color, a_detailedShadow, a_softShadow, 1.0, true, diffuse, unscaled);
-		return diffuse * a_surface.material.BaseColor + unscaled;
+		float3 diffuse, specular;
+		FO4TruePBR::DirectLight(a_surface, a_normal, a_view, a_light, a_color, a_detailedShadow, a_softShadow, 1.0, true, diffuse, specular);
+		return diffuse + specular;
 	}
 
 	float3 Emission(Draw a_draw, PSInput a_input)
@@ -186,10 +184,11 @@ namespace TruePBRForward
 		const float3x3 viewSpace = TruePBRGlint::Basis(-a_viewDirection);
 		const float3 normalView = normalize(mul(viewSpace, normal));
 		const float3 view = float3(0.0, 0.0, -1.0);
-		const FO4TruePBR::Surface surface = MakeSurface(a_draw, a_input, viewSpace, normal, normalView, a_baseSample, a_rmaosSample);
+		FO4TruePBR::Surface surface = MakeSurface(a_draw, a_input, viewSpace, normal, normalView, a_baseSample, a_rmaosSample);
+		FO4TruePBR::Prepare(surface, normalView, view);
 
 		const float shadow = FO4TruePBR::FoliageSunShadow(surface, a_shadow, 1.0);
-		float3 color = AddLight(surface, normalView, view, mul(viewSpace, geometryData[0].xyz), geometryData[1].xyz, shadow * a_draw.parallaxShadow, shadow);
+		float3 color = AddLight(surface, normalView, view, mul(viewSpace, geometryData[0].xyz), geometryData[1].xyz, shadow, shadow);
 		const uint lights = min(uint(max(PointLightColor[0].w, 0.0)), 6u);
 		for (uint i = 0; i < lights; ++i) {
 			const float3 toLight = PointLightPosition[i].xyz - a_input.worldPosition.xyz;
