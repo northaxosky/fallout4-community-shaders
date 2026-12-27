@@ -1,6 +1,7 @@
 #include "World/WeatherControl.h"
 
 #include "Log.h"
+#include "World/FormKey.h"
 #include "World/Weather.h"
 
 #include "RE/B/BSMultiBoundNode.h"
@@ -130,7 +131,7 @@ namespace cs::engine
 		// Retarget the lock so upkeep enforces the new choice.
 		if (GetLockedWeather())
 			LockWeather(a_weather);
-		L->info("Changed weather to {}", DescribeWeather(a_weather));
+		L->info("Changed weather to {}", DescribeForm(a_weather));
 	}
 
 	void ResetWeather()
@@ -149,7 +150,7 @@ namespace cs::engine
 			g_regionBeforeLock = sky->currentRegion;
 		g_lockedWeather.store(a_weather, std::memory_order_release);
 		MaintainWeatherLock();
-		L->info("Weather locked: {}", DescribeWeather(a_weather));
+		L->info("Weather locked: {}", DescribeForm(a_weather));
 	}
 
 	void UnlockWeather()
@@ -165,7 +166,7 @@ namespace cs::engine
 			sky->currentRegion = g_regionBeforeLock;
 		}
 		g_regionBeforeLock = nullptr;
-		L->info("Weather unlocked: {}", DescribeWeather(locked));
+		L->info("Weather unlocked: {}", DescribeForm(locked));
 	}
 
 	RE::TESWeather* GetLockedWeather() noexcept

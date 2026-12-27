@@ -58,7 +58,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Screen Space Shadows** | Contact shadows and finer shadow detail. |
 | **Terrain Shadows** | Long-range shadows from terrain. |
 | **Sky Sync** | Sun, moon and godray lighting follow the bodies in the sky, with an optional alternate sun path. |
-| **Interior Sun** | Interiors flagged for sunlight shadows get two-sided sun shadow casters, their own shadow distance, and sunlight that reaches the player in enemy detection. |
+| **Interior Sun** | Sun light and shadows in interiors, switched on and balanced against lamps per room. |
 | **Cloud Shadows** | Shadows from clouds that move across the landscape and water. |
 | **Volumetric Shadows** | Blurred sun shadow maps that soften the sun's soft, rim, and back lighting and shadow the sun on water and effects. |
 | **Terrain Variation** | Stochastic terrain texture sampling to reduce tiling, including LOD terrain and landscape-textured meshes. |
@@ -83,7 +83,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **HDR Display** | HDR10 output with configurable paper white and peak brightness; needs borderless windowed mode and Windows HDR on at launch. |
 | **Screenshot** | PNG and HDR PNG captures with optional aspect-ratio crops, interface-free capture and copy to clipboard. |
 | **Performance Overlay** | FPS, frame-time, and latency graphs, plus per-feature GPU timings. |
-| **CS Editor** | Weather picker, weather lock, time controls, and per-weather feature overrides. |
+| **CS Editor** | Weather picker, weather lock, time controls, and feature overrides per weather and interior. |
 | **RenderDoc** | In-game frame capture for debugging. |
 | **Remote Control** | Drives Community Shaders from AI assistants and scripts through the [DevBench](https://github.com/northaxosky/bethesda-devbench) plugin. |
 

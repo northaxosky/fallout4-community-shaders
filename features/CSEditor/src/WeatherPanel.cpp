@@ -5,10 +5,11 @@
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "World/EditorIDs.h"
+#include "World/FormKey.h"
+#include "World/FormProfiles.h"
 #include "World/GameTime.h"
 #include "World/Weather.h"
 #include "World/WeatherControl.h"
-#include "World/WeatherProfiles.h"
 
 #include "RE/B/BGSShaderParticleGeometryData.h"
 #include "RE/P/PlayerCharacter.h"
@@ -118,7 +119,7 @@ namespace cs::features::cs_editor
 		{
 			if (!a_weather)
 				return "None";
-			return std::format("{} [{}]", engine::DescribeWeather(a_weather), FlagNames(*a_weather));
+			return std::format("{} [{}]", engine::DescribeForm(a_weather), FlagNames(*a_weather));
 		}
 
 		bool MatchesSearch(std::string_view a_text, std::string_view a_search)
@@ -238,7 +239,7 @@ namespace cs::features::cs_editor
 
 		bool HasCustomSettings(const RE::TESWeather* a_weather)
 		{
-			const auto key = engine::WeatherKey(a_weather);
+			const auto key = engine::FormKey(a_weather);
 			return !key.empty() && std::ranges::any_of(FeatureManager::Get().GetAll(), [&](Feature* a_feature) {
 				const auto* profiles = a_feature->GetWeatherProfiles();
 				return profiles && profiles->IsActive(key);
@@ -301,13 +302,13 @@ namespace cs::features::cs_editor
 		} else {
 			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusDisable), "Using Default Settings");
 		}
-		dmui::ui::Text("Current Weather: %s", engine::DescribeWeather(current).c_str());
+		dmui::ui::Text("Current Weather: %s", engine::DescribeForm(current).c_str());
 
 		const float pct = std::clamp(a_sky.currentWeatherPct, 0.0f, 1.0f);
 		const bool transitioning = a_sky.lastWeather && pct < 1.0f;
 		// Always reserve space for transition info to prevent UI shifting.
 		if (transitioning)
-			dmui::ui::Text("Transitioning From: %s", engine::DescribeWeather(a_sky.lastWeather).c_str());
+			dmui::ui::Text("Transitioning From: %s", engine::DescribeForm(a_sky.lastWeather).c_str());
 		else
 			dmui::ui::Text("Transitioning From: No Transition");
 
@@ -411,7 +412,7 @@ namespace cs::features::cs_editor
 		for (auto* weather : _filtered) {
 			const auto label = FormatWeather(weather);
 			// Filter by editor ID and form ID only, not classification tags.
-			if (!MatchesSearch(engine::DescribeWeather(weather), _search) &&
+			if (!MatchesSearch(engine::DescribeForm(weather), _search) &&
 				!MatchesSearch(std::format("{:08X}", weather->GetFormID()), _search))
 				continue;
 			const bool isSelected = weather == _selected;

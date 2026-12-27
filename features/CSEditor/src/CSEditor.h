@@ -2,7 +2,7 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
-#include "WeatherOverrideEditor.h"
+#include "OverrideEditor.h"
 #include "WeatherPanel.h"
 
 namespace cs::features
@@ -15,7 +15,7 @@ namespace cs::features
 
 		std::string_view GetName() const override { return "CSEditor"; }
 		std::string_view GetDisplayName() const override { return "CS Editor"; }
-		std::string GetFeatureSummary() const override { return "Weather picker, time controls and per-weather feature overrides."; }
+		std::string GetFeatureSummary() const override { return "Weather picker, time controls and feature overrides per weather and interior."; }
 		bool SupportsEnableToggle() const override { return false; }
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
 
@@ -26,6 +26,9 @@ namespace cs::features
 
 	private:
 		cs_editor::WeatherPanel _weather;
-		cs_editor::WeatherOverrideEditor _overrides;
+		cs_editor::OverrideEditor _weatherOverrides{ { "cs-editor-overrides", "Weather Overrides", "weather",
+			"Overrides apply live and blend with the weather transition.", &Feature::GetWeatherProfiles } };
+		cs_editor::OverrideEditor _cellOverrides{ { "cs-editor-cell-overrides", "Interior Overrides", "interior",
+			"Overrides apply while you are in this interior.", &Feature::GetCellProfiles } };
 	};
 }

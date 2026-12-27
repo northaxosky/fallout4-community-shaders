@@ -1,11 +1,13 @@
 #include "InteriorSun.h"
 
 #include "Log.h"
+#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderObservers.h"
+#include "World/FormKey.h"
 #include "World/Sky.h"
 
 #include "RE/B/BSGraphics.h"
@@ -40,6 +42,28 @@ namespace cs::features
 			static bool thunk(RE::TESObjectREFR* a_ref)
 			{
 				return func(a_ref) || InteriorSun::GetSingleton()->IsPlayerInInteriorWithSun(a_ref);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// The flags must be set before the engine reads them for sky mode and lights.
+		struct LoadInterior
+		{
+			static void thunk(RE::TES* a_tes, RE::TESObjectCELL* a_cell, const RE::NiPoint3* a_position)
+			{
+				if (a_tes->interiorCell != a_cell)
+					InteriorSun::GetSingleton()->OnInteriorChanging(a_cell);
+				func(a_tes, a_cell, a_position);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		struct LeaveInterior
+		{
+			static void thunk(RE::TES* a_tes, const RE::NiPoint3* a_position)
+			{
+				InteriorSun::GetSingleton()->OnInteriorChanging(nullptr);
+				func(a_tes, a_position);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -81,6 +105,11 @@ namespace cs::features
 		return &instance;
 	}
 
+	bool InteriorSun::Configure(const toml::table& a_config, std::string& a_error)
+	{
+		return _live.Configure(a_config, a_error) && _cells.Configure(a_config.get("cell"), a_error);
+	}
+
 	void InteriorSun::Load()
 	{
 		// FO4: utility SetupGeometry stands in for RenderPassImmediately.
@@ -105,6 +134,8 @@ namespace cs::features
 			FailLoad("Interior Sun light-value patch failed: " + error);
 			return;
 		}
+		stl::detour_thunk<LoadInterior>(RE::ID::TES::LoadInterior);
+		stl::detour_thunk<LeaveInterior>(RE::ID::TES::LeaveInterior);
 		Log()->info("Installed hooks");
 	}
 
@@ -114,7 +145,36 @@ namespace cs::features
 		const auto* cell = tes ? tes->interiorCell : nullptr;
 		// Prepass also runs while disabled, so it restores the distance then.
 		_interiorWithSun = IsEnabled() && cell && engine::InteriorRendersSunShadows(*cell);
+		_cellSettings = _interiorWithSun ? _cells.Overlay(_settings, engine::FormKey(cell)) : _settings;
 		SetShadowDistance(_interiorWithSun);
+		_lighting.Apply(!_interiorWithSun ? interior_sun::RoomLighting::Scales{} :
+											interior_sun::RoomLighting::Scales{
+												.sun = _cellSettings.GlobalDirectionalIntensity * _cellSettings.InteriorDirectionalIntensity,
+												.ambient = _cellSettings.ambientMult,
+												.lamps = _cellSettings.pointLightMult });
+	}
+
+	void InteriorSun::OnInteriorChanging(RE::TESObjectCELL* a_next)
+	{
+		_lighting.RestoreLamps();
+		if (a_next)
+			SetSunlightFlags(*a_next);
+	}
+
+	void InteriorSun::SetSunlightFlags(RE::TESObjectCELL& a_cell)
+	{
+		using Flag = RE::TESObjectCELL::Flag;
+		const auto stock = _stockCellFlags.find(a_cell.GetFormID());
+		const bool lit = IsEnabled() && _cells.Overlay(_settings, engine::FormKey(&a_cell)).sunlight_shadows;
+		if (lit && stock == _stockCellFlags.end()) {
+			_stockCellFlags.emplace(a_cell.GetFormID(), static_cast<std::uint32_t>(a_cell.cellFlags.underlying()));
+			a_cell.cellFlags.set(Flag::kShowSky, Flag::kUseSkyLighting, Flag::kSunlightShadows);
+			// Distant LOD Only hands the room a fixed local sun.
+			a_cell.cellFlags.reset(Flag::kDistantLODOnly);
+		} else if (!lit && stock != _stockCellFlags.end()) {
+			a_cell.cellFlags = static_cast<Flag>(stock->second);
+			_stockCellFlags.erase(stock);
+		}
 	}
 
 	// FO4: no interior distance setting; sun interiors swap the cached one.
@@ -124,7 +184,7 @@ namespace cs::features
 		if (a_interiorWithSun) {
 			if (!_engineShadowDistance)
 				_engineShadowDistance = distance;
-			distance = _settings.InteriorShadowDistance;
+			distance = _cellSettings.InteriorShadowDistance;
 		} else if (_engineShadowDistance) {
 			distance = *std::exchange(_engineShadowDistance, std::nullopt);
 		}
@@ -194,6 +254,12 @@ namespace cs::features
 		const auto field = edit.Bind(_live);
 		field(&Settings::ForceDoubleSidedRendering);
 		field(&Settings::InteriorShadowDistance, { .format = "%.0f" });
+		if (const ui::Section section{ "interior-sun-light-intensity", "Light Intensity" }; section) {
+			field(&Settings::GlobalDirectionalIntensity, { .format = "%.2fx" });
+			field(&Settings::InteriorDirectionalIntensity, { .format = "%.2fx" });
+			field(&Settings::ambientMult, { .format = "%.2f" });
+			field(&Settings::pointLightMult, { .format = "%.2f" });
+		}
 	}
 
 	namespace

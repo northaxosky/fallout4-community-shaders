@@ -41,7 +41,7 @@ namespace cs
 		struct ShaderOwnershipConfig;
 	}
 
-	namespace weather
+	namespace profiles
 	{
 		class Profiles;
 	}
@@ -142,7 +142,9 @@ namespace cs
 		}
 
 		// Per-weather overrides from the `weather` table; null when absent.
-		virtual weather::Profiles* GetWeatherProfiles() { return nullptr; }
+		virtual profiles::Profiles* GetWeatherProfiles() { return nullptr; }
+		// Per-interior overrides from the `cell` table; null when absent.
+		virtual profiles::Profiles* GetCellProfiles() { return nullptr; }
 
 		virtual bool ProducesTelemetry() const { return false; }
 		// Telemetry must read only cached or atomic state.

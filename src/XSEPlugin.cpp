@@ -18,7 +18,7 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
-#include "World/WeatherProfiles.h"
+#include "World/FormProfiles.h"
 
 namespace
 {
@@ -79,10 +79,14 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::log::AttachToDefaultLogger();
 	auto registry = cs::settings::BuildCoreRegistry();
 	for (auto* feature : cs::FeatureManager::Get().GetRegisteredFeatures()) {
-		const auto* weather = feature->GetWeatherProfiles();
+		std::vector<cs::settings::OverrideTable> overrides;
+		for (const auto* profiles : { feature->GetWeatherProfiles(), feature->GetCellProfiles() }) {
+			if (profiles)
+				overrides.push_back({ profiles->Table(), profiles->Entry() });
+		}
 		cs::settings::AddFeatureSections(
 			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->DefaultLoaded(),
-			weather ? weather->Entry() : cs::settings::SchemaView{},
+			std::move(overrides),
 			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
 	}
 	const auto config = cs::feature_config::Initialize(std::move(registry));

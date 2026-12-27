@@ -9,4 +9,9 @@
 | Forced | `fInteriorShadowDistance` | The cached sun shadow distance is replaced while the player is in a sun interior | FO4 has no interior shadow distance setting |
 | Forced | Sun interiors pass the light-value worldspace check | The player's light value treats sun interiors as exteriors, including the exterior light-level offset | FO4 gates the sun raycast on the exterior detection check |
 | N/A | Volumetric Lighting turns on in sun interiors | | FO4 has no upstream Volumetric Lighting |
+| Divergence | Mods set the sunlight cell flag | A per-interior `sunlight_shadows` override sets the native flags as the room loads | No vanilla FO4 interior has Sunlight Shadows |
+| Divergence | Room light and lamps scale through Linear Lighting's `ambientMult` and `pointLightMult` | Same settings here, for sun interiors only; lights carried by actors keep their strength | Linear Lighting is N/A; FO4 lamps outshine the sun |
+| Forced | Intensities multiply the light colors in the shared constant buffer | The engine's HDR sunlight scale, ambient transform and light dimmers are scaled | Stock and injected FO4 light passes read those values directly |
+| Forced | Light multipliers change rendering only | `pointLightMult` also scales the lamp light that stealth detection reads | FO4 detection and rendering share the light dimmer |
+| Pending | Volumetric intensities, Window Glow Multiplier, mapped windows and detected openings | Not ported | |
 | Pending | Physical Sky's force-all-interiors setting enables the feature | | Physical Sky is not ported |

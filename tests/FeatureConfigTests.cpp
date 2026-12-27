@@ -92,10 +92,16 @@ namespace
 			return a_key != "ImageBasedLighting";
 		};
 		const cs::weather::VariableRegistry iblWeather{ image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables };
+		const cs::profiles::Registry interiorCells{ "cell", interior_sun::kCellSchema, interior_sun::kCellVariables, interior_sun::kShippedCells };
 		for (const auto& [key, schema] : features) {
+			std::vector<OverrideTable> overrides;
+			if (std::string_view(key) == "ImageBasedLighting")
+				overrides.push_back({ iblWeather.Table(), iblWeather.Entry() });
+			if (std::string_view(key) == "InteriorSun")
+				overrides.push_back({ interiorCells.Table(), interiorCells.Entry() });
 			AddFeatureSections(
 				registry, key, schema, std::string_view(key) == "ShaderFixes" || std::string_view(key) == "InteriorSun",
-				std::string_view(key) == "ImageBasedLighting" ? iblWeather.Entry() : SchemaView{},
+				std::move(overrides),
 				enabledDefault(key));
 		}
 		return registry;
@@ -255,6 +261,28 @@ namespace
 
 		CHECK(reloaded.Set("0x2a~dlccoast.esm", nullptr, error));
 		CHECK(!reloaded.Get("0x2a~dlccoast.esm"));
+	}
+
+	// Only changed entries are saved; clearing one restores the shipped entry.
+	void TestShippedProfiles(const Registry& a_registry, const std::filesystem::path& a_path)
+	{
+		namespace sun = cs::features::interior_sun;
+		using Profiles = cs::profiles::Registry<std::remove_cv_t<decltype(sun::kCellSchema)>>;
+		std::string error;
+		CHECK(Profiles("cell", sun::kCellSchema, sun::kCellVariables, sun::kShippedCells).Configure(nullptr, error));
+
+		constexpr std::string_view shipped = "\"0x1~fallout4.esm\" = { __enabled = true, ambientMult = 0.5 }\n\"0x2~fallout4.esm\" = { __enabled = true, ambientMult = 0.25 }\n";
+		WriteFile(a_path, "[features.InteriorSun.cell]\n\"0x2~Fallout4.esm\" = { __enabled = false, ambientMult = 0.25 }\n");
+		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		Profiles cells{ "cell", sun::kCellSchema, sun::kCellVariables, shipped };
+		CHECK(cells.Configure(LoadFile(a_path).table["features"]["InteriorSun"]["cell"].node(), error));
+		const sun::Settings base;
+		CHECK(cells.Overlay(base, "0x1~fallout4.esm").ambientMult == 0.5f);
+		CHECK(cells.Overlay(base, "0x2~fallout4.esm").ambientMult == base.ambientMult);
+		const auto stored = cells.Serialize();
+		CHECK(stored.size() == 1 && stored.contains("0x2~fallout4.esm"));
+		CHECK(cells.Set("0x2~fallout4.esm", nullptr, error));
+		CHECK(cells.Overlay(base, "0x2~fallout4.esm").ambientMult == 0.25f && cells.Serialize().empty());
 	}
 
 	void TestInvalidDocument(const Registry& a_registry, const std::filesystem::path& a_path)
@@ -446,6 +474,7 @@ int main()
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestWeatherProfiles(registry, directory / "weather.toml");
+		TestShippedProfiles(registry, directory / "cells.toml");
 		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
 	} catch (const std::exception& error) {

@@ -1,11 +1,11 @@
-#include "WeatherOverrideEditor.h"
+#include "OverrideEditor.h"
 
 #include "Feature.h"
 #include "Menu/Menu.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
-#include "World/Weather.h"
-#include "World/WeatherProfiles.h"
+#include "World/FormKey.h"
+#include "World/FormProfiles.h"
 
 #include <DearModdingUI/UI.h>
 #include <DearModdingUI/UI/Colors.h>
@@ -59,49 +59,49 @@ namespace cs::features::cs_editor
 		}
 	}
 
-	void WeatherOverrideEditor::Draw(const RE::TESWeather* a_weather)
+	void OverrideEditor::Draw(const RE::TESForm* a_form)
 	{
-		const ui::Section section{ "cs-editor-overrides", "Weather Overrides" };
+		const ui::Section section{ _scope.id, _scope.title };
 		if (!section)
 			return;
-		const auto key = engine::WeatherKey(a_weather);
+		const auto key = engine::FormKey(a_form);
 		if (key.empty()) {
-			dmui::ui::TextDisabled("No weather selected, or the weather has no source plugin.");
+			dmui::ui::TextDisabled("No %s selected, or the %s has no source plugin.", _scope.noun, _scope.noun);
 			return;
 		}
-		dmui::ui::Text("Editing: %s", engine::DescribeWeather(a_weather).c_str());
-		dmui::ui::TextDisabled("Overrides apply live and blend with the weather transition.");
+		dmui::ui::Text("Editing: %s", engine::DescribeForm(a_form).c_str());
+		dmui::ui::TextDisabled("%s", _scope.hint);
 		if (!_error.empty()) {
 			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", _error.c_str());
 		}
 
 		for (auto* feature : FeatureManager::Get().GetAll()) {
-			auto* profiles = feature->GetWeatherProfiles();
-			if (!profiles)
+			auto* overrides = (feature->*_scope.profiles)();
+			if (!overrides)
 				continue;
-			const auto variables = profiles->Variables();
-			auto profile = profiles->Get(key).value_or(toml::table{ { weather::kEnabledKey, false } });
+			const auto variables = overrides->Variables();
+			auto profile = overrides->Get(key).value_or(toml::table{ { profiles::kEnabledKey, false } });
 			std::size_t overridden = 0;
 			for (const auto& variable : variables)
 				overridden += profile.contains(variable.key);
 
-			const auto id = std::format("cs-editor-overrides-{}", feature->GetName());
+			const auto id = std::format("{}-{}", _scope.id, feature->GetName());
 			const ui::Section featureSection{ id.c_str(), std::string(feature->GetDisplayName()).c_str(),
 				ui::Collapsible{ .count = overridden, .framed = false } };
 			if (!featureSection)
 				continue;
 			bool changed = false, completed = false;
-			bool enabled = profile[weather::kEnabledKey].value_or(false);
-			if (ui::EditSetting({ id + "-enabled", { .label = "Enable overrides for this weather" } }, enabled, false).changed) {
-				profile.insert_or_assign(weather::kEnabledKey, enabled);
+			bool enabled = profile[profiles::kEnabledKey].value_or(false);
+			if (ui::EditSetting({ id + "-enabled", { .label = std::format("Enable overrides for this {}", _scope.noun) } }, enabled, false).changed) {
+				profile.insert_or_assign(profiles::kEnabledKey, enabled);
 				changed = completed = true;
 			}
 			bool clear = false;
 			{
-				const bool exists = profiles->Get(key).has_value();
+				const bool exists = overrides->Get(key).has_value();
 				const dmui::DisabledScope disabled{ !exists };
 				clear = ui::DrawActionField(
-					{ id + "-clear", { .label = "Clear overrides", .help = "Removes every override for this weather." } },
+					{ id + "-clear", { .label = "Clear overrides", .help = std::format("Removes every override for this {}.", _scope.noun) } },
 					[](const char* a_label) {
 						const bool pressed = dmui::ui::Button(std::format("Clear{}", a_label).c_str());
 						return ui::EditResult{ pressed, pressed };
@@ -124,7 +124,7 @@ namespace cs::features::cs_editor
 					active,
 					[&](const char*) {
 						toggled = dmui::ui::Checkbox(("##override-" + variable.key).c_str(), &active);
-						ui::Tooltip("Override %s for this weather", variable.key.c_str());
+						ui::Tooltip("Override %s for this %s", variable.key.c_str(), _scope.noun);
 						dmui::ui::SameLine();
 						const dmui::DisabledScope disabled{ !active };
 						return EditValue(variable, value);
@@ -146,7 +146,7 @@ namespace cs::features::cs_editor
 			const auto name = feature->GetName();
 			if (changed || clear) {
 				std::string error;
-				if (!profiles->Set(key, clear ? nullptr : &profile, error)) {
+				if (!overrides->Set(key, clear ? nullptr : &profile, error)) {
 					_error = std::format("{}: {}", feature->GetDisplayName(), error);
 					continue;
 				}
@@ -156,7 +156,7 @@ namespace cs::features::cs_editor
 			// A released slider completes on a later frame than its last change.
 			if (!(completed || clear) || !_unsaved.contains(name))
 				continue;
-			if (const auto saved = weather::Save(feature->GetConfigKey(), *profiles); saved)
+			if (const auto saved = profiles::Save(feature->GetConfigKey(), *overrides); saved)
 				_unsaved.erase(_unsaved.find(name));
 			else
 				Menu::ShowToast(saved.error, 6.0, DMUI_STATUS_SEVERITY_ERROR, std::string(feature->GetDisplayName()));

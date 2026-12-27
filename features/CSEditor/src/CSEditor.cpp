@@ -7,6 +7,8 @@
 #include "World/WeatherControl.h"
 
 #include "RE/S/Sky.h"
+#include "RE/T/TES.h"
+#include "RE/T/TESObjectCELL.h"
 
 #include <DearModdingUI/UI.h>
 #include <DearModdingUI/UI/Colors.h>
@@ -45,6 +47,9 @@ namespace cs::features
 		if (const ui::Section section{ "cs-editor-time", "Time" }; section)
 			_weather.DrawTimeControls();
 
+		if (const auto* tes = RE::TES::GetSingleton(); tes && tes->interiorCell)
+			_cellOverrides.Draw(tes->interiorCell);
+
 		auto* sky = RE::Sky::GetSingleton();
 		if (!sky) {
 			showError("Sky not available");
@@ -63,7 +68,7 @@ namespace cs::features
 			_weather.DrawControls(*sky);
 		if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
 			_weather.DrawInformation(*sky);
-		_overrides.Draw(_weather.GetTargetWeather(*sky));
+		_weatherOverrides.Draw(_weather.GetTargetWeather(*sky));
 	}
 
 	namespace
