@@ -525,8 +525,11 @@ target("ShaderCacheTests", function()
     set_default(false)
     set_group("unit")
     add_deps("ShaderTestSupport")
-    add_files("tests/ShaderCacheTests.cpp", "src/Render/ShaderVariantCompilation.cpp")
-    add_syslinks("d3d11")
+    add_files("tests/ShaderCacheTests.cpp", "src/Render/ShaderVariantCompilation.cpp", "src/Render/ShaderVariantRecipe.cpp",
+              "src/Render/Annotation.cpp", "features/PostProcessing/src/DepthOfFieldShaders.cpp")
+    add_includedirs("features/PostProcessing/src")
+    add_defines("NOMINMAX")
+    add_syslinks("d3d11", "dxguid")
     add_tests("ShaderCache")
 end)
 
