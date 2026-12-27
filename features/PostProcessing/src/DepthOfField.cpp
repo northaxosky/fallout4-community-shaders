@@ -7,44 +7,16 @@
 #include "Render/RenderExtents.h"
 #include "Render/RendererContext.h"
 #include "Render/SubstrateSlots.h"
-#include "Utils/CSUtil.h"
 
 #include <cmath>
+#include <exception>
 #include <numbers>
-#include <stdexcept>
 
 namespace cs::features::post_processing
 {
-	DepthOfField::DepthOfField()
+	DepthOfField::DepthOfField(ID3D11Device* device) :
+		_shaders(device, engine::GetShaderVariantCompilationCache(device))
 	{
-		const auto compile = [](const char* entry, const char* rings = nullptr) {
-			util::ShaderDefines defines;
-			if (rings)
-				defines.emplace_back("GATHER_RING_COUNT", rings);
-			auto shader = util::CompileShaderAs<ID3D11ComputeShader>(L"Data\\Shaders\\PostProcessing\\DoF\\dof.cs.hlsl", defines, entry);
-			if (!shader)
-				throw std::runtime_error(std::format("Could not compile {}", entry));
-			render::annotation::SetName(shader.get(), entry);
-			return shader;
-		};
-		_circle = compile("CS_CalculateCoC");
-		_down = compile("CS_Downsample");
-		_legacyDown = compile("CS_DownsampleLegacy");
-		_reduce = compile("CS_ReduceColorCoC");
-		_reduceColor = compile("CS_ReduceColor");
-		_flatten = compile("CS_CoCTileFlatten");
-		_horizontal = compile("CS_CoCTileDilateH");
-		_vertical = compile("CS_CoCTileDilateV");
-		_farBlur = compile("CS_FarBlur");
-		_nearBlur = compile("CS_NearBlur");
-		_farGather = { compile("CS_FarGather", "4"), compile("CS_FarGather", "5") };
-		_nearGather = { compile("CS_NearGather", "4"), compile("CS_NearGather", "5") };
-		_postfilter = compile("CS_GatherPostfilter");
-		_combine = compile("CS_Combiner");
-		_smooth = compile("CS_PostSmoothing1");
-		_finish = compile("CS_PostSmoothing2AndFocusing");
-		winrt::com_ptr<ID3D11Device> device;
-		_circle->GetDevice(device.put());
 		D3D11_SAMPLER_DESC desc{};
 		desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
 		desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR;
@@ -176,6 +148,9 @@ namespace cs::features::post_processing
 
 		const bool adaptive = s.UseAdaptiveGather;
 		const bool smooth = s.PostBlurSmoothing >= 0.01f;
+		const auto* kernels = _shaders.Resolve(adaptive, s.GatherQuality, smooth);
+		if (!kernels)
+			return scene;
 		Resize(w, h, adaptive, smooth);
 		static const std::filesystem::path shaders{ "Data/Shaders" };
 		bool changed = false;
@@ -213,7 +188,7 @@ namespace cs::features::post_processing
 		// above t7 and clears the read and write views between dependent dispatches.
 		ID3D11ShaderResourceView* inputs[20]{};
 		ID3D11UnorderedAccessView* outputs[4]{};
-		const auto run = [&](const Shader& shader, const Texture& target, std::string_view name, UINT slot = 0) {
+		const auto run = [&](const DepthOfFieldShaders::Shader& shader, const Texture& target, std::string_view name, UINT slot = 0) {
 			outputs[slot] = target->uav.get();
 			passes.Run(shader.get(), inputs, outputs, target->desc.Width, target->desc.Height, 8, name);
 			std::ranges::fill(inputs, nullptr);
@@ -222,11 +197,11 @@ namespace cs::features::post_processing
 		inputs[0] = scene;
 		inputs[1] = focus;
 		inputs[2] = depth;
-		run(_circle, _fullCoC, "DoF::CoC", 2);
+		run(kernels->circle, _fullCoC, "DoF::CoC", 2);
 		inputs[0] = scene;
 		inputs[3] = _fullCoC->srv.get();
 		outputs[2] = _halfCoC->uav.get();
-		run(adaptive ? _down : _legacyDown, _pre, "DoF::Downsample");
+		run(kernels->down, _pre, "DoF::Downsample");
 		const auto reduce = [&](bool nearLayer) {
 			for (size_t i = 0; i < _colors.size(); ++i) {
 				inputs[0] = (i ? _colors[i - 1] : nearLayer ? _far :
@@ -236,17 +211,17 @@ namespace cs::features::post_processing
 					inputs[18] = (i ? _circles[i - 1] : _halfCoC)->srv.get();
 					outputs[2] = _circles[i]->uav.get();
 				}
-				run(nearLayer ? _reduceColor : _reduce, _colors[i], "DoF::Reduce");
+				run(nearLayer ? kernels->reduceColor : kernels->reduce, _colors[i], "DoF::Reduce");
 			}
 		};
 		if (adaptive)
 			reduce(false);
 		inputs[3] = _fullCoC->srv.get();
-		run(_flatten, _tile, "DoF::Tile", 3);
+		run(kernels->flatten, _tile, "DoF::Tile", 3);
 		inputs[10] = _tile->srv.get();
-		run(_horizontal, _temp, "DoF::Horizontal", 3);
+		run(kernels->horizontal, _temp, "DoF::Horizontal", 3);
 		inputs[10] = _temp->srv.get();
-		run(_vertical, _dilated, "DoF::Vertical", 3);
+		run(kernels->vertical, _dilated, "DoF::Vertical", 3);
 
 		const auto gather = [&](bool nearLayer) {
 			inputs[0] = (nearLayer ? _far : _pre)->srv.get();
@@ -260,8 +235,7 @@ namespace cs::features::post_processing
 				}
 				inputs[19] = _samples.SRV();
 			}
-			const auto& shader = nearLayer ? (adaptive ? _nearGather[s.GatherQuality] : _nearBlur) :
-			                                 (adaptive ? _farGather[s.GatherQuality] : _farBlur);
+			const auto& shader = nearLayer ? kernels->nearLayer : kernels->farLayer;
 			run(shader, nearLayer ? _near : _far, nearLayer ? "DoF::Near" : "DoF::Far");
 		};
 		gather(false);
@@ -271,20 +245,20 @@ namespace cs::features::post_processing
 		inputs[0] = _far->srv.get();
 		inputs[6] = _near->srv.get();
 		outputs[3] = _pre->uav.get();
-		run(_postfilter, _filtered, "DoF::Postfilter");
+		run(kernels->postfilter, _filtered, "DoF::Postfilter");
 		inputs[0] = scene;
 		inputs[3] = _fullCoC->srv.get();
 		inputs[5] = _filtered->srv.get();
 		inputs[6] = _pre->srv.get();
-		run(_combine, smooth ? _combined : _output, "DoF::Combine");
+		run(kernels->combine, smooth ? _combined : _output, "DoF::Combine");
 		if (smooth) {
 			inputs[0] = _combined->srv.get();
 			inputs[3] = _fullCoC->srv.get();
-			run(_smooth, _smoothed, "DoF::Smooth");
+			run(kernels->smooth, _smoothed, "DoF::Smooth");
 			inputs[0] = _combined->srv.get();
 			inputs[3] = _fullCoC->srv.get();
 			inputs[7] = _smoothed->srv.get();
-			run(_finish, _output, "DoF::Finish");
+			run(kernels->finish, _output, "DoF::Finish");
 		}
 		return _output->srv.get();
 	}

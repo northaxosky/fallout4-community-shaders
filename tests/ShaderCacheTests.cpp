@@ -6,7 +6,9 @@
 #include <d3d11.h>
 
 #include "Check.h"
+#include "DepthOfFieldShaders.h"
 #include "Render/ShaderVariantCompilation.h"
+#include "Render/ShaderVariantRecipe.h"
 #include "Utils/ShaderCache/CacheRecord.h"
 #include "Utils/ShaderCache/CacheStorage.h"
 #include "Utils/ShaderCache/CompilerIdentity.h"
@@ -377,7 +379,8 @@ float4 main() : SV_Target { return Wrapped() * 0.5; }
 		void WaitEntered()
 		{
 			std::unique_lock lock(_mutex);
-			_condition.wait(lock, [&] { return _entered; });
+			if (!_condition.wait_for(lock, std::chrono::seconds(10), [&] { return _entered; }))
+				FAIL("compiler did not reach the gate");
 		}
 
 		void Release()
@@ -549,6 +552,127 @@ float4 main() : SV_Target { return Wrapped() * 0.5; }
 			"shutdown must wait for the in-flight worker and drop its result");
 	}
 
+	void TestDepthOfFieldShaders()
+	{
+		using namespace cs::engine;
+		using cs::features::post_processing::DepthOfFieldShaders;
+		auto device = CreateWarpDevice();
+		winrt::com_ptr<ID3DBlob> code;
+		constexpr char source[] = "[numthreads(1,1,1)] void main() {}";
+		if (!device || FAILED(D3DCompile(source, sizeof(source) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0", 0, 0, code.put(), nullptr))) {
+			FAIL("could not prepare WARP compute shader");
+			return;
+		}
+
+		CompilerGate gate;
+		CompilerGate restart;
+		std::atomic<std::uint64_t> blockedGeneration{ 0 };
+		std::vector<ShaderVariantCompilationRequest> requests;
+		std::atomic_bool rejectFive{ false };
+		auto cache = CreateAsyncShaderVariantCompilationCache([&](ShaderVariantCompilationRequest request) {
+			gate.Enter();
+			if (request.sourceGeneration == blockedGeneration.load())
+				restart.Enter();
+			requests.push_back(request);
+			ShaderVariantCompilationOutput output;
+			if (rejectFive && request.entryPoint == "CS_NearGather" && request.defines.back().second == "5")
+				return output;
+			winrt::com_ptr<ID3D11ComputeShader> shader;
+			if (SUCCEEDED(request.device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.put())))
+				shader->QueryInterface(IID_PPV_ARGS(output.shader.put()));
+			return output;
+		});
+		const auto settle = [] {
+			const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (GetShaderCompileBatch().active && std::chrono::steady_clock::now() < end)
+				std::this_thread::yield();
+			if (GetShaderCompileBatch().active) {
+				FAIL("shader workers did not settle");
+				return false;
+			}
+			return true;
+		};
+
+		{
+			DepthOfFieldShaders pending(device.get(), cache);
+			CHECK(!pending.Resolve(true, 0, false));
+			gate.WaitEntered();
+			CHECK(GetShaderCompileBatch().totalTasks == 11);
+			CHECK(!pending.Resolve(true, 1, false));
+			CHECK(GetShaderCompileBatch().totalTasks == 13);
+		}
+		// Releasing the feature while a worker is blocked must leave the device pool running.
+		DepthOfFieldShaders shaders(device.get(), cache);
+		CHECK(!shaders.Resolve(true, 0, false));
+		gate.Release();
+		if (!settle())
+			return;
+		const auto* four = shaders.Resolve(true, 0, false);
+		CHECK(four && four->farLayer && four->nearLayer && four->reduce && !four->smooth);
+		const auto* five = shaders.Resolve(true, 9, false);
+		CHECK(five && five->farLayer && five->nearLayer);
+		shaders.Resolve(false, 1, true);
+		if (!settle())
+			return;
+		const auto* legacy = shaders.Resolve(false, 0, true);
+		CHECK(legacy && legacy->down && !legacy->reduce && !legacy->reduceColor && legacy->smooth && legacy->finish);
+		CHECK(shaders.Resolve(true, 0, false));
+		CHECK(requests.size() == 18);
+		for (const auto& request : requests) {
+			CHECK(request.device == device);
+			CHECK(request.sourcePath == L"Data\\Shaders\\PostProcessing\\DoF\\dof.cs.hlsl");
+			const bool gather = request.entryPoint == "CS_NearGather" || request.entryPoint == "CS_FarGather";
+			std::vector<std::pair<const char*, const char*>> defines;
+			if (gather && !request.defines.empty()) {
+				CHECK(request.defines.size() == 2);
+				const auto& rings = request.defines.back().second;
+				CHECK(rings == "4" || rings == "5");
+				defines.emplace_back("GATHER_RING_COUNT", rings.c_str());
+			}
+			const auto utility = cs::util::BuildUtilityShaderRecipe(request.sourcePath, defines, "cs_5_0", request.entryPoint.c_str());
+			const auto variant = BuildShaderVariantRecipe(request);
+			CHECK(utility && EncodeShaderRecipe(*utility, {}) == EncodeShaderRecipe(variant, {}));
+		}
+
+		rejectFive = true;
+		cache->Invalidate();
+		shaders.Resolve(true, 1, false);
+		if (!settle())
+			return;
+		CHECK(!shaders.Resolve(true, 1, false));
+		CHECK(requests.size() == 29);
+		shaders.Resolve(true, 0, false);
+		if (!settle())
+			return;
+		CHECK(shaders.Resolve(true, 0, false));
+		CHECK(requests.size() == 31);
+		// The old selection must not remain visible while its replacement is compiling.
+		cache->Invalidate();
+		blockedGeneration.store(cache->Generation());
+		CHECK(!shaders.Resolve(true, 0, false));
+		restart.WaitEntered();
+		cache->Invalidate();
+		CHECK(!shaders.Resolve(true, 0, false));
+		restart.Release();
+		if (!settle())
+			return;
+		CHECK(shaders.Resolve(true, 0, false));
+		CHECK(requests.size() == 43);
+		CHECK(requests.back().sourceGeneration == cache->Generation());
+		shaders.Resolve(true, 1, false);
+		if (!settle())
+			return;
+		CHECK(!shaders.Resolve(true, 1, false));
+		rejectFive = false;
+		cache->Invalidate();
+		shaders.Resolve(true, 1, false);
+		if (!settle())
+			return;
+		CHECK(shaders.Resolve(true, 1, false));
+		cache->Stop();
+		CHECK(!shaders.Resolve(true, 1, false));
+	}
+
 	struct TestCase
 	{
 		const char* name;
@@ -563,6 +687,7 @@ float4 main() : SV_Target { return Wrapped() * 0.5; }
 		{ "concurrent-writers", &TestConcurrentWriters },
 		{ "variant-compilation-coalesces", &TestVariantCompilationCoalescesAndPublishes },
 		{ "variant-compilation-demand", &TestVariantCompilationDemandPromotes },
+		{ "depth-of-field-shaders", &TestDepthOfFieldShaders },
 		{ "variant-compilation-shutdown", &TestVariantCompilationSafeShutdown }
 	};
 }

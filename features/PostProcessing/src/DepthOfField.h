@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BokehMask.h"
+#include "DepthOfFieldShaders.h"
 #include "PostProcessingValues.h"
 #include "Render/ComputePasses.h"
 
@@ -9,7 +10,7 @@ namespace cs::features::post_processing
 	class DepthOfField
 	{
 	public:
-		DepthOfField();
+		explicit DepthOfField(ID3D11Device* device);
 		ID3D11ShaderResourceView* CircleOfConfusion() const { return _fullCoC->srv.get(); }
 		ID3D11ShaderResourceView* NearLayer() const { return _near->srv.get(); }
 		ID3D11ShaderResourceView* FarLayer() const { return _far->srv.get(); }
@@ -49,10 +50,7 @@ namespace cs::features::post_processing
 		BokehMask _mask;
 		int _blades{};
 		float _roundness{}, _area{}, _radius{};
-		using Shader = winrt::com_ptr<ID3D11ComputeShader>;
-		Shader _circle, _down, _legacyDown, _reduce, _reduceColor, _flatten, _horizontal, _vertical;
-		Shader _farBlur, _nearBlur, _postfilter, _combine, _smooth, _finish;
-		std::array<Shader, 2> _farGather, _nearGather;
+		DepthOfFieldShaders _shaders;
 
 		using Texture = std::unique_ptr<buffer::Texture2D>;
 		Texture _fullCoC, _halfCoC, _pre, _tile, _temp, _dilated;
