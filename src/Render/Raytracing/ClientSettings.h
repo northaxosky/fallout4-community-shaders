@@ -11,11 +11,11 @@
 namespace cs::render::raytracing
 {
 	inline constexpr std::array kDenoisers{
+		settings::Choice{ "None", cert::Denoiser::kNone },
 		settings::Choice{ "NRD Reblur", cert::Denoiser::kNRDReblur },
 		settings::Choice{ "NRD Relax", cert::Denoiser::kNRDRelax },
 		settings::Choice{ "DLSS Ray Reconstruction", cert::Denoiser::kDLSSRR },
-		settings::Choice{ "Accumulation", cert::Denoiser::kAccumulation },
-		settings::Choice{ "None", cert::Denoiser::kNone }
+		settings::Choice{ "Accumulation", cert::Denoiser::kAccumulation }
 	};
 
 	inline constexpr std::array kRussianRoulette{
@@ -35,6 +35,7 @@ namespace cs::render::raytracing
 	{
 		int Bounces = 2;
 		int SamplesPerPixel = 1;
+		bool Grass = true;
 		cert::RussianRoulette RussianRoulette = cert::RussianRoulette::kStandard;
 		cert::Denoiser Denoiser = cert::Denoiser::kNRDReblur;
 
@@ -110,6 +111,7 @@ namespace cs::render::raytracing
 		return std::tuple{
 			Field<S, int>{ "Bounces", "Bounces", &S::Bounces, Range{ 1, 8 } }.Help("Maximum indirect bounces per path."),
 			Field<S, int>{ "SamplesPerPixel", "Samples Per Pixel", &S::SamplesPerPixel, Range{ 1, 16 } }.Help("Paths traced per pixel each frame."),
+			Field<S, bool>{ "Grass", "Grass", &S::Grass }.Help("Includes grass in path tracing."),
 			ChoiceField<S, cert::RussianRoulette>{ "RussianRoulette", "Russian Roulette", &S::RussianRoulette, kRussianRoulette }.Help("Probabilistic early path termination."),
 			ChoiceField<S, cert::Denoiser>{ "Denoiser", "Denoiser", &S::Denoiser, kDenoisers }.Help("Denoiser applied to the traced signal. DLSS Ray Reconstruction takes over from DLSS in Upscaling and falls back to NRD Reblur when DLSS is not the upscaler."),
 			Field<S, std::uint32_t>{ "NRDHistoryFixFrames", "History Fix Frames", &S::NRDHistoryFixFrames, Range{ 0u, 8u } }.Help("Frames rebuilt from neighbors after a history reset. NRD Relax uses 3 at most."),
@@ -214,6 +216,7 @@ namespace cs::render::raytracing
 		settings.raytracing.bounces = s.Bounces;
 		settings.raytracing.samplesPerPixel = s.SamplesPerPixel;
 		settings.raytracing.russianRoulette = s.RussianRoulette;
+		settings.experimental.renderGrass = s.Grass;
 
 		settings.lighting.directional = s.Directional;
 		settings.lighting.point = s.Point;

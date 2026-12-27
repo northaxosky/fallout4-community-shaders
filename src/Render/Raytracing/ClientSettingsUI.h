@@ -39,6 +39,7 @@ namespace cs::render::raytracing
 				if (const char* blocker = runtime.RayReconstructionBlocker())
 					dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusWarning), "%s", blocker);
 			}
+			Row(&ClientSettings::Grass);
 		}
 
 		// Only the active NRD denoiser's rows, which includes Reblur standing in for Ray Reconstruction.
