@@ -83,8 +83,6 @@ namespace cs::render::temporal
 		DirectX::XMStoreFloat4x4(&previous, DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&a_snapshot->PreviousViewProjectionUnjittered)));
 		std::memcpy(camera.currentWorldToClip, &current, sizeof(current));
 		std::memcpy(camera.previousWorldToClip, &previous, sizeof(previous));
-		std::memcpy(camera.viewToWorld, a_snapshot->ViewToWorld, sizeof(a_snapshot->ViewToWorld));
-		camera.viewToWorld[15] = 1.0f;
 		const auto basis = engine::GetCameraWorldBasis(*a_snapshot);
 		const auto position = engine::CameraWorldOrigin(*a_snapshot);
 		const auto previousPosition =
@@ -1900,6 +1898,12 @@ namespace cs::render
 		if (!provider) {
 			return { .code = temporal::ProviderResultCode::kUnavailable,
 				.message = "No external super-resolution provider is active." };
+		}
+		if (provider->NeedsRetirement(a_request)) {
+			const auto release = DestroySuperResolutionResources(a_method);
+			if (!release.Succeeded())
+				return release;
+			L->info("Retired {} resources for a different request", provider->Name());
 		}
 		return _impl->bridge.EvaluateD3D12SuperResolution(
 			*provider, a_request);

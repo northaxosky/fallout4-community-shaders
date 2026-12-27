@@ -9,6 +9,7 @@
 #include "Render/Engine.h"
 #include "Render/Raytracing/EngineTargets.h"
 #include "Render/Raytracing/Runtime.h"
+#include "Render/RendererContext.h"
 #include "Render/ScopedContextState.h"
 #include "World/Sky.h"
 
@@ -85,11 +86,11 @@ namespace cs::render::raytracing
 
 	bool SceneComposite::EnsureTarget()
 	{
+		auto* sceneColor = engine::GetRenderTargetTexture(kSceneColor);
+		if (!sceneColor || !engine::GetRenderTargetSRV(kSceneColor))
+			return false;
 		if (_texture)
 			return true;
-		auto* sceneColor = TargetTexture(kSceneColor);
-		if (!sceneColor)
-			return false;
 		// Same format as the scene color so the result copies straight back.
 		auto desc = Describe(sceneColor);
 		desc.MipLevels = 1;
@@ -142,11 +143,10 @@ namespace cs::render::raytracing
 
 	void SceneComposite::Run(ID3D11DeviceContext* a_context, ID3D11ComputeShader* a_shader, ID3D11ShaderResourceView* a_traced, ID3D11ShaderResourceView* a_depth)
 	{
-		auto* target = ResolveTarget(kSceneColor);
-		auto* sceneTexture = target ? reinterpret_cast<ID3D11Texture2D*>(target->texture) : nullptr;
-		auto* sceneSRV = target ? reinterpret_cast<ID3D11ShaderResourceView*>(target->srView) : nullptr;
+		auto* sceneTexture = engine::GetRenderTargetTexture(kSceneColor);
+		auto* sceneSRV = engine::GetRenderTargetSRV(kSceneColor);
 		if (!sceneTexture || !sceneSRV)
-			return;
+			throw std::runtime_error("scene color unavailable at the post-sky composite");
 		const auto scene = Describe(sceneTexture);
 		const auto composite = Describe(_texture.get());
 		if (scene.Width != composite.Width || scene.Height != composite.Height || scene.Format != composite.Format)
@@ -164,6 +164,6 @@ namespace cs::render::raytracing
 			a_context->CSSetConstantBuffers(0, 1, &buffer);
 			a_context->Dispatch(Groups(composite.Width), Groups(composite.Height), 1);
 		}
-		a_context->CopyResource(sceneTexture, _texture.get());
+		engine::CopyResourcePreservingOM(a_context, sceneTexture, _texture.get());
 	}
 }

@@ -201,7 +201,7 @@ namespace cs::render::raytracing
 
 	bool Runtime::SetupResources()
 	{
-		auto* sceneColor = TargetTexture(kSceneColor);
+		auto* sceneColor = engine::GetRenderTargetTexture(kSceneColor);
 		if (!sceneColor)
 			return false;
 
@@ -231,12 +231,13 @@ namespace cs::render::raytracing
 		desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		_skyHemisphere = createShared(desc, "Raytracing/SkyHemisphere");
+		constexpr float kZero[4]{};
+		_context11->ClearUnorderedAccessViewFloat(_skyHemisphere->uav11.get(), kZero);
 
 		desc.Width = desc.Height = 320;
 		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 		desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 		_waterFlowMap = createShared(desc, "Raytracing/WaterFlowMap");
-		constexpr float kZero[4]{ 0.0f, 0.0f, 0.0f, 0.0f };
 		_context11->ClearRenderTargetView(_waterFlowMap->rtv11.get(), kZero);
 
 		// CERT reads metalness from green and occlusion from blue. The G-buffer keeps neither: the prepass
@@ -256,13 +257,8 @@ namespace cs::render::raytracing
 
 		_api.SetSkyHemisphere(_skyHemisphere->resource12.get());
 		_api.SetWaterFlowMap(_waterFlowMap->resource12.get());
-		_settingsDirty.store(false, std::memory_order_release);
-		_served = SelectClient();
-		_rayReconstruction = RayReconstructionAvailable();
-		const auto settings = BuildSettings();
-		_denoiser = settings.general.denoiser;
-		_api.Initialize(settings);
-		PushFeatureData();
+		// Keep raster draws until every shared output has a usable view.
+		_api.Initialize(BuildSettings());
 		_api.SetSharedTextures(_albedo->resource12.get(), _normalRoughness->resource12.get(), _material->resource12.get());
 
 		BindOutputs();
@@ -297,6 +293,7 @@ namespace cs::render::raytracing
 
 	void Runtime::BeginFrame()
 	{
+		_tracedFrame.reset();
 		if (!EnsureResources())
 			return;
 		try {
@@ -309,7 +306,7 @@ namespace cs::render::raytracing
 
 	void Runtime::UpdateTraceExtent()
 	{
-		auto* sceneColor = TargetTexture(kSceneColor);
+		auto* sceneColor = engine::GetRenderTargetTexture(kSceneColor);
 		if (!sceneColor)
 			return;
 		const auto [width, height] = TraceExtent(Describe(sceneColor));
@@ -334,6 +331,8 @@ namespace cs::render::raytracing
 	void Runtime::ApplySettings()
 	{
 		const auto* client = SelectClient();
+		if (client && client->prepareTrace && !client->prepareTrace())
+			client = nullptr;
 		const bool rayReconstruction = RayReconstructionAvailable();
 		if (_settingsDirty.exchange(false, std::memory_order_acq_rel) || client != _served ||
 			rayReconstruction != _rayReconstruction) {
@@ -366,7 +365,7 @@ namespace cs::render::raytracing
 
 	void Runtime::PushFeatureData()
 	{
-		if (!_served || !_api.UpdateFeatureData)
+		if (!_served)
 			return;
 		auto data = _served->buildFeatureData ? _served->buildFeatureData() : cert::FeatureData{};
 		if (_featureData && std::memcmp(&*_featureData, &data, sizeof(data)) == 0)
@@ -377,7 +376,7 @@ namespace cs::render::raytracing
 
 	bool Runtime::RayReconstructionAvailable() const
 	{
-		if (!_sharedDevice || !_api.GetRRInput || !temporal::ray_reconstruction::IsSupported())
+		if (!_sharedDevice || !temporal::ray_reconstruction::IsSupported())
 			return false;
 		const auto effective = TemporalPipeline::Get().GetEffectiveConfiguration();
 		return effective.superResolutionEnabled && effective.superResolution == temporal::SuperResolutionMethod::kDLSS;
@@ -393,20 +392,25 @@ namespace cs::render::raytracing
 
 	temporal::RayReconstructionInputs Runtime::RayReconstructionInputs() const
 	{
-		if (!_resourcesReady || !_served || !_served->wantsTrace() || _denoiser != cert::Denoiser::kDLSSRR)
+		if (!_resourcesReady || !_served || _tracedFrame != engine::GetFrameCount() ||
+			!_served->wantsTrace() || _denoiser != cert::Denoiser::kDLSSRR)
 			return {};
 		void* diffuseAlbedo = nullptr;
 		void* specularAlbedo = nullptr;
 		void* specularHitDistance = nullptr;
 		_api.GetRRInput(diffuseAlbedo, specularAlbedo, specularHitDistance);
-		// CERT traces no primary surface for global illumination; its diffuse albedo is the G-buffer's.
-		if (_served->mode == cert::Mode::kGlobalIllumination)
-			diffuseAlbedo = _albedo->resource12.get();
+		// CERT restores wrapped inputs to SRV and its own targets to UAV.
+		constexpr auto wrapped = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+		const auto target = [](void* a_resource) {
+			return temporal::D3D12GpuView{ static_cast<ID3D12Resource*>(a_resource), D3D12_RESOURCE_STATE_UNORDERED_ACCESS };
+		};
 		return {
-			.diffuseAlbedo = static_cast<ID3D12Resource*>(diffuseAlbedo),
-			.specularAlbedo = static_cast<ID3D12Resource*>(specularAlbedo),
-			.normalRoughness = _normalRoughness->resource12.get(),
-			.specularHitDistance = static_cast<ID3D12Resource*>(specularHitDistance)
+			.diffuseAlbedo = _served->mode == cert::Mode::kGlobalIllumination ?
+			                     temporal::D3D12GpuView{ _albedo->resource12.get(), wrapped } :
+			                     target(diffuseAlbedo),
+			.specularAlbedo = target(specularAlbedo),
+			.normalRoughness = { _normalRoughness->resource12.get(), wrapped },
+			.specularHitDistance = target(specularHitDistance)
 		};
 	}
 
@@ -427,6 +431,7 @@ namespace cs::render::raytracing
 			_api.PostExecution();
 			DX::ThrowIfFailed(_directQueue->Signal(_fence12.get(), ++_fenceValue));
 			DX::ThrowIfFailed(_context11->Wait(_fence11.get(), _fenceValue));
+			_tracedFrame = engine::GetFrameCount();
 			return true;
 		} catch (const std::exception& error) {
 			Fail(std::format("Raytracing trace failed: {}", error.what()));
@@ -460,8 +465,13 @@ namespace cs::render::raytracing
 	void Runtime::UpdateSkyHemisphere()
 	{
 		auto* cube = cs::engine::GetSkyReflectionCubeSRV();
-		if (!cube)
+		if (!cube) {
+			if (std::exchange(_skyValid, false)) {
+				constexpr float zero[4]{};
+				_context11->ClearUnorderedAccessViewFloat(_skyHemisphere->uav11.get(), zero);
+			}
 			return;
+		}
 		annotation::ScopedEvent event("Raytracing::SkyHemisphere");
 		ScopedContextState scope(_context11.get(), _passState.get());
 		auto* sampler = _linearSampler.get();
@@ -471,6 +481,7 @@ namespace cs::render::raytracing
 		_context11->CSSetSamplers(0, 1, &sampler);
 		_context11->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 		_context11->Dispatch(kSkyHemisphereSize / 8, kSkyHemisphereSize / 8, 1);
+		_skyValid = true;
 	}
 
 	bool Runtime::ConvertGBuffer()
@@ -505,6 +516,14 @@ namespace cs::render::raytracing
 
 	void Runtime::Fail(std::string a_reason) noexcept
 	{
+		if (_resourcesReady) {
+			_served = nullptr;
+			try {
+				_api.UpdateSettings(BuildSettings());
+			} catch (const std::exception& error) {
+				L->error("Could not restore raster rendering: {}", error.what());
+			}
+		}
 		_resourcesReady = false;
 		_failed = true;
 		_status = std::move(a_reason);

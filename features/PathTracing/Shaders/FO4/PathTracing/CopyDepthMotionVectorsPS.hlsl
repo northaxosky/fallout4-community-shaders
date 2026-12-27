@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copies path traced depth and motion vectors over the game's main depth and motion vectors.
-// Culled raster geometry leaves the game targets holding only what is still rasterized.
 Texture2D<float> TracedDepth : register(t0);
 Texture2D<float4> TracedMotionVectors : register(t1);
 Texture2D<float4> Traced : register(t2);
@@ -22,9 +20,13 @@ PSOut main(float4 position : SV_Position)
 {
 	const uint2 pixel = min(uint2(position.xy), TraceExtent - 1);
 
+	const float coverage = Traced.Load(int3(pixel, 0)).a;
+	if (coverage <= 0.0)
+		discard;
+
 	PSOut o;
-	o.depth = TracedDepth.Load(int3(pixel, 0));
-	// Misses keep the game's motion vectors; the sky is still rasterized.
-	o.motionVectors = float4(TracedMotionVectors.Load(int3(pixel, 0)).xy, 0.0, Traced.Load(int3(pixel, 0)).a);
+	// SV_Depth bypasses FO4's world viewport, which starts at 0.01.
+	o.depth = mad(saturate(TracedDepth.Load(int3(pixel, 0))), 0.99, 0.01);
+	o.motionVectors = float4(TracedMotionVectors.Load(int3(pixel, 0)).xy, 0.0, coverage);
 	return o;
 }

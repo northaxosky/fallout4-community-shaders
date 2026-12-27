@@ -429,9 +429,6 @@ namespace cs::render::cert
 		using SetSharedTexturesFn = void (*)(void* albedo, void* normalRoughness, void* gnmao);
 		using GetSharedTexturesFn = void (*)(SharedTexture& depth, SharedTexture& motionVector, SharedTexture& main);
 		using UpdateJitterFn = void (*)(Float2);
-		using GetAccumulatedFrameCountFn = std::uint32_t (*)();
-		using GetSceneGraphCountersFn = void (*)(std::uint32_t& textures, std::uint32_t& models, std::uint32_t& instances);
-		using ReloadShadersFn = void (*)();
 		using UpdateFeatureDataFn = void (*)(void*, std::uint32_t);
 		using GetRRInputFn = void (*)(void*& diffuseAlbedo, void*& specularAlbedo, void*& specularHitDistance);
 
@@ -448,10 +445,6 @@ namespace cs::render::cert
 		SetSharedTexturesFn SetSharedTextures = nullptr;
 		GetSharedTexturesFn GetSharedTextures = nullptr;
 		UpdateJitterFn UpdateJitter = nullptr;
-		// Optional diagnostics; older runtimes may not export them.
-		GetAccumulatedFrameCountFn GetAccumulatedFrameCount = nullptr;
-		GetSceneGraphCountersFn GetSceneGraphCounters = nullptr;
-		ReloadShadersFn ReloadShaders = nullptr;
 		UpdateFeatureDataFn UpdateFeatureData = nullptr;
 		GetRRInputFn GetRRInput = nullptr;
 
@@ -486,12 +479,9 @@ namespace cs::render::cert
 			CS_CERT_REQUIRE(SetSharedTextures)
 			CS_CERT_REQUIRE(GetSharedTextures)
 			CS_CERT_REQUIRE(UpdateJitter)
+			CS_CERT_REQUIRE(UpdateFeatureData)
+			CS_CERT_REQUIRE(GetRRInput)
 #undef CS_CERT_REQUIRE
-			load(GetAccumulatedFrameCount, "GetAccumulatedFrameCount");
-			load(GetSceneGraphCounters, "GetSceneGraphCounters");
-			load(ReloadShaders, "ReloadShaders");
-			load(UpdateFeatureData, "UpdateFeatureData");
-			load(GetRRInput, "GetRRInput");
 			return true;
 		}
 	};

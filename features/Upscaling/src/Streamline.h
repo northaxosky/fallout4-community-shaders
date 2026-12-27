@@ -118,8 +118,7 @@ namespace cs::features
 		bool SetDLSSDOptions(
 			sl::ViewportHandle p_viewport,
 			const render::temporal::SuperResolutionRequest& a_request);
-		// Frees whichever of DLSS SR and DLSS RR is not about to evaluate.
-		void SwitchDLSSFeature(bool a_rayReconstruction) noexcept;
+		[[nodiscard]] bool NeedsDLSSRetirement(const render::temporal::SuperResolutionRequest& a_request) const noexcept;
 		[[nodiscard]] render::temporal::SuperResolutionSizeResult
 		QueryDLSSRenderSize(
 			const render::temporal::SuperResolutionSizeRequest& a_request);
@@ -298,8 +297,8 @@ namespace cs::features
 		std::atomic_uint32_t _dlssGProviderStatus{ 0 };
 		std::uint32_t _dlssGDisplayWidth = 0;
 		std::uint32_t _dlssGDisplayHeight = 0;
-		bool _dlssResourcesConfigured = false;
-		bool _dlssdResourcesConfigured = false;
+		[[nodiscard]] sl::Feature DLSSFeature(const render::temporal::SuperResolutionRequest& a_request) const noexcept;
+		std::optional<sl::Feature> _configuredDLSS;
 		bool _dlssGResourcesConfigured = false;
 		bool _fsrResourcesConfigured = false;
 		bool _fsrFeatureRequested = false;

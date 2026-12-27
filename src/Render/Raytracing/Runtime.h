@@ -30,6 +30,8 @@ namespace cs::render::raytracing
 		// CERT has one renderer, created at launch with the first client's values.
 		cert::RendererSettings renderer;
 		std::function<bool()> wantsTrace;
+		// Prepare replacement targets before allowing CERT to cull draws.
+		std::function<bool()> prepareTrace;
 		// The runtime fills in enabled, mode and debug markers, and replaces an unavailable denoiser.
 		std::function<cert::Settings()> buildSettings;
 		// Optional; CERT reads zeros without it.
@@ -140,6 +142,8 @@ namespace cs::render::raytracing
 		winrt::com_ptr<ID3DDeviceContextState> _passState;
 
 		bool _loggedJitterRange = false;
+		bool _skyValid = false;
+		std::optional<std::uint32_t> _tracedFrame;
 		std::uint32_t _width = 0;
 		std::uint32_t _height = 0;
 

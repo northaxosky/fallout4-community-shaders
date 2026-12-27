@@ -1,16 +1,13 @@
 #include "PathTracing.h"
 
 #include <bit>
-#include <exception>
-#include <format>
+#include <stdexcept>
 #include <utility>
 
 #include "HairSpecular.h"
-#include "Log.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/Raytracing/ClientSettingsUI.h"
-#include "Render/Raytracing/EngineTargets.h"
 #include "Render/RenderHooks.h"
 #include "Render/ScopedContextState.h"
 #include "Utils/CSUtil.h"
@@ -22,8 +19,6 @@ namespace cs::features
 
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.pathtracing");
-
 		constexpr const wchar_t* kCompositePath = L"Data\\Shaders\\FO4\\PathTracing\\CompositeCS.hlsl";
 		constexpr const wchar_t* kCopyDepthMVPath = L"Data\\Shaders\\FO4\\PathTracing\\CopyDepthMotionVectorsPS.hlsl";
 		constexpr const wchar_t* kFullscreenVSPath = L"Data\\Shaders\\FO4\\FullscreenVS.hlsl";
@@ -64,6 +59,9 @@ namespace cs::features
 			.executePass = "PathTracing::Execute",
 			.renderer = raytracing::ToCertRenderer(_settings),
 			.wantsTrace = [this] { return WantsTrace(); },
+			.prepareTrace = [this] { return _composite.EnsureTarget() &&
+			                                engine::GetDepthStencilDSV(RE::BSGraphics::DepthStencilTargetID::kMain) &&
+			                                engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kGBufferMotionVectors); },
 			.buildSettings = [this] { return BuildSettings(); },
 			.buildFeatureData = [this] { return BuildFeatureData(); },
 		});
@@ -71,46 +69,38 @@ namespace cs::features
 
 	void PathTracing::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
-		try {
-			_compositeCS = cs::util::CompileComputeShader("PathTracing/Composite.CS", kCompositePath);
-			_fullscreenVS = cs::util::CompileVertexShader("PathTracing/Fullscreen.VS", kFullscreenVSPath);
-			_copyDepthMVPS = cs::util::CompilePixelShader("PathTracing/CopyDepthMotionVectors.PS", kCopyDepthMVPath);
-			if (!_compositeCS || !_fullscreenVS || !_copyDepthMVPS) {
-				Disable("Path Tracing shaders failed to compile.");
-				return;
-			}
+		_compositeCS = cs::util::RequireComputeShader("PathTracing/Composite.CS", kCompositePath);
+		_fullscreenVS = cs::util::RequireShaderAs<ID3D11VertexShader>("PathTracing/Fullscreen.VS", kFullscreenVSPath);
+		_copyDepthMVPS = cs::util::RequireShaderAs<ID3D11PixelShader>("PathTracing/CopyDepthMotionVectors.PS", kCopyDepthMVPath);
 
-			D3D11_DEPTH_STENCIL_DESC depthDesc{};
-			depthDesc.DepthEnable = TRUE;
-			depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
-			depthDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;
-			DX::ThrowIfFailed(a_device->CreateDepthStencilState(&depthDesc, _depthWriteState.put()));
+		D3D11_DEPTH_STENCIL_DESC depthDesc{};
+		depthDesc.DepthEnable = TRUE;
+		depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+		depthDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;
+		DX::ThrowIfFailed(a_device->CreateDepthStencilState(&depthDesc, _depthWriteState.put()));
 
-			// Path traced motion vectors replace the game's where a primary ray hit (source alpha).
-			D3D11_BLEND_DESC blendDesc{};
-			auto& blend = blendDesc.RenderTarget[0];
-			blend.BlendEnable = TRUE;
-			blend.SrcBlend = D3D11_BLEND_SRC_ALPHA;
-			blend.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-			blend.BlendOp = D3D11_BLEND_OP_ADD;
-			blend.SrcBlendAlpha = D3D11_BLEND_ZERO;
-			blend.DestBlendAlpha = D3D11_BLEND_ONE;
-			blend.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-			blend.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN;
-			DX::ThrowIfFailed(a_device->CreateBlendState(&blendDesc, _motionBlendState.put()));
+		// Traced motion vectors replace the game's where a primary ray hit.
+		D3D11_BLEND_DESC blendDesc{};
+		auto& blend = blendDesc.RenderTarget[0];
+		blend.BlendEnable = TRUE;
+		blend.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+		blend.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+		blend.BlendOp = D3D11_BLEND_OP_ADD;
+		blend.SrcBlendAlpha = D3D11_BLEND_ZERO;
+		blend.DestBlendAlpha = D3D11_BLEND_ONE;
+		blend.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		blend.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN;
+		DX::ThrowIfFailed(a_device->CreateBlendState(&blendDesc, _motionBlendState.put()));
 
-			D3D11_RASTERIZER_DESC rasterDesc{};
-			rasterDesc.FillMode = D3D11_FILL_SOLID;
-			rasterDesc.CullMode = D3D11_CULL_NONE;
-			rasterDesc.DepthClipEnable = FALSE;
-			DX::ThrowIfFailed(a_device->CreateRasterizerState(&rasterDesc, _rasterizerState.put()));
+		D3D11_RASTERIZER_DESC rasterDesc{};
+		rasterDesc.FillMode = D3D11_FILL_SOLID;
+		rasterDesc.CullMode = D3D11_CULL_NONE;
+		rasterDesc.DepthClipEnable = FALSE;
+		DX::ThrowIfFailed(a_device->CreateRasterizerState(&rasterDesc, _rasterizerState.put()));
 
-			_composite.Create(a_device);
-			_passState = cs::render::CreateContextState(a_device);
-			_shadersReady = true;
-		} catch (const std::exception& error) {
-			Disable(std::format("Path Tracing setup failed: {}", error.what()));
-		}
+		_composite.Create(a_device);
+		_passState = cs::render::CreateContextState(a_device);
+		_shadersReady = true;
 	}
 
 	cert::Settings PathTracing::BuildSettings() const
@@ -172,40 +162,26 @@ namespace cs::features
 		raytracing::Runtime::Get().MarkSettingsDirty();
 	}
 
-	void PathTracing::Disable(std::string a_reason) noexcept
-	{
-		_failure = std::move(a_reason);
-		L->error("{}", _failure);
-	}
-
 	void PathTracing::OnPreDeferredPrePass()
 	{
 		_worldFrame = false;
 		auto& runtime = raytracing::Runtime::Get();
 		if (!runtime.IsServing(cert::Mode::kPathTracing) || !IsEnabled())
 			return;
-		try {
-			if (!_composite.EnsureTarget())
-				return;
+		// Raster culling also removes the godray shadow cascades.
+		const bool rasterCulled = _settings.PathTracingCull != cert::PTCullMode::kDisabled;
+		if (rasterCulled && _settings.Godrays == path_tracing::GodrayMode::kDisabled)
+			cs::engine::DisableGodraysThisFrame();
 
-			// Shadow passes are culled too, so godrays have no sun occlusion unless CERT keeps their cascades
-			const bool rasterCulled = _settings.PathTracingCull != cert::PTCullMode::kDisabled;
-			if (rasterCulled && _settings.Godrays == path_tracing::GodrayMode::kDisabled)
-				cs::engine::DisableGodraysThisFrame();
+		if (!runtime.Trace())
+			return;
 
-			if (!runtime.Trace())
-				return;
-
-			// NVGodrays downsamples the main depth right after the deferred prepass and stops its rays there.
-			// Culled raster leaves it empty, so the traced depth goes in now; the full copy after the sky repeats it.
-			if (rasterCulled && _settings.Godrays != path_tracing::GodrayMode::kDisabled) {
-				_composite.UpdateConstants(runtime.Context());
-				CopyDepthAndMotionVectors(runtime.Context(), false);
-			}
-			_worldFrame = true;
-		} catch (const std::exception& error) {
-			Disable(std::format("Path Tracing prepass failed: {}", error.what()));
+		// NVGodrays needs depth before the post-sky copy.
+		if (rasterCulled && _settings.Godrays != path_tracing::GodrayMode::kDisabled) {
+			_composite.UpdateConstants(runtime.Context());
+			CopyDepthAndMotionVectors(runtime.Context(), false);
 		}
+		_worldFrame = true;
 	}
 
 	void PathTracing::OnPostForwardSky()
@@ -215,26 +191,17 @@ namespace cs::features
 			return;
 		_worldFrame = false;
 		auto* context = runtime.Context();
-		try {
-			_composite.UpdateConstants(context);
-			_composite.Run(context, _compositeCS.get(), runtime.Main(), runtime.Depth());
-			CopyDepthAndMotionVectors(context);
-		} catch (const std::exception& error) {
-			Disable(std::format("Path Tracing frame failed: {}", error.what()));
-		}
+		_composite.UpdateConstants(context);
+		_composite.Run(context, _compositeCS.get(), runtime.Main(), runtime.Depth());
+		CopyDepthAndMotionVectors(context);
 	}
 
 	void PathTracing::CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context, bool a_motionVectors)
 	{
-		auto* motion = raytracing::ResolveTarget(raytracing::kMotionVectors);
-		auto* motionRTV = motion ? reinterpret_cast<ID3D11RenderTargetView*>(motion->rtView) : nullptr;
-		auto* motionTexture = motion ? reinterpret_cast<ID3D11Texture2D*>(motion->texture) : nullptr;
+		auto* motionRTV = a_motionVectors ? engine::GetRenderTargetRTV(RE::BSGraphics::RenderTargetID::kGBufferMotionVectors) : nullptr;
 		auto* depthDSV = cs::engine::GetDepthStencilDSV(RE::BSGraphics::DepthStencilTargetID::kMain);
-		if (!depthDSV || (a_motionVectors && (!motionRTV || !motionTexture)))
-			return;
-		// Depth only: no target bound, the shader's motion vector output is dropped.
-		if (!a_motionVectors)
-			motionRTV = nullptr;
+		if (!depthDSV || (a_motionVectors && !motionRTV))
+			throw std::runtime_error("path tracing depth or motion target unavailable");
 		const auto& runtime = raytracing::Runtime::Get();
 		cs::render::annotation::ScopedEvent event(a_motionVectors ? "PathTracing::CopyDepthMotionVectors" : "PathTracing::CopyDepth");
 		cs::render::ScopedContextState scope(a_context, _passState.get());
@@ -262,7 +229,7 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		const raytracing::ClientSettingsUI shared{ field };
-		shared.DrawStatus(_failure);
+		shared.DrawStatus();
 		if (const ui::Section section{ "path-tracing-general", "General" }; section)
 			shared.DrawGeneral();
 		shared.DrawNRD();
@@ -339,15 +306,14 @@ namespace cs::features
 			if (draft.PathTracingCull != cert::PTCullMode::kDisabled)
 				field.Choice(&Settings::Godrays);
 		}
-		shared.DrawDiagnostics();
 	}
 
-	namespace
+	void PathTracing::DrawDebug()
 	{
-		struct AutoRegister
-		{
-			AutoRegister() { FeatureManager::Get().Register(PathTracing::GetSingleton()); }
-		};
-		static AutoRegister _autoRegister;
+		settings::SettingsEdit edit{ *this };
+		const auto field = edit.Bind(_live);
+		raytracing::ClientSettingsUI{ field }.DrawDiagnostics();
 	}
+
+	static AutoRegister<PathTracing> _autoRegister;
 }

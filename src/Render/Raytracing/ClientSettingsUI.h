@@ -19,12 +19,11 @@ namespace cs::render::raytracing
 		explicit ClientSettingsUI(const settings::SchemaEdit<Schema, Settings>& a_field) noexcept :
 			_field(a_field) {}
 
-		// a_failure: why the feature itself stopped, empty while it runs.
-		static void DrawStatus(const std::string& a_failure)
+		static void DrawStatus()
 		{
 			const auto& runtime = Runtime::Get();
-			if (!runtime.IsReady() || !a_failure.empty())
-				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", (a_failure.empty() ? runtime.Status() : a_failure).c_str());
+			if (!runtime.IsReady())
+				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", runtime.Status().c_str());
 		}
 
 		// Rows for the feature's own General section.
@@ -127,10 +126,8 @@ namespace cs::render::raytracing
 
 		void DrawDiagnostics() const
 		{
-			if (const ui::Section section{ "raytracing-debug", "Debug" }; section) {
-				Choice(&ClientSettings::Timings);
-				Row(&ClientSettings::ValidationLayer);
-			}
+			Choice(&ClientSettings::Timings);
+			Row(&ClientSettings::ValidationLayer);
 		}
 
 	private:

@@ -37,6 +37,8 @@ namespace cs::features
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void OnEnabledChanged(bool a_enabled) noexcept override;
 		void DrawSettings() override;
+		bool HasDebugUI() const override { return true; }
+		void DrawDebug() override;
 
 	private:
 		PathTracing() = default;
@@ -47,12 +49,11 @@ namespace cs::features
 		void OnPreDeferredPrePass();
 		void OnPostForwardSky();
 
-		[[nodiscard]] bool WantsTrace() const noexcept { return _shadersReady && _failure.empty() && IsActive() && IsEnabled(); }
+		[[nodiscard]] bool WantsTrace() const noexcept { return _shadersReady && IsHealthy() && IsEnabled(); }
 		[[nodiscard]] render::cert::Settings BuildSettings() const;
 		[[nodiscard]] render::cert::FeatureData BuildFeatureData() const;
 		// Without motion vectors only the main depth is written (before the deferred prepass, for NVGodrays).
 		void CopyDepthAndMotionVectors(ID3D11DeviceContext* a_context, bool a_motionVectors = true);
-		void Disable(std::string a_reason) noexcept;
 
 		settings::LiveSettings<path_tracing::kSchema> _live{ { .finalize = [](const Settings&) { render::raytracing::Runtime::Get().MarkSettingsDirty(); } } };
 		const Settings& _settings = _live.Get();
@@ -69,7 +70,5 @@ namespace cs::features
 
 		bool _shadersReady = false;
 		bool _worldFrame = false;
-		// Why this feature stopped tracing; the runtime reports its own failures.
-		std::string _failure;
 	};
 }

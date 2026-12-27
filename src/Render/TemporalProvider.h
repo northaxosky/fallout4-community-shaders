@@ -284,7 +284,6 @@ namespace cs::render::temporal
 	{
 		float currentWorldToClip[16]{};
 		float previousWorldToClip[16]{};
-		float viewToWorld[16]{};
 		float position[3]{};
 		float previousPosition[3]{};
 		float right[3]{};
@@ -367,17 +366,17 @@ namespace cs::render::temporal
 		bool _valid = false;
 	};
 
-	// DLSS Ray Reconstruction guides, on the bridge's native D3D12 device. All null: plain DLSS.
+	// All guides must share the bridge's native D3D12 device.
 	struct RayReconstructionInputs
 	{
-		ID3D12Resource* diffuseAlbedo = nullptr;
-		ID3D12Resource* specularAlbedo = nullptr;
-		ID3D12Resource* normalRoughness = nullptr;  // roughness packed in w
-		ID3D12Resource* specularHitDistance = nullptr;
+		D3D12GpuView diffuseAlbedo;
+		D3D12GpuView specularAlbedo;
+		D3D12GpuView normalRoughness;
+		D3D12GpuView specularHitDistance;
 
 		[[nodiscard]] bool Valid() const noexcept
 		{
-			return diffuseAlbedo && specularAlbedo && normalRoughness && specularHitDistance;
+			return diffuseAlbedo.resource && specularAlbedo.resource && normalRoughness.resource && specularHitDistance.resource;
 		}
 	};
 
@@ -429,6 +428,9 @@ namespace cs::render::temporal
 		QueryRenderSize(const SuperResolutionSizeRequest& a_request) = 0;
 		[[nodiscard]] virtual ProviderResult
 		Record(const SuperResolutionRequest& a_request) = 0;
+		// True when the request cannot reuse the live resources.
+		[[nodiscard]] virtual bool
+		NeedsRetirement(const SuperResolutionRequest& a_request) const noexcept = 0;
 		[[nodiscard]] virtual ProviderResult DestroyAfterDrain() noexcept = 0;
 	};
 

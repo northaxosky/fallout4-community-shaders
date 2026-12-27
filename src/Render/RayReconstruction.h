@@ -7,8 +7,7 @@
 #include <mutex>
 #include <utility>
 
-// DLSS Ray Reconstruction runs as DLSS super resolution when a producer (path tracing)
-// supplies its guide inputs. The producer registers a source; the DLSS provider queries it.
+// A frame without guides uses ordinary DLSS super resolution.
 namespace cs::render::temporal::ray_reconstruction
 {
 	using Source = std::function<RayReconstructionInputs()>;
@@ -50,7 +49,6 @@ namespace cs::render::temporal::ray_reconstruction
 		return source ? source() : RayReconstructionInputs{};
 	}
 
-	// Set by the Streamline runtime once the DLSS RR feature is checked on the adapter.
 	inline void SetSupported(bool a_supported) noexcept { detail::Supported().store(a_supported, std::memory_order_release); }
 	[[nodiscard]] inline bool IsSupported() noexcept { return detail::Supported().load(std::memory_order_acquire); }
 }

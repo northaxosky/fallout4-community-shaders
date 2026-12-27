@@ -219,8 +219,7 @@ namespace cs::render
 		TemporalRenderer& Renderer() noexcept;
 		[[nodiscard]] temporal::EffectiveConfiguration
 		GetEffectiveConfiguration() const;
-		// The bridge's native D3D12 device, beneath any Streamline wrapper; null until ready.
-		// Producers whose D3D12 resources DLSS must read (path tracing) render on it.
+		// DLSS guides must use the native device beneath Streamline.
 		[[nodiscard]] ID3D12Device* GetSharedD3D12Device() const noexcept;
 		// The facade sits between the engine and whichever presenter is behind it.
 		[[nodiscard]] bool IsFrameGenerationProxyActive() const noexcept;
