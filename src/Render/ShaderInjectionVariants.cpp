@@ -738,6 +738,12 @@ namespace cs::engine
 		PrewarmVariants(a_targets, false);
 	}
 
+	std::shared_ptr<ShaderVariantCompilationCache> GetShaderVariantCompilationCache(ID3D11Device* a_device) noexcept
+	{
+		const auto plan = GetService().published.load(std::memory_order_acquire);
+		return plan && a_device && plan->device.get() == a_device ? plan->compilationCache : nullptr;
+	}
+
 	void ResetShaderInjectionVariants()
 	{
 		auto& service = GetService();
