@@ -5,9 +5,9 @@
 #include "Utils/ShaderCache/SourceCompile.h"
 #include "Utils/ShaderBytecodeInfo.h"
 
-#include "Utils/ShaderCache/DigestCodec.h"
 #include "Utils/ShaderCache/CacheRecord.h"
 #include "Utils/ShaderCache/CacheStorage.h"
+#include "Utils/ShaderCache/DigestCodec.h"
 #include "Utils/ShaderInclude.h"
 
 #include <algorithm>
