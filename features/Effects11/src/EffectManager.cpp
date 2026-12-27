@@ -35,7 +35,7 @@
 #include "World/Weather.h"
 
 #include <REX/TScopeExit.h>
-#include <chrono>
+#include <cmath>
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <fstream>
@@ -1010,7 +1010,7 @@ void EffectManager::CreateColorCorrectionShader()
 	L->info("[EFFECTS11] Colour correction uses {}", colorCorrectionComputeShader ? "typed FP16 UAV" : "separate SRV and RTV");
 }
 
-void EffectManager::UpdateCommonData()
+void EffectManager::UpdateCommonData(float a_frameSeconds)
 {
 	commonData = {};
 	currentWeatherID = previousWeatherID = 0;
@@ -1024,11 +1024,8 @@ void EffectManager::UpdateCommonData()
 
 	// Update timer
 	{
-		// FO4: presets are timed with the wall clock.
-		static auto lastTime = std::chrono::steady_clock::now();
-		const auto now = std::chrono::steady_clock::now();
-		auto delta = std::chrono::duration<float>(now - lastTime).count();
-		lastTime = now;
+		// FO4: one engine interval per update. A capture or skipped draw can separate callbacks by many frames.
+		const float delta = std::isnormal(a_frameSeconds) && a_frameSeconds > 0.0f ? a_frameSeconds : 0.0f;
 
 		static double timer = 0.0;
 		timer += delta;

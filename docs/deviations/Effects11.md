@@ -6,6 +6,7 @@
 | Forced | Depth is always available | The canonical cinematic depth is requested only for techniques that read it; the game draws the frame when depth, camera, bloom or luminance is missing | FO4 depth for this pass is a copy that can be missing |
 | Forced | Full-size textures match the screen | They match the scene texture | FO4 can render the scene below output resolution |
 | Forced | `Params01` holds Skyrim image-space values | `Params01` holds FO4's rows; the fade row reads zero except where a preset compares it | FO4 presets expect the game's constants, and the game applies the fade after the chain |
+| Forced | Effects11 reads the Skyrim frame interval | The shader timer, exposure and focus share Fallout 4's unscaled `BSTimer::realTimeDelta` | The interval between callbacks can include capture overhead or time spent with the feature inactive |
 | Forced | The sky keeps the previous weather | A settled weather is its own previous one, and one cleared during a transition is kept from the last frame | FO4 clears the previous weather |
 | Forced | Weather groups follow the weather | In a skyless interior the lighting template of the cell, and on AE of the room, selects the group | Such cells have no weather |
 | Forced | Uncovered interior pixels are drawn by the game | A skyless interior background is cleared before deferred lighting | FO4 leaves them untouched, so the last preset frame would feed the next one |

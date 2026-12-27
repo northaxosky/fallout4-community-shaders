@@ -168,7 +168,7 @@ public:
 		bool valid = false;
 	} gameWeather;
 
-	void UpdateCommonData();
+	void UpdateCommonData(float a_frameSeconds);
 
 	struct SettingIDs
 	{

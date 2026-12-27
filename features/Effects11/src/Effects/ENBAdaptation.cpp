@@ -226,7 +226,7 @@ void ENBAdaptation::UpdateEffectVariables()
 	auto forceMinMaxValues = settingManager.GetValue<bool>(idForceMinMax);
 
 	float adaptationTime = settingManager.GetValue<float>(idAdaptTime);
-	// FO4: the frame time is the chain's own Timer.w, a wall-clock delta.
+	// FO4: share the frame interval already published in Timer.w.
 	float deltaTime = EffectManager::GetSingleton().GetCommonData().timer[3];
 
 	float4 adaptationParameters{};

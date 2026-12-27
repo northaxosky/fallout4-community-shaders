@@ -10,6 +10,7 @@
 #include "TerrainShadows.h"
 #include "WorldSettings.h"
 
+#include "RE/B/BSTimer.h"
 #include "RE/I/ImageSpaceManager.h"
 #include "RE/P/PowerArmor.h"
 #include "RE/S/Sky.h"
@@ -743,7 +744,9 @@ void Effects11::CheckCommonData()
 	// FO4: the main and loading menus are the full-screen menus F4CS tracks, and the feature switch with shader ownership stands for the shader cache.
 	enableEffect = cs::engine::GetShaderOwnershipConfig().enableShaders && effectManager.IsPresetLoaded();
 
-	effectManager.UpdateCommonData();
+	// Use the same unscaled frame time as FO4 post-processing and the shared shader data.
+	const auto* timer = RE::BSTimer::GetSingleton();
+	effectManager.UpdateCommonData(timer ? timer->realTimeDelta : 0.0f);
 
 	const auto& commonData = effectManager.GetCommonData();
 	// Scene-only presets update the weather without taking the cinematic draw.

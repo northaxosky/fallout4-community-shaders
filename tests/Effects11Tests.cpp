@@ -23,11 +23,13 @@
 #include <winioctl.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 
 namespace
@@ -350,14 +352,14 @@ namespace
 	constexpr Vector FixedTimer{ 0.1f, 60.0f, 1.0f, 1.0f / 60.0f };
 	Vector timer = FixedTimer;
 
-	// What Effects11::CheckCommonData does once a frame before the cinematic draw. The wall-clock timer and the dither seed are replaced by fixed values.
+	// Supply the engine interval through the production path. Hold the other timer fields and dither seed fixed.
 	void BeginFrame(std::uint32_t a_frame)
 	{
 		SetEngineFrame(a_frame);
 		GetWorld().frame.engineFrame = a_frame;
 		auto& effects = EffectManager::GetSingleton();
-		effects.UpdateCommonData();
-		std::ranges::copy(timer, effects.commonData.timer);
+		effects.UpdateCommonData(timer[3]);
+		std::copy_n(timer.begin(), 3, effects.commonData.timer);
 		effects.frameCount = 1;
 		const auto& common = effects.GetCommonData();
 		auto& settings = SettingManager::GetSingleton();
@@ -584,6 +586,18 @@ Texture2D TextureAdaptation;
 		// REACTOR has no Aperture technique, so there is no aperture history to blend with.
 		CHECK_MSG(second.drawn && Near(adaptation, { 0, 65535, 0, timer[3] / 0.35f }) && Near(focus, { 0, 0, 1, timer[3] / 0.12f }),
 			"Wrong REACTOR adaptation or focus timing.");
+
+		// A nine-millisecond engine frame reached the preset 422 ms after the previous callback during capture.
+		for (float seconds : { 0.009f, 0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), 0.422f, 0.019f }) {
+			timer[3] = seconds;
+			const auto result = Render(&scene, &depth);
+			const float dt = std::isfinite(seconds) && seconds > 0.0f ? seconds : 0.0f;
+			CHECK_MSG(result.drawn && effects.GetCommonData().timer[3] == dt &&
+						  Near(Variable(effects.enbAdaptation, "AdaptationParameters")[3], (std::min)(1.0f, dt / 0.35f), 1e-5f) &&
+						  Near(Variable(effects.enbDepthOfField, "DofParameters")[3], (std::min)(1.0f, dt / 0.12f), 1e-5f),
+				"Exposure and focus must advance by the engine interval.");
+		}
+		timer = FixedTimer;
 		world.frame.resets = static_cast<cs::render::ResetMask>(cs::render::ResetReason::kLoad);
 
 		world.currentWeather = world.previousWeather = 0x14F4E;
@@ -1055,6 +1069,29 @@ technique11 Draw { PASS(Shade) }
 		CHECK(Activate("Clock"));
 		auto& world = GetWorld();
 		auto& effects = EffectManager::GetSingleton();
+		// Check the live timer before BeginFrame fixes the grain seed for the image comparisons.
+		const auto tick = [&](float a_seconds) {
+			SetEngineFrame(++frameNumber);
+			world.frame.engineFrame = frameNumber;
+			effects.UpdateCommonData(a_seconds);
+			const auto& t = effects.GetCommonData().timer;
+			CHECK(t[2] == static_cast<float>(frameNumber % 9999));
+			return Vector{ t[0], t[1], t[2], t[3] };
+		};
+		auto previous = tick(0.0f);
+		for (int i = 0; i < 2; ++i) {
+			const auto next = tick(0.009f);
+			const float step = next[0] - previous[0];
+			CHECK(Near(step < 0.0f ? step + 1.0f : step, 9.0f / 16777216.0f, 1e-7f));
+			CHECK(Near(next[1], previous[1] + (1.0f / 0.009f - previous[1]) * 0.018f, 1e-4f));
+			CHECK(next[3] == 0.009f);
+			previous = next;
+		}
+		for (float seconds : { 0.0f, -1.0f, std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+			const auto paused = tick(seconds);
+			CHECK(paused[0] == previous[0] && paused[1] == previous[1] && paused[3] == 0.0f);
+		}
+
 		const auto scene = Flat(8);
 		const auto check = [&](float a_hour, bool a_interior, float a_blend, const Vector& a_first, const Vector& a_second) {
 			world.hour = a_hour;

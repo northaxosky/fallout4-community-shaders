@@ -104,7 +104,7 @@ void ENBDepthOfField::UpdateEffectVariables()
 		adaptationSRV = gameAdaptation;
 	SetShaderResourceVariable("TextureAdaptation", adaptationSRV);
 
-	// FO4: the frame time is the chain's own Timer.w, a wall-clock delta.
+	// FO4: share the frame interval already published in Timer.w.
 	const float deltaTime = EffectManager::GetSingleton().GetCommonData().timer[3];
 	auto blendFactor = [&](uint32_t settingID) {
 		const float time = settingManager.GetValue<float>(settingID);
