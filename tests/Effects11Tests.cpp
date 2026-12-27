@@ -3909,6 +3909,32 @@ Amount=0.75
 		highFog = {};
 		horizonColor = { 0.1f, 0.2f, 0.3f };
 
+		// Native Candy keeps the sky gradient when object processing is left to the game.
+		auto& settings = SettingManager::GetSingleton();
+		const auto original = settings.GetSettingID("UseOriginalObjectsProcessing", "EFFECT");
+		const auto enabled = settings.GetSettingID("Enable", "SKY");
+		settings.SetValue<bool>(original, true);
+		const auto saved = std::to_array(sky.skyColor);
+		const auto checkGradient = [&](bool a_active, bool a_sky) {
+			settings.SetValue<bool>(enabled, a_sky);
+			auto state = *publish(a_active);
+			CHECK(state.originalObjects == a_active && !state.perFrame.Enable && state.skyEnabled == a_sky);
+			state.glare = state.sun.intensity = state.moon.intensity = 2.0f;
+			std::ranges::fill(sky.skyColor, RE::NiColor{ 0.1f, 0.2f, 0.3f });
+			state.ApplySky(sky, 2.0f, false, 0.0f);
+			for (std::size_t i = 0; i < std::size(sky.skyColor); ++i) {
+				const bool gradient = i == RE::TESWeather::kSkyUpper || i == RE::TESWeather::kSkyLower || i == RE::TESWeather::kHorizon;
+				const float scale = a_active && a_sky && gradient ? 3.0f : 1.0f;
+				const auto& c = sky.skyColor[i];
+				CHECK_MSG(Near(c.r, 0.1f * scale) && Near(c.g, 0.2f * scale) && Near(c.b, 0.3f * scale), "Wrong sky colour with game object processing.");
+			}
+		};
+		checkGradient(true, true);
+		checkGradient(true, false);
+		checkGradient(false, true);
+		std::ranges::copy(saved, sky.skyColor);
+		settings.SetValue<bool>(original, false);
+
 		// A hidden sun is mirrored below the horizon. In a menu the values stay and the switches turn off.
 		world.sunVisibility = 0.0f;
 		shared.enbSettings = publish(false)->perFrame;
