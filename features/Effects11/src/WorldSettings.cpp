@@ -241,6 +241,19 @@ namespace
 		const auto channel = [&](float value) { return std::max(std::lerp(value, gray, a_amount), 0.0f); };
 		return { channel(a_color.r), channel(a_color.g), channel(a_color.b) };
 	}
+
+	// BSDFLightShader raises the light colour to 2.2 before applying dimmer and HDR scale.
+	// Replace the preset's gain with its encoded value. Leave the weather colour and curve alone.
+	RE::NiColor EncodeSunGain(const RE::NiColor& a_graded, const WorldSettings::ColorGrade& a_grade) noexcept
+	{
+		const auto channel = [&](float value, float tint) {
+			const float gain = tint * a_grade.intensity;
+			if (gain == 1.0f)
+				return value;
+			return gain > 0.0f ? value * std::pow(gain, 1.0f / 2.2f - 1.0f) : 0.0f;
+		};
+		return { channel(a_graded.r, a_grade.filter.x), channel(a_graded.g, a_grade.filter.y), channel(a_graded.b, a_grade.filter.z) };
+	}
 }
 
 RE::NiColor WorldSettings::ColorGrade::Apply(const RE::NiColor& a_color, float a_scale) const noexcept
@@ -273,10 +286,12 @@ void WorldSettings::ApplySky(RE::Sky& a_sky, float a_sunlightScale, bool a_night
 	const auto scale = [](RE::NiColor& c, float amount) { c = { c.r * amount, c.g * amount, c.b * amount }; };
 	const float rawSun = mean(colors[kSunlight]);
 	const float sunScale = std::isfinite(a_sunlightScale) && a_sunlightScale > 1e-3f ? a_sunlightScale : 1.0f;
-	colors[kSunlight] = (a_nightLight ? nightLight : sunlight).Apply(colors[kSunlight], sunScale);
+	const auto& light = a_nightLight ? nightLight : sunlight;
+	const auto graded = light.Apply(colors[kSunlight], sunScale);
+	colors[kSunlight] = EncodeSunGain(graded, light);
 	const float total = rawSun + mean(colors[kAmbient]);
 	const float sunShare = !interior && total > 1e-4f ? rawSun / total : 0.0f;
-	const float ratio = rawSun > 1e-4f ? mean(colors[kSunlight]) / rawSun : 1.0f;
+	const float ratio = rawSun > 1e-4f ? mean(graded) / rawSun : 1.0f;
 	scale(colors[kEffectLighting], std::clamp(std::lerp(ambient, ratio, sunShare), 0.25f, 8.0f));
 	// FO4 has low and high fog colours at both ends of the distance ramp.
 	for (auto index : { kFogNear, kFogFar, kFogHighNear, kFogHighFar })
