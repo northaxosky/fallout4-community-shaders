@@ -53,6 +53,7 @@ namespace VanillaPBR
 #	ifdef VANILLA_PBR_FULLSCREEN_DEBUG
 	static float3 EnvironmentDebug = 0.0;
 	static float3 LiveLODDebug = 0.0;
+	static float MetalnessDebug = 0.0;
 #	endif
 
 	static bool LiveEnvironmentUsed = false;
@@ -111,7 +112,7 @@ namespace VanillaPBR
 	}
 
 	// FO4: authored cube sets how the material reflects; the live cube, what.
-	bool TryLiveEnvironment(TextureCubeArray<float4> probe, SamplerState probeSampler, float3 direction,
+	bool TryLiveEnvironment(int2 texel, TextureCubeArray<float4> probe, SamplerState probeSampler, float3 direction,
 		float lod, float slice, out float3 color)
 	{
 		color = 0.0;
@@ -143,7 +144,10 @@ namespace VanillaPBR
 		[branch] if (!any(probeAverage > 0.0))
 			probeAverage = NativeProbeAverage(probe, probeSampler, slice);
 		float probeLuminance = Color::RGBToLuminance(probeAverage);
-		float3 hue = AuthoredHue(probeAverage);
+		float3 hue = MetalHue(texel, probeAverage);
+#	ifdef VANILLA_PBR_FULLSCREEN_DEBUG
+		MetalnessDebug = Metalness(texel, FO4GBufferViews::Albedo.Load(int3(texel, 0)).xyz, probeAverage);
+#	endif
 		// Native weighting multiplies by local light; keep only the live pattern.
 		color = live / liveLuminance * probeLuminance * hue;
 		return true;
@@ -156,7 +160,7 @@ namespace VanillaPBR
 		float3 live = 0.0;
 		bool useLive = false;
 		[branch] if (UseLiveEnvironment(pixelPosition, materialClass, slice >= 0.0))
-			useLive = TryLiveEnvironment(probe, probeSampler, direction, lod, slice, live);
+			useLive = TryLiveEnvironment(int2(pixelPosition), probe, probeSampler, direction, lod, slice, live);
 		LiveEnvironmentUsed = useLive;
 		[branch] if (useLive)
 			PrepareLiveReflection(pixelPosition, viewPosition, normalView, gloss, materialClass);
@@ -171,6 +175,7 @@ namespace VanillaPBR
 		                   mode == 4 ? (useLive ? LiveLODDebug : 0.0) :
 		                   mode == 5 ? (useLive ? LiveAmbient.xxx : 0.0) :
 		                   mode == 6 ? (useLive ? SpecularAOLagarde(LiveNdotV, LiveScreenVisibility, LiveRoughness).xxx : 0.0) :
+		                   mode == 7 ? MetalnessDebug.xxx :
 		                               result;
 #	endif
 		return result;

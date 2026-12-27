@@ -228,6 +228,9 @@
 #		endif
 #	endif
 #	include "FO4/WetnessEffectsConsumer.hlsli"
+#	if defined(VANILLA_PBR)
+#		include "Common/Random.hlsli"
+#	endif
 
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || GRASS || DISMEMBERMENT_MEATCUFF)
@@ -1820,6 +1823,24 @@ struct PS_OUTPUT
 	bool bitA = WetnessControl_Spec.y && wet.specular;
 	output.material.x = wet.standingWater ? FO4GBufferViews::StandingWaterMask : (bitB || bitA) ? 1.0 :
 	                                                                                              0.0;
+#	endif
+#	if defined(VANILLA_PBR) && !EYE && !HAIR
+		// FO4: rain raises these values, so compare them with the dry material's.
+#		if LANDSCAPE
+		float drySpecular = landMaterial.x;
+#		elif DISMEMBERMENT_MEATCUFF
+		float drySpecular = materialX;
+#		else
+		float drySpecular = materialSample.x;
+#		endif
+#		if INSTANCED && !LANDSCAPE
+		drySpecular *= instanceRecord.rows[7].y;
+#		else
+		drySpecular *= svScrolls.y ? anchor.y * anchor.y : anchor.y;
+#		endif
+		float dryStrength = matUseSpan ? cb2_material_id_and_smoothness.z : 0.0;
+		[branch] if (!wet.standingWater && drySpecular * dryStrength < output.auxA.y * matVal * Random::InterleavedGradientNoise(input.position.xy, SharedData::FrameCount))
+			output.material.x = FO4GBufferViews::MarkWetReflection(output.material.x);
 #	endif
 
 #	if EYE && COMBINED

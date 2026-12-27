@@ -15,7 +15,7 @@ namespace FO4GBufferViews
 	Texture2D<float4> Aux : register(t66);
 	Texture2D<float4> F0 : register(t67);
 
-	// FO4: native masks are zero or one, so a value between marks level water.
+	// FO4: native masks are zero or one, so the half value marks level water.
 	static const float StandingWaterMask = 0.5;
 
 	bool IsStandingWater(float reflectionMask)
@@ -34,6 +34,17 @@ namespace FO4GBufferViews
 	float PuddleCoverage(float reflectionMask)
 	{
 		return saturate((reflectionMask - ShallowWaterMask) / (StandingWaterMask - ShallowWaterMask));
+	}
+
+	// One step off the native value marks water that outshines the surface.
+	float MarkWetReflection(float reflectionMask)
+	{
+		return abs(saturate(reflectionMask) - 1.0 / 255.0);
+	}
+
+	bool IsWaterReflection(float reflectionMask)
+	{
+		return min(reflectionMask, 1.0 - reflectionMask) > 0.5 / 255.0;
 	}
 
 	// Light passes address the G-buffer by uv; dynamic resolution scales it.
