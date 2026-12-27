@@ -72,7 +72,8 @@ namespace FO4SharedData
 		int PresetParallax;
 		float PresetVisor;
 		float PresetFlare;
-		float3 MaterialPadding;
+		uint PresetCloudShadows;
+		float2 MaterialPadding;
 	};
 #if defined(FO4CS_SUBSTRATE) && (defined(TERRAIN_SHADOWS_FULLSCREEN_DEBUG) || defined(WATER_EFFECTS_FULLSCREEN_DEBUG) || defined(SKYLIGHTING_FULLSCREEN_DEBUG))
 	Texture2D<float4> DebugTexture : register(t61);

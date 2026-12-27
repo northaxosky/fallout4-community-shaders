@@ -150,7 +150,8 @@ namespace cs::render
 		std::int32_t PresetParallax = -1;
 		float PresetVisor = 0;
 		float PresetFlare = 1;
-		float MaterialPadding[3]{};
+		std::uint32_t PresetCloudShadows = 0;
+		float MaterialPadding[2]{};
 	};
 	static_assert(sizeof(FO4SharedDataCB) == 464);
 	static_assert(offsetof(FO4SharedDataCB, DebugOwner) == 0);
@@ -214,6 +215,7 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, PresetParallax) == 440);
 	static_assert(offsetof(FO4SharedDataCB, PresetVisor) == 444);
 	static_assert(offsetof(FO4SharedDataCB, PresetFlare) == 448);
+	static_assert(offsetof(FO4SharedDataCB, PresetCloudShadows) == 452);
 	static_assert(offsetof(FO4SharedDataCB, PostGrade) == 208);
 	static_assert(offsetof(FO4SharedDataCB, PostOutput) == 224);
 	static_assert(offsetof(FO4SharedDataCB, PostVignette) == 240);
