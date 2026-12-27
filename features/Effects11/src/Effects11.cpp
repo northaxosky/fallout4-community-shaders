@@ -706,7 +706,7 @@ void Effects11::CollectTelemetry(cs::telemetry::Sink& a_sink) const
 void Effects11::OnSkyUpdateColors(RE::Sky* a_sky)
 {
 	const auto settings = WorldSettings::Get();
-	if (a_sky && IsEnabled() && IsInjectionOperational() && settings->enableEffect && !settings->originalObjects) {
+	if (a_sky && IsEnabled() && IsInjectionOperational() && settings->enableEffect) {
 		const auto* imageSpace = RE::ImageSpaceManager::GetSingleton();
 		const float scale = imageSpace ? imageSpace->currentEOFData.baseData.hdrData.sunlightScale : 1.0f;
 		const auto* sync = cs::features::SkySync::GetSingleton();
