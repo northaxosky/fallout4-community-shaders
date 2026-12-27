@@ -41,11 +41,10 @@ namespace cs::features::true_pbr
 			PbrTexture source;
 			std::size_t handle;  // the engine never fills 5 or 6
 			std::uint32_t slot;
-			bool srgb;
 		};
 		// The RMAOS joins the group key and replaces the engine's handle 7 at t12.
-		constexpr DecalTexture kRmaos{ PbrTexture::kRmaos, 5, 12, false };
-		constexpr DecalTexture kEmissive{ PbrTexture::kEmissive, 6, 10, true };
+		constexpr DecalTexture kRmaos{ PbrTexture::kRmaos, 5, 12 };
+		constexpr DecalTexture kEmissive{ PbrTexture::kEmissive, 6, 10 };
 
 		ShadingEnabled g_shadingEnabled = nullptr;
 		// Render thread only.
@@ -88,7 +87,7 @@ namespace cs::features::true_pbr
 		{
 			// Loaded before Assign so no tag or registry lock is held across it.
 			auto textures = RequestRecordTextures(a_record);
-			textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kEmissive)] = RequestRecordTexture(a_record, PbrTexture::kEmissive, true);
+			textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kEmissive)] = RequestRecordTexture(a_record, PbrTexture::kEmissive, false);
 			auto* property = RE::BSLightingShaderProperty::Create();
 			// A unique copy of the shared default, so the tag and fade stay per decal.
 			property->SetMaterial(property->material, true);
@@ -122,15 +121,15 @@ namespace cs::features::true_pbr
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// Slot 7's request arguments, as InitializeNonSkinnedDecal passes them.
+		// InitializeNonSkinnedDecal's slot 7 arguments; the DDS format sets sRGB.
 		bool Attach(BSDFDecal& a_decal, const MaterialRecord& a_record, const DecalTexture& a_texture)
 		{
 			// A queued request for a missing file never loads and hides the decal.
-			if (!RequestRecordTexture(a_record, a_texture.source, a_texture.srgb))
+			if (!RequestRecordTexture(a_record, a_texture.source, false))
 				return false;
 			const auto& path = a_record.material.Texture(a_texture.source);
 			RE::BSTextureDB::RHandleType handle{};
-			if (RE::BSTextureDB::Request(path.c_str(), handle, true, false, 0, 0, false, a_texture.srgb, true) == 1 || !handle.entry)
+			if (RE::BSTextureDB::Request(path.c_str(), handle, true, false, 0, 0, false, false, true) == 1 || !handle.entry)
 				return false;
 			a_decal.textureHandles[a_texture.handle].entry = std::exchange(handle.entry, nullptr);
 			return true;
