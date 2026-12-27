@@ -12,6 +12,8 @@ namespace VanillaPBR
 	// FO4: a row per authored slot: matched live LOD per mip, then RowTail.
 	Texture2D<float> EnvmapTableTexture : register(t42);
 
+	static const float DielectricF0 = 0.04;
+
 	bool UseGGX(float2 pixelPosition)
 	{
 		return FO4SharedData::VanillaPBREnable != 0 &&
@@ -86,14 +88,14 @@ namespace VanillaPBR
 		return sum / 6.0;
 	}
 
-	// FO4: warm saturated envmaps author metal tint; neutral and blue add none.
-	float3 AuthoredHue(float3 probeAverage)
+	// FO4: warm saturated envmaps author metal tint; others keep the material's.
+	float3 AuthoredHue(float3 probeAverage, float3 materialHue)
 	{
 		float luminance = max(Color::RGBToLuminance(probeAverage), 1e-4);
 		float peak = max(probeAverage.r, max(probeAverage.g, probeAverage.b));
 		float saturation = (peak - min(probeAverage.r, min(probeAverage.g, probeAverage.b))) / max(peak, 1e-4);
 		float tint = probeAverage.r >= probeAverage.b ? saturate((saturation - 0.4) / 0.3) : 0.0;
-		return lerp(1.0, probeAverage / luminance, tint);
+		return lerp(materialHue, probeAverage / luminance, tint);
 	}
 
 	// Rows end in the authored average RGB, then the live luminance.
@@ -115,13 +117,37 @@ namespace VanillaPBR
 		return RowTail(slot, 3);
 	}
 
+	// FO4: the metalness whose diffuse and F0 match vanilla's diffuse and envmap.
+	float Metalness(int2 texel, float3 albedo, float3 probeAverage)
+	{
+		float4 material = FO4GBufferViews::Material.Load(int3(texel, 0));
+		float4 environment = FO4GBufferViews::Environment.Load(int3(texel, 0));
+		if (!IsEligible(material.w) || IsEye(material.w) || FO4GBufferViews::IsWaterReflection(environment.x))
+			return 0.0;
+		// The composite's envmap weight at full gloss; MRT2.z packs the scale.
+		float reflected = 150.0 * environment.z * environment.z * material.y * Color::RGBToLuminance(probeAverage);
+		if (reflected <= DielectricF0)
+			return 0.0;
+		float b = Color::RGBToLuminance(albedo) + reflected - 2.0 * DielectricF0;
+		float metalness = (sqrt(b * b + 4.0 * DielectricF0 * (reflected - DielectricF0)) - b) / (2.0 * DielectricF0);
+		// Paint and plastic solve low but nonzero; the cutoff keeps them neutral.
+		return smoothstep(0.1, 0.5, metalness);
+	}
+
+	float3 MetalHue(int2 texel, float3 probeAverage)
+	{
+		float3 albedo = FO4GBufferViews::Albedo.Load(int3(texel, 0)).xyz;
+		// True PBR's F0 blend; the offset keeps black albedo neutral.
+		float3 f0 = lerp(DielectricF0, albedo + 0.01, Metalness(texel, albedo, probeAverage));
+		return AuthoredHue(probeAverage, lerp(1.0, f0 / Color::RGBToLuminance(f0), FO4SharedData::VanillaPBRMetalTint));
+	}
+
 	// FO4: direct light reads the hue the composite gives this envmap's reflection.
 	float3 MetalHue(int2 texel)
 	{
 		float slotId = FO4GBufferViews::Environment.Load(int3(texel, 0)).y * 255.0;
 		[branch] if (slotId < 0.5) return 1.0;
-		float3 probeAverage = AuthoredAverage(int(round(slotId)) - 1);
-		return any(probeAverage > 0.0) ? AuthoredHue(probeAverage) : 1.0;
+		return MetalHue(texel, AuthoredAverage(int(round(slotId)) - 1));
 	}
 
 	float3 Evaluate(float3 N, float3 V, float3 L, float gloss, float intensity,

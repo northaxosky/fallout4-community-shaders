@@ -25,7 +25,8 @@ namespace cs::features
 			FeatureDebugView{ "environment", "Final environment (iblColor)", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "live-lod", "Live LOD (red: raised to the authored blur)", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "live-light", "Live reflection light (ambient only)", FeatureDebugViewKind::kFullscreen },
-			FeatureDebugView{ "live-occlusion", "Live specular occlusion (SSGI, without native AO)", FeatureDebugViewKind::kFullscreen }
+			FeatureDebugView{ "live-occlusion", "Live specular occlusion (SSGI, without native AO)", FeatureDebugViewKind::kFullscreen },
+			FeatureDebugView{ "metalness", "Metalness", FeatureDebugViewKind::kFullscreen }
 		};
 
 	}
@@ -42,11 +43,14 @@ namespace cs::features
 				using Target = engine::ShaderInjectionTarget;
 				if (registration.targetId == Target::kBsdfComposite)
 					registration.bind = [this](ID3D11DeviceContext* a_context) {
-						if (_blurMatchActive && engine::ActiveCompositeHasVanillaPbrEnvironment())
+						if (!engine::ActiveCompositeHasVanillaPbrEnvironment())
+							return;
+						if (_blurMatchActive)
 							_blurMatch.CaptureAuthored(a_context);
+						BindMaterialInputs(a_context);
 					};
 				else if (registration.targetId == Target::kBsdfLight || registration.targetId == Target::kDfTiledLighting)
-					registration.bind = [this](ID3D11DeviceContext* a_context) { BindDirectInputs(a_context); };
+					registration.bind = [this](ID3D11DeviceContext* a_context) { BindMaterialInputs(a_context); };
 			})) {
 			FailLoad("Vanilla PBR shader contribution registration failed.");
 			return;
@@ -85,9 +89,10 @@ namespace cs::features
 		engine::BindFrameShaderResources(context, engine::ShaderStage::kPixel, cs::render::kVanillaPbrEnvmapTableSlot, 1, &_table);
 	}
 
-	void VanillaPBR::BindDirectInputs(ID3D11DeviceContext* a_context) const
+	void VanillaPBR::BindMaterialInputs(ID3D11DeviceContext* a_context) const
 	{
 		engine::BindInjectionShaderResources(a_context, cs::render::kVanillaPbrEnvmapTableSlot.first, 1, &_table);
+		engine::BindGBufferViews(a_context);
 		engine::BindGBufferEnvironmentView(a_context);
 	}
 
@@ -109,6 +114,7 @@ namespace cs::features
 		a_fo4.VanillaPBRSpecularRoughnessBlend = _settings.SpecularRoughnessBlend;
 		a_fo4.VanillaPBRBaseF0Multiplier = _settings.BaseF0Multiplier;
 		a_fo4.VanillaPBRMinF0 = _settings.MinF0;
+		a_fo4.VanillaPBRMetalTint = _settings.metalTint;
 		a_fo4.VanillaPBRSplitScreen = _settings.SplitScreen;
 		a_fo4.VanillaPBRSplitPosition = _settings.SplitPosition;
 		a_fo4.VanillaPBRSplitMode = static_cast<std::uint32_t>(_settings.splitMode);
@@ -131,6 +137,7 @@ namespace cs::features
 			field(&Settings::SpecularRoughnessBlend);
 			field(&Settings::BaseF0Multiplier);
 			field(&Settings::MinF0, { .help = "Minimum dielectric F0." });
+			field(&Settings::metalTint, { .help = "Color metal highlights and live reflections with the metal's own texture color." });
 			field(&Settings::LiveEnvironment, { .help = "Envmapped materials reflect the live Dynamic Cubemaps world through vanilla's envmap formula instead of their authored cubemap." });
 			field(&Settings::SplitScreen, { .help = "Native on the left; selected Vanilla PBR paths on the right." });
 			field.Choice(&Settings::splitMode, { .help = "Choose which feature paths use the split-screen side; Reflections is the live environment." });

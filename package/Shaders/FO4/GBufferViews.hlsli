@@ -11,12 +11,23 @@ namespace FO4GBufferViews
 	// Prepass MRT2: .x reflection mask, .y envmap slot id, .w wetness light scale.
 	Texture2D<float4> Environment : register(t43);
 
-	// FO4: native masks are zero or one, so a value between marks level water.
+	// FO4: native masks are zero or one, so the half value marks level water.
 	static const float StandingWaterMask = 0.5;
 
 	bool IsStandingWater(float reflectionMask)
 	{
 		return reflectionMask > 0.1 && reflectionMask < 0.9;
+	}
+
+	// One step off the native value marks water that outshines the surface.
+	float MarkWetReflection(float reflectionMask)
+	{
+		return abs(saturate(reflectionMask) - 1.0 / 255.0);
+	}
+
+	bool IsWaterReflection(float reflectionMask)
+	{
+		return min(reflectionMask, 1.0 - reflectionMask) > 0.5 / 255.0;
 	}
 
 	// Light passes address the G-buffer by uv; dynamic resolution scales it.
