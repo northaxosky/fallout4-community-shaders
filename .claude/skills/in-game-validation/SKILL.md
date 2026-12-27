@@ -59,5 +59,7 @@ Every launch repeats game startup and the save load.
 ## Evidence
 
 - A GPU-state claim needs a RenderDoc capture (`runtime-render-diagnostics` skill).
+- `communityshaders.capture` screenshots are SDR even while the game runs in HDR. Pass `hdr: true`
+  only to check highlights above paper white, which SDR clips.
 - RenderDoc's API hooks add CPU cost and change timings. Pass `-NoRenderDoc` for every
   performance measurement.

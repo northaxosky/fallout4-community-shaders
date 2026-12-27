@@ -219,6 +219,8 @@ namespace cs::render
 		TemporalRenderer& Renderer() noexcept;
 		[[nodiscard]] temporal::EffectiveConfiguration
 		GetEffectiveConfiguration() const;
+		// DLSS guides must use the native device beneath Streamline.
+		[[nodiscard]] ID3D12Device* GetSharedD3D12Device() const noexcept;
 		// The facade sits between the engine and whichever presenter is behind it.
 		[[nodiscard]] bool IsFrameGenerationProxyActive() const noexcept;
 		// The D3D12 presenter carries the session, so FG inputs can be captured.

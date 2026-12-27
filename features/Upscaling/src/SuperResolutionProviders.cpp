@@ -79,6 +79,12 @@ namespace cs::features
 		return _runtime.UpscaleD3D12(a_request);
 	}
 
+	bool StreamlineSuperResolution::NeedsRetirement(
+		const render::temporal::SuperResolutionRequest& a_request) const noexcept
+	{
+		return _method == SuperResolutionMethod::kDLSS && _runtime.NeedsDLSSRetirement(a_request);
+	}
+
 	render::temporal::ProviderResult
 	StreamlineSuperResolution::DestroyAfterDrain() noexcept
 	{

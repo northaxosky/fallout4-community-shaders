@@ -3,6 +3,7 @@
 ## Unreleased
 
 - TruePBR: new feature ported from Skyrim CS. Meshes, landscape, decals, grass, hair and item previews take physically based materials from PBR BGSM files, with parallax, clear coat, fuzz, subsurface, foliage and glints; the menu edits them live and saves them.
+- Path Tracing: new feature. Creation Engine Raytracing supplies hardware path tracing with optional DLSS Ray Reconstruction.
 - Shader cache: shaders that expand to the same code compile once. The first launch after this update rebuilds the cache.
 - Shader Fixes: in places with 40 or more visible lights, the lighting pass for them runs about 20% faster, with the same picture.
 - Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.

@@ -284,7 +284,6 @@ namespace cs::render::temporal
 	{
 		float currentWorldToClip[16]{};
 		float previousWorldToClip[16]{};
-		float viewToWorld[16]{};
 		float position[3]{};
 		float previousPosition[3]{};
 		float right[3]{};
@@ -367,6 +366,20 @@ namespace cs::render::temporal
 		bool _valid = false;
 	};
 
+	// All guides must share the bridge's native D3D12 device.
+	struct RayReconstructionInputs
+	{
+		D3D12GpuView diffuseAlbedo;
+		D3D12GpuView specularAlbedo;
+		D3D12GpuView normalRoughness;
+		D3D12GpuView specularHitDistance;
+
+		[[nodiscard]] bool Valid() const noexcept
+		{
+			return diffuseAlbedo.resource && specularAlbedo.resource && normalRoughness.resource && specularHitDistance.resource;
+		}
+	};
+
 	struct SuperResolutionRequest
 	{
 		RecordingContext recording;
@@ -394,6 +407,8 @@ namespace cs::render::temporal
 		bool postProcessSharpening = false;
 		ColorContract color;
 		FrameGenerationCamera camera;
+		RayReconstructionInputs rayReconstruction;
+		std::uint32_t rayReconstructionPreset = 0;
 	};
 
 	[[nodiscard]] inline const D3D12GpuView*
@@ -413,6 +428,9 @@ namespace cs::render::temporal
 		QueryRenderSize(const SuperResolutionSizeRequest& a_request) = 0;
 		[[nodiscard]] virtual ProviderResult
 		Record(const SuperResolutionRequest& a_request) = 0;
+		// True when the request cannot reuse the live resources.
+		[[nodiscard]] virtual bool
+		NeedsRetirement(const SuperResolutionRequest& a_request) const noexcept = 0;
 		[[nodiscard]] virtual ProviderResult DestroyAfterDrain() noexcept = 0;
 	};
 
