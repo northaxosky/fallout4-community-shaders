@@ -40,7 +40,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [CS Editor](deviations/CSEditor.md) | Port | Weather picker, lock, time controls, weather panels and per-weather feature overrides; template/imagespace/godray editors, light editor and shell pending | N/A: Skyrim VL noise fields | Pt | H | L | High |
 | [Cloud Shadows](deviations/CloudShadows.md) | Mixed | Layer-cube producer, DFLight directional receivers, Water sun specular, lit Effect sun term; cloud self-shadowing pending | Ext: particle sun term. N/A: legacy VL consumer, BSParticleShader (never drawn) | Pt | H | L | High |
 | [Dynamic Cubemaps](deviations/DynamicCubemaps.md) | Mixed | Capture/filter/inference, water, Vanilla PBR environment source, Skylighting/IBL-specular providers, Creator tool | Ext: authored sentinel/reflectance selection, FO4 material workflow | Pt | H | S/M | High |
-| [Effects11](deviations/Effects11.md) | Port | `.fx` host and effect chain, color correction, weather selection, presets, overlays and editor; sky, fog, light and water controls and volumetric rays pending | N/A: ENB binary compatibility | Pt | H | L | Med |
+| [Effects11](deviations/Effects11.md) | Port | `.fx` host and effect chain, color correction, weather selection, presets, overlays, editor, sky, fog, direct light, water and volumetric rays | N/A: ENB binary compatibility | Pt | H | L | Med |
 | Exponential Height Fog | Superseded | — | Superseded: Physical Sky's shared volume stops its standalone renderer and takes its fog layers. N/A: standalone analytic fog (FO4's native height fog) and volumetric sun (GFSDK godrays) | — | L | — | High |
 | [Extended Materials](deviations/ExtendedMaterials.md) | Mixed | Object POM + contact refinement, warping fix, terrain POM/height blend (height from `_s` alpha) | Ext: complex envmask material; sun parallax soft shadows (done). N/A: point-light parallax shadows | Pt | H | M | Med |
 | Extended Translucency | N/A | — | N/A: FO4 never forward-renders lit alpha-blended world geometry; vanilla has no translucent lit fabric | — | L | — | High |
@@ -107,8 +107,8 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
   Lighting off. Open: turn the GFSDK sun godrays off or dim them while Physical Sky runs.
 - **Shadow receivers.** Water has no refraction sun term and takes shadows on its sun specular only; particles
   draw through Effect PARTICLES, so upstream's particle shadow consumer needs an FO4 sun term (extension).
-- **Effects11.** Runs a preset's `.fx` files on the cinematic tonemap draw; its sky, fog, light and water
-  controls still need FO4 consumers.
+- **Effects11.** Runs a preset's `.fx` files on the cinematic tonemap draw. The sky hook grades direct light
+  before FO4 converts it to linear color. Game godrays still lack range and dithering controls.
 
 ## Port order
 

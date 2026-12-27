@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Effects 11: new feature. Fallout 4 ENB presets draw their post-processing without ENB, with an in-game editor; edits are saved outside the preset, whose files stay as shipped.
+- Effects 11 now applies preset intensity and tint to direct light in linear space.
 - Sky Sync: in a cell with a north rotation, such as a sky-lit interior, light and shadows come from the sun again.
 - Grass Collision: new feature. Grass bends under the player and nearby actors and eases back after they pass.
 - Hair Specular: new feature. Opaque hair gets Marschner highlights, light passing through strands, screen-space self-shadowing, and ambient and Screen Space GI bounce light that follow the strands.
