@@ -31,13 +31,13 @@ namespace cs::features::true_pbr
 		PbrParameter{ "roughnessScale", "Roughness Scale", 1, 1.0f, 0.0f, kUnbounded },
 		PbrParameter{ "specularLevel", "Specular Level", 1, 0.04f, 0.0f, 1.0f },
 		PbrParameter{ "displacementScale", "Displacement Scale", 1, 1.0f, 0.0f, kUnbounded },
-		PbrParameter{ "subsurfaceColor", "Subsurface Color", 3, 1.0f, 0.0f, kUnbounded, {}, 1.0f },
+		PbrParameter{ "subsurfaceColor", "Subsurface Color", 3, 0.0f, 0.0f, kUnbounded, {}, 1.0f },
 		PbrParameter{ "subsurfaceOpacity", "Subsurface Opacity", 1, 0.0f, 0.0f, 1.0f },
 		PbrParameter{ "coatColor", "Coat Color", 3, 1.0f, 0.0f, kUnbounded, {}, 1.0f },
 		PbrParameter{ "coatStrength", "Coat Strength", 1, 1.0f, 0.0f, 1.0f },
 		PbrParameter{ "coatRoughness", "Coat Roughness", 1, 1.0f, 0.0f, 1.0f },
 		PbrParameter{ "coatSpecularLevel", "Coat Specular Level", 1, 0.04f, 0.0f, 1.0f },
-		PbrParameter{ "fuzzColor", "Fuzz Color", 3, 1.0f, 0.0f, kUnbounded, {}, 1.0f },
+		PbrParameter{ "fuzzColor", "Fuzz Color", 3, 0.0f, 0.0f, kUnbounded, {}, 1.0f },
 		PbrParameter{ "fuzzWeight", "Fuzz Weight", 1, 0.0f, 0.0f, 1.0f },
 		PbrParameter{ "fuzzRoughness", "Fuzz Roughness", 1, -1.0f, -kUnbounded, kUnbounded, {}, 1.0f },  // negative keeps the base roughness
 		PbrParameter{ "screenSpaceScale", "Glint Screen Space Scale", 1, 1.5f, 1.0f, kUnbounded, kGlintGroup },
@@ -116,25 +116,31 @@ namespace cs::features::true_pbr
 		std::string_view name;
 		std::string_view label;
 		std::uint32_t mask;
-		std::uint32_t needs;
-		std::uint32_t excludes;
 	};
 
 	inline constexpr std::array kFeatures{
-		PbrFeature{ "subsurface", "Subsurface", feature::kSubsurface, 0, 0 },
-		PbrFeature{ "twoLayer", "Two Layer", feature::kTwoLayer, 0,
-			feature::kSubsurface | feature::kFuzz | feature::kGlint | feature::kFoliage | feature::kThinSurface },
-		PbrFeature{ "coloredCoat", "Colored Coat", feature::kColoredCoat, feature::kTwoLayer, 0 },
-		PbrFeature{ "interlayerParallax", "Interlayer Parallax", feature::kInterlayerParallax, feature::kTwoLayer, 0 },
-		PbrFeature{ "coatNormal", "Coat Normal", feature::kCoatNormal, feature::kTwoLayer, 0 },
-		PbrFeature{ "fuzz", "Fuzz", feature::kFuzz, 0, feature::kGlint },
-		PbrFeature{ "hairMarschner", "Hair Marschner", feature::kHairMarschner, 0,
-			feature::kSubsurface | feature::kTwoLayer | feature::kColoredCoat | feature::kInterlayerParallax |
-				feature::kCoatNormal | feature::kFuzz | feature::kGlint | feature::kFoliage | feature::kThinSurface },
-		PbrFeature{ "glint", "Glint", feature::kGlint, 0, 0 },
-		PbrFeature{ "foliage", "Foliage", feature::kFoliage, feature::kThinSurface, 0 },
-		PbrFeature{ "thinSurface", "Thin Surface", feature::kThinSurface, 0, 0 }
+		PbrFeature{ "subsurface", "Subsurface", feature::kSubsurface },
+		PbrFeature{ "twoLayer", "Two Layer", feature::kTwoLayer },
+		PbrFeature{ "coloredCoat", "Colored Coat", feature::kColoredCoat },
+		PbrFeature{ "interlayerParallax", "Interlayer Parallax", feature::kInterlayerParallax },
+		PbrFeature{ "coatNormal", "Coat Normal", feature::kCoatNormal },
+		PbrFeature{ "fuzz", "Fuzz", feature::kFuzz },
+		PbrFeature{ "hairMarschner", "Hair Marschner", feature::kHairMarschner },
+		PbrFeature{ "glint", "Glint", feature::kGlint },
+		PbrFeature{ "foliage", "Foliage", feature::kFoliage },
+		PbrFeature{ "thinSurface", "Thin Surface", feature::kThinSurface }
 	};
+
+	// The switches that shade when some conflict, as TruePBR.cpp:1253-1331.
+	constexpr std::uint32_t ResolveFeatures(std::uint32_t a_flags) noexcept
+	{
+		constexpr auto coat = feature::kColoredCoat | feature::kInterlayerParallax | feature::kCoatNormal;
+		if (a_flags & feature::kTwoLayer)
+			return a_flags & (feature::kTwoLayer | coat);
+		if (a_flags & feature::kHairMarschner)
+			return feature::kHairMarschner;
+		return a_flags & ~(coat | (a_flags & feature::kFuzz ? feature::kGlint : 0u));
+	}
 
 	enum class PbrTexture : std::uint8_t
 	{

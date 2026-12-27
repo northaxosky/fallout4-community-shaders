@@ -166,9 +166,9 @@
       "specularLevel": 0.04,
       "displacementScale": 1,
       "subsurfaceColor": [
-        1,
-        1,
-        1
+        0,
+        0,
+        0
       ],
       "subsurfaceOpacity": 0,
       "coatColor": [
@@ -180,9 +180,9 @@
       "coatRoughness": 1,
       "coatSpecularLevel": 0.04,
       "fuzzColor": [
-        1,
-        1,
-        1
+        0,
+        0,
+        0
       ],
       "fuzzWeight": 0,
       "innerLayerDisplacementOffset": 0,

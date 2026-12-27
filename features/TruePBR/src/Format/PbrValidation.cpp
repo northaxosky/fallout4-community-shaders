@@ -3,8 +3,7 @@
 #include "Utils/StringCompare.h"
 
 #include <algorithm>
-#include <cctype>
-#include <cmath>
+#include <array>
 #include <format>
 
 namespace cs::features::true_pbr
@@ -19,19 +18,8 @@ namespace cs::features::true_pbr
 			       util::EqualsIgnoreCase(a_path.substr(0, kPbrPrefix.size()), kPbrPrefix);
 		}
 
-		void CheckRange(std::vector<std::string>& a_errors, std::string_view a_label, const PbrParameter& a_parameter, float a_value)
-		{
-			if (std::isfinite(a_value) && a_value >= a_parameter.min && a_value <= a_parameter.max)
-				return;
-			const auto lower = std::isinf(a_parameter.min) ? std::string{} : std::format(", at least {}", a_parameter.min);
-			const auto upper = std::isinf(a_parameter.max) ? std::string{} : std::format("{} at most {}", lower.empty() ? "," : " and", a_parameter.max);
-			a_errors.push_back(std::format("{} must be finite{}{} (is {}).", a_label, lower, upper, a_value));
-		}
-
-		bool AllFinite(const std::array<float, 2>& a_values)
-		{
-			return std::isfinite(a_values[0]) && std::isfinite(a_values[1]);
-		}
+		// BSLightingShaderMaterialPBR.cpp:178-193 clamps these; the rest pass.
+		constexpr std::array<std::string_view, 4> kClamped{ "subsurfaceBalance", "thinSurfaceSpecularWeight", "thinSurfaceBackSpecularWeight", "thinSurfaceBackRoughnessScale" };
 
 		std::string ComponentLabel(const ParameterComponent& a_at)
 		{
@@ -41,58 +29,43 @@ namespace cs::features::true_pbr
 		}
 	}
 
-	Validation Validate(const PbrMaterial& a_material)
+	Validation Normalize(PbrMaterial& a_material)
 	{
 		Validation result;
-		auto& errors = result.errors;
-
 		if (a_material.version != kVersion)
-			errors.push_back(std::format("Version must be {} (is {}).", kVersion, a_material.version));
+			result.errors.push_back(std::format("Version must be {} (is {}).", kVersion, a_material.version));
 
-		const auto flags = a_material.featureFlags;
+		const auto flags = ResolveFeatures(a_material.featureFlags);
 		for (const auto& feature : kFeatures) {
-			if ((flags & feature.mask) == 0)
-				continue;
-			for (const auto& other : kFeatures) {
-				if ((feature.needs & other.mask) != 0 && (flags & other.mask) == 0)
-					errors.push_back(std::format("{} needs {}.", feature.label, other.label));
-				if ((feature.excludes & other.mask) != 0 && (flags & other.mask) != 0)
-					errors.push_back(std::format("{} cannot be combined with {}.", feature.label, other.label));
-			}
+			if ((a_material.featureFlags & ~flags & feature.mask) != 0)
+				result.warnings.push_back(std::format("{} does not apply beside the other features.", feature.label));
 		}
+		a_material.featureFlags = flags;
 
 		for (std::size_t index = 0; index < kParameterCount; ++index) {
 			const auto at = ParameterAt(index);
-			CheckRange(errors, ComponentLabel(at), *at.parameter, a_material.parameters[index]);
+			auto& value = a_material.parameters[index];
+			const auto clamped = std::clamp(value, at.parameter->min, at.parameter->max);
+			if (value == clamped)
+				continue;
+			const bool clamps = std::ranges::contains(kClamped, at.parameter->name);
+			result.warnings.push_back(std::format("{} is {}, {} {}.", ComponentLabel(at), value, clamps ? "clamped to" : "past the usual limit of", clamped));
+			if (clamps)
+				value = clamped;
 		}
 
 		for (std::size_t slot = 0; slot < kTextureSlots.size(); ++slot) {
 			const auto& info = kTextureSlots[slot];
 			const auto& path = a_material.textures[slot];
 			if (path.empty()) {
-				if (info.required)
-					errors.push_back(std::format("{} texture is required.", info.label));
-				else if ((flags & info.requiredByFeature) != 0) {
-					const auto owner = std::ranges::find_if(kFeatures, [&](const PbrFeature& a_feature) { return a_feature.mask == info.requiredByFeature; });
-					errors.push_back(std::format("{} texture is required by {}.", info.label, owner->label));
-				}
+				if (slot == static_cast<std::size_t>(PbrTexture::kRmaos))
+					result.errors.push_back(std::format("{} texture is required.", info.label));
+				else if (info.required || (flags & info.requiredByFeature) != 0)
+					result.warnings.push_back(std::format("{} texture is missing.", info.label));
 			} else if (info.pbrOnly && !UnderPbr(path)) {
 				result.warnings.push_back(std::format("{} texture is not under pbr\\; vanilla has no such map.", info.label));
 			}
 		}
-
-		if (!std::isfinite(a_material.emittanceMult) || a_material.emittanceMult < 0)
-			errors.emplace_back("Emissive Scale must be finite and at least 0.");
-		if (!std::ranges::all_of(a_material.emittanceColor, [](float a_value) { return std::isfinite(a_value) && a_value >= 0; }))
-			errors.emplace_back("Emissive Color must be finite and at least 0.");
-		if (!AllFinite(a_material.uvOffset))
-			errors.emplace_back("UV Offset must be finite.");
-		if (!AllFinite(a_material.uvScale))
-			errors.emplace_back("UV Scale must be finite.");
-		if (!std::isfinite(a_material.alpha))
-			errors.emplace_back("Alpha must be finite.");
-		if (!std::isfinite(a_material.refractionPower))
-			errors.emplace_back("Refraction Power must be finite.");
 		return result;
 	}
 }

@@ -1,4 +1,4 @@
-// Needs Material Editor branch feat/truepbr-v100 at d135561 or later.
+// Needs Material Editor branch feat/truepbr-v100 at 61d3562 or later.
 using System.Text;
 using MaterialLib;
 
@@ -98,7 +98,6 @@ Valid("path_separators", s => Textures(s, "pbr/rock//rock_color.dds", @"pbr\\roc
 
 // Each invalid file breaks exactly one rule; the reference validator names it.
 Invalid("version_3", s => s.Version = 3);
-Invalid("parameter_beyond_float", s => Param(s, "specularLevel", 0.5f), text: t => t.Replace("\"specularLevel\": 0.5", "\"specularLevel\": 1e39"));
 Invalid("missing_rmaos", s => s.Textures[4] = "");
 
 // Malformed objects; the reference reader names the key.
@@ -280,6 +279,7 @@ static List<string> Describe(TruePbrSection s, List<string> unknown)
         cells.Add($"{TruePbrSchema.Textures[i].Name}={Canonical(s.Textures[i])}");
     cells.Add($"version={s.Version}");
     cells.Add($"featureFlags={s.FeatureFlags}");
+    cells.Add($"fuzzRoughnessTexture={Bool(s.FuzzRoughnessTexture)}");
     cells.Add($"parameters={Floats(s.Parameters)}");
     cells.Add("unknownKeys=" + (unknown.Count == 0 ? "-" : string.Join(",", unknown)));
     return cells;

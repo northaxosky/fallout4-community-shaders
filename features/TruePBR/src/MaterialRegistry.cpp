@@ -29,7 +29,7 @@ namespace cs::features::true_pbr
 
 	std::expected<Ingested, Rejection> MaterialRegistry::Ingest(std::string_view a_canonicalName, PbrMaterial a_material)
 	{
-		auto validation = Validate(a_material);
+		auto validation = Normalize(a_material);
 		if (!validation.errors.empty())
 			return std::unexpected(Rejection{ std::move(validation.errors) });
 

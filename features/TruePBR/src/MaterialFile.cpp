@@ -41,10 +41,9 @@ namespace cs::features::true_pbr
 		if (!edited)
 			return std::unexpected(edited.error());
 
-		// The file can hold newer values that rule out the edit.
-		auto seed = a_loaded;
-		seed.featureFlags = 0;
-		if (const auto validation = Validate((*DecodeJsonMaterial(*edited, seed))->material); !validation.errors.empty())
+		// The author may have broken the file since the load.
+		auto written = std::move((*DecodeJsonMaterial(*edited, a_loaded))->material);
+		if (const auto validation = Normalize(written); !validation.errors.empty())
 			return std::unexpected(validation.errors.front());
 
 		const std::filesystem::path target(path);

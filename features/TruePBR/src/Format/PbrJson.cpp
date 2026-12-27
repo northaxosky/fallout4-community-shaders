@@ -35,15 +35,11 @@ namespace cs::features::true_pbr
 			throw ShapeError{ std::format("{} must be {}.", a_path, a_shape) };
 		}
 
-		// Out-of-range values become infinite so validation names them.
+		// Text beyond the float range stays finite.
 		float ToFloat(double a_value)
 		{
-			constexpr auto max = static_cast<double>(std::numeric_limits<float>::max());
-			if (a_value > max)
-				return std::numeric_limits<float>::infinity();
-			if (a_value < -max)
-				return -std::numeric_limits<float>::infinity();
-			return static_cast<float>(a_value);
+			constexpr double max = std::numeric_limits<float>::max();
+			return static_cast<float>(std::clamp(a_value, -max, max));
 		}
 
 		const Json& Object(const Json& a_value, const std::string& a_path)
@@ -256,7 +252,7 @@ namespace cs::features::true_pbr
 					if (found != kParameters.end())
 						Parameter(*found, value, path);
 					else if (a_group.empty() && key == kFuzzRoughnessTextureKey)
-						static_cast<void>(Bool(value, path));  // No G-buffer channel is free.
+						_decoded.material.fuzzRoughnessTexture = Bool(value, path);
 					else if (a_group.empty() && std::ranges::contains(kParameters, key, &PbrParameter::group))
 						Parameters(value, std::ranges::find(kParameters, key, &PbrParameter::group)->group, path);
 					else

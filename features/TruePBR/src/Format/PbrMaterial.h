@@ -43,6 +43,7 @@ namespace cs::features::true_pbr
 		std::array<std::string, kTextureSlots.size()> textures;
 		std::uint32_t version = kVersion;
 		std::uint32_t featureFlags = 0;
+		bool fuzzRoughnessTexture = false;  // green of the displacement map
 		PbrParameters parameters = DefaultParameters();
 
 		[[nodiscard]] const std::string& Texture(PbrTexture a_slot) const noexcept

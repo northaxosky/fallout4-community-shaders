@@ -42,12 +42,15 @@ namespace cs::features::true_pbr
 		{
 			static void thunk(RE::BSShaderData* a_data, RE::BSLightingShaderProperty* a_property)
 			{
-				func(a_data, a_property);
-				if (!a_property || !a_property->material)
-					return;
 				const char* path = a_data->materialPath.c_str();
 				const bool named = path && *path;
 				const auto* record = named ? Records().Find(path) : nullptr;
+				// The engine's stand-in would glow; TruePBR.cpp:1347 skips it.
+				if (record && a_property && !RequestRecordTexture(*record, PbrTexture::kEmissive, false))
+					a_property->SetFlag(RE::BSShaderProperty::EShaderPropertyFlag::kGlowMap, false);
+				func(a_data, a_property);
+				if (!a_property || !a_property->material)
+					return;
 				if (named && !record)
 					Tags().NoteForeignPath();
 				if (!record && Tags().Count() == 0)

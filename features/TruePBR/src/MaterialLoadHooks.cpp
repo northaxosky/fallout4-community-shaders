@@ -120,9 +120,6 @@ namespace cs::features::true_pbr
 			Reject(a_name, a_decoded.error());
 			return nullptr;
 		}
-		for (const auto& unknown : a_decoded->unknown)
-			L->warn("TruePBR material '{}' ignores unknown '{}'.", a_name, unknown);
-
 		auto ingested = Records().Ingest(a_name, std::move(a_decoded->material));
 		if (!ingested) {
 			Reject(a_name, ingested.error().errors.front());
@@ -130,8 +127,13 @@ namespace cs::features::true_pbr
 		}
 		const auto* record = ingested->record;
 		if (ingested->outcome == IngestOutcome::kPublished) {
+			std::string warnings;
+			for (const auto& unknown : a_decoded->unknown)
+				warnings += std::format(" Unknown key '{}'.", unknown);
 			for (const auto& warning : ingested->warnings)
-				L->warn("TruePBR material '{}': {}", a_name, warning);
+				warnings += " " + warning;
+			if (!warnings.empty())
+				L->warn("TruePBR material '{}':{}", a_name, warnings);
 			L->debug("TruePBR material '{}' is record {}.", a_name, record->id);
 		} else if (ingested->outcome == IngestOutcome::kChangedOnDisk) {
 			CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, a_name,

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <thread>
 
@@ -75,6 +76,7 @@ namespace
 			cells.push_back(std::format("{}={}", kTextureSlots[slot].name, m.textures[slot]));
 		cells.push_back(std::format("version={}", m.version));
 		cells.push_back(std::format("featureFlags={}", m.featureFlags));
+		cells.push_back(std::format("fuzzRoughnessTexture={}", static_cast<int>(m.fuzzRoughnessTexture)));
 		cells.push_back("parameters=" + Hex(m.parameters));
 		std::string keys;
 		for (const auto& key : a_unknown)
@@ -165,6 +167,33 @@ namespace
 					if (actual[i] != row.cells[i])
 						std::cerr << "  " << actual[i] << " != " << row.cells[i] << '\n';
 		}
+	}
+
+	// One bad number or switch conflict keeps the material PBR, as upstream.
+	void TestLenientValues()
+	{
+		MaterialRegistry registry;
+		const auto load = [&](std::string_view a_features, std::string_view a_parameters) {
+			const auto name = std::format("materials\\lenient{}.bgsm", registry.Count());
+			const auto text = std::format(R"({{ "TruePBR": {{ "textures": {{ "rmaos": "pbr\\a.dds" }}, "features": {{ {} }}, "parameters": {{ {} }} }} }})", a_features, a_parameters);
+			auto loaded = Load(registry, name, text);
+			CHECK_MSG(loaded.result, text);
+			return loaded.result ? std::pair{ loaded.result->record->material, loaded.result->warnings.size() } : std::pair{ PbrMaterial{}, std::size_t{ 0 } };
+		};
+
+		const auto [numbers, numberWarnings] = load("", R"("subsurfaceBalance": -1, "thinSurfaceBackRoughnessScale": 9, "roughnessScale": -2, "specularLevel": 1e39)");
+		CHECK(numberWarnings == 4);
+		CHECK(numbers.parameters[ParameterIndex("subsurfaceBalance")] == 0.0f);
+		CHECK(numbers.parameters[ParameterIndex("thinSurfaceBackRoughnessScale")] == 3.0f);
+		CHECK(numbers.parameters[ParameterIndex("roughnessScale")] == -2.0f);
+		CHECK(numbers.parameters[ParameterIndex("specularLevel")] == std::numeric_limits<float>::max());
+
+		const auto [coat, coatWarnings] = load(R"("twoLayer": true, "coloredCoat": true, "hairMarschner": true, "fuzz": true, "foliage": true)", "");
+		CHECK(coat.featureFlags == (feature::kTwoLayer | feature::kColoredCoat) && coatWarnings == 3);
+		const auto [hair, hairWarnings] = load(R"("hairMarschner": true, "subsurface": true, "coatNormal": true)", "");
+		CHECK(hair.featureFlags == feature::kHairMarschner && hairWarnings == 2);
+		const auto [fuzz, fuzzWarnings] = load(R"("fuzz": true, "glint": true, "subsurface": true, "foliage": true)", "");
+		CHECK(fuzz.featureFlags == (feature::kFuzz | feature::kSubsurface | feature::kFoliage) && fuzzWarnings == 1);
 	}
 
 	void TestIdentity(const std::filesystem::path& a_directory)
@@ -286,6 +315,7 @@ namespace
 void RunTruePbrTests(const std::filesystem::path& a_directory)
 {
 	TestFixtures(a_directory);
+	TestLenientValues();
 	TestIdentity(a_directory);
 	TestConcurrentIngest(a_directory);
 	TestSave(a_directory);

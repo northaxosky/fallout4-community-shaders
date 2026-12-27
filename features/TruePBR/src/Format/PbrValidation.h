@@ -13,6 +13,6 @@ namespace cs::features::true_pbr
 		std::vector<std::string> warnings;
 	};
 
-	// A material with errors must not be published.
-	[[nodiscard]] Validation Validate(const PbrMaterial& a_material);
+	// Applies upstream's clamps and switch order; errors bar publishing.
+	[[nodiscard]] Validation Normalize(PbrMaterial& a_material);
 }

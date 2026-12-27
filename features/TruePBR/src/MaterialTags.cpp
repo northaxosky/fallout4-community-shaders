@@ -17,6 +17,8 @@ namespace cs::features::true_pbr
 		engine::PrepassRecord record;
 		for (std::size_t layer = 0; layer < engine::kPrepassRecordLayers; ++layer) {
 			const auto& source = found->second.layers[layer];
+			if (source.id == 0)
+				continue;
 			record.layers[layer].id = source.id;
 			std::ranges::transform(source.textures, record.layers[layer].textures.begin(), [](const auto& a_texture) { return a_texture.get(); });
 		}

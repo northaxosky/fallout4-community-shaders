@@ -1,6 +1,5 @@
 #include "MaterialEditor.h"
 
-#include "Format/PbrValidation.h"
 #include "Host/HostClient.h"
 #include "Log.h"
 #include "MaterialFile.h"
@@ -81,28 +80,15 @@ namespace cs::features::true_pbr
 		}
 		static_assert(CountControls() == kParameters.size());
 
-		// a_mask switched, with what the schema ties to it.
-		std::uint32_t WithFeature(std::uint32_t a_flags, const PbrFeature& a_feature, bool a_enabled)
-		{
-			if (a_enabled)
-				return a_flags | a_feature.mask | a_feature.needs;
-			for (const auto& other : kFeatures) {
-				if (other.needs & a_feature.mask)
-					a_flags &= ~other.mask;
-			}
-			return a_flags & ~a_feature.mask;
-		}
-
 		bool EditSwitch(const Control& a_control, PbrMaterial& a_material, const PbrMaterial& a_saved)
 		{
 			const auto& feature = *std::ranges::find(kFeatures, a_control.key, &PbrFeature::name);
 			bool enabled = (a_material.featureFlags & feature.mask) != 0;
-			auto toggled = a_material;
-			toggled.featureFlags = WithFeature(a_material.featureFlags, feature, !enabled);
-			const dmui::DisabledScope disabled{ !Validate(toggled).errors.empty() };
+			const auto toggled = a_material.featureFlags ^ feature.mask;
+			const dmui::DisabledScope disabled{ ResolveFeatures(toggled) != toggled };
 			if (!ui::EditSetting({ a_control.key, { .label = feature.label, .help = a_control.help } }, enabled, (a_saved.featureFlags & feature.mask) != 0).changed)
 				return false;
-			a_material.featureFlags = WithFeature(a_material.featureFlags, feature, enabled);
+			a_material.featureFlags = toggled;
 			return true;
 		}
 
