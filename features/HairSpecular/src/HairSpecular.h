@@ -3,6 +3,7 @@
 #include "Feature.h"
 #include "FeatureCategories.h"
 #include "HairSpecularSettings.h"
+#include "Render/SharedFeatureData.h"
 #include "ShaderDefines.h"
 
 #include <string>
@@ -36,6 +37,8 @@ namespace cs::features
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4) override;
+		// The shader-side settings; path tracing hands them to its own hair materials.
+		[[nodiscard]] render::HairSpecularSettings GetSharedSettings() const noexcept;
 
 		using Settings = hair_specular::Settings;
 

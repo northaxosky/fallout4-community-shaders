@@ -83,8 +83,6 @@ namespace cs::render::temporal
 		DirectX::XMStoreFloat4x4(&previous, DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&a_snapshot->PreviousViewProjectionUnjittered)));
 		std::memcpy(camera.currentWorldToClip, &current, sizeof(current));
 		std::memcpy(camera.previousWorldToClip, &previous, sizeof(previous));
-		std::memcpy(camera.viewToWorld, a_snapshot->ViewToWorld, sizeof(a_snapshot->ViewToWorld));
-		camera.viewToWorld[15] = 1.0f;
 		const auto basis = engine::GetCameraWorldBasis(*a_snapshot);
 		const auto position = engine::CameraWorldOrigin(*a_snapshot);
 		const auto previousPosition =
@@ -1677,6 +1675,12 @@ namespace cs::render
 		return _impl->topology.Effective();
 	}
 
+	ID3D12Device* TemporalPipeline::GetSharedD3D12Device() const noexcept
+	{
+		const auto& bridge = _impl->bridge;
+		return bridge.IsReady() && !bridge.IsQuarantined() ? bridge.NativeDevice() : nullptr;
+	}
+
 	bool TemporalPipeline::IsFrameGenerationProxyActive() const noexcept
 	{
 		return _impl->creationState.load(std::memory_order_acquire) ==
@@ -1894,6 +1898,11 @@ namespace cs::render
 		if (!provider) {
 			return { .code = temporal::ProviderResultCode::kUnavailable,
 				.message = "No external super-resolution provider is active." };
+		}
+		if (provider->NeedsRetirement(a_request)) {
+			const auto release = DestroySuperResolutionResources(a_method);
+			if (!release.Succeeded())
+				return release;
 		}
 		return _impl->bridge.EvaluateD3D12SuperResolution(
 			*provider, a_request);

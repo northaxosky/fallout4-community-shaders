@@ -10,6 +10,7 @@ namespace cs::FeatureCategories
 	inline constexpr char kLighting[] = "Lighting";
 	inline constexpr char kMaterials[] = "Materials";
 	inline constexpr char kOther[] = "Other";
+	inline constexpr char kRaytracing[] = "Raytracing";
 	inline constexpr char kUtility[] = "Utility";
 	inline constexpr char kWater[] = "Water";
 
@@ -26,6 +27,7 @@ namespace cs::FeatureCategories
 		Category{ "lighting", kLighting, "sun-horizon" },
 		Category{ "materials", kMaterials, "cube" },
 		Category{ "landscape-textures", kLandscapeAndTextures, "mountains" },
-		Category{ "water", kWater, "waves" }
+		Category{ "water", kWater, "waves" },
+		Category{ "raytracing", kRaytracing, "sparkle" }
 	};
 }

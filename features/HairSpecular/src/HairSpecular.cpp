@@ -83,10 +83,14 @@ namespace cs::features
 
 	void HairSpecular::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&)
 	{
-		if (!_injectionsOperational.load(std::memory_order_acquire))
-			return;
+		if (_injectionsOperational.load(std::memory_order_acquire))
+			a_feature.hairSpecularSettings = GetSharedSettings();
+	}
+
+	render::HairSpecularSettings HairSpecular::GetSharedSettings() const noexcept
+	{
 		// FO4: only the Marschner model is ported; vanilla supplies Kajiya-Kay.
-		a_feature.hairSpecularSettings = {
+		return {
 			.Enabled = 1u,
 			.HairGlossiness = _settings.HairGlossiness,
 			.SpecularMult = _settings.SpecularMult,

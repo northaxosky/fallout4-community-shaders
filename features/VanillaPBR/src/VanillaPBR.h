@@ -29,7 +29,7 @@ namespace cs::features
 
 	private:
 		bool ValidateInjectionPrerequisites(std::string&) override;
-		void BindDirectInputs(ID3D11DeviceContext* a_context) const;
+		void BindMaterialInputs(ID3D11DeviceContext* a_context) const;
 		settings::LiveSettings<vanilla_pbr::kSchema> _live;
 		const vanilla_pbr::Settings& _settings = _live.Get();
 		std::atomic_bool _directEnabled{ false }, _liveEnvironmentEnabled{ false }, _liveEnvironmentReady{ false };

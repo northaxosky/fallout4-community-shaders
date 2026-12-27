@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Vanilla PBR: metal highlights and live reflections take the metal's own texture color. The Metal Tint slider sets the strength, and 0 restores the old look.
+- Skylighting: with upscaling below native resolution, Vanilla PBR's live reflections in shaded places are no longer slightly too dark.
+- Path Tracing: new feature. Creation Engine Raytracing supplies hardware path tracing with optional DLSS Ray Reconstruction.
 - Shader cache: shaders that expand to the same code compile once. The first launch after this update rebuilds the cache.
 - Shader Fixes: in places with 40 or more visible lights, the lighting pass for them runs about 20% faster, with the same picture.
 - Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.

@@ -309,7 +309,7 @@ namespace
 			ABI(FO4SharedDataCB, VanillaPBRSplitScreen), ABI(FO4SharedDataCB, VanillaPBRSplitPosition),
 			ABI(FO4SharedDataCB, VanillaPBREnableEyeSpecialHandling), ABI(FO4SharedDataCB, VanillaPBRSplitMode),
 			ABI(FO4SharedDataCB, VanillaPBRLiveEnvironment), ABI(FO4SharedDataCB, ShaderFixesFlags),
-			ABI(FO4SharedDataCB, EnabledGrassCollision),
+			ABI(FO4SharedDataCB, EnabledGrassCollision), ABI(FO4SharedDataCB, VanillaPBRMetalTint),
 			ABI(FO4SharedDataCB, EnabledDynamicCubemaps), ABI(FO4SharedDataCB, EnabledWaterEffects),
 			ABI(FO4SharedDataCB, EnabledTerrainVariation), ABI(FO4SharedDataCB, EnabledSkylighting),
 			ABI(FO4SharedDataCB, EnabledScreenSpaceGI), ABI(FO4SharedDataCB, EnabledUnifiedWater),
@@ -632,13 +632,16 @@ namespace
 		if (!composite)
 			return error;
 		if (BindPoint(composite.Get(), "VanillaPBR::EnvmapTableTexture") != cs::render::kVanillaPbrEnvmapTableSlot ||
-			BindPoint(composite.Get(), "g_tIblProbeCube") != cs::render::kVanillaPbrAuthoredCubeSlot)
+			BindPoint(composite.Get(), "g_tIblProbeCube") != cs::render::kVanillaPbrAuthoredCubeSlot ||
+			BindPoint(composite.Get(), "FO4GBufferViews::Albedo") != cs::render::kGBufferViewSlot ||
+			BindPoint(composite.Get(), "FO4GBufferViews::Environment") != cs::render::kGBufferEnvironmentSlot)
 			return "DFComposite: ABI slot mismatch";
-		// Direct light reads the table and the envmap slot the host binds.
+		// Direct light reads the table and the G-buffer views the host binds.
 		const auto tiled = Reflect(a_root, "DFTiledLighting.hlsl", { { "FO4CS_SUBSTRATE", "1" }, { "DFTILEDLIGHTING_VARIANT", "1" }, { "VANILLA_PBR", "1" }, { "CSHADER", "1" } }, "cs_5_0", error);
 		if (!tiled)
 			return error;
 		if (BindPoint(tiled.Get(), "VanillaPBR::EnvmapTableTexture") != cs::render::kVanillaPbrEnvmapTableSlot ||
+			BindPoint(tiled.Get(), "FO4GBufferViews::Albedo") != cs::render::kGBufferViewSlot ||
 			BindPoint(tiled.Get(), "FO4GBufferViews::Environment") != cs::render::kGBufferEnvironmentSlot)
 			return "DFTiledLighting: ABI slot mismatch";
 		const auto detail = Reflect(a_root, "FO4/VanillaPBR/BlurDetailCS.hlsl", vpbr::kBlurMatchShaderDefines, "cs_5_0", error);

@@ -1,5 +1,7 @@
 #include "Streamline.h"
 
+#include "Render/RayReconstruction.h"
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -375,10 +377,12 @@ namespace cs::features
 
 		sl::Preferences pref;
 
-		sl::Feature featuresToLoad[6]{};
+		sl::Feature featuresToLoad[7]{};
 		std::uint32_t featureCount = 0;
 		if (a_loadDlss) {
 			featuresToLoad[featureCount++] = sl::kFeatureDLSS;
+			// Ray Reconstruction stands in for DLSS when path tracing supplies its guides.
+			featuresToLoad[featureCount++] = sl::kFeatureDLSS_RR;
 		}
 		if (a_loadFsr) {
 			featuresToLoad[featureCount++] = sl::kFeatureFSR;
@@ -561,6 +565,8 @@ namespace cs::features
 			!slIsFeatureLoaded || !slIsFeatureSupported ||
 			!slGetFeatureRequirements) {
 			featureDLSS = false;
+			featureDLSSRR = false;
+			render::temporal::ray_reconstruction::SetSupported(false);
 			featureDLSSG = false;
 			featureFSR = false;
 			featureFSRG = false;
@@ -604,6 +610,9 @@ namespace cs::features
 		};
 
 		checkFeatureAvailability(sl::kFeatureDLSS, "DLSS", featureDLSS);
+		if (featureDLSS) {
+			checkFeatureAvailability(sl::kFeatureDLSS_RR, "DLSS-RR", featureDLSSRR);
+		}
 		if (_fsrFeatureRequested) {
 			checkFeatureAvailability(sl::kFeatureFSR, "FSR", featureFSR);
 		}
@@ -681,6 +690,12 @@ namespace cs::features
 				"slDLSSGetOptimalSettings",
 				(void*&)slDLSSGetOptimalSettings);
 		}
+		if (featureDLSSRR) {
+			slGetFeatureFunction(sl::kFeatureDLSS_RR, "slDLSSDSetOptions", (void*&)slDLSSDSetOptions);
+			featureDLSSRR = slDLSSDSetOptions != nullptr;
+		}
+		render::temporal::ray_reconstruction::SetSupported(featureDLSSRR);
+		L->info("DLSS Ray Reconstruction {} available", featureDLSSRR ? "is" : "is not");
 		if (featureDLSSG) {
 			slGetFeatureFunction(
 				sl::kFeatureDLSS_G,
@@ -845,9 +860,6 @@ namespace cs::features
 				std::equal(std::begin(a_camera.previousWorldToClip),
 					std::end(a_camera.previousWorldToClip),
 					_constantsCamera.previousWorldToClip) &&
-				std::equal(std::begin(a_camera.viewToWorld),
-					std::end(a_camera.viewToWorld),
-					_constantsCamera.viewToWorld) &&
 				std::equal(std::begin(a_camera.previousPosition),
 					std::end(a_camera.previousPosition),
 					_constantsCamera.previousPosition);
@@ -1026,8 +1038,76 @@ namespace cs::features
 			L->critical("Could not enable DLSS: {}", magic_enum::enum_name(result));
 			return false;
 		}
-		_dlssResourcesConfigured = true;
+		_configuredDLSS = sl::kFeatureDLSS;
 		return true;
+	}
+
+	bool Streamline::SetDLSSDOptions(
+		sl::ViewportHandle p_viewport,
+		const render::temporal::SuperResolutionRequest& a_request)
+	{
+		if (!slDLSSDSetOptions || !a_request.camera.valid)
+			return false;
+
+		const auto mode = ToDLSSMode(a_request.qualityMode);
+		if (!mode) {
+			return false;
+		}
+
+		sl::DLSSDOptions options{};
+		options.mode = *mode;
+		options.outputWidth = a_request.outputWidth;
+		options.outputHeight = a_request.outputHeight;
+		options.colorBuffersHDR = sl::Boolean::eTrue;
+		options.preExposure = 1.0f;
+		options.sharpness = 0.0f;
+		options.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
+		options.alphaUpscalingEnabled = sl::Boolean::eFalse;
+		const auto& camera = a_request.camera;
+		const auto row = [](const float (&v)[3], float w) { return sl::float4(v[0], v[1], v[2], w); };
+		options.cameraViewToWorld.setRow(0, row(camera.right, 0.0f));
+		options.cameraViewToWorld.setRow(1, row(camera.up, 0.0f));
+		options.cameraViewToWorld.setRow(2, row(camera.forward, 0.0f));
+		options.cameraViewToWorld.setRow(3, row(camera.position, 1.0f));
+		sl::matrixOrthoNormalInvert(options.worldToCameraView, options.cameraViewToWorld);
+
+		std::optional<sl::DLSSDPreset> preset;
+		switch (a_request.rayReconstructionPreset) {
+		case 1:
+			preset = sl::DLSSDPreset::ePresetD;
+			break;
+		case 2:
+			preset = sl::DLSSDPreset::ePresetE;
+			break;
+		case 3:
+			preset = sl::DLSSDPreset::ePresetF;
+			break;
+		}
+		if (preset) {
+			options.dlaaPreset = *preset;
+			options.ultraQualityPreset = *preset;
+			options.qualityPreset = *preset;
+			options.balancedPreset = *preset;
+			options.performancePreset = *preset;
+			options.ultraPerformancePreset = *preset;
+		}
+
+		if (SL_FAILED(result, slDLSSDSetOptions(p_viewport, options))) {
+			L->critical("Could not enable DLSS Ray Reconstruction: {}", magic_enum::enum_name(result));
+			return false;
+		}
+		_configuredDLSS = sl::kFeatureDLSS_RR;
+		return true;
+	}
+
+	sl::Feature Streamline::DLSSFeature(const render::temporal::SuperResolutionRequest& a_request) const noexcept
+	{
+		return featureDLSSRR && a_request.rayReconstruction.Valid() ? sl::kFeatureDLSS_RR : sl::kFeatureDLSS;
+	}
+
+	bool Streamline::NeedsDLSSRetirement(const render::temporal::SuperResolutionRequest& a_request) const noexcept
+	{
+		return _configuredDLSS && *_configuredDLSS != DLSSFeature(a_request);
 	}
 
 	render::temporal::SuperResolutionSizeResult
@@ -1181,6 +1261,11 @@ namespace cs::features
 		std::optional<sl::FSRAlgorithm> a_fsrAlgorithm)
 	{
 		const bool fsr = a_fsrAlgorithm.has_value();
+		const auto& rr = a_request.rayReconstruction;
+		const auto feature = fsr ? sl::kFeatureFSR : DLSSFeature(a_request);
+		const bool rayReconstruction = feature == sl::kFeatureDLSS_RR;
+		const std::string_view provider = fsr ? "FSR" : rayReconstruction ? "DLSS-RR" :
+		                                                                    "DLSS-SR";
 		const auto* recording =
 			std::get_if<render::temporal::D3D12RecordingContext>(
 				&a_request.recording);
@@ -1240,9 +1325,9 @@ namespace cs::features
 			};
 		}
 		if (constants != render::temporal::ProviderResultCode::kSuccess ||
-			!(fsr ? SetFSROptions(
-						viewport, a_request, *a_fsrAlgorithm) :
-					SetDLSSOptions(viewport, a_request))) {
+			!(fsr                 ? SetFSROptions(viewport, a_request, *a_fsrAlgorithm) :
+				rayReconstruction ? SetDLSSDOptions(viewport, a_request) :
+									SetDLSSOptions(viewport, a_request))) {
 			return {
 				.code = render::temporal::ProviderResultCode::kFailure,
 				.message = fsr ? "FSR constants or options were rejected." : "DLSS constants or options were rejected.",
@@ -1251,72 +1336,49 @@ namespace cs::features
 			};
 		}
 
-		sl::Resource colorIn(
-			sl::ResourceType::eTex2d,
-			colorInput->resource,
-			nullptr,
-			nullptr,
-			colorInput->state);
-		sl::Resource colorOut(
-			sl::ResourceType::eTex2d,
-			privateOutput->resource,
-			nullptr,
-			nullptr,
-			privateOutput->state);
-		sl::Resource depthResource(
-			sl::ResourceType::eTex2d,
-			depth->resource,
-			nullptr,
-			nullptr,
-			depth->state);
-		sl::Resource motionResource(
-			sl::ResourceType::eTex2d,
-			motion->resource,
-			nullptr,
-			nullptr,
-			motion->state);
-		sl::Resource reactiveResource(
-			sl::ResourceType::eTex2d,
-			reactive->resource,
-			nullptr,
-			nullptr,
-			reactive->state);
-		sl::Resource transparencyResource(
-			sl::ResourceType::eTex2d,
-			transparency->resource,
-			nullptr,
-			nullptr,
-			transparency->state);
 		const sl::Extent inputExtent{
 			0, 0, a_request.renderWidth, a_request.renderHeight
 		};
 		const sl::Extent outputExtent{
 			0, 0, a_request.outputWidth, a_request.outputHeight
 		};
-		const sl::BufferType reactiveType = fsr ? sl::kBufferTypeReactiveMaskHint : sl::kBufferTypeBiasCurrentColorHint;
-		const sl::BufferType transparencyType = fsr ? sl::kBufferTypeTransparencyAndCompositionMaskHint : sl::kBufferTypeTransparencyHint;
-		const sl::ResourceTag tags[]{
-			{ &colorIn, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent },
-			{ &colorOut, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outputExtent },
-			{ &depthResource, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent },
-			{ &motionResource, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent },
-			{ &reactiveResource, reactiveType, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent },
-			{ &transparencyResource, transparencyType, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent }
+		sl::Resource resources[8];
+		sl::ResourceTag tags[std::size(resources)];
+		std::uint32_t count = 0;
+		const auto tag = [&](sl::BufferType type, const render::temporal::D3D12GpuView& view) {
+			const auto& extent = type == sl::kBufferTypeScalingOutputColor ? outputExtent : inputExtent;
+			resources[count] = { sl::ResourceType::eTex2d, view.resource, view.state };
+			tags[count] = { &resources[count], type, sl::ResourceLifecycle::eValidUntilEvaluate, &extent };
+			++count;
 		};
+		tag(sl::kBufferTypeScalingInputColor, *colorInput);
+		tag(sl::kBufferTypeScalingOutputColor, *privateOutput);
+		tag(sl::kBufferTypeDepth, *depth);
+		tag(sl::kBufferTypeMotionVectors, *motion);
+		if (rayReconstruction) {
+			tag(sl::kBufferTypeAlbedo, rr.diffuseAlbedo);
+			tag(sl::kBufferTypeSpecularAlbedo, rr.specularAlbedo);
+			tag(sl::kBufferTypeNormalRoughness, rr.normalRoughness);
+			tag(sl::kBufferTypeSpecularHitDistance, rr.specularHitDistance);
+		} else {
+			tag(fsr ? sl::kBufferTypeReactiveMaskHint : sl::kBufferTypeBiasCurrentColorHint, *reactive);
+			tag(fsr ? sl::kBufferTypeTransparencyAndCompositionMaskHint : sl::kBufferTypeTransparencyHint, *transparency);
+		}
+
 		if (SL_FAILED(result, slSetTagForFrame(
 								  *frameToken,
 								  viewport,
 								  tags,
-								  _countof(tags),
+								  count,
 								  recording->commandList))) {
 			L->error(
 				"Could not tag D3D12 {} inputs: {}",
-				fsr ? "FSR" : "DLSS-SR",
+				provider,
 				magic_enum::enum_name(result));
 			return {
 				.code = render::temporal::ProviderResultCode::kFailure,
 				.sdkResult = static_cast<std::int64_t>(result),
-				.message = fsr ? "D3D12 FSR input tagging failed." : "D3D12 DLSS input tagging failed.",
+				.message = std::format("D3D12 {} input tagging failed.", provider),
 				.failureDomain =
 					render::temporal::FailureDomain::kSuperResolution
 			};
@@ -1325,12 +1387,11 @@ namespace cs::features
 		const sl::ViewportHandle view(viewport);
 		const sl::BaseStructure* inputs[]{ &view };
 		const sl::Result result = slEvaluateFeature(
-			fsr ? sl::kFeatureFSR : sl::kFeatureDLSS,
+			feature,
 			*frameToken,
 			inputs,
 			_countof(inputs),
 			recording->commandList);
-		const std::string_view provider = fsr ? "FSR" : "DLSS-SR";
 		if (!EvaluateSucceeded(result, provider)) {
 			L->error(
 				"D3D12 {} evaluation failed: {}",
@@ -1339,7 +1400,7 @@ namespace cs::features
 			return {
 				.code = render::temporal::ProviderResultCode::kFailure,
 				.sdkResult = static_cast<std::int64_t>(result),
-				.message = fsr ? "D3D12 FSR evaluation failed." : "D3D12 DLSS evaluation failed.",
+				.message = std::format("D3D12 {} evaluation failed.", provider),
 				.failureDomain =
 					render::temporal::FailureDomain::kSuperResolution
 			};
@@ -2119,47 +2180,30 @@ namespace cs::features
 	render::temporal::ProviderResult
 	Streamline::DestroyDLSSResources() noexcept
 	{
-		if (!_dlssResourcesConfigured) {
-			return {
-				.code = render::temporal::ProviderResultCode::kSuccess
-			};
-		}
-		if (!slDLSSSetOptions || !slFreeResources) {
-			return {
-				.code = render::temporal::ProviderResultCode::kFailure,
-				.sdkResult = static_cast<std::int64_t>(
-					sl::Result::eErrorMissingOrInvalidAPI),
-				.message = "Streamline DLSS cleanup exports are unavailable.",
-				.failureDomain = render::temporal::FailureDomain::kStreamline
-			};
-		}
+		using render::temporal::FailureDomain;
+		using render::temporal::ProviderResult;
+		if (!_configuredDLSS)
+			return ProviderResult::Ok();
 
-		sl::DLSSOptions dlssOptions{};
-		dlssOptions.mode = sl::DLSSMode::eOff;
+		const bool rr = *_configuredDLSS == sl::kFeatureDLSS_RR;
+		if (!slFreeResources || (rr ? !slDLSSDSetOptions : !slDLSSSetOptions))
+			return ProviderResult::Fail("Streamline DLSS cleanup exports are unavailable.", FailureDomain::kStreamline,
+				static_cast<std::int64_t>(sl::Result::eErrorMissingOrInvalidAPI));
 
-		const auto disable = slDLSSSetOptions(viewport, dlssOptions);
-		if (disable != sl::Result::eOk) {
-			return {
-				.code = render::temporal::ProviderResultCode::kFailure,
-				.sdkResult = static_cast<std::int64_t>(disable),
-				.message = "Streamline could not disable DLSS.",
-				.failureDomain = render::temporal::FailureDomain::kStreamline
-			};
-		}
-		const auto release = slFreeResources(sl::kFeatureDLSS, viewport);
-		if (release != sl::Result::eOk) {
-			return {
-				.code = render::temporal::ProviderResultCode::kFailure,
-				.sdkResult = static_cast<std::int64_t>(release),
-				.message = "Streamline could not release DLSS resources.",
-				.failureDomain = render::temporal::FailureDomain::kStreamline
-			};
-		}
-		_dlssResourcesConfigured = false;
-		_constantsFrame.reset();
-		return {
-			.code = render::temporal::ProviderResultCode::kSuccess
+		const auto disable = [this](auto setOptions, auto options) {
+			options.mode = sl::DLSSMode::eOff;
+			return setOptions(viewport, options);
 		};
+		const auto result = rr ? disable(slDLSSDSetOptions, sl::DLSSDOptions{}) : disable(slDLSSSetOptions, sl::DLSSOptions{});
+		if (result != sl::Result::eOk)
+			return ProviderResult::Fail("Streamline could not disable DLSS.", FailureDomain::kStreamline, static_cast<std::int64_t>(result));
+		const auto release = slFreeResources(*_configuredDLSS, viewport);
+		if (release != sl::Result::eOk)
+			return ProviderResult::Fail("Streamline could not release DLSS resources.", FailureDomain::kStreamline, static_cast<std::int64_t>(release));
+		L->info("Freed DLSS {} resources", rr ? "Ray Reconstruction" : "Super Resolution");
+		_configuredDLSS.reset();
+		_constantsFrame.reset();
+		return ProviderResult::Ok();
 	}
 
 	render::temporal::ProviderResult

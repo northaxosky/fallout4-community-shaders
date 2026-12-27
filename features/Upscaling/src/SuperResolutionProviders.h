@@ -21,6 +21,8 @@ namespace cs::features
 			const render::temporal::SuperResolutionSizeRequest& a_request) override;
 		[[nodiscard]] render::temporal::ProviderResult Record(
 			const render::temporal::SuperResolutionRequest& a_request) override;
+		[[nodiscard]] bool NeedsRetirement(
+			const render::temporal::SuperResolutionRequest& a_request) const noexcept override;
 		[[nodiscard]] render::temporal::ProviderResult
 		DestroyAfterDrain() noexcept override;
 
