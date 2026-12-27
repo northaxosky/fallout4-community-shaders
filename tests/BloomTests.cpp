@@ -11,6 +11,14 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 	using namespace cs::shader_test;
 	using Pixel = std::array<float, 4>;
 	using namespace cs::features::post_processing;
+	static_assert(BloomLevels(1, {}) == 1);
+	static_assert(BloomLevels(9, {}) == 1);
+	static_assert(BloomLevels(9, { 1 }) == 2);
+	static_assert(BloomLevels(9, { .37f }) == 3);
+	static_assert(BloomLevels(3, { 1, .37f }) == 3);
+	static_assert(BloomLevels(9, { 1, 1, .9f, .75f, .5f, .25f }) == 8);
+	static_assert(BloomLevels(9, { 1, 1, 1, 1, 1, 1, 1 }) == 8);
+	static_assert(BloomLevels(9, { 0, 0, 0, 0, 0, 0, 0, .37f }) == 9);
 	constexpr UINT rtv = D3D11_BIND_RENDER_TARGET;
 	constexpr UINT uav = D3D11_BIND_UNORDERED_ACCESS;
 	constexpr auto raw = DXGI_FORMAT_R32G32B32A32_FLOAT;
@@ -91,10 +99,12 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 		double total = 0, energy = 0;
 		float peak = 0;
 		size_t count = 0, changed = 0;
-		for (bool odd : { false, true }) {
-			const UINT w = odd ? 93 : 128;
-			const UINT h = odd ? 51 : 64;
-			const int levels = odd ? 5 : 7;
+		struct Size
+		{
+			UINT width, height;
+			int levels;
+		};
+		for (auto [w, h, levels] : { Size{ 128, 64, 7 }, Size{ 93, 51, 5 }, Size{ 257, 3, 9 }, Size{ 8, 8, 4 } }) {
 			Surface target(device, w, h, raw, rtv), reference(device, w, h, raw, rtv);
 			std::vector<Surface> raster, chain, resolved;
 			for (int i = 0; i < levels; i++) {
@@ -104,7 +114,7 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 				resolved.emplace_back(device, width, height, format, uav);
 			}
 			for (float radius : { 1.0f, 2.25f, 5.0f }) {
-				for (int sample = 0; sample < 3; sample++) {
+				for (int sample = 0; sample < 6; sample++) {
 					std::vector<Pixel> data(w * h);
 					if (sample == 0)
 						data[0] = { 16, 4, 1, 1 };
@@ -125,22 +135,40 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 						test.Dispatch(i == 1 ? initial.Get() : down.Get(), chain[i], 32, nullptr, chain[i - 1].srv.Get());
 						test.Draw(i == 1 ? refInitial.Get() : refDown.Get(), raster[i], nullptr, raster[i - 1].srv.Get());
 					}
-					ID3D11ShaderResourceView* current = chain.back().srv.Get();
+					std::array<float, 8> factors{ 1, .5f, 0, 1, .5f };
+					factors[levels - 2] = .25f;
+					if (sample == 3)
+						factors = { .37f };
+					if (sample == 4)
+						factors = { 1, .37f };
+					if (sample == 5)
+						factors = { 1 };
 					for (int i = levels - 2; i > 0; --i) {
-						weights[2] = i == levels - 2 ? .25f : 1.f;
-						weights[3] = i % 3 == 0 ? 0.f : i % 3 == 1 ? 1.f :
-						                                             .5f;
+						weights[2] = i == levels - 2 ? factors[i] : 1.f;
+						weights[3] = factors[i - 1];
 						test.Constants(1, weights);
-						test.Dispatch(up.Get(), resolved[i], 8, chain[i].srv.Get(), current);
-						current = resolved[i].srv.Get();
 						Pixel factor{ weights[3], weights[3], weights[3], 0 };
 						ctx->OMSetBlendState(accumulate.Get(), factor.data(), UINT_MAX);
 						test.Draw(refUp.Get(), raster[i], nullptr, raster[i + 1].srv.Get());
 						ctx->OMSetBlendState(nullptr, nullptr, UINT_MAX);
 					}
-					test.Constants(3, std::array<Pixel, 3>{ { { float(w), float(h), 0, 0 }, {}, { radius, .73f, 0, 0 } } });
-					composite(resolved[1], target);
+					const UINT used = BloomLevels(levels, factors);
+					ID3D11ShaderResourceView* current = chain[used - 1].srv.Get();
+					for (UINT i = used - 2; i > 0; --i) {
+						weights[2] = i == used - 2 ? factors[i] : 1.f;
+						weights[3] = factors[i - 1];
+						test.Constants(1, weights);
+						test.Dispatch(up.Get(), resolved[i], 8, chain[i].srv.Get(), current);
+						current = resolved[i].srv.Get();
+					}
+					std::array<Pixel, 3> settings{ { { float(w), float(h), 0, 0 }, {}, { radius, .73f, 0, 0 } } };
+					test.Constants(3, settings);
 					test.Draw(refFinal.Get(), reference, nullptr, raster[1].srv.Get());
+					if (used == 2) {
+						settings[2][1] *= factors[0];
+						test.Constants(3, settings);
+					}
+					composite(used == 2 ? chain[1] : resolved[1], target);
 					const auto x = reference.Read<Pixel>(ctx), y = target.Read<Pixel>(ctx);
 					for (UINT i = 0; i < w * h; i++) {
 						for (int c = 0; c < 3; c++) {

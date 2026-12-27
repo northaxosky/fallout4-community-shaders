@@ -314,9 +314,7 @@ namespace cs::features::post_processing
 
 	void SceneEffects::Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, bool a_local, float dt, const CameraOptics& a_optics)
 	{
-		UINT levels = render::MipChainLength(_width, _height, 9);
-		while (levels > 1 && a_settings.MipBlendFactor[levels - 2] == 0)
-			--levels;
+		const UINT levels = BloomLevels(render::MipChainLength(_width, _height, 9), a_settings.MipBlendFactor);
 		const bool blur = a_settings.custom_bloom && levels > 1 && a_settings.BlendFactor > 0 && a_settings.bloom_scale > 0;
 		const bool flare = _flare && a_settings.lens_flare && a_settings.Intensity > 0;
 		const bool camera = a_settings.camera_exposure != 0;
