@@ -1,5 +1,4 @@
-// FO4: variants that can shade a record; the rest keep the vanilla path.
-// The host sets FO4_TRUE_PBR_DRAW only while it draws a record.
+// FO4: only while a record draws does the host set FO4_TRUE_PBR_DRAW.
 #if defined(FO4_TRUE_PBR) && (!defined(BSLIGHTING_PS_SOURCE) || defined(FO4_TRUE_PBR_DRAW)) && !(defined(GRADIENT_REMAP) || defined(MENU_SCREEN) || defined(FACE) || defined(SKIN_TINT) || defined(HAIR))
 #	define FO4_TRUE_PBR_BRANCH
 #endif

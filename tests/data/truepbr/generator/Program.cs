@@ -158,7 +158,7 @@ static string VanillaOnly(string text)
     return at < 0 ? text.TrimEnd().TrimEnd('}').TrimEnd() : text[..at];
 }
 
-// The vanilla keys of every fixture; TruePbrTests.cpp seeds from the same values.
+// Vanilla keys of every fixture; TruePbrTests.cpp seeds the same values.
 static BGSM Vanilla(Action<BGSM>? edit)
 {
     var bgsm = new BGSM

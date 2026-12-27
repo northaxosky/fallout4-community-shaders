@@ -139,6 +139,11 @@ namespace cs::features::true_pbr
 				const auto* winner = file ? file : leaf;
 				// The root demand leaves a vanilla path, so a set without a record clears it.
 				a_this->materialData.materialPath = winner ? winner->name.c_str() : "";
+				// The engine copies the leaf's names itself; the editor-ID file is ours.
+				if (file) {
+					a_this->SetTextureFilename(Slot::kBase, file->material.Texture(PbrTexture::kBaseColor).c_str());
+					a_this->SetTextureFilename(Slot::kNormal, file->material.Texture(PbrTexture::kNormal).c_str());
+				}
 				if (winner) {
 					g_associated.fetch_add(1, std::memory_order_relaxed);
 					NoteDecalKey(*a_this, *winner);

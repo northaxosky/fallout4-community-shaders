@@ -41,7 +41,7 @@ namespace cs::features::true_pbr
 		// Switches that need no other texture; the rest are fixed at load.
 		constexpr std::array kThinSwitches{
 			Control{ "thinSurface", "Lights the material as a thin two-sided sheet, such as leaves, paper or cloth. Each side is shaded from its own face, and subsurface light passes through to the side facing away from a light. Does not apply to landscape, coat or hair materials." },
-			Control{ "foliage", "Thin surface lighting with foliage approximations: shadows and sky occlusion assume nearby occluders are leaves that pass some light. Needs Thin Surface. Trees with subsurface use it automatically." }
+			Control{ "foliage", "Thin surface lighting with foliage approximations: shadows and sky occlusion assume nearby occluders are leaves that pass some light. Implies Thin Surface. Trees with subsurface use it automatically." }
 		};
 		constexpr std::array kGlintSwitches{ Control{ "glint" } };
 

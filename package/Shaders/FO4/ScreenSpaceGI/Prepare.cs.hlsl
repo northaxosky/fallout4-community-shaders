@@ -50,8 +50,7 @@ RWTexture2D<float3> ShadedDiffuse : register(u1);
 	float3 diffuse = Diffuse[pixel];
 	if (ScreenSpaceGI::Tiled)
 		diffuse += DiffuseTiled[pixel];
-	// FO4: PBR light holds its base color already.
-	// FO4: encode native linear radiance only at the unchanged RadianceToLinear input boundary.
+	// FO4: native radiance is linear; PBR light holds its base color already.
 	float3 shaded = 3.0 * (TruePBRRecord::IsClassTag(material.w) ? 1.0 : Albedo[pixel].rgb) * diffuse + Emissive[pixel].rgb;
 	// FO4: hair's direct light is in the specular targets.
 	[branch] if (hair)

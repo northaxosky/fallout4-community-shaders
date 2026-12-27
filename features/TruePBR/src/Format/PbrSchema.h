@@ -29,7 +29,7 @@ namespace cs::features::true_pbr
 	// TruePBR 2.0 order, defaults and ranges.
 	inline constexpr std::array kParameters{
 		PbrParameter{ "roughnessScale", "Roughness Scale", 1, 1.0f, 0.0f, kUnbounded },
-		PbrParameter{ "specularLevel", "Specular Level", 1, 0.04f, 0.0f, 1.0f },
+		PbrParameter{ "specularLevel", "Specular Level", 1, 0.04f, 0.0f, 3.0f },
 		PbrParameter{ "displacementScale", "Displacement Scale", 1, 1.0f, 0.0f, kUnbounded },
 		PbrParameter{ "subsurfaceColor", "Subsurface Color", 3, 0.0f, 0.0f, kUnbounded, {}, 1.0f },
 		PbrParameter{ "subsurfaceOpacity", "Subsurface Opacity", 1, 0.0f, 0.0f, 1.0f },

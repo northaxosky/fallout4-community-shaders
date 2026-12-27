@@ -195,7 +195,7 @@ namespace cs::features::true_pbr
 				if (pbr && a_first->multiplicative)
 					engine::SetAlphaBlendMode(RE::BSGraphics::AlphaBlendMode::kAlpha);
 				g_group = pbr ? DecalGroup{ record->id, Bind(*a_first, kEmissive) } : DecalGroup{};
-				engine::SetPrepassBlendedClass(pbr ? static_cast<std::uint8_t>(TruePBRRecord::ClassTag) : 0);
+				engine::SetPrepassBlendedClass(pbr ? static_cast<std::uint8_t>(TruePBRRecord::BlendedClassTag) : 0);
 				return began;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;

@@ -87,7 +87,7 @@ namespace cs::engine
 		PrepassExtraWritePhase _previous;
 	};
 
-	// Render thread, from SetupGeometry; the draw's restore clears it. 0 is none.
+	// Render thread, per draw or decal group, whose end clears it. 0 is none.
 	void SetPrepassBlendedClass(std::uint8_t a_class) noexcept;
 
 	void WritePrepassExtraTargetTelemetry(telemetry::Sink& a_sink);

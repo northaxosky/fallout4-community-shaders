@@ -42,7 +42,7 @@ namespace cs::features::true_pbr
 			return std::unexpected(edited.error());
 
 		// The author may have broken the file since the load.
-		auto written = std::move((*DecodeJsonMaterial(*edited, a_loaded))->material);
+		auto written = std::move((*DecodeJsonMaterial(*edited, {}))->material);
 		if (const auto validation = Normalize(written); !validation.errors.empty())
 			return std::unexpected(validation.errors.front());
 

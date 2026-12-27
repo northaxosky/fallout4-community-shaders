@@ -7,13 +7,15 @@
 #	include "FO4/Depth.hlsli"
 #	include "Common/Color.hlsli"
 #	include "Common/Random.hlsli"
-#	include "WetnessEffects/WetnessEffects.hlsli"
 #	ifdef SKYLIGHTING
 #		include "FO4/SkylightingProbes.hlsli"
 #	endif
 #endif
 #ifdef FO4_WETNESS
 #	include "FO4/ForwardPosition.hlsli"
+#endif
+#if defined(WETNESS_EFFECTS) || defined(FO4_TRUE_PBR)
+#	include "WetnessEffects/WetnessEffects.hlsli"
 #endif
 
 namespace FO4Wetness
@@ -53,11 +55,16 @@ namespace FO4Wetness
 		return surface;
 	}
 
-	// ApplySurfaceWetnessAlbedo; PBR also darkens without Wetness Effects.
+#if defined(WETNESS_EFFECTS) || defined(FO4_TRUE_PBR)
+	// PBR also darkens without Wetness Effects.
 	float3 WetAlbedo(float3 albedo, float soaked, float porosity)
 	{
-		return lerp(albedo, pow(abs(albedo), 1.0 + porosity * soaked), 0.5);
+		WetnessEffects::SurfaceWetnessState state = WetnessEffects::InitSurfaceWetnessState(0.0, 1.0);
+		state.glossinessAlbedo = soaked;
+		WetnessEffects::ApplySurfaceWetnessAlbedo(albedo, state, porosity);
+		return albedo;
 	}
+#endif
 
 #ifdef WETNESS_EFFECTS
 	static const float FilmF0 = 0.02;

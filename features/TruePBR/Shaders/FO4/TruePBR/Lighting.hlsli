@@ -113,9 +113,12 @@ namespace FO4TruePBR
 			const TruePBRFeatureBytes::Samples samples = TruePBRFeatureBytes::Unpack(albedo, FO4GBufferViews::Environment.Load(texel), a_material, aux);
 			[branch] if (record == TruePBRRecord::FilmId)
 			{
-				float3 normalWS;
-				TruePBRFeatureBytes::DecodeFilm(samples, normalWS, surface.filmGloss);
-				surface.filmNormal = normalize(FrameBuffer::WorldToView(normalWS, false));
+				[branch] if (!TruePBRRecord::IsBlendedClassTag(a_material.w))
+				{
+					float3 normalWS;
+					TruePBRFeatureBytes::DecodeFilm(samples, normalWS, surface.filmGloss);
+					surface.filmNormal = normalize(FrameBuffer::WorldToView(normalWS, false));
+				}
 			}
 			else if (record != 0)
 			{

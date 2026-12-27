@@ -23,6 +23,9 @@ A named NPC with a pre-generated FaceGen mesh takes PBR hair only when that mesh
 
 An omitted parameter takes the default below. An optional `common` object overrides vanilla keys for the
 PBR version. Omitted `baseColor`, `normal` and `emissive` paths take the vanilla diffuse, normal and glow maps.
+The `common` keys are `tileU`, `tileV`, `uvOffset`, `uvScale`, `alpha`, `alphaBlendMode` (`None`, `Standard`,
+`Additive` or `Multiplicative`), `alphaTest`, `alphaTestRef`, `refraction`, `refractionFalloff`,
+`refractionPower`, `modelSpaceNormals`, `emissive`, `emissiveColor`, `emissiveScale` and `externalEmittance`.
 An unknown key is ignored, and an out-of-range number is used or clamped; the log names both. A wrong value
 type, another `version` or a missing `rmaos` rejects the `TruePBR` object, and the TruePBR page of the menu
 shows the reason. That page also edits loaded materials live and saves them.
@@ -73,7 +76,7 @@ Colors are arrays of 3 numbers. The glint keys sit inside a `glintParameters` ob
 | Key | Default | Range |
 |---|---|---|
 | `roughnessScale` | 1 | 0 or more |
-| `specularLevel` | 0.04 | 0 to 1 |
+| `specularLevel` | 0.04 | 0 to 3 |
 | `displacementScale` | 1 | 0 or more |
 | `subsurfaceColor` | 0, 0, 0 | 0 or more |
 | `subsurfaceOpacity` | 0 | 0 to 1 |

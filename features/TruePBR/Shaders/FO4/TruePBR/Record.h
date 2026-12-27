@@ -46,6 +46,8 @@ namespace TruePBRRecord
 	static const uint ThinClassTag = 129;
 	// A thin surface shaded by upstream's grass rules.
 	static const uint GrassClassTag = 130;
+	// A blended draw won the pixel; its roughness and F0 hold its water film.
+	static const uint BlendedClassTag = 131;
 	// F0 target alpha of an opaque pixel: the record id, 0 for none.
 	static const uint IdMask = 0x7FFF;
 	static const uint BackFaceBit = 0x8000;
@@ -86,7 +88,12 @@ namespace TruePBRRecord
 	bool IsClassTag(float a_unorm)
 	{
 		const float tag = a_unorm * 255.0;
-		return tag > ClassTag - 0.25 && tag < GrassClassTag + 0.25;
+		return tag > ClassTag - 0.25 && tag < BlendedClassTag + 0.25;
+	}
+
+	bool IsBlendedClassTag(float a_unorm)
+	{
+		return abs(a_unorm * 255.0 - BlendedClassTag) < 0.25;
 	}
 
 	bool IsGrassClassTag(float a_unorm)

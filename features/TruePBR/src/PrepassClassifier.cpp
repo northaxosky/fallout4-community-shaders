@@ -27,7 +27,7 @@ namespace cs::features::true_pbr
 			const auto* property = a_draw.LightingProperty();
 			auto record = property && property->material ? Tags().Lookup(property->material) : engine::PrepassRecord{};
 			if (record.Object().id != 0)
-				record.blendedClass = static_cast<std::uint8_t>(TruePBRRecord::ClassTag);
+				record.blendedClass = static_cast<std::uint8_t>(TruePBRRecord::BlendedClassTag);
 			// Landscape only; the vanilla shader would read the RMAOS as _s.
 			if (HasLayerRmaos(record) && !g_shadingEnabled()) {
 				for (auto& layer : record.layers)

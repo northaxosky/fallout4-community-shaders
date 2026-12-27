@@ -53,11 +53,11 @@ namespace ScreenSpaceGI
 		ssgiAo = saturate(ssgiAo / max(vertexAO, EPSILON_DIVISION));
 		float4 ssgiIlYSh = BounceLumaTexture.Load(texel);
 		float3 ssgiIl = GetSSGIColor(texel, ssgiIlYSh, normalWS, GetSSGIDiffuseY(ssgiIlYSh, normalWS));
-		// FO4: native HDR/albedo are linear; convert once at the upstream colour boundary.
 		// FO4: upstream exports the indirect diffuse weight on PBR pixels.
 		float skyOpacity = 1.0;
 		float3 ambientNormalVS = normalVS;
 		FO4_TRUE_PBR_EXPORT_INDIRECT(ambientNormalVS, albedo, skyOpacity, screenPosition, viewPosition);
+		// FO4: the native albedo is linear already.
 		float3 linAlbedo = albedo;
 		float3 multiBounceSSGIAo = MultiBounceAO(linAlbedo, ssgiAo);
 		// FO4: native diffuse folds in powered DALC without an upstream Masks.z channel.
