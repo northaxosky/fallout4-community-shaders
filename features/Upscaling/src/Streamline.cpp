@@ -2200,6 +2200,7 @@ namespace cs::features
 		const auto release = slFreeResources(*_configuredDLSS, viewport);
 		if (release != sl::Result::eOk)
 			return ProviderResult::Fail("Streamline could not release DLSS resources.", FailureDomain::kStreamline, static_cast<std::int64_t>(release));
+		L->info("Freed DLSS {} resources", rr ? "Ray Reconstruction" : "Super Resolution");
 		_configuredDLSS.reset();
 		_constantsFrame.reset();
 		return ProviderResult::Ok();

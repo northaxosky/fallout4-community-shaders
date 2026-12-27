@@ -1903,7 +1903,6 @@ namespace cs::render
 			const auto release = DestroySuperResolutionResources(a_method);
 			if (!release.Succeeded())
 				return release;
-			L->info("Retired {} resources for a different request", provider->Name());
 		}
 		return _impl->bridge.EvaluateD3D12SuperResolution(
 			*provider, a_request);
