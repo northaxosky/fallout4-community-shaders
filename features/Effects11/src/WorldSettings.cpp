@@ -256,10 +256,19 @@ RE::NiColor WorldSettings::ColorGrade::Apply(const RE::NiColor& a_color, float a
 
 void WorldSettings::ApplySky(RE::Sky& a_sky, float a_sunlightScale, bool a_nightLight, float a_moonWeight) const noexcept
 {
-	if (!enableEffect || originalObjects)
+	if (!enableEffect)
 		return;
 	using enum RE::TESWeather::ColorTypes;
 	auto& colors = a_sky.skyColor;
+	// The sky gradient is independent of object processing.
+	if (skyEnabled) {
+		colors[kSkyUpper] = Desaturate(gradientTop.Apply(colors[kSkyUpper]), gradientDesaturation);
+		colors[kSkyLower] = Desaturate(gradientMiddle.Apply(colors[kSkyLower]), gradientDesaturation);
+		colors[kHorizon] = Desaturate(gradientHorizon.Apply(colors[kHorizon]), gradientDesaturation);
+	}
+	if (originalObjects)
+		return;
+
 	const auto mean = [](const RE::NiColor& c) { return (c.r + c.g + c.b) / 3.0f; };
 	const auto scale = [](RE::NiColor& c, float amount) { c = { c.r * amount, c.g * amount, c.b * amount }; };
 	const float rawSun = mean(colors[kSunlight]);
@@ -286,9 +295,6 @@ void WorldSettings::ApplySky(RE::Sky& a_sky, float a_sunlightScale, bool a_night
 	litMoon.curve = 1.0f;
 	colors[kMoonGlare] = litMoon.Apply(colors[kMoonGlare]);
 	scale(colors[kSunGlare], glare);
-	colors[kSkyUpper] = Desaturate(gradientTop.Apply(colors[kSkyUpper]), gradientDesaturation);
-	colors[kSkyLower] = Desaturate(gradientMiddle.Apply(colors[kSkyLower]), gradientDesaturation);
-	colors[kHorizon] = Desaturate(gradientHorizon.Apply(colors[kHorizon]), gradientDesaturation);
 }
 
 std::shared_ptr<const WorldSettings> WorldSettings::Get()
