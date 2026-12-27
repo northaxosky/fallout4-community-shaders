@@ -3806,6 +3806,40 @@ Amount=0.75
 		ResetWorld();
 	}
 
+	void TestSunlightGain()
+	{
+		using enum RE::TESWeather::ColorTypes;
+		auto& sky = *RE::Sky::GetSingleton();
+		const auto saved = std::to_array(sky.skyColor);
+		WorldSettings settings{};
+		settings.enableEffect = true;
+		settings.skyEnabled = false;
+		const auto sample = [&](float a_intensity, float3 a_filter) {
+			settings.sunlight = { 1.0f, 0.0f, a_intensity, a_filter, 0.0f };
+			sky.skyColor[kSunlight] = { 0.5f, 0.25f, 0.75f };
+			sky.skyColor[kAmbient] = { 0.5f, 0.5f, 0.5f };
+			sky.skyColor[kEffectLighting] = { 0.5f, 0.5f, 0.5f };
+			settings.ApplySky(sky, 2.0f, false, 0.0f);
+			return sky.skyColor[kSunlight];
+		};
+		const auto linear = [](float value) { return std::pow(value, 2.2f); };
+		const float3 white{ 1.0f, 1.0f, 1.0f };
+		const auto neutral = sample(1.0f, white);
+		CHECK(neutral.r == 0.5f && neutral.g == 0.25f && neutral.b == 0.75f);
+		for (float gain : { 0.0f, 0.25f, 2.0f, 4.0f }) {
+			const auto light = sample(gain, white);
+			CHECK_MSG(Near(linear(light.r), gain * linear(neutral.r), 1e-6f), "Direct intensity must scale the linear light.");
+			CHECK_MSG(Near(sky.skyColor[kEffectLighting].r, 0.25f * (1.0f + gain), 1e-6f), "Effect lighting must use the preset ratio.");
+		}
+		const auto tinted = sample(2.0f, { 0.5f, 0.125f, 0.0f });
+		CHECK(tinted.r == neutral.r && tinted.b == 0.0f);
+		CHECK_MSG(Near(linear(tinted.g), 0.25f * linear(neutral.g), 1e-6f), "Direct tint and intensity must combine once.");
+		settings.originalObjects = true;
+		const auto original = sample(4.0f, white);
+		CHECK(original.r == neutral.r && original.g == neutral.g && original.b == neutral.b);
+		std::ranges::copy(saved, sky.skyColor);
+	}
+
 	void TestWorldSettings()
 	{
 		std::cout << "World settings\n";
@@ -3902,9 +3936,10 @@ Amount=0.75
 		CHECK_MSG(Near(horizonColor.b, 0.9f) && Near(highFog.g, 0.2f), "Sky gradient or high fog missed its grade.");
 		sunlight = { 0.5f, 0.25f, 0.0f };
 		exterior->ApplySky(sky, 0.0f, true, 1.0f);
-		CHECK_MSG(Near(sunlight.r, 0.75f), "Sky Sync night sunlight needs the night grade even at midday.");
+		CHECK_MSG(Near(std::pow(sunlight.r, 2.2f), 3.0f * std::pow(0.25f, 2.2f), 1e-6f), "Sky Sync night sunlight needs the night grade even at midday.");
+		const float nightRed = sunlight.r;
 		WorldSettings{}.ApplySky(sky, 2.0f, false, 0.0f);
-		CHECK_MSG(Near(sunlight.r, 0.75f), "An inactive preset changed the sky.");
+		CHECK_MSG(sunlight.r == nightRed, "An inactive preset changed the sky.");
 		sunlight = {};
 		highFog = {};
 		horizonColor = { 0.1f, 0.2f, 0.3f };
@@ -4355,6 +4390,7 @@ int main(int a_argc, char** a_argv)
 		{ "weather files", [] { TestWeatherFiles(); } },
 		{ "rain edits", [] { TestRainEdits(); } },
 		{ "world settings", [] { TestWorldSettings(); } },
+		{ "sunlight gain", [] { TestSunlightGain(); } },
 		{ "lighting settings", [] { TestLightingSettings(); } },
 		{ "shader syntax", [] { TestShaderSyntax(); } },
 		{ "preset switch", needsReactor([&] { TestSwitch(reactor); }) },
