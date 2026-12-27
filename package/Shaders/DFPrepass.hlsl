@@ -1825,7 +1825,7 @@ struct PS_OUTPUT
 	                                                                                              0.0;
 #	endif
 #	if defined(VANILLA_PBR) && !EYE && !HAIR
-		// FO4: rain raises these values, so compare them with the dry material's.
+	// FO4: rain raises these values, so compare them with the dry material's.
 #		if LANDSCAPE
 		float drySpecular = landMaterial.x;
 #		elif DISMEMBERMENT_MEATCUFF
