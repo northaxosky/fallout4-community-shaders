@@ -4197,6 +4197,46 @@ technique11 Draw1 { PASS(Show) }
 			const auto withoutPost = draw();
 			CHECK(withoutPost.drawn && Finite(withoutPost.output) && Mean(withoutPost.output).r > 0 && MaxDifference(frame.output, withoutPost.output) > 2.0f / 1023);
 			Save(withoutPost.output, a_name + "-effect");
+			if (a_name == "DECENT") {
+				// The DECENT 1.5.1 capture used the FX defaults for five controls.
+				// Check both the editor values and the variables used for drawing.
+				const auto overrideFile = UserOverrides(a_name);
+				const auto checkFocus = [&](bool overridden) {
+					auto& focus = effects.enbDepthOfField;
+					const auto checkFloat = [&](const char* key, float expected) {
+						const auto* control = Control(focus, key);
+						CHECK_MSG(control && Near(control->floatValue, expected, 1e-5f), key);
+						float value = 0;
+						CHECK_MSG(control && control->effectVariable && SUCCEEDED(control->effectVariable->AsScalar()->GetFloat(&value)) && Near(value, expected, 1e-5f), key);
+					};
+					checkFloat("fADOF_AutofocusRadius", overridden ? 0.05f : 0.1f);
+					checkFloat("fADOF_NearBlurCurve", overridden ? 1.0f : 5.0f);
+					checkFloat("fADOF_HyperFocus", overridden ? 0.015f : 0.003f);
+					checkFloat("fADOF_BokehIntensity", overridden ? 0.5f : 1.0f);
+					checkFloat("fADOF_FarBlurCurve", 2.3f);
+					const auto* vertices = Control(focus, "iADOF_ShapeVertices");
+					const int count = overridden ? 6 : 9;
+					CHECK(vertices && vertices->intValue == count);
+					int value = 0;
+					CHECK(vertices && vertices->effectVariable && SUCCEEDED(vertices->effectVariable->AsScalar()->GetInt(&value)) && value == count);
+				};
+				checkFocus(false);
+				CHECK(!fs::exists(overrideFile));
+				Write(overrideFile,
+					"[ENBDEPTHOFFIELD.FX]\r\n"
+					"DOF: Autofocus sample radius=0.05\r\nDOF: Near blur curve=1.0\r\n"
+					"DOF: Hyperfocal depth distance=0.015\r\nDOF: Bokeh Intensity=0.5\r\n"
+					"DOF: Bokeh shape vertices=6\r\n");
+				CHECK(Activate(a_name));
+				const auto corrected = draw();
+				CHECK(corrected.drawn && Finite(corrected.output));
+				checkFocus(true);
+				CHECK(fs::remove(overrideFile));
+				CHECK(Activate(a_name));
+				const auto restored = draw();
+				CHECK(restored.drawn && Finite(restored.output));
+				checkFocus(false);
+			}
 			CHECK(HashTree(root) == before);
 			RemovePreset(a_name);
 			ResetWorld();
