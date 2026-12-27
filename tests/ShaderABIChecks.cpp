@@ -322,7 +322,7 @@ namespace
 			ABI(FO4SharedDataCB, PresetDisplacement), ABI(FO4SharedDataCB, PresetMotionBlur), ABI(FO4SharedDataCB, PresetSplash),
 			ABI(FO4SharedDataCB, PresetDropSamples), ABI(FO4SharedDataCB, PresetDropTexture), ABI(FO4SharedDataCB, PresetWaterSSR),
 			ABI(FO4SharedDataCB, PresetSpecular), ABI(FO4SharedDataCB, PresetParallax), ABI(FO4SharedDataCB, PresetVisor),
-			ABI(FO4SharedDataCB, PresetFlare), ABI(FO4SharedDataCB, MaterialPadding)
+			ABI(FO4SharedDataCB, PresetFlare), ABI(FO4SharedDataCB, PresetCloudShadows), ABI(FO4SharedDataCB, MaterialPadding)
 		};
 		const ConstantBufferABI buffers[]{
 			{ "PerFrame", 4, sizeof(FrameDataCB), frame }, { "SharedData", 5, sizeof(SharedDataCB), shared },
