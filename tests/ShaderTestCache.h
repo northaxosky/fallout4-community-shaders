@@ -41,7 +41,7 @@ namespace cs::shader_test
 	{
 		const auto root = CacheRoot();
 		if (!root) {
-			auto compiled = shader_cache::CompileSourceWithManifest(a_recipe);
+			auto compiled = shader_cache::CompileSource(a_recipe);
 			shader_cache::ShaderCacheOutcome outcome;
 			outcome.succeeded = compiled.succeeded;
 			outcome.bytecode = std::move(compiled.bytecode);
@@ -71,12 +71,20 @@ namespace cs::shader_test
 			return {};
 		return util::MakeBlob(outcome.bytecode, a_outError);
 	}
+
+	// Edits and deleted worktrees leave records that nothing reads again.
+	inline void TrimCache()
+	{
+		if (CacheRoot())
+			shader_cache::TrimCacheRecords(*CacheRoot(), 1024ull * 1024 * 1024);
+	}
+
 	inline void ReportCache()
 	{
 		if (!CacheRoot())
 			return;
 		const auto counters = shader_cache::GetShaderCacheCounters();
-		std::printf("Shader cache: %llu hit, %llu absent, %llu stale, %llu rejected, %llu written\n",
-			counters.hit, counters.absent, counters.stale, counters.rejected, counters.written);
+		std::printf("Shader cache: %llu hit, %llu absent, %llu stale, %llu rejected, %llu reused, %llu written\n",
+			counters.hit, counters.absent, counters.stale, counters.rejected, counters.reused, counters.written);
 	}
 }

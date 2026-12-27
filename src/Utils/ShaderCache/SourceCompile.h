@@ -11,14 +11,29 @@
 
 namespace cs::shader_cache
 {
+	struct PreprocessedSource
+	{
+		bool succeeded = false;
+		std::vector<std::uint8_t> root;
+		std::string text;
+		DependencyManifest manifest;
+		std::string error;
+	};
+
 	struct SourceCompileOutcome
 	{
 		bool succeeded = false;
 		std::vector<std::uint8_t> bytecode;
 		std::optional<util::ShaderSamplerUse> samplers;
-		DependencyManifest manifest;
 		std::string error;
 	};
 
-	SourceCompileOutcome CompileSourceWithManifest(const ShaderRecipe& a_recipe);
+	PreprocessedSource PreprocessSource(const ShaderRecipe& a_recipe);
+	// No path or define list, so recipes with the same text share bytecode.
+	sha256::Sha256Result ComputeContentDigest(
+		const ShaderRecipe& a_recipe,
+		const PreprocessedSource& a_source,
+		const CompilerIdentity& a_identity);
+	SourceCompileOutcome CompileSource(const ShaderRecipe& a_recipe, const PreprocessedSource& a_source);
+	SourceCompileOutcome CompileSource(const ShaderRecipe& a_recipe);
 }

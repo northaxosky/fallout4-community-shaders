@@ -33,6 +33,26 @@ namespace cs::shader_cache
 				return false;
 			}
 		}
+
+		void WriteHeader(ByteWriter& a_writer)
+		{
+			a_writer.Bytes(kRecordMagic.data(), kRecordMagic.size());
+			a_writer.U32(kRecordSchemaVersion);
+		}
+
+		RecordStatus ReadHeader(ByteReader& a_reader)
+		{
+			const auto magic = a_reader.View(kRecordMagic.size());
+			if (magic.empty())
+				return RecordStatus::kTruncated;
+			if (!std::ranges::equal(magic, kRecordMagic))
+				return RecordStatus::kBadMagic;
+
+			std::uint32_t version = 0;
+			if (!a_reader.U32(version))
+				return RecordStatus::kTruncated;
+			return version == kRecordSchemaVersion ? RecordStatus::kOk : RecordStatus::kUnsupportedVersion;
+		}
 	}
 
 	const char* DescribeRecordStatus(RecordStatus a_status) noexcept
@@ -54,6 +74,8 @@ namespace cs::shader_cache
 			return "malformed manifest";
 		case RecordStatus::kManifestDigestMismatch:
 			return "manifest digest mismatch";
+		case RecordStatus::kContentDigestMismatch:
+			return "content digest mismatch";
 		case RecordStatus::kPayloadDigestMismatch:
 			return "payload digest mismatch";
 		case RecordStatus::kTrailingBytes:
@@ -175,32 +197,21 @@ namespace cs::shader_cache
 			return false;
 		if (!WithinTextLimit(a_record.profile, kMaxProfileBytes))
 			return false;
-		if (a_record.payload.empty() || a_record.payload.size() > kMaxPayloadBytes)
-			return false;
-		if (sha256::Sha256IsZero(a_record.logicalDigest) || sha256::Sha256IsZero(a_record.recipeDigest) || sha256::Sha256IsZero(a_record.dependencyDigest)) {
+		if (sha256::Sha256IsZero(a_record.logicalDigest) || sha256::Sha256IsZero(a_record.recipeDigest) || sha256::Sha256IsZero(a_record.dependencyDigest) || sha256::Sha256IsZero(a_record.contentDigest)) {
 			return false;
 		}
 
 		ByteWriter writer(a_bytes);
-		writer.Bytes(kRecordMagic.data(), kRecordMagic.size());
-		writer.U32(kRecordSchemaVersion);
+		WriteHeader(writer);
 		writer.Digest(a_record.logicalDigest);
 		writer.Digest(a_record.recipeDigest);
 		writer.Digest(a_record.dependencyDigest);
+		writer.Digest(a_record.contentDigest);
 		writer.U8(static_cast<std::uint8_t>(a_record.stage));
 		writer.Text(a_record.profile);
 		writer.U64(static_cast<std::uint64_t>(manifestBytes.size()));
 		writer.U32(static_cast<std::uint32_t>(a_record.manifest.includes.size()));
-		writer.U64(static_cast<std::uint64_t>(a_record.payload.size()));
-		const auto payloadDigest =
-			sha256::Sha256Compute(a_record.payload.data(), a_record.payload.size());
-		if (sha256::Sha256IsZero(payloadDigest)) {
-			a_bytes.clear();
-			return false;
-		}
-		writer.Digest(payloadDigest);
 		writer.Bytes(manifestBytes.data(), manifestBytes.size());
-		writer.Bytes(a_record.payload.data(), a_record.payload.size());
 		return true;
 	}
 
@@ -211,20 +222,11 @@ namespace cs::shader_cache
 		a_record = {};
 		ByteReader reader(a_bytes);
 
-		const auto magic = reader.View(kRecordMagic.size());
-		if (magic.empty())
-			return RecordStatus::kTruncated;
-		if (!std::ranges::equal(magic, kRecordMagic))
-			return RecordStatus::kBadMagic;
-
-		std::uint32_t version = 0;
-		if (!reader.U32(version))
-			return RecordStatus::kTruncated;
-		if (version != kRecordSchemaVersion)
-			return RecordStatus::kUnsupportedVersion;
+		if (const auto status = ReadHeader(reader); status != RecordStatus::kOk)
+			return status;
 
 		std::uint8_t stage = 0;
-		if (!reader.Digest(a_record.logicalDigest) || !reader.Digest(a_record.recipeDigest) || !reader.Digest(a_record.dependencyDigest) || !reader.U8(stage)) {
+		if (!reader.Digest(a_record.logicalDigest) || !reader.Digest(a_record.recipeDigest) || !reader.Digest(a_record.dependencyDigest) || !reader.Digest(a_record.contentDigest) || !reader.U8(stage)) {
 			return RecordStatus::kTruncated;
 		}
 		if (!IsKnownStage(stage))
@@ -236,18 +238,10 @@ namespace cs::shader_cache
 
 		std::uint64_t manifestLength = 0;
 		std::uint32_t manifestCount = 0;
-		std::uint64_t payloadLength = 0;
-		if (!reader.U64(manifestLength) || !reader.U32(manifestCount) || !reader.U64(payloadLength)) {
+		if (!reader.U64(manifestLength) || !reader.U32(manifestCount))
 			return RecordStatus::kTruncated;
-		}
-
-		if (manifestLength > kMaxManifestBytes || manifestCount > kMaxManifestEntries || payloadLength == 0 || payloadLength > kMaxPayloadBytes) {
+		if (manifestLength > kMaxManifestBytes || manifestCount > kMaxManifestEntries)
 			return RecordStatus::kLimitExceeded;
-		}
-
-		sha256::Sha256Result payloadDigest{};
-		if (!reader.Digest(payloadDigest))
-			return RecordStatus::kTruncated;
 
 		const auto manifestBytes = reader.View(static_cast<std::size_t>(manifestLength));
 		if (manifestBytes.empty())
@@ -265,18 +259,57 @@ namespace cs::shader_cache
 		if (a_record.manifest.includes.size() != manifestCount)
 			return RecordStatus::kMalformedManifest;
 
-		const auto payload = reader.View(static_cast<std::size_t>(payloadLength));
+		return reader.AtEnd() ? RecordStatus::kOk : RecordStatus::kTrailingBytes;
+	}
+
+	bool SerializeShaderBytecode(
+		const sha256::Sha256Result& a_contentDigest,
+		std::span<const std::uint8_t> a_bytecode,
+		std::vector<std::uint8_t>& a_bytes)
+	{
+		a_bytes.clear();
+		const auto payloadDigest = sha256::Sha256Compute(a_bytecode.data(), a_bytecode.size());
+		if (a_bytecode.empty() || a_bytecode.size() > kMaxPayloadBytes || sha256::Sha256IsZero(a_contentDigest) || sha256::Sha256IsZero(payloadDigest))
+			return false;
+
+		ByteWriter writer(a_bytes);
+		WriteHeader(writer);
+		writer.Digest(a_contentDigest);
+		writer.Digest(payloadDigest);
+		writer.U64(a_bytecode.size());
+		writer.Bytes(a_bytecode.data(), a_bytecode.size());
+		return true;
+	}
+
+	RecordStatus ParseShaderBytecode(
+		std::span<const std::uint8_t> a_bytes,
+		const sha256::Sha256Result& a_contentDigest,
+		std::vector<std::uint8_t>& a_bytecode)
+	{
+		a_bytecode.clear();
+		ByteReader reader(a_bytes);
+		if (const auto status = ReadHeader(reader); status != RecordStatus::kOk)
+			return status;
+
+		sha256::Sha256Result contentDigest{};
+		sha256::Sha256Result payloadDigest{};
+		std::uint64_t length = 0;
+		if (!reader.Digest(contentDigest) || !reader.Digest(payloadDigest) || !reader.U64(length))
+			return RecordStatus::kTruncated;
+		if (contentDigest != a_contentDigest)
+			return RecordStatus::kContentDigestMismatch;
+		if (length == 0 || length > kMaxPayloadBytes)
+			return RecordStatus::kLimitExceeded;
+
+		const auto payload = reader.View(static_cast<std::size_t>(length));
 		if (payload.empty())
 			return RecordStatus::kTruncated;
-		const auto computedPayloadDigest =
-			sha256::Sha256Compute(payload.data(), payload.size());
-		if (sha256::Sha256IsZero(computedPayloadDigest) || computedPayloadDigest != payloadDigest) {
+		if (sha256::Sha256IsZero(payloadDigest) || sha256::Sha256Compute(payload.data(), payload.size()) != payloadDigest)
 			return RecordStatus::kPayloadDigestMismatch;
-		}
 		if (!reader.AtEnd())
 			return RecordStatus::kTrailingBytes;
 
-		a_record.payload.assign(payload.begin(), payload.end());
+		a_bytecode.assign(payload.begin(), payload.end());
 		return RecordStatus::kOk;
 	}
 }

@@ -44,6 +44,8 @@ namespace cs::shader_cache
 		std::uint64_t absent = 0;
 		std::uint64_t stale = 0;
 		std::uint64_t rejected = 0;
+		// Misses whose source text another recipe had already compiled.
+		std::uint64_t reused = 0;
 		std::uint64_t written = 0;
 	};
 

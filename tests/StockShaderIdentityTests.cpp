@@ -416,6 +416,7 @@ int main(int a_argc, char** a_argv)
 		for (const auto& [target, result] : targetResults)
 			std::printf("  %s: %zu passed, %zu failed\n", target.c_str(), result.first, result.second);
 		cs::shader_test::ReportCache();
+		cs::shader_test::TrimCache();
 		std::printf("%s: %zu passed, %zu failed, %zu unowned, %zu total; %.3fs wall time (%u threads)\n",
 			isolated ? "Isolated feature shader corpus" : featuresOn ? "Feature-on shader corpus" :
 																	   "Stock shader identity",

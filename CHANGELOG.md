@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Shader cache: shaders that expand to the same code compile once. The first launch after this update rebuilds the cache.
 - Shader Fixes: in places with 40 or more visible lights, the lighting pass for them runs about 20% faster, with the same picture.
 - Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.
 - File handling: presets, plugins, light files and heightmaps with names outside the Windows language setting no longer break loading.

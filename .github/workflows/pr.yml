@@ -154,8 +154,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .shader-test-cache
-          key: ${{ runner.os }}-shader-tests-${{ github.sha }}
-          restore-keys: ${{ runner.os }}-shader-tests-
+          key: ${{ runner.os }}-shader-tests-v2-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-shader-tests-v2-
 
       # -j 1 serializes compilation too, so build in parallel first.
       - name: Build shader tests
