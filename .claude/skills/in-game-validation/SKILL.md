@@ -24,7 +24,7 @@ pwsh scripts\deploy-dev.ps1 -Mod <MO2 mod folder> -Toml <settings.toml>
 
 ## One launch
 
-Every launch takes over the user's screen. Each wasted minute in the game is the user's minute.
+Every launch repeats game startup and the save load.
 
 - List every check before launching, then run all of them in one launch.
 - Change settings, poses, weather and debug views in the running game. Only a new DLL or a
