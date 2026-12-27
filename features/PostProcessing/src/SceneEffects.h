@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Bloom.h"
 #include "DebugView.h"
 #include "DepthOfField.h"
 #include "FlareConvolution.h"
@@ -9,6 +10,8 @@
 #include "PostProcessingValues.h"
 #include "Render/ComputePasses.h"
 #include "Telemetry/Telemetry.h"
+
+#include <d3d11_1.h>
 
 #include <atomic>
 
@@ -53,7 +56,7 @@ namespace cs::features::post_processing
 
 	private:
 		FeatureDebugTexture LogLuminance() const;
-		static winrt::com_ptr<ID3D11ComputeShader> Compile(ID3D11Device* a_device, const wchar_t* a_file, const char* a_entry, const char* a_name, bool a_first = false);
+		static winrt::com_ptr<ID3D11ComputeShader> Compile(ID3D11Device* a_device, const wchar_t* a_file, const char* a_entry, const char* a_name);
 
 		struct LocalExposure
 		{
@@ -182,13 +185,16 @@ namespace cs::features::post_processing
 
 		void Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, bool a_local, float a_deltaTime, const CameraOptics& a_optics);
 		void Measure(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, bool a_reset);
-		void Blur(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, UINT a_levels);
+		void CreateBloom(ID3D11Device* a_device);
+		void Blur(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, UINT a_levels);
 		void ReadMeter(ID3D11DeviceContext* a_context, bool a_requested);
 
 		winrt::com_ptr<ID3D11SamplerState> _bloomSampler;
-		winrt::com_ptr<ID3D11ComputeShader> _histogram, _average, _threshold, _first, _downsample, _accumulate;
+		winrt::com_ptr<ID3D11ComputeShader> _histogram, _average;
+		winrt::com_ptr<ID3D11VertexShader> _bloomVertex;
+		winrt::com_ptr<ID3DDeviceContextState> _bloomState;
 		buffer::CachedConstantBuffer<Meter> _meter;
-		buffer::CachedConstantBuffer<Bloom> _bloom;
+		buffer::CachedConstantBuffer<Bloom> _bloom, _coarsest;
 		winrt::com_ptr<ID3D11ComputeShader> _vignette;
 		buffer::CachedConstantBuffer<Vignette> _lensShape;
 		std::unique_ptr<buffer::Texture2D> _vignetted;
@@ -197,7 +203,7 @@ namespace cs::features::post_processing
 		winrt::com_ptr<ID3D11Buffer> _staging;
 		bool _pending = false;
 		DXGI_FORMAT _format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-		std::array<std::unique_ptr<buffer::Texture2D>, 9> _down, _up;
+		BloomPass _pyramid;
 		UINT _width = 0, _height = 0;
 		SceneHistory _history;
 		// Non-owning views into this frame's pyramid and exposure buffer.

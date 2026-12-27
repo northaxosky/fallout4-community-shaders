@@ -12,6 +12,8 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 	using Pixel = std::array<float, 4>;
 	using namespace cs::features::post_processing;
 	static_assert(BloomLevels(1, {}) == 1);
+	static_assert(BloomLevels(2, {}) == 2);
+	static_assert(BloomLevels(2, { .37f }) == 2);
 	static_assert(BloomLevels(9, {}) == 1);
 	static_assert(BloomLevels(9, { 1 }) == 2);
 	static_assert(BloomLevels(9, { .37f }) == 3);
@@ -20,18 +22,16 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 	static_assert(BloomLevels(9, { 1, 1, 1, 1, 1, 1, 1 }) == 8);
 	static_assert(BloomLevels(9, { 0, 0, 0, 0, 0, 0, 0, .37f }) == 9);
 	constexpr UINT rtv = D3D11_BIND_RENDER_TARGET;
-	constexpr UINT uav = D3D11_BIND_UNORDERED_ACCESS;
 	constexpr auto raw = DXGI_FORMAT_R32G32B32A32_FLOAT;
 	ctx->ClearState();
 	Passes test{ device, ctx };
 	test.Triangle(root);
 	ComPtr<ID3D11SamplerState> border;
 	Verify(device->CreateSamplerState(&kBloomSampler, &border));
-	ctx->CSSetSamplers(0, 1, border.GetAddressOf());
 	ctx->PSSetSamplers(cs::render::kBloomSamplerSlot.first, 1, border.GetAddressOf());
 	auto finalPass = test.Pixel(root, std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "Bloom.hlsl");
-	auto composite = [&](const Surface& mip, Surface& output) {
-		ctx->PSSetShaderResources(cs::render::kPostInputsSlot.first, 1, mip.srv.GetAddressOf());
+	auto composite = [&](ID3D11ShaderResourceView* mip, Surface& output) {
+		ctx->PSSetShaderResources(cs::render::kPostInputsSlot.first, 1, &mip);
 		test.Draw(finalPass.Get(), output, nullptr);
 		ID3D11ShaderResourceView* none{};
 		ctx->PSSetShaderResources(cs::render::kPostInputsSlot.first, 1, &none);
@@ -41,7 +41,7 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 	Surface uniform(device, 8, 8, raw, rtv), image(device, 16, 16, raw, rtv);
 	ctx->ClearRenderTargetView(uniform.rtv.Get(), white.data());
 	test.Constants(3, std::array<Pixel, 3>{ { {}, {}, { 1, 1, 0, 0 } } });
-	composite(uniform, image);
+	composite(uniform.srv.Get(), image);
 	const auto values = image.Read<Pixel>(ctx);
 	if (values[8 * 16 + 8][0] != 1 || values[0][0] != .6875f * .6875f)
 		throw std::runtime_error("Bloom sampled outside the image without the zero border");
@@ -72,12 +72,13 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 	Verify(device->CreateBlendState(&blend, &accumulate));
 
 	constexpr auto file = "PostProcessing/CODBloom/bloom.ps.hlsl";
-	constexpr auto shared = "PostProcessing/CODBloom/bloom.cs.hlsl";
 	Defines ll{ { "ENABLE_LL", "1" } }, first{ { "ENABLE_LL", "1" }, { "FIRST_MIP", "1" } };
-	auto threshold = test.Compute(root, shared, "CS_Threshold", ll);
-	auto initial = test.Compute(root, shared, "CS_Downsample", first);
-	auto down = test.Compute(root, shared, "CS_Downsample", ll);
-	auto up = test.Compute(root, "FO4/PostProcessing/Accumulate.cs.hlsl", "main", ll);
+	BloomPass bloom;
+	Verify(bloom.CreateBlend(device));
+	bloom.threshold.copy_from(test.Pixel(root, file, "PS_Threshold", ll).Get());
+	bloom.first.copy_from(test.Pixel(root, file, "PS_Downsample", first).Get());
+	bloom.down.copy_from(test.Pixel(root, file, "PS_Downsample", ll).Get());
+	bloom.up.copy_from(test.Pixel(root, file, "PS_Upsample", ll).Get());
 	auto refThreshold = test.Pixel(upstream, file, "PS_Threshold", ll);
 	auto refInitial = test.Pixel(upstream, file, "PS_Downsample", first);
 	auto refDown = test.Pixel(upstream, file, "PS_Downsample", ll);
@@ -91,10 +92,11 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 	test.Constants(cs::render::kSharedDataSlot, frame);
 	for (auto format : { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R11G11B10_FLOAT }) {
 		UINT support{};
-		if (FAILED(device->CheckFormatSupport(format, &support)) || !(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)) {
+		constexpr UINT required = D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_BLENDABLE | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_MIP;
+		if (FAILED(device->CheckFormatSupport(format, &support)) || (support & required) != required) {
 			if (format == DXGI_FORMAT_R11G11B10_FLOAT)
 				continue;
-			throw std::runtime_error("Bloom test requires FP16 stores");
+			throw std::runtime_error("Bloom test requires FP16 blending");
 		}
 		double total = 0, energy = 0;
 		float peak = 0;
@@ -104,14 +106,24 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 			UINT width, height;
 			int levels;
 		};
-		for (auto [w, h, levels] : { Size{ 128, 64, 7 }, Size{ 93, 51, 5 }, Size{ 257, 3, 9 }, Size{ 8, 8, 4 } }) {
+		for (auto [w, h, levels] : { Size{ 128, 64, 7 }, Size{ 93, 51, 5 }, Size{ 257, 3, 9 }, Size{ 8, 8, 4 }, Size{ 3, 2, 2 } }) {
 			Surface target(device, w, h, raw, rtv), reference(device, w, h, raw, rtv);
-			std::vector<Surface> raster, chain, resolved;
+			std::vector<Surface> raster;
+			Verify(bloom.Resize(device, w, h, levels, format));
+			for (int i = 0; i < levels; ++i) {
+				const auto& level = bloom.levels[i];
+				D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+				level.view->GetDesc(&view);
+				if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != UINT(i) ||
+					view.Texture2D.MipLevels != 1 || level.viewport.Width != float(std::max(1u, w >> i)) ||
+					level.viewport.Height != float(std::max(1u, h >> i)))
+					throw std::runtime_error("Bloom preview has the wrong extent or mip range");
+			}
+			if (levels < 9 && bloom.levels[levels].view)
+				throw std::runtime_error("Resize retained an old bloom level");
 			for (int i = 0; i < levels; i++) {
 				const UINT width = std::max(1u, w >> i), height = std::max(1u, h >> i);
 				raster.emplace_back(device, width, height, format, rtv);
-				chain.emplace_back(device, width, height, format, uav);
-				resolved.emplace_back(device, width, height, format, uav);
 			}
 			for (float radius : { 1.0f, 2.25f, 5.0f }) {
 				for (int sample = 0; sample < 6; sample++) {
@@ -129,10 +141,8 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 					Surface source(device, w, h, raw, 0, &input);
 					Pixel weights{ .125f, radius, 1, 1 };
 					test.Constants(1, weights);
-					test.Dispatch(threshold.Get(), chain[0], 32, source.srv.Get());
 					test.Draw(refThreshold.Get(), raster[0], source.srv.Get());
 					for (int i = 1; i < levels; i++) {
-						test.Dispatch(i == 1 ? initial.Get() : down.Get(), chain[i], 32, nullptr, chain[i - 1].srv.Get());
 						test.Draw(i == 1 ? refInitial.Get() : refDown.Get(), raster[i], nullptr, raster[i - 1].srv.Get());
 					}
 					std::array<float, 8> factors{ 1, .5f, 0, 1, .5f };
@@ -153,22 +163,26 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 						ctx->OMSetBlendState(nullptr, nullptr, UINT_MAX);
 					}
 					const UINT used = BloomLevels(levels, factors);
-					ID3D11ShaderResourceView* current = chain[used - 1].srv.Get();
-					for (UINT i = used - 2; i > 0; --i) {
-						weights[2] = i == used - 2 ? factors[i] : 1.f;
-						weights[3] = factors[i - 1];
-						test.Constants(1, weights);
-						test.Dispatch(up.Get(), resolved[i], 8, chain[i].srv.Get(), current);
-						current = resolved[i].srv.Get();
-					}
+					ComPtr<ID3D11Buffer> common, coarsest;
+					test.Constants(1, Pixel{ .125f, radius, 1, 1 });
+					ctx->PSGetConstantBuffers(1, 1, &common);
+					test.Constants(1, Pixel{ .125f, radius, factors[used - 2], 1 });
+					ctx->PSGetConstantBuffers(1, 1, &coarsest);
+					ctx->PSSetSamplers(0, 1, border.GetAddressOf());
+					Verify(bloom.Draw(ctx, source.srv.Get(), common.Get(), coarsest.Get(), factors, used));
+					ctx->OMSetBlendState(nullptr, nullptr, UINT_MAX);
+					ctx->PSSetSamplers(0, 1, original.GetAddressOf());
+					ComPtr<ID3D11ShaderResourceView> input0, input1;
+					ctx->PSGetShaderResources(0, 1, &input0);
+					ctx->PSGetShaderResources(1, 1, &input1);
+					ComPtr<ID3D11RenderTargetView> output;
+					ctx->OMGetRenderTargets(1, &output, nullptr);
+					if (input0 || input1 || output)
+						throw std::runtime_error("Bloom retained a scene input or render target");
 					std::array<Pixel, 3> settings{ { { float(w), float(h), 0, 0 }, {}, { radius, .73f, 0, 0 } } };
 					test.Constants(3, settings);
 					test.Draw(refFinal.Get(), reference, nullptr, raster[1].srv.Get());
-					if (used == 2) {
-						settings[2][1] *= factors[0];
-						test.Constants(3, settings);
-					}
-					composite(used == 2 ? chain[1] : resolved[1], target);
+					composite(bloom.levels[1].view.get(), target);
 					const auto x = reference.Read<Pixel>(ctx), y = target.Read<Pixel>(ctx);
 					for (UINT i = 0; i < w * h; i++) {
 						for (int c = 0; c < 3; c++) {

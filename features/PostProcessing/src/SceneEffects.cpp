@@ -1,10 +1,10 @@
 #include "SceneEffects.h"
 
-#include "Bloom.h"
 #include "Camera.h"
 #include "Log.h"
 #include "Render/FrameState.h"
 #include "Render/RendererContext.h"
+#include "Render/ScopedContextState.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
 #include "Render/SubstrateSlots.h"
@@ -17,13 +17,10 @@
 
 namespace cs::features::post_processing
 {
-	winrt::com_ptr<ID3D11ComputeShader> SceneEffects::Compile(ID3D11Device* a_device, const wchar_t* a_file, const char* a_entry, const char* a_name, bool a_first)
+	winrt::com_ptr<ID3D11ComputeShader> SceneEffects::Compile(ID3D11Device* a_device, const wchar_t* a_file, const char* a_entry, const char* a_name)
 	{
-		std::vector<std::pair<const char*, const char*>> defines;
-		if (a_first)
-			defines.emplace_back("FIRST_MIP", "1");
 		std::string error;
-		const auto blob = util::CompileShaderToBlob(a_file, defines, "cs_5_0", a_entry, &error);
+		const auto blob = util::CompileShaderToBlob(a_file, {}, "cs_5_0", a_entry, &error);
 		if (!blob)
 			throw std::runtime_error(std::format("{} compilation failed. {}", a_name, error));
 		winrt::com_ptr<ID3D11ComputeShader> shader;
@@ -43,14 +40,15 @@ namespace cs::features::post_processing
 	SceneEffects::SceneEffects(ID3D11Device* a_device)
 	{
 		constexpr auto histogram = L"Data\\Shaders\\PostProcessing\\HistogramAutoExposure\\histogram.cs.hlsl";
-		constexpr auto bloom = L"Data\\Shaders\\PostProcessing\\CODBloom\\bloom.cs.hlsl";
 		_histogram = Compile(a_device, histogram, "CS_Histogram", "PostProcessing/Histogram");
 		_average = Compile(a_device, histogram, "CS_Average", "PostProcessing/Average");
 		DX::ThrowIfFailed(a_device->CreateSamplerState(&kBloomSampler, _bloomSampler.put()));
-		_threshold = Compile(a_device, bloom, "CS_Threshold", "PostProcessing/Threshold");
-		_first = Compile(a_device, bloom, "CS_Downsample", "PostProcessing/FirstMip", true);
-		_downsample = Compile(a_device, bloom, "CS_Downsample", "PostProcessing/Downsample");
-		_accumulate = Compile(a_device, L"Data\\Shaders\\FO4\\PostProcessing\\Accumulate.cs.hlsl", "main", "PostProcessing/Accumulate");
+		try {
+			CreateBloom(a_device);
+		} catch (const std::exception& e) {
+			cs::log::Get("cs.feature.postprocessing")->error("Custom bloom unavailable. {}", e.what());
+			_bloomState = nullptr;
+		}
 		try {
 			_local = std::make_unique<LocalExposure>(a_device);
 		} catch (const std::exception& e) {
@@ -73,22 +71,51 @@ namespace cs::features::post_processing
 			cs::log::Get("cs.feature.postprocessing")->warn("Vignette will run on the final draw. {}", e.what());
 		}
 		_meter.Create("PostProcessing/Meter");
-		_bloom.Create("PostProcessing/Bloom");
 		_bins.CreateUAV();
 		_bins.SetName("PostProcessing/Bins");
 		_adaptation.CreateUAV();
 		_adaptation.CreateSRV();
 		_adaptation.SetName("PostProcessing/Adaptation");
 
-		UINT support = 0;
-		if (SUCCEEDED(a_device->CheckFormatSupport(DXGI_FORMAT_R11G11B10_FLOAT, &support)) &&
-			(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) && (support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE))
-			_format = DXGI_FORMAT_R11G11B10_FLOAT;
-
 		// A missing telemetry buffer must never disable the effects.
 		const D3D11_BUFFER_DESC desc{ .ByteWidth = sizeof(float), .Usage = D3D11_USAGE_STAGING, .CPUAccessFlags = D3D11_CPU_ACCESS_READ };
 		if (SUCCEEDED(a_device->CreateBuffer(&desc, nullptr, _staging.put())))
 			render::annotation::SetName(_staging.get(), "PostProcessing/MeterReadback");
+	}
+
+	void SceneEffects::CreateBloom(ID3D11Device* a_device)
+	{
+		_bloomState = render::CreateContextState(a_device);
+		DX::ThrowIfFailed(_pyramid.CreateBlend(a_device));
+		std::string error;
+		const auto vertex = util::CompileShaderToBlob(L"Data\\Shaders\\PostProcessing\\fullscreen.hlsli", {}, "vs_5_0", "FullscreenTriangleVS", &error);
+		if (!vertex)
+			throw std::runtime_error("Bloom vertex shader compilation failed. " + error);
+		DX::ThrowIfFailed(a_device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), nullptr, _bloomVertex.put()));
+		render::annotation::SetName(_bloomVertex.get(), "PostProcessing/BloomVertex");
+		const auto pixel = [&](const char* entry, const char* name, bool first = false) {
+			std::vector<std::pair<const char*, const char*>> defines;
+			if (first)
+				defines.emplace_back("FIRST_MIP", "1");
+			const auto blob = util::CompileShaderToBlob(L"Data\\Shaders\\PostProcessing\\CODBloom\\bloom.ps.hlsl", defines, "ps_5_0", entry, &error);
+			if (!blob)
+				throw std::runtime_error(std::format("{} compilation failed. {}", name, error));
+			winrt::com_ptr<ID3D11PixelShader> shader;
+			DX::ThrowIfFailed(a_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, shader.put()));
+			render::annotation::SetName(shader.get(), name);
+			return shader;
+		};
+		_pyramid.threshold = pixel("PS_Threshold", "PostProcessing/Threshold");
+		_pyramid.first = pixel("PS_Downsample", "PostProcessing/FirstMip", true);
+		_pyramid.down = pixel("PS_Downsample", "PostProcessing/Downsample");
+		_pyramid.up = pixel("PS_Upsample", "PostProcessing/Upsample");
+		_bloom.Create("PostProcessing/Bloom");
+		_coarsest.Create("PostProcessing/BloomCoarsest");
+
+		UINT support = 0;
+		constexpr UINT required = D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_BLENDABLE | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_MIP;
+		if (SUCCEEDED(a_device->CheckFormatSupport(DXGI_FORMAT_R11G11B10_FLOAT, &support)) && (support & required) == required)
+			_format = DXGI_FORMAT_R11G11B10_FLOAT;
 	}
 
 	void SceneEffects::UseGameInputs(ID3D11DeviceContext* a_context) noexcept
@@ -156,7 +183,7 @@ namespace cs::features::post_processing
 			_vignetted.reset();
 		}
 		const bool motion = _motion && a_settings.motion_blur;
-		if (!focus && !lens && !glare && !flare && !motion && !a_settings.UsesHistogram() && !a_settings.custom_bloom && !local) {
+		if (!focus && !lens && !glare && !flare && !motion && !a_settings.UsesHistogram() && !(_bloomState && a_settings.custom_bloom) && !local) {
 			_history = {};
 			UseGameInputs(a_context);
 			return false;
@@ -193,7 +220,7 @@ namespace cs::features::post_processing
 			texture->GetDesc(&desc);
 			const bool resized = _width != desc.Width || _height != desc.Height;
 			const auto meterStep = _history.Next(frame.engineFrame, a_settings.UsesHistogram(), resized, frame.HasReset());
-			// Remove the previous PS reads before reusing the outputs as UAVs.
+			// Remove the previous PS reads before writing these textures again.
 			BindLocal(a_context, nullptr);
 			LensImaging::Clear(a_context);
 			std::ranges::fill(_sceneViews, nullptr);
@@ -203,8 +230,7 @@ namespace cs::features::post_processing
 			if (resized) {
 				_lens.reset();
 				_vignetted.reset();
-				_down = {};
-				_up = {};
+				_pyramid.levels = {};
 				_width = desc.Width;
 				_height = desc.Height;
 			}
@@ -315,7 +341,8 @@ namespace cs::features::post_processing
 	void SceneEffects::Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, bool a_local, float dt, const CameraOptics& a_optics)
 	{
 		const UINT levels = BloomLevels(render::MipChainLength(_width, _height, 9), a_settings.MipBlendFactor);
-		const bool blur = a_settings.custom_bloom && levels > 1 && a_settings.BlendFactor > 0 && a_settings.bloom_scale > 0;
+		const bool customBloom = _bloomState && a_settings.custom_bloom;
+		const bool blur = customBloom && levels > 1 && a_settings.BlendFactor > 0 && a_settings.bloom_scale > 0;
 		const bool flare = _flare && a_settings.lens_flare && a_settings.Intensity > 0;
 		const bool camera = a_settings.camera_exposure != 0;
 		const bool interior = !camera && a_settings.UsesHistogram() && engine::IsInterior();
@@ -332,8 +359,8 @@ namespace cs::features::post_processing
 			.purkinjeStrength = a_settings.PurkinjeStrength,
 			.target = camera ? Settings::kCameraTarget : a_settings.UsesHistogram() ? 0.18f :
 			                                                                          0.0f,
-			.radius = a_settings.custom_bloom ? a_settings.UpsampleRadius : 0.0f,
-			.mix = blur ? a_settings.BlendFactor * (levels == 2 ? a_settings.MipBlendFactor[0] : 1.0f) : 0.0f,
+			.radius = customBloom ? a_settings.UpsampleRadius : 0.0f,
+			.mix = blur ? a_settings.BlendFactor : 0.0f,
 			.strength = camera ? 1.f : a_settings.histogram_strength,
 			.imageSpace = imageSpace ? 1.0f : 0.0f,
 			.flare = { a_settings.Tint[0], a_settings.Tint[1], a_settings.Tint[2], flare ? a_settings.Intensity : 0.0f }
@@ -408,8 +435,18 @@ namespace cs::features::post_processing
 				_flareGroups = 0;
 			}
 		}
-		if (blur)
-			Blur(a_context, passes, a_scene, a_settings, levels);
+		if (blur) {
+			try {
+				Blur(a_context, a_shared, a_scene, a_settings, levels);
+			} catch (const std::exception& e) {
+				cs::log::Get("cs.feature.postprocessing")->error("Disabling custom bloom for this session. {}", e.what());
+				_bloomState = nullptr;
+				_pyramid.levels = {};
+				// A zero radius selects the game's bloom in ISHDR, including this frame.
+				params.radius = params.mix = 0;
+				_meter.Update(params);
+			}
+		}
 	}
 
 	void SceneEffects::Measure(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, bool a_reset)
@@ -453,41 +490,35 @@ namespace cs::features::post_processing
 		}
 	}
 
-	void SceneEffects::Blur(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, UINT a_levels)
+	void SceneEffects::Blur(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, UINT a_levels)
 	{
 		const render::annotation::ScopedEvent event{ "PostProcessing::Bloom" };
+		if (!_pyramid.levels[0].view) {
+			winrt::com_ptr<ID3D11Device> device;
+			a_context->GetDevice(device.put());
+			DX::ThrowIfFailed(_pyramid.Resize(device.get(), _width, _height, render::MipChainLength(_width, _height, 9), _format));
+			for (UINT i = 0; i < _pyramid.levels.size() && _pyramid.levels[i].view; ++i) {
+				render::annotation::SetName(_pyramid.levels[i].view.get(), std::format("PostProcessing/BloomMip{}", i));
+				render::annotation::SetName(_pyramid.levels[i].target.get(), std::format("PostProcessing/BloomTarget{}", i));
+			}
+		}
+
+		// Only the first upsample needs the deepest weight. The other mips have already been blended.
+		Bloom values{ Luminance(a_settings.Threshold), a_settings.UpsampleRadius, 1, 1 };
+		auto* common = _bloom.Update(values);
+		values.coarse = a_settings.MipBlendFactor[a_levels - 2];
+		auto* deepest = _coarsest.Update(values);
+
+		const render::ScopedContextState state{ a_context, _bloomState.get() };
+		if (!state.IsActive())
+			throw std::runtime_error("Bloom context swap failed");
+		a_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		a_context->VSSetShader(_bloomVertex.get(), nullptr, 0);
 		auto* sampler = _bloomSampler.get();
-		a_context->CSSetSamplers(0, 1, &sampler);
-		const auto level = [&](auto& texture, UINT i, const char* name) -> buffer::Texture2D& {
-			if (!texture)
-				texture = render::CreateComputeTexture(std::max(1u, _width >> i), std::max(1u, _height >> i), _format,
-					std::format("PostProcessing/{}{}", name, i));
-			return *texture;
-		};
-
-		Bloom params{ Luminance(a_settings.Threshold), a_settings.UpsampleRadius, 1, 1 };
-		auto* constants = _bloom.Update(params);
-		a_context->CSSetConstantBuffers(1, 1, &constants);
-		auto& bright = level(_down[0], 0, "BloomDown");
-		a_passes.Run(_threshold.get(), { a_scene }, { bright.uav.get() }, _width, _height, 32, "PostProcessing::Threshold");
-		for (UINT i = 1; i < a_levels; ++i) {
-			auto& dest = level(_down[i], i, "BloomDown");
-			a_passes.Run(i == 1 ? _first.get() : _downsample.get(), { nullptr, _down[i - 1]->srv.get() }, { dest.uav.get() },
-				dest.desc.Width, dest.desc.Height, 32, "PostProcessing::Downsample");
-		}
-
-		auto* coarse = _down[a_levels - 1]->srv.get();
-		for (UINT i = a_levels - 2; i > 0; --i) {
-			auto& dest = level(_up[i], i, "BloomUp");
-			// Each level contributes once. The deepest has no upsample of its own.
-			params.coarse = i == a_levels - 2 ? a_settings.MipBlendFactor[i] : 1.0f;
-			params.current = a_settings.MipBlendFactor[i - 1];
-			_bloom.Update(params);
-			a_passes.Run(_accumulate.get(), { _down[i]->srv.get(), coarse }, { dest.uav.get() },
-				dest.desc.Width, dest.desc.Height, 8, "PostProcessing::Accumulate");
-			coarse = dest.srv.get();
-		}
-		_inputs[0] = coarse;
+		a_context->PSSetSamplers(0, 1, &sampler);
+		a_context->PSSetConstantBuffers(render::kSharedDataSlot, 1, &a_shared);
+		DX::ThrowIfFailed(_pyramid.Draw(a_context, a_scene, common, deepest, a_settings.MipBlendFactor, a_levels));
+		_inputs[0] = _pyramid.levels[1].view.get();
 		++_bloomFrames;
 	}
 
@@ -500,10 +531,12 @@ namespace cs::features::post_processing
 		case Buffer::Luminance:
 			return LogLuminance();
 		case Buffer::BloomSource:
-			view = _inputs[0] ? _down[0]->srv.get() : nullptr;
-			break;
 		case Buffer::Bloom:
-			view = _inputs[0];
+			if (_inputs[0]) {
+				// Both views share one allocation. Show the selected mip's dimensions.
+				const auto& level = _pyramid.levels[buffer == Buffer::Bloom ? 1 : 0];
+				return { level.view.get(), static_cast<UINT>(level.viewport.Width), static_cast<UINT>(level.viewport.Height) };
+			}
 			break;
 		case Buffer::CoC:
 			view = _focusApplied ? _focus->CircleOfConfusion() : nullptr;
