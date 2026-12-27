@@ -231,8 +231,11 @@ namespace cs::features::post_processing
 						_targetActive = _resolver->target.has_value();
 						_looksMenu = _resolver->looksMenu;
 						if (focus) {
-							if (!_focus)
-								_focus = std::make_unique<DepthOfField>();
+							if (!_focus) {
+								winrt::com_ptr<ID3D11Device> device;
+								a_context->GetDevice(device.put());
+								_focus = std::make_unique<DepthOfField>(device.get());
+							}
 							auto optics = camera;
 							optics.focalLengthMM = a_settings.FocusLength(camera.focalLengthMM, _resolver->looksMenu);
 							input = _focus->Draw(a_context, input, a_settings, optics, plane, _width, _height);
