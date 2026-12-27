@@ -45,6 +45,8 @@ namespace TruePBRDebugMode
 		Roughness = 4,
 		MetallicF0 = 5,
 		AmbientOcclusion = 6,
-		ParallaxOffset = 7;
+		ParallaxOffset = 7,
+		Features0 = 8,
+		Features1 = 9;
 }
 #endif

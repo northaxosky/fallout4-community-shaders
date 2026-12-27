@@ -415,7 +415,7 @@ namespace cs::engine
 			util::ShaderResourceUse a_samplers) noexcept
 		{
 			const auto previousMask = std::exchange(t_samplerMask, static_cast<std::uint16_t>(a_samplers.declared));
-			if (a_samplers.hostLinearClamp) {
+			if (a_samplers.Binds(render::kLinearClampSamplerSlot)) {
 				auto* sampler = render::GetLinearClampSampler();
 				BindInjectionSamplers(a_context, render::kLinearClampSamplerSlot, 1, &sampler);
 			}

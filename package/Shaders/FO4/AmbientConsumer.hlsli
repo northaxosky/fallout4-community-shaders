@@ -40,7 +40,7 @@ namespace FO4Ambient
 		return max(0.0, color - ambient) * directVisibility + ambient * ambientVisibility;
 	}
 
-	float3 DiffuseAlbedo(float3 viewPosition, float3 normalWS, float3 albedo, float vertexAO)
+	float3 DiffuseAlbedo(float3 viewPosition, float3 normalWS, float3 albedo, float vertexAO, float skyOpacity)
 	{
 		float3 vanillaDALC = FO4SharedData::GetAmbientLinear(normalWS);
 		float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
@@ -52,7 +52,7 @@ namespace FO4Ambient
 		{
 			sh2 skylightingSH = Skylighting::SampleProbes(positionMS, normalWS);
 			// FO4: lighting scaled the ambient addend; scale the separated term too.
-			ambientScale = Skylighting::GetAmbientScale(skylightingSH, positionMS, normalWS, albedo, vertexAO);
+			ambientScale = Skylighting::GetAmbientScale(skylightingSH, positionMS, normalWS, albedo, vertexAO, skyOpacity);
 			skylightingDiffuse = Skylighting::GetCompositeDiffuse(skylightingSH, positionMS, normalWS);
 		}
 #	endif
@@ -69,6 +69,23 @@ namespace FO4Ambient
 			directionalAmbientColor.x = Color::RGBToYCoCg(ambient).x;
 			ambient = max(0, Color::YCoCgToRGB(directionalAmbientColor));
 		}
+#	endif
+		return ambient;
+	}
+
+	// LightingEval.hlsli:299-317: ambient entering a sheet at a_directionWS.
+	float3 Transmitted(float3 viewPosition, float3 normalWS, float3 directionWS, float3 weight, float vertexAO, float skyOpacity)
+	{
+		const float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
+		float3 ambient = FO4SharedData::GetAmbientLinear(directionWS);
+#	ifdef IBL
+		[branch] if (SharedData::iblSettings.EnableIBL)
+			ambient = ImageBasedLighting::GetDiffuseIBL(ambient, -directionWS, positionMS);
+#	endif
+		ambient *= weight;
+#	ifdef SKYLIGHTING
+		[branch] if (FO4SharedData::EnabledSkylighting != 0)
+			ambient *= Skylighting::GetTransmittedScale(Skylighting::SampleProbes(positionMS, normalWS), positionMS, directionWS, weight, vertexAO, skyOpacity);
 #	endif
 		return ambient;
 	}

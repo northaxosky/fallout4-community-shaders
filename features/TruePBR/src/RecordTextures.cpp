@@ -19,11 +19,14 @@ namespace cs::features::true_pbr
 			engine::PrepassRecordTexture target;
 			PbrTexture source;
 			bool srgb;
+			std::uint32_t features;  // read by any of these; 0 is every record
 		};
 
-		// Features 0 and 1 join with their consumers.
 		constexpr std::array kRecordTextures{
-			RecordTextureSpec{ engine::PrepassRecordTexture::kDisplacement, PbrTexture::kDisplacement, false }
+			RecordTextureSpec{ engine::PrepassRecordTexture::kDisplacement, PbrTexture::kDisplacement, false, 0 },
+			RecordTextureSpec{ engine::PrepassRecordTexture::kFeatures0, PbrTexture::kFeatures0, true, feature::kSubsurface | feature::kTwoLayer },
+			RecordTextureSpec{ engine::PrepassRecordTexture::kFeatures1, PbrTexture::kFeatures1, false, feature::kTwoLayer },
+			RecordTextureSpec{ engine::PrepassRecordTexture::kFeatures1, PbrTexture::kFeatures1, true, feature::kFuzz }
 		};
 
 		void Warn(const MaterialRecord& a_record, PbrTexture a_source, const std::string& a_path)
@@ -52,8 +55,11 @@ namespace cs::features::true_pbr
 	RecordTextureSet RequestRecordTextures(const MaterialRecord& a_record)
 	{
 		RecordTextureSet textures;
-		for (const auto& spec : kRecordTextures)
+		for (const auto& spec : kRecordTextures) {
+			if (spec.features != 0 && (a_record.material.featureFlags & spec.features) == 0)
+				continue;
 			textures[static_cast<std::size_t>(spec.target)] = RequestRecordTexture(a_record, spec.source, spec.srgb);
+		}
 		return textures;
 	}
 }

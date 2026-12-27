@@ -69,21 +69,21 @@ namespace FO4Fog
 		return result;
 	}
 
-	// Thin fog desaturates towards the scene's luminance.
-	float3 Desaturate(Params a_fog, Result a_result, float3 a_color)
+	// Thin fog desaturates towards the luminance; stock leaves the weight open.
+	float3 Desaturate(Params a_fog, Result a_result, float3 a_color, bool a_limitWeight)
 	{
 		float3 fogColor = a_result.color;
 		if (a_result.amount < a_fog.color1.w) {
 			float gray = dot(a_color, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0));
-			fogColor = lerp(fogColor, gray.xxx, gray);
+			fogColor = lerp(fogColor, gray.xxx, a_limitWeight ? saturate(gray) : gray);
 		}
 		return fogColor;
 	}
 
-	float3 Apply(Params a_fog, float3 a_color, float3 a_toPoint, float a_height)
+	float3 Apply(Params a_fog, float3 a_color, float3 a_toPoint, float a_height, bool a_limitWeight)
 	{
 		Result fog = Evaluate(a_fog, a_toPoint, a_height);
-		return lerp(a_color, Desaturate(a_fog, fog, a_color), fog.amount);
+		return lerp(a_color, Desaturate(a_fog, fog, a_color, a_limitWeight), fog.amount);
 	}
 }
 

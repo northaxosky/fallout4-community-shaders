@@ -6,8 +6,7 @@
 #include <limits>
 #include <string_view>
 
-// Mirrors TruePbrSchema.cs of the Material Editor reference writer.
-// Key names are upstream PBRTextureSetData leaves; PbrJson.cpp reads them.
+// Mirrors Material Editor's TruePbrSchema.cs; keys are upstream's names.
 namespace cs::features::true_pbr
 {
 	inline constexpr std::uint32_t kVersion = 2;
@@ -24,6 +23,7 @@ namespace cs::features::true_pbr
 		float min;
 		float max;
 		std::string_view group = {};  // object under "parameters" holding the key
+		float editMax = 3.0f;         // slider end where max is unbounded
 	};
 
 	// TruePBR 2.0 order, defaults and ranges.
@@ -31,15 +31,15 @@ namespace cs::features::true_pbr
 		PbrParameter{ "roughnessScale", "Roughness Scale", 1, 1.0f, 0.0f, kUnbounded },
 		PbrParameter{ "specularLevel", "Specular Level", 1, 0.04f, 0.0f, 1.0f },
 		PbrParameter{ "displacementScale", "Displacement Scale", 1, 1.0f, 0.0f, kUnbounded },
-		PbrParameter{ "subsurfaceColor", "Subsurface Color", 3, 1.0f, 0.0f, kUnbounded },
+		PbrParameter{ "subsurfaceColor", "Subsurface Color", 3, 1.0f, 0.0f, kUnbounded, {}, 1.0f },
 		PbrParameter{ "subsurfaceOpacity", "Subsurface Opacity", 1, 0.0f, 0.0f, 1.0f },
-		PbrParameter{ "coatColor", "Coat Color", 3, 1.0f, 0.0f, kUnbounded },
+		PbrParameter{ "coatColor", "Coat Color", 3, 1.0f, 0.0f, kUnbounded, {}, 1.0f },
 		PbrParameter{ "coatStrength", "Coat Strength", 1, 1.0f, 0.0f, 1.0f },
 		PbrParameter{ "coatRoughness", "Coat Roughness", 1, 1.0f, 0.0f, 1.0f },
 		PbrParameter{ "coatSpecularLevel", "Coat Specular Level", 1, 0.04f, 0.0f, 1.0f },
-		PbrParameter{ "fuzzColor", "Fuzz Color", 3, 1.0f, 0.0f, kUnbounded },
+		PbrParameter{ "fuzzColor", "Fuzz Color", 3, 1.0f, 0.0f, kUnbounded, {}, 1.0f },
 		PbrParameter{ "fuzzWeight", "Fuzz Weight", 1, 0.0f, 0.0f, 1.0f },
-		PbrParameter{ "fuzzRoughness", "Fuzz Roughness", 1, -1.0f, -kUnbounded, kUnbounded },  // negative keeps the base roughness
+		PbrParameter{ "fuzzRoughness", "Fuzz Roughness", 1, -1.0f, -kUnbounded, kUnbounded, {}, 1.0f },  // negative keeps the base roughness
 		PbrParameter{ "screenSpaceScale", "Glint Screen Space Scale", 1, 1.5f, 1.0f, kUnbounded, kGlintGroup },
 		PbrParameter{ "logMicrofacetDensity", "Glint Log Microfacet Density", 1, 40.0f, 1.0f, 40.0f, kGlintGroup },
 		PbrParameter{ "microfacetRoughness", "Glint Microfacet Roughness", 1, 0.015f, 0.005f, 0.3f, kGlintGroup },
@@ -70,6 +70,15 @@ namespace cs::features::true_pbr
 			index += parameter.count;
 		}
 		throw "unknown parameter";
+	}
+
+	// Component index of an entry of kParameters.
+	constexpr std::size_t ParameterOffset(const PbrParameter& a_parameter)
+	{
+		std::size_t index = 0;
+		for (const auto* parameter = kParameters.data(); parameter != &a_parameter; ++parameter)
+			index += parameter->count;
+		return index;
 	}
 
 	struct ParameterComponent

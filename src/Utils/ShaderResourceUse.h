@@ -7,7 +7,6 @@
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <optional>
-#include <string_view>
 #include <winrt/base.h>
 
 namespace cs::util
@@ -17,10 +16,8 @@ namespace cs::util
 	{
 		// Unknown (never reflected) assumes every slot is declared.
 		std::uint64_t declared: 16 = UINT16_MAX;
-		// Declares the host-owned sampler by its shader name, not just its slot.
-		std::uint64_t hostLinearClamp: 1 = 0;
 		// Bit i: binds render::kSlotTable[i] under a listed name.
-		std::uint64_t slots: 47 = 0;
+		std::uint64_t slots: 48 = 0;
 
 		[[nodiscard]] bool Binds(const render::SlotBlock& a_block) const noexcept
 		{
@@ -28,7 +25,7 @@ namespace cs::util
 			return index < render::kSlotTable.size() && ((slots >> index) & 1) != 0;
 		}
 	};
-	static_assert(render::kSlotTable.size() <= 47);
+	static_assert(render::kSlotTable.size() <= 48);
 
 	[[nodiscard]] inline std::optional<ShaderResourceUse> ReflectShaderResources(ID3D11ShaderReflection* reflection)
 	{
@@ -44,8 +41,6 @@ namespace cs::util
 				continue;
 			for (UINT slot = binding.BindPoint; slot < binding.BindPoint + binding.BindCount && slot < 16; ++slot)
 				use.declared |= std::uint64_t{ 1 } << slot;
-			if (binding.BindPoint == render::kLinearClampSamplerSlot && std::string_view(binding.Name) == "LinearSampler")
-				use.hostLinearClamp = true;
 		}
 		return use;
 	}

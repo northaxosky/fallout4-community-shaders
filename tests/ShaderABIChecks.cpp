@@ -527,7 +527,7 @@ namespace
 			return "consumer: ABI slot mismatch";
 		// Injection binds the host sampler only for shaders declaring it by name.
 		const auto use = cs::util::ReflectShaderResources(consumerBlob->GetBufferPointer(), consumerBlob->GetBufferSize());
-		if (!use || !use->hostLinearClamp)
+		if (!use || !use->Binds(cs::render::kLinearClampSamplerSlot))
 			return "consumer: host sampler not detected by name and slot";
 		D3D11_SHADER_INPUT_BIND_DESC lights{};
 		if (FAILED(consumer->GetResourceBindingDescByName("DirectionalShadowLights", &lights)) || lights.NumSamples != sizeof(cs::engine::DirectionalShadowLightData<2>))

@@ -47,10 +47,12 @@ namespace cs::engine
 		std::vector<Entry> g_entries;
 		bool g_hooked = false;
 		std::uint64_t g_bindEpoch = UINT64_MAX;
+		std::atomic_bool g_open{ false };
 
 		constexpr std::uint8_t kRedMask = D3D11_COLOR_WRITE_ENABLE_RED;
 		constexpr std::uint8_t kGreenMask = D3D11_COLOR_WRITE_ENABLE_GREEN;
 		constexpr std::uint8_t kBlueMask = D3D11_COLOR_WRITE_ENABLE_BLUE;
+		constexpr std::uint8_t kAlphaMask = D3D11_COLOR_WRITE_ENABLE_ALPHA;
 		constexpr std::uint8_t kColorMask = kRedMask | kGreenMask | kBlueMask;
 		// RT3 holds roughness and class; material channels follow it.
 		constexpr std::size_t kMaterialHolderSlot = 3;
@@ -131,6 +133,7 @@ namespace cs::engine
 
 		void BeginPrepass()
 		{
+			g_open.store(true, std::memory_order_relaxed);
 			for (auto& entry : g_entries)
 				entry.ready = false;
 			auto* context = GetImmediateContext();
@@ -267,6 +270,9 @@ namespace cs::engine
 							mask &= static_cast<std::uint8_t>(~material);
 						}
 					}
+					// Blended draws keep the alpha beneath; it holds data, not color.
+					if (wanted.BlendEnable)
+						mask &= static_cast<std::uint8_t>(~kAlphaMask);
 					wanted.RenderTargetWriteMask = mask;
 					if (SameBlend(wanted, base))
 						continue;
@@ -280,7 +286,7 @@ namespace cs::engine
 					a_desc.RenderTarget[kVertexAOSlot].RenderTargetWriteMask &= static_cast<std::uint8_t>(~D3D11_COLOR_WRITE_ENABLE_ALPHA);
 					changed = true;
 				}
-				// Shader alpha is a 0/1 stochastic coverage, so the class lands whole or not at all.
+				// Shader alpha is 0 or 1, so the class lands whole or not at all.
 				if (a_class && holder.BlendEnable && WritesMaterial(holder)) {
 					expand();
 					auto& classTarget = a_desc.RenderTarget[kMaterialHolderSlot];
@@ -360,7 +366,8 @@ namespace cs::engine
 		// Runs last so no contribution can overwrite the target writes.
 		void FinalizeTargets(ID3D11DeviceContext* a_context)
 		{
-			const bool targets = ReadyRenderTargetCount() != 0;
+			// Local map draws bind targets of another size.
+			const bool targets = PrepassTargetsOpen() && ReadyRenderTargetCount() != 0;
 			const bool hair = HairKeepsVertexAO();
 			if (!targets && !hair)
 				return;
@@ -389,7 +396,7 @@ namespace cs::engine
 			if (g_phase != PrepassExtraWritePhase::kDecal || count == 0)
 				return;
 			constexpr auto kTarget = ShaderInjectionTarget::kBsdfComposite;
-			if (!ActiveShaderInjectionVariantBinds(kTarget, render::kTruePBRRecordTableSlot)) {
+			if (!ActiveShaderInjectionVariantBinds(kTarget, render::kTruePBRDecalDrawSlot)) {
 				ReleaseTargets(a_context, count);
 				return;
 			}
@@ -400,6 +407,7 @@ namespace cs::engine
 
 		void PublishTargets()
 		{
+			g_open.store(false, std::memory_order_relaxed);
 			auto* context = GetImmediateContext();
 			const auto count = ReadyRenderTargetCount();
 			if (!context || count == 0)
@@ -418,8 +426,6 @@ namespace cs::engine
 
 	namespace
 	{
-		void KeepBlendedClass(RE::BSShader*, RE::BSRenderPass*) noexcept {}
-
 		void ClearBlendedClass(RE::BSShader*, RE::BSRenderPass*) noexcept
 		{
 			g_blendedClass = 0;
@@ -445,12 +451,14 @@ namespace cs::engine
 			if (!g_hooked) {
 				g_hooked = RegisterPreDeferredPrePass(&BeginPrepass, kBeginPriority) &&
 				           RegisterPostDeferredPrePass(&PublishTargets) &&
+				           RegisterPreInterfacePrepass(&BeginPrepass, kBeginPriority) &&
+				           RegisterPostInterfacePrepass(&PublishTargets) &&
 				           RegisterPreDeferredDecals(&BeginDecals) &&
 				           RegisterPostDeferredDecals(&EndDecals) &&
 				           RegisterShaderInjectionFinalizer(ShaderInjectionTarget::kDeferredPrepass, &FinalizeTargets) &&
 				           RegisterShaderInjectionFinalizer(ShaderInjectionTarget::kBsdfComposite, &FinalizeDecalTargets);
 				if (g_hooked)
-					ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { &KeepBlendedClass, &ClearBlendedClass });
+					ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { nullptr, &ClearBlendedClass });
 			}
 			return g_hooked;
 		}
@@ -482,6 +490,11 @@ namespace cs::engine
 		}
 	}
 
+	bool PrepassTargetsOpen() noexcept
+	{
+		return g_open.load(std::memory_order_relaxed);
+	}
+
 	std::optional<PrepassExtraTargetId> RegisterPrepassExtraTarget(Feature& a_owner, PrepassExtraTarget a_target)
 	{
 		return AddEntry(&a_owner, std::move(a_target));
@@ -502,10 +515,10 @@ namespace cs::engine
 												.publishSlot = render::kPrepassAuxSlot.first,
 												.publishStages = ShaderStageBit(ShaderStage::kPixel) | ShaderStageBit(ShaderStage::kCompute),
 												.active = &EvaluateAuxClaims,
-												// Terrain blends shadow and material AO like color; no skin.
-												.terrain = { PrepassExtraWrite{ .blend = true, .mask = kRedMask | kBlueMask }, PrepassExtraWrite{}, PrepassExtraWrite{ .mask = kRedMask | kBlueMask } },
+												// Terrain blends shadow and AO like color, and owns the rest where it wins.
+												.terrain = { PrepassExtraWrite{ .blend = true, .mask = kRedMask | kBlueMask }, PrepassExtraWrite{ .mask = kGreenMask | kAlphaMask }, PrepassExtraWrite{ .mask = kColorMask | kAlphaMask } },
 												.nativeRCoupled = kRedMask | kGreenMask,
-												.materialMask = kBlueMask });
+												.materialMask = kBlueMask | kAlphaMask });
 			if (!g_auxTarget)
 				return false;
 		}

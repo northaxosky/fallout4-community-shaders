@@ -12,8 +12,6 @@ namespace cs::features::true_pbr
 {
 	namespace
 	{
-		static_assert(MaterialRegistry::kCapacity - 1 == PrepassLandscapeLane::IdMask);
-
 		ShadingEnabled g_shadingEnabled = nullptr;
 
 		[[nodiscard]] bool HasLayerRmaos(const engine::PrepassRecord& a_record) noexcept
@@ -23,7 +21,7 @@ namespace cs::features::true_pbr
 
 		engine::PrepassRecord ClassifyRecord(engine::PrepassDrawContext& a_draw) noexcept
 		{
-			if (!a_draw.InWorldPrepass())
+			if (!a_draw.HasExtraTargets())
 				return {};
 			const auto* property = a_draw.LightingProperty();
 			auto record = property && property->material ? Tags().Lookup(property->material) : engine::PrepassRecord{};

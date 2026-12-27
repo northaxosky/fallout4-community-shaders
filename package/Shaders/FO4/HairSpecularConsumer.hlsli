@@ -5,6 +5,7 @@
 #ifdef CS_HAIR
 #	include "FO4/HairSpecular/Lighting.hlsli"
 #	include "FO4/HairSpecular/Prepass.hlsli"
+#	include "FO4/LightPassTerms.hlsli"
 
 #	ifdef SPECULAR
 #		define FO4_HAIR_SPECULAR true
@@ -15,38 +16,6 @@
 #		define FO4_HAIR_DISK LightDisk::DirectionalSource()
 #	else
 #		define FO4_HAIR_DISK 0.0
-#	endif
-#	ifdef AMBIENT
-#		define FO4_HAIR_PASS_AMBIENT ambientDiffuse
-#	else
-#		define FO4_HAIR_PASS_AMBIENT 0.0
-#	endif
-// Sun factors outside the pass shadow; each names the DFLight local it reads.
-#	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS) && !defined(SHADOW_ONLY)
-#		define FO4_HAIR_SUN_TRANSMISSION transmissionContactShadow
-#	else
-#		define FO4_HAIR_SUN_TRANSMISSION 1.0
-#	endif
-#	if defined(DIRECTIONAL) && defined(WATER_EFFECTS) && !defined(SHADOW_ONLY)
-#		define FO4_HAIR_SUN_CAUSTICS causticsMult
-#	else
-#		define FO4_HAIR_SUN_CAUSTICS 1.0
-#	endif
-// FO4: the unshadowed sun applies its light-wide factors one by one.
-#	if defined(BSDFLIGHT_PS_UNSHADOWED) && defined(DIRECTIONAL)
-#		ifdef FO4_WORLD_SHADOW
-#			define FO4_HAIR_UNSHADOWED_WORLD worldShadowMult
-#		else
-#			define FO4_HAIR_UNSHADOWED_WORLD 1.0
-#		endif
-#		ifdef EXTENDED_MATERIALS
-#			define FO4_HAIR_UNSHADOWED_PARALLAX parallaxShadowMult
-#		else
-#			define FO4_HAIR_UNSHADOWED_PARALLAX 1.0
-#		endif
-#		define FO4_HAIR_UNSHADOWED_SCALE (FO4_HAIR_UNSHADOWED_WORLD * FO4_HAIR_UNSHADOWED_PARALLAX)
-#	elif defined(BSDFLIGHT_PS_UNSHADOWED)
-#		define FO4_HAIR_UNSHADOWED_SCALE attenuation
 #	endif
 
 #	define FO4_HAIR_DECODE(hair, pixelPosition, material) \
@@ -62,9 +31,9 @@
 #	define FO4_HAIR_OUTPUT(hair, output, scale, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)                                        \
 		[branch] if (hair.active)                                                                                                                             \
 		{                                                                                                                                                     \
-			output.diffuse.xyz = FO4_HAIR_PASS_AMBIENT / 3.0;                                                                                                 \
+			output.diffuse.xyz = FO4_PASS_AMBIENT / 3.0;                                                                                                      \
 			output.specular.xyz = 0.0;                                                                                                                        \
-			const float3 hairScale = (scale) * FO4_HAIR_SUN_TRANSMISSION * FO4_HAIR_SUN_CAUSTICS;                                                             \
+			const float3 hairScale = (scale) * FO4_SUN_TRANSMISSION * FO4_SUN_CAUSTICS;                                                                       \
 			[branch] if (any(hairScale != 0.0))                                                                                                               \
 				output.specular.xyz = FO4Hair::Direct(hair, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular, FO4_HAIR_DISK) * hairScale; \
 		}

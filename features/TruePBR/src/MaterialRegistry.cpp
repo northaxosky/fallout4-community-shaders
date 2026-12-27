@@ -54,6 +54,19 @@ namespace cs::features::true_pbr
 		return result;
 	}
 
+	void MaterialRegistry::Replace(RecordId a_id, PbrMaterial a_material)
+	{
+		std::unique_lock lock(_lock);
+		const auto* record = Get(a_id);
+		if (!record)
+			return;
+		const auto* replacement = _owned.emplace_back(std::make_unique<const MaterialRecord>(
+														  MaterialRecord{ a_id, record->name, std::move(a_material) }))
+		                              .get();
+		_byName[replacement->name] = replacement;
+		_slots[a_id].store(replacement, std::memory_order_release);
+	}
+
 	const MaterialRecord* MaterialRegistry::Find(std::string_view a_canonicalName) const
 	{
 		std::shared_lock lock(_lock);

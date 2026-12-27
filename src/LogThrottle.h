@@ -29,7 +29,7 @@
 		}                                                                  \
 	} while (0)
 
-// CS_LOG_ONCE_BY_KEY_GLOBAL is the same, but one set per expansion site is shared by every thread.
+// CS_LOG_ONCE_BY_KEY_GLOBAL shares each expansion site's set across threads.
 #define CS_LOG_ONCE_BY_KEY_GLOBAL(logger, level, key, ...)             \
 	do {                                                               \
 		const auto csLogOnceKey = (key);                               \

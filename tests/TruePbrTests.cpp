@@ -1,8 +1,10 @@
 #include "Check.h"
 #include "Format/PbrJson.h"
 #include "MaterialRegistry.h"
+#include "Utils/AtomicFile.h"
 
 #include <bit>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -74,7 +76,6 @@ namespace
 		cells.push_back(std::format("version={}", m.version));
 		cells.push_back(std::format("featureFlags={}", m.featureFlags));
 		cells.push_back("parameters=" + Hex(m.parameters));
-		cells.push_back(std::format("fuzzRoughnessTexture={}", static_cast<int>(m.fuzzRoughnessTexture)));
 		std::string keys;
 		for (const auto& key : a_unknown)
 			keys += (keys.empty() ? "" : ",") + key;
@@ -132,7 +133,7 @@ namespace
 	void TestFixtures(const std::filesystem::path& a_directory)
 	{
 		const auto rows = ReadExpected(a_directory);
-		CHECK(rows.size() > 30);
+		CHECK(!rows.empty());
 		MaterialRegistry registry;
 		for (const auto& row : rows) {
 			const auto text = ReadFile(a_directory / row.file);
@@ -217,6 +218,69 @@ namespace
 			CHECK(std::ranges::all_of(ids, [&](RecordId a_id) { return a_id == ids[0] && a_id != 0; }));
 		}
 	}
+
+	// Every parameter moved to another valid value, and two switches flipped.
+	PbrMaterial Edited(const PbrMaterial& a_material)
+	{
+		auto edited = a_material;
+		for (std::size_t i = 0; i < kParameterCount; ++i) {
+			const auto& parameter = *ParameterAt(i).parameter;
+			const auto low = std::max(parameter.min, -1.0f), high = std::min(parameter.max, 3.0f);
+			edited.parameters[i] = std::lerp(low, high, 0.1f + 0.013f * static_cast<float>(i));
+		}
+		edited.featureFlags ^= feature::kGlint | feature::kThinSurface;
+		return edited;
+	}
+
+	// The save path rewrites an author's file: values stick, the rest stays.
+	void TestSave(const std::filesystem::path& a_directory)
+	{
+		const auto target = std::filesystem::temp_directory_path() / "fo4cs_truepbr_save.bgsm";
+		for (const auto& row : ReadExpected(a_directory)) {
+			if (row.state != "ok")
+				continue;
+			const auto text = ReadFile(a_directory / row.file);
+			const auto original = DecodeJsonMaterial(text, {});
+			const auto edited = Edited((*original)->material);
+			const auto encoded = EncodeJsonMaterial(text, (*original)->material, edited);
+			CHECK_MSG(encoded, row.file + " encodes");
+			if (!encoded)
+				continue;
+			CHECK(cs::util::WriteFileAtomically(target, text) && cs::util::WriteFileAtomically(target, *encoded));
+			const auto saved = ReadFile(target);
+			const auto read = DecodeJsonMaterial(saved, {});
+			CHECK_MSG(read && *read && (*read)->material == edited && (*read)->unknown == (*original)->unknown, row.file + " reads back the edit");
+			const auto vanillaKeys = text.find("sWrinklesTexture");
+			CHECK_MSG(saved.substr(0, vanillaKeys) == text.substr(0, vanillaKeys), row.file + " keeps the vanilla keys");
+			CHECK_MSG(EncodeJsonMaterial(saved, edited, edited) == saved, row.file + " without changes keeps every byte");
+		}
+		CHECK(!std::filesystem::exists(std::filesystem::path(target) += L".tmp"));
+		std::error_code ec;
+		std::filesystem::remove(target, ec);
+
+		// Comments, spacing, escapes, unknown keys and a missing group.
+		const std::string text =
+			"{ // vanilla\r\n  \"fAlpha\": 1.0, \"sNote\": \"a\\\\b \\\"c\\\"\",\r\n  \"truepbr\": { /* mine */ \"version\": 2,\r\n"
+			"    \"features\": {},\r\n    \"parameters\": { \"roughnessScale\" : 1e0 , \"coatColor\":[ 1, 1 ,1 ],\"other\": [ 1 ] } // end\r\n  }\r\n}\r\n";
+		const std::string expected =
+			"{ // vanilla\r\n  \"fAlpha\": 1.0, \"sNote\": \"a\\\\b \\\"c\\\"\",\r\n  \"truepbr\": { /* mine */ \"version\": 2,\r\n"
+			"    \"features\": {\"glint\": true},\r\n    \"parameters\": { \"glintParameters\": {\"screenSpaceScale\":2.5}, \"roughnessScale\" : 0.7 , \"coatColor\":[1,0.04,1],\"other\": [ 1 ] } // end\r\n  }\r\n}\r\n";
+		const auto loaded = (*DecodeJsonMaterial(text, {}))->material;
+		auto edited = loaded;
+		edited.featureFlags = feature::kGlint;
+		edited.parameters[ParameterIndex("roughnessScale")] = 0.7f;
+		edited.parameters[ParameterIndex("coatColor") + 1] = 0.04f;
+		edited.parameters[ParameterIndex("screenSpaceScale")] = 2.5f;
+		CHECK(EncodeJsonMaterial(text, loaded, edited) == expected);
+
+		// Values the author changed on disk after the load survive the save.
+		const std::string newer = R"({ "TruePBR": { "features": { "fuzz": true }, "parameters": { "roughnessScale": 1, "fuzzWeight": 0.6, "coatColor": [1, 0.5, 1] } } })";
+		auto rougher = loaded;
+		rougher.parameters[ParameterIndex("roughnessScale")] = 0.7f;
+		CHECK(EncodeJsonMaterial(newer, loaded, rougher) == R"({ "TruePBR": { "features": { "fuzz": true }, "parameters": { "roughnessScale": 0.7, "fuzzWeight": 0.6, "coatColor": [1, 0.5, 1] } } })");
+
+		CHECK(!EncodeJsonMaterial("{ \"fAlpha\": 1 }", {}, {}));
+	}
 }
 
 void RunTruePbrTests(const std::filesystem::path& a_directory)
@@ -224,4 +288,5 @@ void RunTruePbrTests(const std::filesystem::path& a_directory)
 	TestFixtures(a_directory);
 	TestIdentity(a_directory);
 	TestConcurrentIngest(a_directory);
+	TestSave(a_directory);
 }

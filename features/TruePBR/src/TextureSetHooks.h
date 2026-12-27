@@ -42,6 +42,6 @@ namespace cs::features::true_pbr
 	// The entry ID BSTextureDB::Request gives a path; nullopt for an empty path.
 	[[nodiscard]] std::optional<RE::BSResource::ID> TextureRequestID(const char* a_path);
 
-	// The record of the PBR texture set whose decal handles these are; null if none.
+	// Null when no PBR texture set owns these decal handles.
 	[[nodiscard]] const MaterialRecord* FindDecalRecord(const DecalTextureKey& a_key);
 }

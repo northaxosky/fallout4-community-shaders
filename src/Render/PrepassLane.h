@@ -9,6 +9,8 @@
 #include <optional>
 #include <string_view>
 
+struct ID3D11ShaderResourceView;
+
 namespace RE
 {
 	class BSLightingShaderProperty;
@@ -69,8 +71,8 @@ namespace cs::engine
 
 		[[nodiscard]] RE::BSLightingShaderProperty* LightingProperty() noexcept;
 
-		// Interface3D has no extra targets; baked draws count as world.
-		[[nodiscard]] bool InWorldPrepass() const noexcept;
+		// World and Interface3D prepasses replay the baked draws.
+		[[nodiscard]] bool HasExtraTargets() const noexcept;
 
 		RE::BSRenderPass* pass;
 		PrepassBakePath path;
@@ -85,6 +87,8 @@ namespace cs::engine
 		kDisplacement,
 		kFeatures0,
 		kFeatures1,
+		// Skinned decals only: their material class has no glow map.
+		kEmissive,
 		// Landscape only: replaces the engine's _s at t8 + layer.
 		kRmaos,
 		kCount
@@ -100,7 +104,7 @@ namespace cs::engine
 		[[nodiscard]] RE::NiTexture* Texture(PrepassRecordTexture a_texture) const noexcept { return textures[static_cast<std::size_t>(a_texture)]; }
 	};
 
-	// Objects use layer 0; landscape quads use all four. Textures keep a draw immediate.
+	// Objects use layer 0, landscape quads all four.
 	struct PrepassRecord
 	{
 		std::array<PrepassRecordLayer, kPrepassRecordLayers> layers{};
@@ -132,6 +136,13 @@ namespace cs::engine
 	[[nodiscard]] bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassDrawFlag a_flag, PrepassDrawClassifier a_classifier);
 	// Runs regardless of enablement; shaders check the owner's enabled flag.
 	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier);
+	// What the current immediate draw bound; empty for a baked or vanilla draw.
+	struct PrepassDrawRecord
+	{
+		std::uint32_t id = 0;
+		ID3D11ShaderResourceView* displacement = nullptr;
+	};
+	[[nodiscard]] PrepassDrawRecord GetPrepassDrawRecord() noexcept;
 	[[nodiscard]] PrepassLaneStats GetPrepassLaneStats() noexcept;
 	[[nodiscard]] PrepassClassifierStats GetPrepassClassifierStats(PrepassDrawFlag a_flag, PrepassBakePath a_path) noexcept;
 

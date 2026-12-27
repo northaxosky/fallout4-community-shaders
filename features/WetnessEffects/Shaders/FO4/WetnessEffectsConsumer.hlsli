@@ -5,10 +5,11 @@
 #ifdef WETNESS_EFFECTS
 #	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/Depth.hlsli"
+#	include "Common/Color.hlsli"
 #	include "Common/Random.hlsli"
 #	include "WetnessEffects/WetnessEffects.hlsli"
 #	ifdef SKYLIGHTING
-#		include "FO4/SkylightingConsumer.hlsli"
+#		include "FO4/SkylightingProbes.hlsli"
 #	endif
 #endif
 #ifdef FO4_WETNESS
@@ -30,6 +31,7 @@ namespace FO4Wetness
 		float filmReflection;  // water's environment lobe weight at this view angle
 		float lightScale;      // MRT2.w: scales rain transition in light and composite
 		bool standingWater;    // MRT2.x: puddles take the flat water march
+		float puddleCoverage;  // upstream's standing-water ramp
 	};
 
 	Surface Native(float wetness)
@@ -45,7 +47,14 @@ namespace FO4Wetness
 		surface.filmReflection = 0.0;
 		surface.lightScale = 1.0;
 		surface.standingWater = false;
+		surface.puddleCoverage = 0.0;
 		return surface;
+	}
+
+	// ApplySurfaceWetnessAlbedo; PBR also darkens without Wetness Effects.
+	float3 WetAlbedo(float3 albedo, float soaked, float porosity)
+	{
+		return lerp(albedo, pow(abs(albedo), 1.0 + porosity * soaked), 0.5);
 	}
 
 #ifdef WETNESS_EFFECTS
@@ -301,13 +310,19 @@ namespace FO4Wetness
 		surface.filmReflection = FilmReflection(state.roughness, surface.filmFacing);
 		surface.lightScale = lerp(1.0, reach, nearFactor);
 		surface.standingWater = level && state.glossinessSpecular > SharedData::wetnessEffectsSettings.PuddleMinWetness;
+		surface.puddleCoverage = surface.standingWater ? smoothstep(SharedData::wetnessEffectsSettings.PuddleMinWetness, 1.0, state.glossinessSpecular) : 0.0;
 		return surface;
+	}
+
+	float3 FilmNormal(Surface surface, float3x3 worldToBasis)
+	{
+		return normalize(mul(worldToBasis, surface.filmNormal));
 	}
 
 	void ApplyFilmNormal(Surface surface, float3x3 worldToBasis, inout float3 normal)
 	{
 		[branch] if (!surface.water) return;
-		float3 film = normalize(mul(worldToBasis, surface.filmNormal));
+		float3 film = FilmNormal(surface, worldToBasis);
 		normal = normalize(float3(film.xy, min(film.z, 0.0)));
 	}
 
@@ -333,13 +348,21 @@ namespace FO4Wetness
 		strength = max(strength, lobe / max(specular, 1e-2));
 	}
 
-	float3 WetAlbedo(float3 albedo, Surface surface)
+	// The film's part of the reflection of a surface that stores roughness and F0.
+	float FilmShare(Surface surface, float roughness, float3 f0, float metallic)
 	{
-		[branch] if (!surface.water) return albedo;
-		WetnessEffects::SurfaceWetnessState state = (WetnessEffects::SurfaceWetnessState)0;
-		state.glossinessAlbedo = surface.darkening;
-		WetnessEffects::ApplySurfaceWetnessAlbedo(albedo, state, 1.0);
-		return albedo;
+		float2 brdf = BRDF::EnvBRDF(roughness, surface.filmFacing);
+		float smoothness = saturate(1.0 - roughness);
+		// Rough dielectrics yield to the film as on vanilla; metal keeps its lobe.
+		float authored = Color::RGBToLuminance(f0 * brdf.x + brdf.y) * lerp(smoothness * smoothness * smoothness, 1.0, metallic);
+		return surface.filmReflection / max(surface.filmReflection + authored, 1e-4);
+	}
+
+	// ApplyFilm's coverage for the same surface.
+	float FilmCoverage(Surface surface, float roughness, float3 f0, float metallic)
+	{
+		[branch] if (!surface.water) return 0.0;
+		return FilmShare(surface, roughness, f0, metallic) * saturate((roughness + surface.filmGloss - 1.0) / max(roughness, 1e-4));
 	}
 #endif
 }

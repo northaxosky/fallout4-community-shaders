@@ -15,7 +15,10 @@ namespace PrepassLaneTexture
 #endif
 		// Record texture i: bit 1 << i of .w, pixel slot FirstSlot + i.
 		FirstSlot = 4,
-		Displacement = 1;
+		Displacement = 1,
+		Features0 = 2,
+		Features1 = 4,
+		Emissive = 8;
 }
 
 namespace PrepassLaneFlag

@@ -12,7 +12,8 @@ namespace cs::features::true_pbr
 	class LoadNotices
 	{
 	public:
-		void Reject(std::string_view a_name, std::string a_reason);
+		// True the first time this name is rejected.
+		bool Reject(std::string_view a_name, std::string_view a_reason);
 		// True the first time this name and reason are noted.
 		bool Warn(std::string_view a_name, std::string_view a_reason);
 

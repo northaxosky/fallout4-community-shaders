@@ -4,7 +4,7 @@
 |---|---|---|---|
 | Forced | Authored 1x1 sentinel envmaps, Creator export and the Reflectance target select dynamic-reflection materials | Selection uses all surface water; native envmap materials keep their authored cube, and the live cube reaches materials only through [Vanilla PBR](VanillaPBR.md) | Native cube-array registration rejects widths below 128 and the G-buffer has no reflectance/F0 channel |
 | Forced | Capture before the deferred composite | Capture runs after the Forward cloud group | FO4 draws the sky after the composite |
-| Forced | Capture the main color target | Geometry rebuilt as `3 * albedo * (diffuse A + diffuse B) + emissive`; sky from scene color | FO4 has no diffuse-only target |
+| Forced | Capture the main color target | Geometry rebuilt as `3 * albedo * (diffuse A + diffuse B) + emissive`, plus the specular targets on Marschner hair, which hold its direct light; sky from scene color | FO4 has no diffuse-only target |
 | Forced | Sky depth reconstructs a finite far-plane position | Sky depth 1.0 is placed on the far-plane direction | FO4's world projection has an infinite far plane |
 | Forced | Single world projection | Native world depth partition decoded; first-person pixels excluded | First person occupies the near partition |
 | Forced | Inference reads the engine reflection cube, rendered every frame | The host renders the sky into the engine cube (one polar and at most one side face per frame, sky root, previous camera origin). IBL is a second consumer | Vanilla FO4 never writes the engine cube |

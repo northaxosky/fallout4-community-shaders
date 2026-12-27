@@ -67,6 +67,8 @@ namespace cs::features::true_pbr
 		a_data.backLighting = false;
 		a_data.subSurfaceLighting = false;
 		a_data.grayscaleToPaletteColor = false;
+		// PBR hair draws as an ordinary surface, as upstream.
+		a_data.hair = false;
 
 		a_data.materialPath = a_record.name.c_str();
 	}
@@ -89,6 +91,7 @@ namespace cs::features::true_pbr
 		m.refractionFalloff = a_data.refractionFalloff;
 		m.refractionPower = a_data.refractionPower;
 		m.modelSpaceNormals = a_data.modelSpaceNormals;
+		m.tree = a_data.tree;
 		m.externalEmittance = a_data.externalEmittance;
 
 		m.emitEnabled = a_data.emitEnabled;

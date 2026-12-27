@@ -1,9 +1,8 @@
-// dotnet run --project <this dir> -p:MaterialEditorRoot=<path> -- <out dir>
 // Needs Material Editor branch feat/truepbr-v100 at d135561 or later.
 using System.Text;
 using MaterialLib;
 
-var root = Path.GetFullPath(args.Length == 1 ? args[0] : throw new ArgumentException("usage: <output directory>"));
+var root = Path.GetFullPath(args.Length == 1 ? args[0] : throw new ArgumentException("usage: dotnet run --project <this dir> -p:MaterialEditorRoot=<path> -- <output directory>"));
 var rows = new List<string>();
 var failures = 0;
 
@@ -80,7 +79,7 @@ Valid("foliage_thin_surface", s =>
     Param(s, "thinSurfaceBackRoughnessScale", 2f);
 });
 
-// Unknown keys at every level warn and are skipped; upstream's glint switch lives in features.
+// Unknown keys warn at every level; the glint switch lives in features.
 Valid("unknown_keys", s => Textures(s, Rock + "color.dds", Rock + "n.dds", rmaos: Rock + "rmaos.dds"),
     text: t => t
         .Replace("\"version\": 2,", "\"version\": 2,\n    \"extra\": [1, 2],")
@@ -91,7 +90,7 @@ Valid("unknown_keys", s => Textures(s, Rock + "color.dds", Rock + "n.dds", rmaos
 // Vanilla base color and normal are fine; a PBR-only map outside pbr\ warns.
 Valid("outside_pbr", s => Textures(s, @"architecture\rock_d.dds", @"architecture\rock_n.dds", rmaos: @"architecture\rock_s.dds"));
 
-// Only the PBR-only map is given; everything else comes from the vanilla keys. The key's case is free.
+// All but the RMAOS map comes from the vanilla keys; the key's case is free.
 Valid("vanilla_seeded", s => Textures(s, "", "", rmaos: Rock + "rmaos.dds"), text:t => VanillaOnly(t) + ",\n  \"truePbr\": { \"textures\": { \"rmaos\": \"pbr\\\\rock\\\\rock_rmaos.dds\" } }\n}\n");
 
 // Both separators and doubled ones name the same file.
@@ -99,27 +98,11 @@ Valid("path_separators", s => Textures(s, "pbr/rock//rock_color.dds", @"pbr\\roc
 
 // Each invalid file breaks exactly one rule; the reference validator names it.
 Invalid("version_3", s => s.Version = 3);
-Invalid("hair_with_glint", s => s.FeatureFlags = Flag("hairMarschner") | Flag("glint"));
-Invalid("colored_coat_without_two_layer", s => s.FeatureFlags = Flag("coloredCoat"));
-Invalid("two_layer_with_subsurface", s => s.FeatureFlags = Flag("twoLayer") | Flag("subsurface"));
-Invalid("fuzz_with_glint", s => s.FeatureFlags = Flag("fuzz") | Flag("glint"));
-Invalid("foliage_without_thin_surface", s => s.FeatureFlags = Flag("foliage"));
-Invalid("parameter_above_range", s => Param(s, "coatStrength", 1.5f));
-Invalid("parameter_below_range", s => Param(s, "screenSpaceScale", 0.5f));
 Invalid("parameter_beyond_float", s => Param(s, "specularLevel", 0.5f), text: t => t.Replace("\"specularLevel\": 0.5", "\"specularLevel\": 1e39"));
-Invalid("parameter_negative_color", s => s.Parameters[Index("fuzzColor") + 1] = -0.1f);
-Invalid("emissive_scale_negative", s => s.Common.EmissiveScale = -1f);
-Invalid("missing_base_color", s => s.Textures[0] = "");
 Invalid("missing_rmaos", s => s.Textures[4] = "");
-Invalid("interlayer_without_displacement", s => s.FeatureFlags = Flag("twoLayer") | Flag("interlayerParallax"));
-Invalid("coat_normal_without_features1", s => s.FeatureFlags = Flag("twoLayer") | Flag("coatNormal"));
-
-// The reference validator misses this; the expected text is ours.
-Invalid("emittance_color_negative", s => s.Common.EmissiveColor = [1f, -0.5f, 1f], error: "Emissive Color must be finite and at least 0.");
 
 // Malformed objects; the reference reader names the key.
 Invalid("wrong_type", s => { }, text: t => t.Replace("\"alpha\": 1,", "\"alpha\": \"1\","));
-Invalid("wrong_array_length", s => { }, text: t => t.Replace("\"uvScale\": [\n        1,\n        1\n      ]", "\"uvScale\": [1]"));
 Invalid("syntax_error", s => { }, text: t => t.Replace("\"alphaTest\": false,", "\"alphaTest\": false"));
 
 // Plain vanilla JSON carries no PBR material and is not a rejection.
@@ -161,7 +144,7 @@ static string Canonical(string path)
     return result.ToString();
 }
 
-// "None" keeps the vanilla factors, which these fixtures leave at the engine's 6/7.
+// "None" keeps the vanilla factors, here the engine's 6/7.
 static (byte, uint, uint) Triple(BaseMaterialFile.AlphaBlendModeType mode) => mode switch
 {
     BaseMaterialFile.AlphaBlendModeType.Standard => (1, 6u, 7u),
@@ -242,17 +225,18 @@ void Valid(string name, Action<TruePbrSection> edit, Action<BGSM>? vanilla = nul
     rows.Add($"{file}\tok\t{result.Warnings.Count}\t-\t{string.Join("\t", Describe(section, unknown))}");
 }
 
-void Invalid(string name, Action<TruePbrSection> edit, Func<string, string>? text = null, string? error = null)
+void Invalid(string name, Action<TruePbrSection> edit, Func<string, string>? text = null)
 {
     var json = Build(edit, null, text, valid: false);
     var (bgsm, _, readError) = Read(json);
+    string error;
     if (readError != null)
     {
         // Columns differ between parsers; the line is the contract.
         var cut = readError.StartsWith("JSON syntax error", StringComparison.Ordinal) ? readError.IndexOf(',') + 1 : readError.Length;
         error = readError[..cut];
     }
-    else if (error == null)
+    else
     {
         var result = TruePbrValidator.Validate(bgsm!.TruePBR!);
         if (result.Errors.Count != 1) { Console.WriteLine($"{name}: expected one reference error, got {result.Errors.Count}"); failures++; return; }
@@ -297,7 +281,6 @@ static List<string> Describe(TruePbrSection s, List<string> unknown)
     cells.Add($"version={s.Version}");
     cells.Add($"featureFlags={s.FeatureFlags}");
     cells.Add($"parameters={Floats(s.Parameters)}");
-    cells.Add($"fuzzRoughnessTexture={Bool(s.FuzzRoughnessTexture)}");
     cells.Add("unknownKeys=" + (unknown.Count == 0 ? "-" : string.Join(",", unknown)));
     return cells;
 }

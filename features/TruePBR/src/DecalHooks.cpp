@@ -36,13 +36,20 @@ namespace cs::features::true_pbr
 
 		auto* L = cs::log::Get("cs.feature.truepbr");
 
-		// The engine never fills handle 5; the RMAOS there joins the group key.
-		constexpr std::size_t kRmaosHandle = 5;
-		constexpr std::uint32_t kRmaosSlot = 12;
+		struct DecalTexture
+		{
+			PbrTexture source;
+			std::size_t handle;  // the engine never fills 5 or 6
+			std::uint32_t slot;
+			bool srgb;
+		};
+		// The RMAOS joins the group key and replaces the engine's handle 7 at t12.
+		constexpr DecalTexture kRmaos{ PbrTexture::kRmaos, 5, 12, false };
+		constexpr DecalTexture kEmissive{ PbrTexture::kEmissive, 6, 10, true };
 
 		ShadingEnabled g_shadingEnabled = nullptr;
 		// Render thread only.
-		RecordId g_groupRecord = 0;
+		DecalGroup g_group;
 		std::atomic_flag g_keyMismatchWarned;
 
 		// The ctor runs on job threads; projection runs later from the queue.
@@ -81,6 +88,7 @@ namespace cs::features::true_pbr
 		{
 			// Loaded before Assign so no tag or registry lock is held across it.
 			auto textures = RequestRecordTextures(a_record);
+			textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kEmissive)] = RequestRecordTexture(a_record, PbrTexture::kEmissive, true);
 			auto* property = RE::BSLightingShaderProperty::Create();
 			// A unique copy of the shared default, so the tag and fade stay per decal.
 			property->SetMaterial(property->material, true);
@@ -115,28 +123,38 @@ namespace cs::features::true_pbr
 		};
 
 		// Slot 7's request arguments, as InitializeNonSkinnedDecal passes them.
-		void AttachRmaos(BSDFDecal& a_decal, const MaterialRecord& a_record)
+		bool Attach(BSDFDecal& a_decal, const MaterialRecord& a_record, const DecalTexture& a_texture)
 		{
-			const auto& path = a_record.material.Texture(PbrTexture::kRmaos);
+			// A queued request for a missing file never loads and hides the decal.
+			if (!RequestRecordTexture(a_record, a_texture.source, a_texture.srgb))
+				return false;
+			const auto& path = a_record.material.Texture(a_texture.source);
 			RE::BSTextureDB::RHandleType handle{};
-			if (RE::BSTextureDB::Request(path.c_str(), handle, true, false, 0, 0, false, false, true) == 1 || !handle.entry)
-				return;
-			const auto expected = TextureRequestID(path.c_str());
-			if (expected && handle.entry->name != *expected && !g_keyMismatchWarned.test_and_set())
-				L->warn("TruePBR decal RMAOS '{}' resolved to a different texture entry; its decals stay vanilla.", path);
-			a_decal.textureHandles[kRmaosHandle].entry = std::exchange(handle.entry, nullptr);
+			if (RE::BSTextureDB::Request(path.c_str(), handle, true, false, 0, 0, false, a_texture.srgb, true) == 1 || !handle.entry)
+				return false;
+			a_decal.textureHandles[a_texture.handle].entry = std::exchange(handle.entry, nullptr);
+			return true;
 		}
 
-		// The texture set exists only at construction; handle 5 carries it on.
+		void WarnKeyMismatch(const BSDFDecal& a_decal, const MaterialRecord& a_record)
+		{
+			const auto& path = a_record.material.Texture(kRmaos.source);
+			const auto expected = TextureRequestID(path.c_str());
+			if (expected && a_decal.textureHandles[kRmaos.handle].entry->name != *expected && !g_keyMismatchWarned.test_and_set())
+				L->warn("TruePBR decal RMAOS '{}' resolved to a different texture entry; its decals stay vanilla.", path);
+		}
+
+		// The texture set exists only at construction; the handles carry it on.
 		struct BSDFDecal_Ctor
 		{
 			static BSDFDecal* thunk(BSDFDecal* a_this, const RE::NiPoint3& a_origin, const RE::NiMatrix3& a_projection, RE::DECAL_CREATION_DATA& a_data, RE::BSTextureDB::RHandleType* a_handles, std::uint16_t a_stencilRef)
 			{
 				auto* decal = func(a_this, a_origin, a_projection, a_data, a_handles, a_stencilRef);
-				// A queued request for a missing file never loads and hides the decal.
 				const auto* record = a_data.texSet ? FindTextureSetRecord(*a_data.texSet) : nullptr;
-				if (record && RequestRecordTexture(*record, PbrTexture::kRmaos, false))
-					AttachRmaos(*decal, *record);
+				if (record && Attach(*decal, *record, kRmaos)) {
+					WarnKeyMismatch(*decal, *record);
+					Attach(*decal, *record, kEmissive);
+				}
 				return decal;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -147,18 +165,21 @@ namespace cs::features::true_pbr
 		{
 			const auto* base = a_first.textureHandles[0].entry;
 			const auto* normal = a_first.textureHandles[1].entry;
-			const auto* rmaos = a_first.textureHandles[kRmaosHandle].entry;
+			const auto* rmaos = a_first.textureHandles[kRmaos.handle].entry;
 			return base && normal && rmaos ? FindDecalRecord({ base->name, normal->name, rmaos->name }) : nullptr;
 		}
 
-		// Mirrors the engine's handle 7 write to t12 with the RMAOS.
-		bool BindRmaos(BSDFDecal& a_first)
+		// Mirrors the engine's own decal texture writes.
+		bool Bind(BSDFDecal& a_first, const DecalTexture& a_texture)
 		{
+			auto& handle = a_first.textureHandles[a_texture.handle];
+			if (!handle.entry)
+				return false;
 			RE::NiPointer<RE::NiTexture> texture;
-			RE::BSTextureDB::GetTextureFromHandle(texture, a_first.textureHandles[kRmaosHandle]);
+			RE::BSTextureDB::GetTextureFromHandle(texture, handle);
 			if (!texture || !texture->rendererTexture)
 				return false;
-			engine::SetPixelShaderTexture(kRmaosSlot, *texture->rendererTexture, RE::BSGraphics::TextureAddressMode::kClamp_S_Clamp_T, RE::BSGraphics::TextureFilterMode::kAniso);
+			engine::SetPixelShaderTexture(a_texture.slot, *texture->rendererTexture, RE::BSGraphics::TextureAddressMode::kClamp_S_Clamp_T, RE::BSGraphics::TextureFilterMode::kAniso);
 			return true;
 		}
 
@@ -169,11 +190,11 @@ namespace cs::features::true_pbr
 			{
 				const bool began = func(a_this, a_first, a_startIndex, a_decalProjNormal);
 				const auto* record = began && a_first && g_shadingEnabled() ? FindGroupRecord(*a_first) : nullptr;
-				const bool pbr = record && BindRmaos(*a_first);
-				// A PBR base color blends by alpha, as 5C forces for skinned decals.
+				const bool pbr = record && Bind(*a_first, kRmaos);
+				// A PBR base color blends by alpha, as skinned PBR decals do.
 				if (pbr && a_first->multiplicative)
 					engine::SetAlphaBlendMode(RE::BSGraphics::AlphaBlendMode::kAlpha);
-				g_groupRecord = pbr ? record->id : RecordId{ 0 };
+				g_group = pbr ? DecalGroup{ record->id, Bind(*a_first, kEmissive) } : DecalGroup{};
 				engine::SetPrepassBlendedClass(pbr ? static_cast<std::uint8_t>(TruePBRRecord::ClassTag) : 0);
 				return began;
 			}
@@ -206,8 +227,8 @@ namespace cs::features::true_pbr
 		       engine::EnsureDetourInstalled<BSDFCompositeShader_SetupDecalGeometry>(setup, RE::ID::BSDFCompositeShader::SetupDecalGeometry, "BSDFCompositeShader::SetupDecalGeometry");
 	}
 
-	RecordId DecalGroupRecord() noexcept
+	DecalGroup CurrentDecalGroup() noexcept
 	{
-		return g_groupRecord;
+		return g_group;
 	}
 }

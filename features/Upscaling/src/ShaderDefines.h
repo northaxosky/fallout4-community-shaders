@@ -16,7 +16,7 @@ namespace cs::features::upscaling
 		engine::shader_injection_defines::kSubstrate,
 		{ engine::ShaderInjectionTarget::kImageSpace },
 		{},
-		engine::ShaderInjectionTarget::kCount,
+		{},
 		engine::ShaderStageBit(engine::ShaderStage::kVertex)
 	};
 

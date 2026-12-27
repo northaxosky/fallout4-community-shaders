@@ -55,12 +55,15 @@ namespace cs::features::true_pbr
 	class MaterialRegistry
 	{
 	public:
-		static constexpr std::size_t kCapacity = 32768;  // ids 1..32767
+		static constexpr std::size_t kCapacity = 32767;  // ids 1..32766
 
 		MaterialRegistry();
 
 		// Validation runs outside the lock.
 		[[nodiscard]] std::expected<Ingested, Rejection> Ingest(std::string_view a_canonicalName, PbrMaterial a_material);
+
+		// Publishes a saved edit under a_id; earlier pointers stay valid.
+		void Replace(RecordId a_id, PbrMaterial a_material);
 
 		[[nodiscard]] const MaterialRecord* Find(std::string_view a_canonicalName) const;
 

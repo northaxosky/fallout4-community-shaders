@@ -72,6 +72,9 @@ namespace cs::engine
 	// Load/OnPostPostLoad only; nullopt if the slot is taken or hooks failed.
 	[[nodiscard]] std::optional<PrepassExtraTargetId> RegisterPrepassExtraTarget(Feature& a_owner, PrepassExtraTarget a_target);
 
+	// True while a world or Interface3D prepass renders into the extra targets.
+	[[nodiscard]] bool PrepassTargetsOpen() noexcept;
+
 	class ScopedPrepassExtraWritePhase
 	{
 	public:

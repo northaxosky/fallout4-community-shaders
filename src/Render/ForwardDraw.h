@@ -42,7 +42,7 @@ namespace cs::render::forward_draw
 	static_assert(sizeof(ForwardDrawCB) == 16);
 
 	inline constexpr std::array kTargets{ engine::ShaderInjectionTarget::kEffect, engine::ShaderInjectionTarget::kBsSky,
-		engine::ShaderInjectionTarget::kBsWater };
+		engine::ShaderInjectionTarget::kBsWater, engine::ShaderInjectionTarget::kBsLighting };
 
 	[[nodiscard]] constexpr bool Covers(engine::ShaderInjectionTarget a_target) noexcept
 	{

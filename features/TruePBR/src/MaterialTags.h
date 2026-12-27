@@ -18,7 +18,7 @@ namespace cs::features::true_pbr
 	class MaterialTags
 	{
 	public:
-		// Lock-free while nothing is tagged. The textures stay valid while the material lives.
+		// The textures stay valid while the material lives.
 		[[nodiscard]] engine::PrepassRecord Lookup(const void* a_material) const;
 
 		// Objects use layer 0; a different tag there is a shared material, counted.

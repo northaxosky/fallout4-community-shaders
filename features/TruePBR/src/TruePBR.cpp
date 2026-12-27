@@ -1,6 +1,7 @@
 #include "TruePBR.h"
 
 #include "DecalHooks.h"
+#include "ForwardDraws.h"
 #include "LoadNotices.h"
 #include "MaterialLoadHooks.h"
 #include "MaterialRegistry.h"
@@ -11,6 +12,7 @@
 #include "Menu/SettingsEdit.h"
 #include "PrepassClassifier.h"
 #include "Render/Annotation.h"
+#include "Render/ComputePasses.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/GBufferViews.h"
@@ -46,8 +48,11 @@ namespace cs::features
 			std::uint32_t lane[4];
 		};
 
-		// RGB only: the F0 target has no alpha; the emissive alpha is kept.
+		// Glints2023.hlsli's CustomRand4Texture wraps at this size.
+		constexpr UINT kGlintNoiseSize = 128;
+
 		constexpr std::uint8_t kRgbMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+		constexpr std::uint8_t kRgbaMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 
 		constexpr std::array kDebugViews{
 			FeatureDebugView{ "classified", "Classified draws", FeatureDebugViewKind::kFullscreen },
@@ -56,7 +61,9 @@ namespace cs::features
 			FeatureDebugView{ "roughness", "Roughness", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "metallic_f0", "F0 (metals carry their color)", FeatureDebugViewKind::kFullscreen },
 			FeatureDebugView{ "ambient_occlusion", "Material ambient occlusion", FeatureDebugViewKind::kFullscreen },
-			FeatureDebugView{ "parallax_offset", "Parallax offset (uv x5 + 0.5 in RG, shadow in B)", FeatureDebugViewKind::kFullscreen }
+			FeatureDebugView{ "parallax_offset", "Parallax offset (uv x5 + 0.5 in RG, shadow in B)", FeatureDebugViewKind::kFullscreen },
+			FeatureDebugView{ "features0", "Feature map 0 (coat color)", FeatureDebugViewKind::kFullscreen },
+			FeatureDebugView{ "features1", "Feature map 1 (fuzz color or coat normal)", FeatureDebugViewKind::kFullscreen }
 		};
 	}
 
@@ -65,6 +72,9 @@ namespace cs::features
 		_records.Create();
 		_decalLane = std::make_unique<buffer::ConstantBuffer>(buffer::ConstantBufferDesc<DecalLaneCB>());
 		_decalLane->SetName("TruePBR/DecalLane");
+		_glintNoise = render::CreateComputeTexture(kGlintNoiseSize, kGlintNoiseSize, DXGI_FORMAT_R32G32B32A32_FLOAT, "TruePBR/GlintNoise");
+		_glintNoiseShader = util::RequireComputeShader("TruePBR/GlintNoise.CS", L"Data\\Shaders\\Common\\Glints\\noisegen.cs.hlsl");
+		true_pbr::CreateForwardDrawBuffer();
 		BuildEmissiveClamp(a_device);
 	}
 
@@ -137,20 +147,22 @@ namespace cs::features
 
 	void TruePBR::BindRecordTable(ID3D11DeviceContext* a_context)
 	{
+		// Menus load materials while the world, and so Prepass, is paused.
+		_records.Upload(a_context);
 		if (auto* table = _records.SRV())
 			engine::BindInjectionShaderResources(a_context, render::kTruePBRRecordTableSlot.first, 1, &table);
 	}
 
-	// Decal roots render into MRT0-3, so they get the record and no G-buffer view.
+	// Decal roots write the G-buffer, so they get no view of it.
 	void TruePBR::BindDecalGroup(ID3D11DeviceContext* a_context)
 	{
 		BindRecordTable(a_context);
 		if (!_decalLane)
 			return;
-		const std::uint32_t lane = true_pbr::DecalGroupRecord();
-		if (lane != _uploadedDecalLane) {
-			_decalLane->Update(DecalLaneCB{ { lane, 0, 0, 0 } });
-			_uploadedDecalLane = lane;
+		const auto group = true_pbr::CurrentDecalGroup();
+		if (group != _uploadedDecalGroup) {
+			_decalLane->Update(DecalLaneCB{ { group.record, group.emissive ? 1u : 0u, 0, 0 } });
+			_uploadedDecalGroup = group;
 		}
 		auto* buffer = _decalLane->CB();
 		engine::BindInjectionConstantBuffers(a_context, render::kTruePBRDecalDrawSlot, 1, &buffer);
@@ -158,35 +170,61 @@ namespace cs::features
 
 	bool TruePBR::RegisterMaterialTargets()
 	{
-		const auto active = [this] { return IsEnabled() && IsInjectionOperational(); };
+		// Without a PBR material, the full-screen targets hold nothing.
+		const auto active = [this] { return IsEnabled() && IsInjectionOperational() && true_pbr::Records().Count() != 0; };
 		_f0Target = engine::RegisterPrepassExtraTarget(*this, { .name = "TruePBR/F0",
 																  .rtvSlot = render::kTruePBRF0TargetSlot,
-																  .format = DXGI_FORMAT_R11G11B10_FLOAT,
+																  .format = DXGI_FORMAT_R16G16B16A16_UNORM,
 																  .clear = { 0.04f, 0.04f, 0.04f, 0.0f },
 																  .publishSlot = render::kTruePBRF0Slot.first,
 																  .publishStages = engine::ShaderStageBit(engine::ShaderStage::kPixel) | engine::ShaderStageBit(engine::ShaderStage::kCompute),
 																  .active = active,
-																  // Terrain fades neutral F0 into a PBR object like color.
-																  .terrain = { engine::PrepassExtraWrite{ .blend = true, .mask = kRgbMask }, engine::PrepassExtraWrite{}, engine::PrepassExtraWrite{ .mask = kRgbMask } },
-																  .materialMask = kRgbMask });
+																  // Terrain fades neutral F0 like color, and owns alpha where it wins.
+																  .terrain = { engine::PrepassExtraWrite{ .blend = true, .mask = kRgbMask }, engine::PrepassExtraWrite{ .mask = D3D11_COLOR_WRITE_ENABLE_ALPHA }, engine::PrepassExtraWrite{ .mask = kRgbaMask } },
+																  .materialMask = kRgbaMask });
 		return _f0Target && engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kMaterialAO, active);
+	}
+
+	bool TruePBR::RegisterForwardDefines()
+	{
+		const auto add = [](auto& a_provider, std::string_view a_name, const engine::ShaderDefineDeclaration& a_defines, std::string_view a_feature) {
+			const auto* feature = FeatureManager::Get().Find(a_feature);
+			return feature && engine::RegisterFeatureShaderBindings(a_name, a_provider.emplace(a_defines, *feature));
+		};
+		return add(_forwardCubemapDefines, "TruePBRForwardCubemaps", true_pbr::kForwardCubemapShaderDefines, "DynamicCubemaps") &&
+		       add(_forwardParallaxDefines, "TruePBRForwardParallax", true_pbr::kForwardParallaxShaderDefines, "ExtendedMaterials");
 	}
 
 	void TruePBR::Load()
 	{
 		const bool registered = engine::RegisterFeatureShaderBindings(*this, [this](engine::ShaderReplacementRegistration& a_registration) {
-			// The prepass binds the record table, lighting the G-buffer.
+			// Every stage reads the record table; shading adds the glint noise.
+			const auto bindShading = [this](ID3D11DeviceContext* a_context) {
+				BindRecordTable(a_context);
+				if (_glintNoise)
+					engine::BindInjectionShaderResources(a_context, render::kTruePBRGlintNoiseSlot.first, 1, std::array{ _glintNoise->srv.get() }.data());
+			};
+			const auto bindLighting = [bindShading](ID3D11DeviceContext* a_context) {
+				bindShading(a_context);
+				engine::BindGBufferViews(a_context);
+				engine::BindGBufferEnvironmentView(a_context);
+			};
 			if (a_registration.targetId == engine::ShaderInjectionTarget::kDeferredPrepass)
 				a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindRecordTable(a_context); };
 			else if (a_registration.targetId == engine::ShaderInjectionTarget::kBsdfComposite)
-				a_registration.bind = [this](ID3D11DeviceContext* a_context) {
-					if (engine::ActiveShaderInjectionVariantBinds(engine::ShaderInjectionTarget::kBsdfComposite, render::kTruePBRRecordTableSlot))
+				a_registration.bind = [this, bindLighting](ID3D11DeviceContext* a_context) {
+					if (engine::ActiveShaderInjectionVariantBinds(engine::ShaderInjectionTarget::kBsdfComposite, render::kTruePBRDecalDrawSlot))
 						BindDecalGroup(a_context);
 					else
-						engine::BindGBufferViews(a_context);
+						bindLighting(a_context);
+				};
+			else if (a_registration.targetId == engine::ShaderInjectionTarget::kBsLighting)
+				a_registration.bind = [bindShading](ID3D11DeviceContext* a_context) {
+					bindShading(a_context);
+					true_pbr::BindForwardDraw(a_context);
 				};
 			else
-				a_registration.bind = [](ID3D11DeviceContext* a_context) { engine::BindGBufferViews(a_context); };
+				a_registration.bind = bindLighting;
 		});
 		const true_pbr::ShadingEnabled shading = []() noexcept { return GetSingleton()->EnabledThisFrame(); };
 		if (!registered || !true_pbr::RegisterPrepassClassifier(*this, shading) || !RegisterMaterialTargets()) {
@@ -201,10 +239,16 @@ namespace cs::features
 			return;
 		}
 		Log()->info("Installed hooks");
-		if (!engine::RegisterPostDeferredPrePass(*this, [this] { ClampFallbackEmission(); })) {
+		const auto clampEmission = [this] { ClampFallbackEmission(); };
+		if (!engine::RegisterPostDeferredPrePass(*this, clampEmission) || !engine::RegisterPostInterfacePrepass(*this, clampEmission)) {
 			FailLoad("True PBR emissive clamp registration failed.");
 			return;
 		}
+		if (!RegisterForwardDefines()) {
+			FailLoad("True PBR forward shader registration failed.");
+			return;
+		}
+		true_pbr::SubscribeForwardDraws(*this);
 		// Last: the request cannot be undone.
 		const bool floatEmissive = engine::RequestRenderTargetFormat(RE::BSGraphics::RenderTargetID::kGBufferEmissive, DXGI_FORMAT_R16G16B16A16_FLOAT);
 		_floatEmissiveRequested.store(floatEmissive, std::memory_order_relaxed);
@@ -225,7 +269,11 @@ namespace cs::features
 
 	void TruePBR::Prepass()
 	{
-		_records.Upload(engine::GetImmediateContext());
+		auto* context = engine::GetImmediateContext();
+		if (context && _glintNoiseShader) {
+			render::ComputePasses(context).Run(_glintNoiseShader.get(), { nullptr }, { _glintNoise->uav.get() }, kGlintNoiseSize, kGlintNoiseSize, 32, "TruePBR/GlintNoise");
+			_glintNoiseShader = nullptr;
+		}
 		if (_emissiveFormat.load(std::memory_order_relaxed) != 0)
 			return;
 		if (auto* texture = engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kGBufferEmissive)) {
@@ -296,6 +344,7 @@ namespace cs::features
 			if (_settings.EnableMicroShadows)
 				field(&Settings::MicroShadowStrength);
 		}
+		_editor.Draw(_records);
 	}
 
 	namespace

@@ -26,6 +26,11 @@ namespace TruePBRDebug
 		return IsOwner() && FO4SharedData::DebugMode == TruePBRDebugMode::ParallaxOffset;
 	}
 
+	bool IsFeatureView()
+	{
+		return IsOwner() && (FO4SharedData::DebugMode == TruePBRDebugMode::Features0 || FO4SharedData::DebugMode == TruePBRDebugMode::Features1);
+	}
+
 	// Golden-ratio hue steps keep consecutive ids visibly apart.
 	float3 RecordColor(uint a_record)
 	{
@@ -44,6 +49,12 @@ namespace TruePBRDebug
 	{
 		a_albedo = 0.0;
 		a_emissive = float3(a_uvDelta * 5.0 + 0.5, a_shadow);
+	}
+
+	void ApplyFeatures(float3 a_features0, float3 a_features1, inout float3 a_albedo, inout float3 a_emissive)
+	{
+		a_albedo = 0.0;
+		a_emissive = FO4SharedData::DebugMode == TruePBRDebugMode::Features0 ? a_features0 : a_features1;
 	}
 
 	void ApplyMaterial(float3 a_baseColor, float a_roughness, float3 a_f0, float a_ao, inout float3 a_albedo, inout float3 a_emissive)

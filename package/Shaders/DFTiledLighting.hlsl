@@ -180,13 +180,14 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 	float4 material = ShaderFixes::VanillaMaterial(materialStored);
 	FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material);
+	FO4_TRUE_PBR_OVERRIDE(pbr, material.yz, 0.0);
 	FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
 
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
 	FO4_AMBIENT_SKYLIGHTING_SET(float2(pixel), positionView, normalView);
 	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
-	FO4_TRUE_PBR_AMBIENT(pbr, GBufferAlbedo.Load(uint3(pixel, 0)).xyz, normalView, viewDirection, diffuseAccum);
+	FO4_TRUE_PBR_AMBIENT(pbr, normalView, viewDirection, diffuseAccum);
 	FO4_HAIR_AMBIENT(hair, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
 
 	float normalDotView = dot(normalView, viewDirection);
@@ -325,8 +326,10 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 				float3 lightDirection = toLight * inverseDistance;
 				float normalDotLight = dot(normalView, lightDirection);
 #	ifdef SHADER_FIXES
-				// Back-facing non-hair terms all scale by saturate(N.L), which is 0.
-				[branch] if (!materialOne && normalDotLight <= 0.0) continue;
+				// Back-facing terms all scale by saturate(N.L), except on hair and PBR.
+				bool litFromBehind = materialOne;
+				FO4_TRUE_PBR_OVERRIDE(pbr, litFromBehind, true);
+				[branch] if (!litFromBehind && normalDotLight <= 0.0) continue;
 #	endif
 				float normalDotLightPositive = max(normalDotLight, 0.0);
 				float3 normalDotLightSaturated =

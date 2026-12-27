@@ -298,8 +298,12 @@ namespace
 				const bool isVertex = family.stage == cs::engine::ShaderStage::kVertex;
 				auto paired = family;
 				paired.stage = isVertex ? cs::engine::ShaderStage::kPixel : cs::engine::ShaderStage::kVertex;
+				const auto defines = cs::engine::BuildShaderFamilyCompilationDescriptor(family)->defines;
 				// Tessellated prepass variants use the native domain stage.
-				if (cs::engine::BuildShaderFamilyCompilationDescriptor(family)->defines.contains("TESSELLATE_DISP_HEIGHT"))
+				if (defines.contains("TESSELLATE_DISP_HEIGHT"))
+					return {};
+				// The stock tables hold no vertex shader for an unskinned meat cuff.
+				if (defines.contains("DISMEMBERMENT_MEATCUFF") && !defines.contains("SKINNED"))
 					return {};
 				const auto pairedCompiled = CompileStage(paired, a_shaderRoot, AllContributions(true), a_runtime);
 				const auto outputs = ReflectSignature(isVertex ? compiled.bytecode : pairedCompiled.bytecode, false);

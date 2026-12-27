@@ -2,6 +2,7 @@
 #define FO4_TRUE_PBR_PREPASS_HLSLI
 
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/GBuffer.hlsli"
 #include "FO4/PrepassLane.h"
 #include "FO4/TruePBR/Record.h"
 
@@ -14,8 +15,6 @@ static const uint PBRFlags = 0;
 
 namespace TruePBRPrepass
 {
-	StructuredBuffer<TruePBRRecord::Row> Records : register(t68);
-
 	struct Surface
 	{
 		float3 baseColor;  // after metal, as upstream material.BaseColor
@@ -25,25 +24,33 @@ namespace TruePBRPrepass
 		float ao;
 	};
 
-	// FO4: the vertex shader outputs pow(color, 2.2); invert it here.
-	float3 EncodedVertexColor(float3 a_vertexColor)
+	float3 VertexColorWeight(float3 a_encoded)
 	{
-		return pow(a_vertexColor, 1.0 / 2.2);
+		return Color::LinearSRGBToWorking(PBR::ApplyVertexAOStrength(ColorManagement::PBRVertexColorToLinear(a_encoded), SharedData::truePBRSettings.VertexAOStrength));
 	}
 
-	// Base color and emission differ only in epsilon.
-	float3 VertexColorWeight(float3 a_encoded, float a_epsilon)
+	float GrassVertexAO(float3 a_encoded)
 	{
-		float3 color = ColorManagement::PBRVertexColorToLinear(a_encoded);
-		const float vertexAO = max(max(color.x, color.y), color.z);
-		color = vertexAO == 0.0 ? float3(1.0, 1.0, 1.0) : color * lerp(1 / max(vertexAO, a_epsilon), 1, SharedData::truePBRSettings.VertexAOStrength);
-		return Color::LinearSRGBToWorking(color);
+		const float3 color = ColorManagement::PBRVertexColorToLinear(a_encoded);
+		return max(max(color.x, color.y), color.z);
 	}
 
-	// Lighting.hlsl:1533; landscape scales each layer before the blend.
+	// RunGrass.hlsl:688-690: grass splits its vertex color into tint and AO.
+	float3 GrassVertexTint(float3 a_encoded)
+	{
+		return Color::LinearSRGBToWorking(ColorManagement::PBRVertexColorToLinear(a_encoded) / max(GrassVertexAO(a_encoded), EPSILON_DIVISION));
+	}
+
+	// Lighting.hlsl:1922; landscape scales each layer before the blend.
 	float4 ScaleRmaos(float4 a_rmaosSample, TruePBRRecord::Row a_row)
 	{
 		return a_rmaosSample * float4(a_row.roughnessScale, 1, 1, a_row.specularLevel);
+	}
+
+	// Lighting.hlsl:2502-2506.
+	float BackFaceRoughnessScale(TruePBRRecord::Row a_row, bool a_frontFace)
+	{
+		return (a_row.flags & TruePBRRecord::ThinSurfaces) != 0 && !a_frontFace ? a_row.thinSurfaceBackRoughnessScale : 1.0;
 	}
 
 	// FO4: the landscape lane packs layer 2i into the low half of component i.
@@ -58,14 +65,14 @@ namespace TruePBRPrepass
 		return (a_row.flags & TruePBRRecord::Valid) != 0 ? ScaleRmaos(a_sample, a_row) : float4(1.0 - a_sample.g, 0.0, 1.0, 0.0);
 	}
 
-	// Lighting.hlsl:2043-2082; FO4: the sRGB view decodes the base color.
-	Surface Decode(float3 a_baseSample, float4 a_rmaos, float3 a_encodedVertexColor)
+	// Lighting.hlsl:2501-2533; FO4: the sRGB view decodes the base color.
+	Surface Decode(float3 a_baseSample, float4 a_rmaos, float3 a_vertexColor)
 	{
 		Surface surface;
 		surface.roughness = clamp(a_rmaos.x, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness);
 		surface.metallic = saturate(a_rmaos.y);
 		surface.ao = a_rmaos.z;
-		const float3 base = Color::PBRMaterialToLinear(a_baseSample) * VertexColorWeight(a_encodedVertexColor, 0.001);
+		const float3 base = Color::PBRMaterialToLinear(a_baseSample) * a_vertexColor;
 		surface.f0 = lerp(a_rmaos.www, base, surface.metallic.xxx);
 		surface.baseColor = Color::LinearToPBRMaterial(base) * (1.0 - surface.metallic);
 		return surface;
@@ -79,7 +86,7 @@ namespace TruePBRPrepass
 		float4 gloss;       // MRT3: gloss and the class
 	};
 
-	// FO4: upstream's stochasticBlend (Lighting.hlsl:3414); class travels with gloss.
+	// Lighting.hlsl:4060; FO4: the class travels with gloss.
 	Blended Blend(Surface a_surface, float a_coverage, float a_noise)
 	{
 		const float stochasticBlend = a_noise * a_noise < a_coverage ? 1.0 : 0.0;
@@ -90,17 +97,17 @@ namespace TruePBRPrepass
 		return blended;
 	}
 
-	// Lighting.hlsl:2823-2843; FO4: inverts pow(color * scale, 2.2).
+	// Lighting.hlsl:3433-3449; FO4: inverts pow(color * scale, 2.2).
 	float3 Emission(float3 a_glow, float3 a_engineConstant, float a_scale, float3 a_encodedVertexColor)
 	{
 		if (a_scale <= 0.0)
 			return 0.0;
 		const float3 emitColor = ColorManagement::SRGBToWorking(pow(max(a_engineConstant, 0.0), 1.0 / 2.2) / a_scale) * a_scale;
 		const float3 glowColor = ColorManagement::TextureToWorking(a_glow, true) * SharedData::linearLightingSettings.glowmapMult;
-		return emitColor * Color::LinearToPBRMaterial(glowColor) * Color::LinearToPBRMaterial(VertexColorWeight(a_encodedVertexColor, 1e-4));
+		return emitColor * Color::LinearToPBRMaterial(glowColor) * Color::LinearToPBRMaterial(VertexColorWeight(a_encodedVertexColor));
 	}
 
-	// Lighting.hlsl:2921 on the encoded vertex color, stored as 1 - vertexAO.
+	// Lighting.hlsl:3498-3511 on the encoded vertex color, stored as 1 - vertexAO.
 	float VertexOcclusion(float3 a_encodedVertexColor)
 	{
 		const float vertexAO = ColorManagement::SRGBToWorking(max(max(a_encodedVertexColor.x, a_encodedVertexColor.y), a_encodedVertexColor.z));
@@ -113,11 +120,10 @@ namespace TruePBRPrepass
 		return a_dryGloss > 0.0 ? clamp(1.0 - (1.0 - a_dryRoughness) * a_gloss / a_dryGloss, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness) : a_dryRoughness;
 	}
 
-	// Lighting.hlsl:2948-2965; FO4: world wetness is upstream's wetness amount.
-	float3 WetDarkening(float3 a_baseColor, float a_metallic, float a_wetness)
+	// Lighting.hlsl:3526-3539.
+	float Porosity(float a_metallic, uint a_flags)
 	{
-		const float porosity = 1.0 - saturate(sqrt(a_metallic));
-		return lerp(a_baseColor, pow(abs(a_baseColor), 1.0 + porosity * a_wetness * a_wetness), 0.5);
+		return (a_flags & TruePBRRecord::TwoLayer) != 0 ? 0.0 : 1.0 - saturate(sqrt(a_metallic));
 	}
 }
 #endif

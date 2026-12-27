@@ -1,7 +1,9 @@
 #pragma once
 
+#include "DecalHooks.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "MaterialEditor.h"
 #include "RecordTable.h"
 #include "Render/FullscreenPass.h"
 #include "Render/PrepassExtraTargets.h"
@@ -41,6 +43,7 @@ namespace cs::features
 		void BindRecordTable(ID3D11DeviceContext*);
 		void BindDecalGroup(ID3D11DeviceContext*);
 		bool RegisterMaterialTargets();
+		bool RegisterForwardDefines();
 		void BuildEmissiveClamp(ID3D11Device*);
 		void ClampFallbackEmission();
 		// Latched once per frame so every pass of a frame agrees.
@@ -48,9 +51,15 @@ namespace cs::features
 		settings::LiveSettings<true_pbr::kSchema> _live;
 		const Settings& _settings = _live.Get();
 		std::optional<engine::PrepassExtraTargetId> _f0Target;
+		std::optional<engine::OwnedShaderDefineProvider> _forwardCubemapDefines;
+		std::optional<engine::OwnedShaderDefineProvider> _forwardParallaxDefines;
 		true_pbr::RecordTable _records;
+		true_pbr::MaterialEditor _editor;
 		std::unique_ptr<buffer::ConstantBuffer> _decalLane;
-		std::uint32_t _uploadedDecalLane = UINT32_MAX;
+		std::unique_ptr<buffer::Texture2D> _glintNoise;
+		// Null once the noise is filled.
+		winrt::com_ptr<ID3D11ComputeShader> _glintNoiseShader;
+		std::optional<true_pbr::DecalGroup> _uploadedDecalGroup;
 		std::uint32_t _latchedFrame = UINT32_MAX;
 		bool _latchedEnabled = false;
 		std::atomic_bool _floatEmissiveRequested{ false };

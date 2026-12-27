@@ -2,6 +2,7 @@
 #define FO4_TRUE_PBR_RECORD_H
 
 #ifdef __cplusplus
+#	include <array>
 #	include <cstddef>
 #	include <cstdint>
 #endif
@@ -11,14 +12,45 @@ namespace TruePBRRecord
 {
 #ifdef __cplusplus
 	using uint = std::uint32_t;
+	using float3 = std::array<float, 3>;
+	using float4 = std::array<float, 4>;
 #endif
 
-	static const uint Valid = 1;
-	static const uint HasEmissive = 2;
-	// Two-layer interlayer parallax; the single-layer march skips these.
-	static const uint InterlayerParallax = 4;
+	// Upstream's PBR::Flags bits (Common/PBRMath.hlsli).
+	static const uint HasEmissive = 1u << 0;
+	static const uint Subsurface = 1u << 4;
+	static const uint TwoLayer = 1u << 5;
+	static const uint ColoredCoat = 1u << 6;
+	static const uint InterlayerParallax = 1u << 7;
+	static const uint CoatNormal = 1u << 8;
+	static const uint Fuzz = 1u << 9;
+	static const uint HairMarschner = 1u << 10;
+	static const uint Glint = 1u << 11;
+	static const uint Foliage = 1u << 13;
+	static const uint ThinSurface = 1u << 14;
+	// FO4: the BGSM tree key, which stands in for upstream's TREE_ANIM.
+	static const uint Tree = 1u << 30;
+	// FO4: the row holds a record; upstream leaves this bit free.
+	static const uint Valid = 1u << 31;
+	// FO4: the lobes the light passes shade; the others stay off.
+	static const uint ShadedLobes = Subsurface | TwoLayer | ColoredCoat | InterlayerParallax | CoatNormal | Fuzz | HairMarschner | Glint | Foliage | ThinSurface | Tree;
+	static const uint ThinSurfaces = Foliage | ThinSurface;
+	// Upstream's thinSurfaceNormals (Lighting.hlsl:1365).
+	static const uint ThinNormals = ThinSurfaces | Tree;
+
 	// MRT3 alpha of a TruePBR pixel, in 8-bit units.
 	static const uint ClassTag = 128;
+	// The same, where the stored normal may face away from the viewer.
+	static const uint ThinClassTag = 129;
+	// The same, where all direct light is in the specular target.
+	static const uint HairClassTag = 130;
+	// A thin surface shaded by upstream's grass rules.
+	static const uint GrassClassTag = 131;
+	// F0 target alpha of an opaque pixel: the record id, 0 for none.
+	static const uint IdMask = 0x7FFF;
+	static const uint BackFaceBit = 0x8000;
+	// The last id: a landscape pixel whose glint layers were blended.
+	static const uint LandscapeGlintId = IdMask;
 
 	struct Row
 	{
@@ -26,14 +58,76 @@ namespace TruePBRRecord
 		float specularLevel;
 		uint flags;
 		float displacementScale;
+		float3 subsurfaceColor;
+		float subsurfaceOpacity;
+		float3 coatColor;
+		float coatStrength;
+		float coatRoughness;
+		float coatSpecularLevel;
+		float subsurfaceBalance;
+		float fuzzRoughness;  // negative uses the base roughness
+		float3 fuzzColor;
+		float fuzzWeight;
+		float thinSurfaceSpecularWeight;
+		float thinSurfaceBackSpecularWeight;
+		float thinSurfaceBackRoughnessScale;
+		// Scale, 40 - log density, roughness, density randomization.
+		float4 glint;
+		uint pad;
 	};
 #ifdef __cplusplus
-	static_assert(sizeof(Row) == 16);
-	static_assert(offsetof(Row, displacementScale) == 12);
+	static_assert(sizeof(Row) == 112);
+	static_assert(offsetof(Row, glint) == 92);
 #else
+	StructuredBuffer<Row> Records : register(t68);
+
 	bool IsClassTag(float a_unorm)
 	{
-		return abs(a_unorm * 255.0 - ClassTag) < 0.25;
+		const float tag = a_unorm * 255.0;
+		return tag > ClassTag - 0.25 && tag < GrassClassTag + 0.25;
+	}
+
+	bool IsGrassClassTag(float a_unorm)
+	{
+		return abs(a_unorm * 255.0 - GrassClassTag) < 0.25;
+	}
+
+	bool IsThinClassTag(float a_unorm)
+	{
+		return abs(a_unorm * 255.0 - ThinClassTag) < 0.25 || IsGrassClassTag(a_unorm);
+	}
+
+	bool IsHairClassTag(float a_unorm)
+	{
+		return abs(a_unorm * 255.0 - HairClassTag) < 0.25;
+	}
+
+	// TruePBR.cpp:1747-1774: grass is thin and takes subsurface and fuzz only.
+	uint GrassFlags(uint a_flags)
+	{
+		const uint lobes = (a_flags & (TwoLayer | HairMarschner)) != 0 ? 0 : Subsurface | Fuzz;
+		return (a_flags & (Valid | HasEmissive | lobes)) | ThinSurface;
+	}
+
+	// Lighting.hlsl:1669: relative index of refraction under the coat.
+	float InterlayerEta(float a_coatF0, float a_coatStrength)
+	{
+		return lerp(1.0, (1.0 - sqrt(a_coatF0)) / (1.0 + sqrt(a_coatF0)), a_coatStrength);
+	}
+
+	float PackId(uint a_id, bool a_frontFace)
+	{
+		return (a_id | (a_frontFace ? 0 : BackFaceBit)) / 65535.0;
+	}
+
+	uint UnpackId(float a_unorm)
+	{
+		return uint(round(a_unorm * 65535.0)) & IdMask;
+	}
+
+	bool UnpackBackFace(float a_unorm)
+	{
+		return (uint(round(a_unorm * 65535.0)) & BackFaceBit) != 0;
 	}
 #endif
 }

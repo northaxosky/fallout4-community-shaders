@@ -143,6 +143,43 @@ namespace cs::engine
 			return true;
 		}
 
+		bool AddLightingDefines(
+			ShaderInjectionDefines& a_defines,
+			std::uint32_t a_descriptor)
+		{
+			DefineBit(a_defines, a_descriptor, 1U << 0, "VC");
+			DefineBit(a_defines, a_descriptor, 1U << 1, "SKINNED");
+			DefineBit(a_defines, a_descriptor, 1U << 2, "MODELSPACENORMALS");
+			DefineBit(a_defines, a_descriptor, 1U << 4, "ANISO_LIGHTING");
+			DefineBit(a_defines, a_descriptor, 1U << 6, "GRADIENT_REMAP");
+			DefineBit(a_defines, a_descriptor, 1U << 7, "MENU_SCREEN");
+			switch (a_descriptor >> 8) {
+			case 0:
+				break;
+			case 1:
+				Define(a_defines, "ENVMAP");
+				break;
+			case 2:
+				Define(a_defines, "GLOWMAP");
+				break;
+			case 4:
+				Define(a_defines, "FACE");
+				break;
+			case 5:
+				Define(a_defines, "SKIN_TINT");
+				break;
+			case 6:
+				Define(a_defines, "HAIR");
+				break;
+			case 12:
+				Define(a_defines, "TREE_ANIM");
+				break;
+			default:
+				return false;
+			}
+			return true;
+		}
+
 		bool AddWaterDefines(
 			ShaderInjectionDefines& a_defines,
 			std::uint32_t d)
@@ -672,6 +709,8 @@ namespace cs::engine
 				return true;
 			case ShaderInjectionTarget::kEffect:
 				return AddEffectDefines(a_defines, d);
+			case ShaderInjectionTarget::kBsLighting:
+				return AddLightingDefines(a_defines, d);
 			case ShaderInjectionTarget::kDistantTree:
 				if (d > 1)
 					return false;
@@ -722,6 +761,11 @@ namespace cs::engine
 				define = a_descriptor.stage == ShaderStage::kVertex ?
 				             "BSEFFECT_VS_SOURCE" :
 				             "BSEFFECT_PS_SOURCE";
+				break;
+			case ShaderInjectionTarget::kBsLighting:
+				define = a_descriptor.stage == ShaderStage::kVertex ?
+				             "BSLIGHTING_VS_SOURCE" :
+				             "BSLIGHTING_PS_SOURCE";
 				break;
 			case ShaderInjectionTarget::kDistantTree:
 				define = a_descriptor.stage == ShaderStage::kVertex ?

@@ -7,8 +7,8 @@
 #include "Render/FrameBindings.h"
 #include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassTechnique.h"
-#include "Render/RenderHooks.h"
 #include "Render/ShaderHookSupport.h"
+#include "Render/ShaderObservers.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
@@ -34,8 +34,13 @@ namespace cs::engine
 {
 	RE::BSLightingShaderProperty* PrepassDrawContext::LightingProperty() noexcept
 	{
-		if (!_lightingProperty)
-			_lightingProperty = netimmerse_cast<RE::BSLightingShaderProperty*>(pass->GetShaderProperty());
+		if (!_lightingProperty) {
+			auto* property = pass->GetShaderProperty();
+			// Grass derives from the lighting property, but its RTTI skips it.
+			static const REL::Relocation<const RE::NiRTTI*> grass{ RE::Ni_RTTI::BSGrassShaderProperty };
+			_lightingProperty = property && property->GetRTTI() == grass.get() ? static_cast<RE::BSLightingShaderProperty*>(property) :
+			                                                                     netimmerse_cast<RE::BSLightingShaderProperty*>(property);
+		}
 		return *_lightingProperty;
 	}
 
@@ -70,7 +75,6 @@ namespace cs::engine
 		std::atomic<std::uint64_t> g_laneTextured{ 0 };
 		std::atomic<std::uint64_t> g_laneKeptImmediate{ 0 };
 		std::atomic<std::uint64_t> g_laneBlendedClaims{ 0 };
-		std::atomic_bool g_inWorldPrepass{ false };
 
 		// Stock never reads the cb2 pad before material flags.
 		constexpr std::size_t kPrepassMaterialFlagsSlot = 0x60 - 0x58;
@@ -106,6 +110,7 @@ namespace cs::engine
 		static_assert(render::kLandscapeDisplacementSlot.count == kPrepassRecordLayers);
 
 		thread_local PrepassLaneRequest* t_prepassLane = nullptr;
+		PrepassDrawRecord g_drawRecord;
 
 		[[nodiscard]] std::size_t FlagSlot(PrepassDrawFlag a_flag) noexcept
 		{
@@ -215,7 +220,7 @@ namespace cs::engine
 			}
 		}
 
-		// A baked record binds its own blend state, so the claim needs the draw immediate.
+		// A baked record binds its own blend state, so keep the draw immediate.
 		void ResolveBlendedClass(const PrepassRecord& a_record, PrepassLaneRequest& a_request) noexcept
 		{
 			if (a_request.path == PrepassBakePath::kCommandBuffer) {
@@ -341,10 +346,18 @@ namespace cs::engine
 					func(a_self, a_pass);
 				}
 				BindRecordTextures(request);
+				const auto* displacement = request.textures[static_cast<std::size_t>(PrepassRecordTexture::kDisplacement)];
+				g_drawRecord = { request.payload.recordId, displacement ? reinterpret_cast<ID3D11ShaderResourceView*>(displacement->srView) : nullptr };
 			}
 
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		// Baked draws run no geometry setup, so nothing may outlive its draw.
+		void ClearDrawRecord(RE::BSShader*, RE::BSRenderPass*) noexcept
+		{
+			g_drawRecord = {};
+		}
 
 		void WriteImmediateLane(const RE::BSGraphics::ConstantGroup* a_group) noexcept
 		{
@@ -469,21 +482,24 @@ namespace cs::engine
 		return true;
 	}
 
-	bool PrepassDrawContext::InWorldPrepass() const noexcept
+	bool PrepassDrawContext::HasExtraTargets() const noexcept
 	{
-		return path == PrepassBakePath::kCommandBuffer || g_inWorldPrepass.load(std::memory_order_relaxed);
+		return path == PrepassBakePath::kCommandBuffer || PrepassTargetsOpen();
 	}
 
 	bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier)
 	{
-		static const bool tracked =
-			RegisterPreDeferredPrePass([] { g_inWorldPrepass.store(true, std::memory_order_relaxed); }) &&
-			RegisterPostDeferredPrePass([] { g_inWorldPrepass.store(false, std::memory_order_relaxed); });
-		if (!tracked || !InstallLaneHooks() || !a_classifier || g_recordClassifier.classify)
+		if (!InstallLaneHooks() || !a_classifier || g_recordClassifier.classify)
 			return false;
 		g_recordClassifier = { a_classifier, &a_owner };
+		ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { nullptr, &ClearDrawRecord });
 		g_prepassLaneActive = true;
 		return true;
+	}
+
+	PrepassDrawRecord GetPrepassDrawRecord() noexcept
+	{
+		return g_drawRecord;
 	}
 
 	PrepassLaneStats GetPrepassLaneStats() noexcept

@@ -1,6 +1,7 @@
 #include "TextureSetHooks.h"
 
 #include "Format/PbrJson.h"
+#include "MaterialFile.h"
 #include "MaterialLoadHooks.h"
 #include "MaterialRegistry.h"
 #include "Render/HookRegistry.h"
@@ -8,7 +9,6 @@
 
 #include "RE/B/BGSTextureSet.h"
 #include "RE/B/BSResource.h"
-#include "RE/B/BSResource_Stream.h"
 
 #include <array>
 #include <atomic>
@@ -24,7 +24,6 @@ namespace cs::features::true_pbr
 	namespace
 	{
 		using Slot = RE::BSShaderProperty::TextureTypeEnum;
-		using RE::BSResource::ErrorCode;
 
 		std::atomic<std::size_t> g_probed{ 0 };
 		std::atomic<std::size_t> g_associated{ 0 };
@@ -97,26 +96,7 @@ namespace cs::features::true_pbr
 			return name ? Records().Find(*name) : nullptr;
 		}
 
-		// nullopt when no file exists; DecodeResult carries read failures.
-		std::optional<DecodeResult> ReadFile(const char* a_path, const PbrMaterial& a_seed)
-		{
-			RE::BSTSmartPointer<RE::BSResource::Stream> stream;
-			if (RE::BSResource::GetOrCreateStream(a_path, stream) != ErrorCode::kNone || !stream)
-				return std::nullopt;
-			if (stream->DoOpen() != ErrorCode::kNone)
-				return std::unexpected(std::string("the file cannot be opened"));
-			std::string text(stream->totalSize, '\0');
-			std::uint64_t read = 0;
-			const auto error = stream->DoRead(text.data(), text.size(), read);
-			stream->DoClose();
-			if (error != ErrorCode::kNone || read != text.size())
-				return std::unexpected(std::string("the file cannot be read"));
-			if (auto decoded = DecodeJsonMaterial(text, a_seed))
-				return std::move(*decoded);
-			return std::unexpected(std::string("the file has no TruePBR object"));
-		}
-
-		// Fork 6A: textures the file omits come from the set's own slots.
+		// Textures the file omits come from the set's own slots.
 		PbrMaterial Seed(RE::BGSTextureSet& a_set)
 		{
 			PbrMaterial seed;
@@ -136,8 +116,15 @@ namespace cs::features::true_pbr
 			if (editorID.empty())
 				return nullptr;
 			const auto path = std::format("Data\\Materials\\PBRTextureSets\\{}.bgsm", editorID);
-			auto decoded = ReadFile(path.c_str(), Seed(a_set));
-			return decoded ? IngestDecoded(*CanonicalName(path), std::move(*decoded)) : nullptr;
+			const auto text = ReadMaterialFile(path);
+			if (!text)
+				return nullptr;
+			DecodeResult result = std::unexpected(std::string("the file has no TruePBR object"));
+			if (!*text)
+				result = std::unexpected(text->error());
+			else if (auto decoded = DecodeJsonMaterial(**text, Seed(a_set)))
+				result = std::move(*decoded);
+			return IngestDecoded(*CanonicalName(path), std::move(result));
 		}
 
 		struct BGSTextureSet_GetTexturesFromMaterial

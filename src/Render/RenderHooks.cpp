@@ -47,6 +47,7 @@ namespace cs::engine
 
 		bool EnsureDeferredPrePassInstalled();
 		bool EnsureDeferredDecalsInstalled();
+		bool EnsureInterfacePrepassInstalled();
 		bool EnsureDeferredLightsImplInstalled();
 		bool EnsureDeferredCompositeInstalled();
 		bool EnsureForwardSkyInstalled();
@@ -75,6 +76,8 @@ namespace cs::engine
 		HookPoint g_preDeferredPrePass{ "PreDeferredPrePass", {}, EnsureDeferredPrePassInstalled };
 		HookPoint g_preDeferredDecals{ "PreDeferredDecals", {}, EnsureDeferredDecalsInstalled };
 		HookPoint g_postDeferredDecals{ "PostDeferredDecals", {}, EnsureDeferredDecalsInstalled };
+		HookPoint g_preInterfacePrepass{ "PreInterfacePrepass", {}, EnsureInterfacePrepassInstalled };
+		HookPoint g_postInterfacePrepass{ "PostInterfacePrepass", {}, EnsureInterfacePrepassInstalled };
 		HookPoint g_preDeferredLightsImpl{ "PreDeferredLightsImpl", {}, EnsureDeferredLightsImplInstalled };
 		HookPoint g_postDeferredLightsImpl{ "PostDeferredLightsImpl", {}, EnsureDeferredLightsImplInstalled };
 		HookPoint g_preDeferredComposite{ "PreDeferredComposite", {}, EnsureDeferredCompositeInstalled };
@@ -136,6 +139,7 @@ namespace cs::engine
 		bool g_prepassHoldInstalled = false;
 		bool g_zPrepassDrawInstalled = false;
 		bool g_insideWorldPrepassBatch = false;
+		bool g_interfacePrepassInstalled = false;
 		bool g_lightsImplInstalled = false;
 		bool g_compositeInstalled = false;
 		bool g_deferredDrawAnchorInstalled = false;
@@ -254,6 +258,27 @@ namespace cs::engine
 				Dispatch(g_preDeferredDecals, "Deferred decals pre");
 				func();
 				Dispatch(g_postDeferredDecals, "Deferred decals post");
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// Opaque decals open the Interface3D prepass; blended decals close it.
+		struct InterfaceOpaqueDecals_Hook
+		{
+			static void thunk(RE::BSShaderAccumulator* a_accumulator)
+			{
+				Dispatch(g_preInterfacePrepass, "Interface prepass pre");
+				func(a_accumulator);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		struct InterfaceBlendedDecals_Hook
+		{
+			static void thunk(RE::BSShaderAccumulator* a_accumulator)
+			{
+				func(a_accumulator);
+				Dispatch(g_postInterfacePrepass, "Interface prepass post");
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -741,6 +766,25 @@ namespace cs::engine
 				g_decalsInstalled, RE::ID::DrawWorld::DeferredDecals, "DrawWorld::DeferredDecals");
 		}
 
+		bool EnsureInterfacePrepassInstalled()
+		{
+			constexpr std::array kAnchors{
+				CallSiteAnchor{
+					.name = "RenderSceneDeferred -> BSShaderAccumulator::RenderOpaqueDecals",
+					.function = RE::ID::BSShaderUtil::RenderSceneDeferred,
+					.offset = { 0x115, 0x120, 0x120 },
+					.target = RE::ID::BSShaderAccumulator::RenderOpaqueDecals },
+				CallSiteAnchor{
+					.name = "RenderSceneDeferred -> BSShaderAccumulator::RenderBlendedDecals",
+					.function = RE::ID::BSShaderUtil::RenderSceneDeferred,
+					.offset = { 0x159, 0x1CE, 0x1CE },
+					.target = RE::ID::BSShaderAccumulator::RenderBlendedDecals }
+			};
+			return EnsureInstalled(g_interfacePrepassInstalled, "Interface3D deferred prepass", [&] {
+				return InstallCallSiteHooks<InterfaceOpaqueDecals_Hook, InterfaceBlendedDecals_Hook>(kAnchors);
+			});
+		}
+
 		bool EnsureDeferredCompositeInstalled()
 		{
 			return EnsureDetourInstalled<DeferredComposite_Hook>(
@@ -995,6 +1039,8 @@ namespace cs::engine
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredPrePass, g_preDeferredPrePass)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredDecals, g_preDeferredDecals)
 	CS_DEFINE_RENDER_HOOK(RegisterPostDeferredDecals, g_postDeferredDecals)
+	CS_DEFINE_RENDER_HOOK(RegisterPreInterfacePrepass, g_preInterfacePrepass)
+	CS_DEFINE_RENDER_HOOK(RegisterPostInterfacePrepass, g_postInterfacePrepass)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredLightsImpl, g_preDeferredLightsImpl)
 	CS_DEFINE_RENDER_HOOK(RegisterPostDeferredLightsImpl, g_postDeferredLightsImpl)
 	CS_DEFINE_RENDER_HOOK(RegisterPreDeferredComposite, g_preDeferredComposite)

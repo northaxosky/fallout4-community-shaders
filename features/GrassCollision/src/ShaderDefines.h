@@ -8,7 +8,7 @@ namespace cs::features::grass_collision_shader
 		"GRASS_COLLISION",
 		{ engine::ShaderInjectionTarget::kDeferredPrepass },
 		{},
-		engine::ShaderInjectionTarget::kCount,
+		{},
 		engine::ShaderStageBit(engine::ShaderStage::kVertex)
 	};
 

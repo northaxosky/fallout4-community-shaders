@@ -4,12 +4,13 @@
 
 namespace cs::features::true_pbr
 {
-	void LoadNotices::Reject(std::string_view a_name, std::string a_reason)
+	bool LoadNotices::Reject(std::string_view a_name, std::string_view a_reason)
 	{
 		std::scoped_lock lock(_lock);
 		_last = std::format("{}: {}", a_name, a_reason);
-		_rejectedNames.emplace(a_name);
+		const bool first = _rejectedNames.emplace(a_name).second;
 		_rejected.store(_rejectedNames.size(), std::memory_order_relaxed);
+		return first;
 	}
 
 	bool LoadNotices::Warn(std::string_view a_name, std::string_view a_reason)

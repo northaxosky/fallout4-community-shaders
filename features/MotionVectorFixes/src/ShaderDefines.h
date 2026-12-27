@@ -8,7 +8,7 @@ namespace cs::features::motion_vector_fixes_shader
 		"MOTION_VECTOR_FIXES",
 		{ engine::ShaderInjectionTarget::kDeferredPrepass },
 		{},
-		engine::ShaderInjectionTarget::kCount,
+		{},
 		engine::ShaderStageBit(engine::ShaderStage::kVertex)
 	};
 

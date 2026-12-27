@@ -15,6 +15,6 @@ namespace cs::features::true_pbr
 
 	void WriteTextureNames(RE::BSShaderTextureSet& a_set, const PbrMaterial& a_material);
 
-	// The inverse for the fields ShaderDataSwap writes; the rest keep PbrMaterial's defaults.
+	// Reads back only the fields ShaderDataSwap writes.
 	[[nodiscard]] PbrMaterial VanillaValues(const RE::BSShaderData& a_data);
 }

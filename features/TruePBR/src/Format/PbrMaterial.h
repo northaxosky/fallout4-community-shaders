@@ -35,6 +35,7 @@ namespace cs::features::true_pbr
 		bool refractionFalloff = false;
 		float refractionPower = 0.0f;
 		bool modelSpaceNormals = false;
+		bool tree = false;
 		bool emitEnabled = false;
 		std::array<float, 3> emittanceColor{};
 		float emittanceMult = 1.0f;
@@ -43,7 +44,6 @@ namespace cs::features::true_pbr
 		std::uint32_t version = kVersion;
 		std::uint32_t featureFlags = 0;
 		PbrParameters parameters = DefaultParameters();
-		bool fuzzRoughnessTexture = false;  // fuzz roughness from the displacement green channel
 
 		[[nodiscard]] const std::string& Texture(PbrTexture a_slot) const noexcept
 		{

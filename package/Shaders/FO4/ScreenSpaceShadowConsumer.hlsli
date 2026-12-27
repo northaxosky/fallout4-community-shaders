@@ -5,22 +5,26 @@
 #include "FO4/FO4ShaderData.hlsli"
 #include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
 
-float2 FO4ScreenSpaceShadowVisibility(float3 position, float rawDepth)
+// FO4: SSS toggles live; first person is gated to match its forward lighting.
+bool FO4ScreenSpaceShadowApplies(float rawDepth)
 {
-	// FO4: SSS toggles live, so a disabled mask is not read.
-	[branch] if (FO4SharedData::EnabledScreenSpaceShadows == 0) return 1.0.xx;
-	// FO4: gate deferred first-person receivers to match forward-lit first person.
-	return !FO4Depth::IsFirstPerson(rawDepth) ? ScreenSpaceShadows::GetScreenSpaceShadows(position, 0.0.xx, 0.0) : 1.0.xx;
+	return FO4SharedData::EnabledScreenSpaceShadows != 0 && !FO4Depth::IsFirstPerson(rawDepth);
 }
 
-float FO4DirectionalScreenSpaceShadow(float3 position, float rawDepth, float lightAngle = 1.0)
+// Lighting.hlsl:2975-2978: x scales the direct shadow, y transmitted light.
+float2 FO4SurfaceContactShadow(float3 position, float rawDepth, float lightAngle)
 {
-	return lightAngle >= 0.0 ? FO4ScreenSpaceShadowVisibility(position, rawDepth).x : 1.0;
+	[branch] if (!FO4ScreenSpaceShadowApplies(rawDepth)) return 1.0.xx;
+	const float2 visibility = ScreenSpaceShadows::GetScreenSpaceShadows(position, 0.0.xx, 0.0);
+	return lightAngle >= 0.0 ? visibility.xx : float2(1.0, visibility.y);
 }
 
-float FO4BackTransmissionScreenSpaceShadow(float3 position, float rawDepth, float lightAngle)
+// Lighting.hlsl:2961-2972: the visible face decides, not the bent normal.
+float2 FO4ThinSurfaceContactShadow(float3 position, float rawDepth, float faceLightAngle)
 {
-	// FO4: the native shared shadow term already applies front-facing visibility.
-	return lightAngle < 0.0 ? FO4ScreenSpaceShadowVisibility(position, rawDepth).y : 1.0;
+	[branch] if (!FO4ScreenSpaceShadowApplies(rawDepth)) return 1.0.xx;
+	const float2 visibility = ScreenSpaceShadows::GetScreenSpaceShadows(position, 0.0.xx, 0.0);
+	return float2(ScreenSpaceShadows::GetThinSurfaceScreenSpaceShadow(position, 0.0.xx, 0.0, faceLightAngle),
+		faceLightAngle >= 0.0 ? visibility.x : visibility.y);
 }
 #endif

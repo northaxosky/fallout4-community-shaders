@@ -29,9 +29,8 @@ namespace cs::features::true_pbr
 
 		void Reject(const std::string& a_name, const std::string& a_reason)
 		{
-			Notices().Reject(a_name, a_reason);
-			CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, a_name,
-				"TruePBR material '{}' is not applied: {}", a_name, a_reason);
+			if (Notices().Reject(a_name, a_reason))
+				L->warn("TruePBR material '{}' is not applied: {}", a_name, a_reason);
 		}
 
 		// Mesh tail: only a lighting texture set can take the swap.
@@ -41,8 +40,8 @@ namespace cs::features::true_pbr
 				Reject(a_name, "the vanilla keys give no texture set");
 				return;
 			}
-			if (a_data.skinTint || a_data.facegen || a_data.hair) {
-				Reject(a_name, "the vanilla keys make it skin tint, facegen or hair, which this version does not swap");
+			if (a_data.skinTint || a_data.facegen) {
+				Reject(a_name, "the vanilla keys make it skin tint or facegen, which stay vanilla");
 				return;
 			}
 			if (const auto* record = IngestDecoded(a_name, std::move(a_decoded)))

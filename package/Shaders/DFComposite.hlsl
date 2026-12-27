@@ -400,6 +400,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float glossFactor = yTripled * roughFactor;
 	float4 matRaw = g_tGbufferMaterial.SampleLevel(g_sGbufferMaterial, uv, 0);
 	float matSliceFloat = matRaw.y;
+	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(shadingData.z, matSliceFloat);
 	float matGlossOrSpec = matRaw.z;
 	float glossSquaredScaled = matGlossOrSpec * matGlossOrSpec * 50.0;
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
@@ -448,6 +449,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float2 uvClamped = min(uv, VPOSOffset_row5.xy);
 #	endif
 	float4 litRaw = g_tLitScene.Sample(g_sLitScene, uvClamped);
+	FO4_TRUE_PBR_SCREEN_REFLECTION(shadingData.z, matRaw.x, litRaw, SSLRParams1.z);
 	litRaw.xyz = FO4Wetness::ScreenReflection(litRaw.xyz, SSLRParams0.x, ambientPairSum, matRaw.x);
 	float litAlpha = min(litRaw.w * SSLRParams1.z, 1.0);
 	float3 iblLitBlend = lerp(iblColor,
@@ -749,6 +751,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 	float4 material =
 		g_tGbufferMaterial.SampleLevel(g_sGbufferMaterial, uv, 0);
+	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(shadingData.z, material.y);
 	bool hasIbl = material.y > (0.5 / 255.0);
 	float3 iblColor = float3(0.0, 0.0, 0.0);
 	if (hasIbl) {
@@ -877,6 +880,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float2 litSceneUv = min(uv, SunColor_row3.xy);
 		float4 litScene = g_tLitScene.Sample(g_sLitScene, litSceneUv);
 #	endif
+		FO4_TRUE_PBR_SCREEN_REFLECTION(shadingData.z, material.x, litScene, SSLRParams1.z);
 		litScene.xyz = FO4Wetness::ScreenReflection(litScene.xyz, SSLRParams0.x, ambientPair, material.x);
 		float litAlpha = min(litScene.w * SSLRParams1.z, 1.0);
 		float3 iblLitBlend = lerp(
@@ -908,7 +912,8 @@ PS_OUTPUT main(PS_INPUT input)
 
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
 		output.color.xyz = FO4Fog::Apply(fog, aoColor, positionView,
-			dot(ViewToWorld_row2, float4(positionView, 1.0)) + PosAdjust.z);
+			dot(ViewToWorld_row2, float4(positionView, 1.0)) + PosAdjust.z,
+			FO4_TRUE_PBR_PIXEL(input.position.xy));
 		output.color.w = 1.0;
 	} else {
 		output.color = float4(0.0, 0.0, 0.0, 0.0);
@@ -1190,6 +1195,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	endif
 
 	float3 environment = 0.0;
+	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(surface.z, material.x);
 	if (material.x > 0.0019607844296842813) {
 		float2 encodedNormal = FO4GBuffer::UnpackSphereMapXY(normalTexture.SampleLevel(normalSampler, coordinate, 0.0).xy);
 		float normalLengthSquared = dot(encodedNormal, encodedNormal);
@@ -1285,7 +1291,8 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenSetup[1], screenSetup[2]);
 		output = float4(FO4Fog::Apply(fog, color, viewPosition,
-							dot(ViewToWorld[2], float4(viewPosition, 1.0)) + PosAdjust.z),
+							dot(ViewToWorld[2], float4(viewPosition, 1.0)) + PosAdjust.z,
+							FO4_TRUE_PBR_PIXEL(position.xy)),
 			1.0);
 	} else {
 		output = 0.0;
@@ -1421,6 +1428,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 
 	float4 paramSample = TexParam.SampleLevel(SampParam, uv, 0);
 	float2 prm = paramSample.yz;
+	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(surf.z, prm.x);
 
 	float3 cube = 0.0;
 	if (prm.x > 0.5 / 255.0) {
@@ -1500,7 +1508,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 
 		pos.w = 1.0;
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(SunDirection, SunColor_row0);
-		result = float4(FO4Fog::Apply(fog, col, pos.xyz, dot(ViewToWorld[2], pos) + PosAdjust.z), 0.5);
+		result = float4(FO4Fog::Apply(fog, col, pos.xyz, dot(ViewToWorld[2], pos) + PosAdjust.z, FO4_TRUE_PBR_PIXEL(svpos.xy)), 0.5);
 	} else {
 		result = float4(0.0, 0.0, 0.0, 0.0);
 	}
@@ -2062,7 +2070,7 @@ PS_OUTPUT main(PS_INPUT input)
 			g_tSecondaryColor.Sample(g_sSecondaryColor, uv).w);
 #		endif
 #	endif
-		float3 selectedFog = FO4Fog::Desaturate(fog, fogged, ambientWeighted);
+		float3 selectedFog = FO4Fog::Desaturate(fog, fogged, ambientWeighted, FO4_TRUE_PBR_PIXEL(input.position.xy));
 		float fogMixFactor = fogged.amount;
 
 #	if COMPOSITE_SCENE_BLEND
@@ -2412,6 +2420,7 @@ float4 main(PSInput input) : SV_Target0
 #	if COMPOSITE_MATERIAL_EXCLUSION
 	float4 materialSample = materialTexture.SampleLevel(materialSampler, uv, 0.0);
 	float2 material = materialSample.yz;
+	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, material.x);
 	float3 probeColor = 0.0;
 	if (material.x > (0.5 / 255.0)) {
 		float2 encodedNormal =
@@ -2518,6 +2527,7 @@ float4 main(PSInput input) : SV_Target0
 	material = materialSample.yz;
 	float specularScale = material.y * material.y * 50.0;
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, specularScale);
+	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, material.x);
 	FO4_HAIR_NO_REFLECTION(typeData.z, specularScale);
 	if (material.x > (0.5 / 255.0)) {
 		float2 encodedNormal =
@@ -2609,7 +2619,7 @@ float4 main(PSInput input) : SV_Target0
 #	if COMPOSITE_FOG_STACK
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenData[1], screenData[2]);
 		color = FO4Fog::Apply(fog, color, worldPosition,
-			dot(ViewToWorld[2], float4(worldPosition, 1.0)) + PosAdjust.z);
+			dot(ViewToWorld[2], float4(worldPosition, 1.0)) + PosAdjust.z, FO4_TRUE_PBR_PIXEL(input.position.xy));
 #	endif
 
 #	ifdef COMPOSITE_ALPHA_ONE
@@ -3142,7 +3152,8 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 
 		const FO4Fog::Params fog = FO4_FOG_PARAMS(screenData[1], screenData[2]);
 		result = float4(FO4Fog::Apply(fog, composite, reconstructed.xyz,
-							dot(ViewToWorld[2], float4(reconstructed.xyz, 1.0)) + PosAdjust.z),
+							dot(ViewToWorld[2], float4(reconstructed.xyz, 1.0)) + PosAdjust.z,
+							FO4_TRUE_PBR_PIXEL(position.xy)),
 			0.5);
 	} else {
 		result = float4(0.0, 0.0, 0.0, 0.0);
@@ -3269,6 +3280,7 @@ struct PS_OUTPUT
 	float4 material: SV_Target2;
 	float4 auxiliary: SV_Target3;
 #	if defined(FO4_TRUE_PBR)
+	float4 emissive: SV_Target4;
 	float4 aux: SV_Target6;
 	float4 f0: SV_Target7;
 #	endif
@@ -3278,6 +3290,8 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT output;
 #	if defined(FO4_TRUE_PBR)
+	// White at zero coverage keeps the emission beneath, multiplied or blended.
+	output.emissive = float4(1.0, 1.0, 1.0, 0.0);
 	// Debug returns write zero coverage, keeping the material beneath.
 	output.aux = 0.0;
 	output.f0 = 0.0;
@@ -3466,8 +3480,14 @@ PS_OUTPUT main(PS_INPUT input)
 #	else
 	float strength = cb2[3].x;
 #	endif
-	FO4Wetness::Decal decal = FO4Wetness::ResolveProjectedDecal(strength, auxiliary, alpha, output.material.x,
-		geometricNormal, projectionDirection, dot(mappedNormal, viewDirection), input.position.xy);
+	FO4Wetness::Decal decal = (FO4Wetness::Decal)0;
+	output.material.x = 0.0;
+#	if defined(FO4_TRUE_PBR)
+	// A PBR group's t12 holds RMAOS, not gloss and specular.
+	[branch] if (!TruePBRDecal::IsRecordGroup())
+#	endif
+		decal = FO4Wetness::ResolveProjectedDecal(strength, auxiliary, alpha, output.material.x,
+			geometricNormal, projectionDirection, dot(mappedNormal, viewDirection), input.position.xy);
 	output.material.z = decal.strength;
 	output.material.w = saturate(cb2[3].y) * decal.ownership;
 	output.color = float4(decalColor.xyz, alpha);
@@ -3476,15 +3496,15 @@ PS_OUTPUT main(PS_INPUT input)
 	output.auxiliary = float4(auxiliary, 0.0, alpha);
 #	if defined(FO4_TRUE_PBR)
 #		if WAVE5B_RECORD_NORMAL_HAS_MATERIAL_FADE
-	// FO4: the prepass wetness rule; the native fade marks a wet technique.
-	const float pbrWetness = disableMaterialFade ? 0.0 : saturate(WorldWetnessAndRainTransition.x);
+	// FO4: the native fade marks a wet technique.
+	const float pbrWetness = disableMaterialFade ? 0.0 : saturate(FO4Wetness::DecalWetness(WorldWetnessAndRainTransition.x, reconstructedPosition.xyz, recordNormal));
 #		else
 	const float pbrWetness = 0.0;
 #		endif
 	// FO4: a PBR group's t12 holds the record's RMAOS.
 	const float4 pbrRmaos = g_tDecalAux.SampleLevel(g_sDecalAux, projectedPosition.xy, decalLod);
-	TruePBRDecal::Shade(input.position.xy, decalColor.xyz, pbrRmaos, alpha, pbrWetness, 1.0,
-		output.color, output.normal, output.material, output.auxiliary, output.aux, output.f0);
+	TruePBRDecal::Shade(input.position.xy, projectedPosition.xy, decalLod, decalColor.xyz, pbrRmaos, alpha, pbrWetness * pbrWetness, 1.0,
+		output.color, output.normal, output.material, output.auxiliary, output.emissive, output.aux, output.f0);
 #	endif
 	return output;
 }
@@ -3608,6 +3628,7 @@ struct PS_OUTPUT
 	float4 material: SV_Target2;
 	float4 auxiliary: SV_Target3;
 #	if defined(FO4_TRUE_PBR)
+	float4 emissive: SV_Target4;
 	float4 aux: SV_Target6;
 	float4 f0: SV_Target7;
 #	endif
@@ -3617,6 +3638,8 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT output;
 #	if defined(FO4_TRUE_PBR)
+	// White at zero coverage keeps the emission beneath, multiplied or blended.
+	output.emissive = float4(1.0, 1.0, 1.0, 0.0);
 	// Debug returns write zero coverage, keeping the material beneath.
 	output.aux = 0.0;
 	output.f0 = 0.0;
@@ -3837,8 +3860,14 @@ PS_OUTPUT main(PS_INPUT input)
 #	else
 	float strength = cb2[3].x;
 #	endif
-	FO4Wetness::Decal decal = FO4Wetness::ResolveProjectedDecal(strength, auxiliary, alpha, output.material.x,
-		geometricNormal, projectionDirection, dot(mappedNormal, viewDirection), input.position.xy);
+	FO4Wetness::Decal decal = (FO4Wetness::Decal)0;
+	output.material.x = 0.0;
+#	if defined(FO4_TRUE_PBR)
+	// A PBR group's t12 holds RMAOS, not gloss and specular.
+	[branch] if (!TruePBRDecal::IsRecordGroup())
+#	endif
+		decal = FO4Wetness::ResolveProjectedDecal(strength, auxiliary, alpha, output.material.x,
+			geometricNormal, projectionDirection, dot(mappedNormal, viewDirection), input.position.xy);
 	output.material.z = decal.strength;
 	output.material.w = saturate(cb2[3].y) * decal.ownership;
 #	if WAVE5B_SURFACE_CONTACT_HAS_T2
@@ -3851,8 +3880,8 @@ PS_OUTPUT main(PS_INPUT input)
 	output.auxiliary = float4(auxiliary, 0.0, alpha);
 #	if defined(FO4_TRUE_PBR)
 #		if WAVE5B_SURFACE_CONTACT_HAS_MATERIAL_FADE
-	// FO4: the prepass wetness rule; the native fade marks a wet technique.
-	const float pbrWetness = disableMaterialFade ? 0.0 : saturate(WorldWetnessAndRainTransition.x);
+	// FO4: the native fade marks a wet technique.
+	const float pbrWetness = disableMaterialFade ? 0.0 : saturate(FO4Wetness::DecalWetness(WorldWetnessAndRainTransition.x, reconstructedPosition.xyz, recordNormal));
 #		else
 	const float pbrWetness = 0.0;
 #		endif
@@ -3863,8 +3892,8 @@ PS_OUTPUT main(PS_INPUT input)
 #		endif
 	// FO4: a PBR group's t12 holds the record's RMAOS.
 	const float4 pbrRmaos = g_tDecalAux.SampleLevel(g_sDecalAux, projectedPosition.xy, decalLod);
-	TruePBRDecal::Shade(input.position.xy, decalColor.xyz, pbrRmaos, alpha, pbrWetness, pbrShade,
-		output.color, output.normal, output.material, output.auxiliary, output.aux, output.f0);
+	TruePBRDecal::Shade(input.position.xy, projectedPosition.xy, decalLod, decalColor.xyz, pbrRmaos, alpha, pbrWetness * pbrWetness, pbrShade,
+		output.color, output.normal, output.material, output.auxiliary, output.emissive, output.aux, output.f0);
 #	endif
 	return output;
 }
