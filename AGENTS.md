@@ -60,18 +60,17 @@ xmake test -g shaders -j 1 --output-on-failure
 - Warnings are errors (`/W4 /WX`).
 - Format only touched files with `pwsh scripts\format.ps1 -Path <files>` or `-Changed`. A full run
   takes about 30 minutes.
-- Tests stay out of the edit-build loop. Before a commit, run only the suites the change can break.
+- Only run tests that use the files you touched. `xmake.lua` and the includes in `tests\` show
+  which. Most C++ has none, so building the plugin is enough. CI runs everything.
 
   | Change | Suites |
   |---|---|
-  | C++ | `xmake test -g unit` |
   | Injected shader | `StockShaderIdentityTests/FeatureShaderCompileAE`, `StockShaderIdentityTests/FeatureShaderIsolatedAE`, `StockShaderIdentityTests/FeatureShaderCompileOG` |
   | Runtime-compiled shader | `RuntimeShaderTests/RuntimeShaderCompile` |
   | Shader recipe, cache or stock-table C++ | Shader build and test commands above |
 
 - For one suite, use `xmake test --output-on-failure FeatureConfigTests/FeatureConfig`.
   Suite names must match exactly. A wrong name runs zero tests and reports a pass.
-- Run both test groups as above once on the final tree before a push. CI repeats them.
 - Always pass `--output-on-failure`. Without it xmake discards the failure output.
 
 [upstream]: https://github.com/community-shaders/skyrim-community-shaders
