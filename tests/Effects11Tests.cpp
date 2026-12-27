@@ -12,6 +12,7 @@
 #include "SceneHandoff.h"
 #include "SettingManager.h"
 #include "TextureManager.h"
+#include "Utils/CSBuffer.h"
 #include "Utils/FileSystem.h"
 #include "WeatherManager.h"
 #include "WorldSettings.h"
@@ -977,6 +978,61 @@ technique11 PostProcess2 { PASS(VerifyOriginal) }
 
 		RemovePreset("LightWeather");
 		ResetWorld();
+	}
+
+	void TestBufferUploads()
+	{
+		using cs::buffer::ConstantBuffer;
+		using cs::buffer::ConstantBufferDesc;
+		const auto rejected = [](auto a_call) {
+			try {
+				a_call();
+			} catch (const DX::com_exception&) {
+				return true;
+			}
+			return false;
+		};
+		CHECK(rejected([] { std::ignore = ConstantBufferDesc(0, false); }));
+		CHECK(rejected([] { std::ignore = ConstantBufferDesc(17, false); }));
+
+		// The batch renderer uploads one float4 for draws and seven for culling.
+		auto& world = GetWorld();
+		std::array<std::uint32_t, 33> data{};
+		for (std::uint32_t i = 0; i < data.size(); ++i)
+			data[i] = 0x01234567u + i;
+
+		for (const auto size : { 16u, 112u }) {
+			const auto desc = ConstantBufferDesc(size, false);
+			CHECK(desc.ByteWidth == size);
+			if (desc.ByteWidth != size)
+				continue;
+
+			const auto checkUpload = [&](ConstantBuffer& a_buffer) {
+				a_buffer.Update(data.data(), size);
+				D3D11_BUFFER_DESC staging{};
+				a_buffer.CB()->GetDesc(&staging);
+				staging.Usage = D3D11_USAGE_STAGING;
+				staging.BindFlags = 0;
+				staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+				winrt::com_ptr<ID3D11Buffer> readback;
+				DX::ThrowIfFailed(world.device->CreateBuffer(&staging, nullptr, readback.put()));
+				world.context->CopyResource(readback.get(), a_buffer.CB());
+				D3D11_MAPPED_SUBRESOURCE mapped{};
+				DX::ThrowIfFailed(world.context->Map(readback.get(), 0, D3D11_MAP_READ, 0, &mapped));
+				CHECK(std::memcmp(mapped.pData, data.data(), size) == 0);
+				world.context->Unmap(readback.get(), 0);
+			};
+			ConstantBuffer fixed(desc);
+			checkUpload(fixed);
+			CHECK(rejected([&] { fixed.Update(data.data(), size - 4); }));
+			CHECK(rejected([&] { fixed.Update(data.data(), size + 4); }));
+
+			const auto padded = ConstantBufferDesc(size);
+			CHECK(padded.ByteWidth == (size == 16 ? 64u : 128u));
+			ConstantBuffer dynamic(padded);
+			checkUpload(dynamic);
+			CHECK(rejected([&] { dynamic.Update(data.data(), padded.ByteWidth + 4); }));
+		}
 	}
 
 	void TestPresetClock()
@@ -4202,6 +4258,7 @@ int main(int a_argc, char** a_argv)
 		{ "synthetic", [] { TestSynthetic(); } },
 		{ "pass outputs", [] { TestPassOutputs(); } },
 		{ "weather list", [] { TestWeatherList(); } },
+		{ "constant buffer uploads", [] { TestBufferUploads(); } },
 		{ "preset clock", [] { TestPresetClock(); } },
 		{ "tonemap inputs", [] { TestTonemapInputs(); } },
 		{ "depth and cursor", [] { TestDepthAndCursor(); } },
