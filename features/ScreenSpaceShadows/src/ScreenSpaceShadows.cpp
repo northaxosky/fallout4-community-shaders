@@ -586,12 +586,6 @@ namespace cs::features
 							cb.DynamicRes[0] = resolution.widthRatio;
 							cb.DynamicRes[1] = resolution.heightRatio;
 							cb.settings = _settings;
-							if (Lighting().shadows.value_or(false)) {
-								// Bend centres the shadow on the depth bias. Cover the
-								// full slab on either side and keep the original edge slope.
-								cb.settings.SurfaceThickness *= 2.0f;
-								cb.settings.ShadowContrast *= 2.0f;
-							}
 							_raymarchCB->Update(cb);
 							context->Dispatch(
 								static_cast<UINT>(dispatch.WaveCount[0]),
