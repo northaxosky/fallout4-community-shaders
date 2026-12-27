@@ -59,6 +59,7 @@ namespace cs::features
 		[[nodiscard]] const buffer::Texture2D* ComposeCapture(bool a_hdr, ID3D11ShaderResourceView* a_scene = nullptr);
 		// The drawn frame with the interface seed undone; null when it has none.
 		[[nodiscard]] const buffer::Texture2D* UnseedFrame();
+		void ReleaseCapture() noexcept { _capture = {}; }
 
 	private:
 		HDRDisplay() = default;

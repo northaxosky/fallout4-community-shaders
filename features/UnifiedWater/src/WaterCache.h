@@ -36,11 +36,10 @@ namespace cs::features::unified_water
 			std::uint32_t failed;
 			bool active;
 		};
-		void LoadOrGenerateCaches(bool a_changed);
+		void LoadOrGenerateCaches();
 		InstructionResult GetInstructions(const RE::TESWorldSpace* a_world, std::uint32_t a_level, std::int32_t a_x, std::int32_t a_y) const;
 		Progress GetProgress() const noexcept;
 		bool IsReady() const noexcept { return _ready.load(std::memory_order_acquire); }
-		static bool LoadOrderChanged();
 		static void ScheduleRegeneration();
 
 	private:
@@ -54,6 +53,8 @@ namespace cs::features::unified_water
 		};
 		using CacheMap = std::unordered_map<std::string, std::shared_ptr<const RuntimeCache>>;
 		static std::filesystem::path Path();
+		static std::filesystem::path HashPath();
+		static std::uint64_t LoadOrderHash();
 		static std::vector<RE::TESWorldSpace*> GetValidWorldSpaces();
 		static const RE::TESWorldSpace* Root(const RE::TESWorldSpace* a_world);
 		static bool ReadCache(const std::string& a_name, Header& a_header, std::vector<Instruction>& a_instructions);

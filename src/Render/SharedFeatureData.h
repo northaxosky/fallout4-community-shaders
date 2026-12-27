@@ -54,6 +54,7 @@ namespace cs::render
 		float WallRainWetness, WallRainDarkening;
 		std::uint32_t EnableWallRain;
 		float WallRainTrailLength;
+		DirectX::XMFLOAT4 LoadedArea;
 	};
 	struct SkylightingSettings
 	{
@@ -91,7 +92,7 @@ namespace cs::render
 	};
 	struct TerrainVariationSettings
 	{
-		std::uint32_t enableLODTerrainTilingFix, enableMeshSupport, pad[2];
+		std::uint32_t enableMeshSupport, pad[3];
 	};
 	struct IBLSettings
 	{
@@ -199,7 +200,8 @@ namespace cs::render
 	{
 		DirectX::XMFLOAT4 skinParams, skinParams2, skinDetailParams, sssParams, fuzzParams, physicalParams, wetParams;
 	};
-	struct HorizonFixSettings
+	// Shared SharedData.hlsli declares Extended Horizon; FO4 zero-fills it.
+	struct ExtendedHorizonSettings
 	{
 		float farWaterDistance, pad[3];
 	};
@@ -218,7 +220,8 @@ namespace cs::render
 		float sunDiskCos;
 		DirectX::XMFLOAT3 secundaColor;
 		std::uint32_t enabled;
-		float pad, vanillaMix, zBottom, rPlanet, rAtmosphere;
+		std::uint32_t directionalLightEnabled;
+		float vanillaMix, zBottom, rPlanet, rAtmosphere;
 		DirectX::XMFLOAT3 groundAlbedo;
 		DirectX::XMFLOAT2 cloudShadowRemapRange;
 		float aerosolFalloff, aerosolPhaseG;
@@ -244,14 +247,21 @@ namespace cs::render
 		DirectX::XMFLOAT4 lightningPreparationPositionRadius, lightningPreparationControl, diskAngularRadius;
 		DirectX::XMFLOAT3 dirLightBodyDir;
 		std::uint32_t dirLightDiskIndex;
-		DirectX::XMFLOAT4 dirLightDisc, diskBillboardScale, moonDiscRadiance[2];
+		DirectX::XMFLOAT4 dirLightDisc, diskBillboardScale, moonDiscRadiance[2], dirLightDiskSinCos;
 	};
-	struct RainRefractionSettings
+	// Shared SharedData.hlsli declares Real Rain; FO4 zero-fills it.
+	struct RealRainSettings
 	{
 		std::uint32_t Enable;
-		float MotionStretch, MotionTransparency, pad0;
+		float MotionStretch, MotionTransparency, FallPhase;
 		DirectX::XMFLOAT4 TextureBounds;
-		float TextureRadiusScale[2], pad1[2];
+		float TextureRadiusScale[2], RainVisibility, ShellVisibility;
+		DirectX::XMFLOAT4 DropVelocity;
+		float RainRate, ShellDensity, Storminess, CurtainChance;
+		DirectX::XMFLOAT4 Gust, Wind, GustPush, WindSwing, CameraVelocity, MotionHistory, SkyUpper, SkyHorizon, CloudColor;
+		std::uint32_t LightCount;
+		float CurtainStrength, ShellOverlap, RainContrast;
+		DirectX::XMFLOAT4 ShellClasses[3], ShellRain, LightPosition[8], LightColor[8];
 	};
 	// Shared SharedData.hlsli declares Atmosphere and Fog; always zero-filled.
 	struct ViewAtmosphereSettings
@@ -273,9 +283,19 @@ namespace cs::render
 	struct ProceduralAuroraSettings
 	{
 		DirectX::XMFLOAT4 FringeColor, BodyColor, CrownColor;
-		float Brightness, Time, RayDetail, Softness, FoldStrength, RayStrength, Seed;
+		float Brightness, Time, Softness, RayStrength, Seed, CoronaAmount;
 		std::uint32_t Enabled;
-		float Atmosphere[3], CurtainSize, CurtainCount, BodyDisplayColor[3];
+		float pad0, Atmosphere[3], CurtainSize, CurtainCount, BodyDisplayColor[3];
+		DirectX::XMFLOAT4 RibbonMotion[7], CoronaMotion, SkyMotion;
+	};
+	// Shared SharedData.hlsli declares Atmospheric Optics; FO4 zero-fills it.
+	struct AtmosphericOpticsSettings
+	{
+		DirectX::XMFLOAT4 Crystals, Look;
+		float Time;
+		std::uint32_t Enabled;
+		float MoonLight[2];
+		DirectX::XMFLOAT4 Moons;
 	};
 
 	struct alignas(16) SharedFeatureDataCB
@@ -299,12 +319,13 @@ namespace cs::render
 		ExponentialHeightFogSettings exponentialHeightFogSettings{};
 		TruePBRSettings truePBRSettings{};
 		SkinData skinData{};
-		HorizonFixSettings horizonFixSettings{};
+		ExtendedHorizonSettings extendedHorizonSettings{};
 		PhysSkyData physSkyData{};
-		RainRefractionSettings rainRefractionSettings{};
+		RealRainSettings realRainSettings{};
 		ViewAtmosphereSettings viewAtmosphereSettings{};
 		ProceduralSunSettings proceduralSunSettings{};
 		ProceduralAuroraSettings proceduralAuroraSettings{};
+		AtmosphericOpticsSettings atmosphericOpticsSettings{};
 	};
 #define CS_FEATURE_LAYOUT(member, offset, size)                     \
 	static_assert(offsetof(SharedFeatureDataCB, member) == offset); \
@@ -314,26 +335,27 @@ namespace cs::render
 	CS_FEATURE_LAYOUT(cubemapCreatorSettings, 80, 32);
 	CS_FEATURE_LAYOUT(terraOccSettings, 112, 48);
 	CS_FEATURE_LAYOUT(lightLimitFixSettings, 160, 48);
-	CS_FEATURE_LAYOUT(wetnessEffectsSettings, 208, 224);
-	CS_FEATURE_LAYOUT(skylightingSettings, 432, 224);
-	CS_FEATURE_LAYOUT(cloudShadowsSettings, 656, 16);
-	CS_FEATURE_LAYOUT(lodBlendingSettings, 672, 32);
-	CS_FEATURE_LAYOUT(hairSpecularSettings, 704, 80);
-	CS_FEATURE_LAYOUT(terrainVariationSettings, 784, 16);
-	CS_FEATURE_LAYOUT(iblSettings, 800, 64);
-	CS_FEATURE_LAYOUT(extendedTranslucencySettings, 864, 16);
-	CS_FEATURE_LAYOUT(linearLightingSettings, 880, 80);
-	CS_FEATURE_LAYOUT(enbSettings, 960, 512);
-	CS_FEATURE_LAYOUT(terrainBlendingSettings, 1472, 16);
-	CS_FEATURE_LAYOUT(exponentialHeightFogSettings, 1488, 208);
-	CS_FEATURE_LAYOUT(truePBRSettings, 1696, 16);
-	CS_FEATURE_LAYOUT(skinData, 1712, 112);
-	CS_FEATURE_LAYOUT(horizonFixSettings, 1824, 16);
-	CS_FEATURE_LAYOUT(physSkyData, 1840, 560);
-	CS_FEATURE_LAYOUT(rainRefractionSettings, 2400, 48);
-	CS_FEATURE_LAYOUT(viewAtmosphereSettings, 2448, 64);
-	CS_FEATURE_LAYOUT(proceduralSunSettings, 2512, 48);
-	CS_FEATURE_LAYOUT(proceduralAuroraSettings, 2560, 112);
+	CS_FEATURE_LAYOUT(wetnessEffectsSettings, 208, 240);
+	CS_FEATURE_LAYOUT(skylightingSettings, 448, 224);
+	CS_FEATURE_LAYOUT(cloudShadowsSettings, 672, 16);
+	CS_FEATURE_LAYOUT(lodBlendingSettings, 688, 32);
+	CS_FEATURE_LAYOUT(hairSpecularSettings, 720, 80);
+	CS_FEATURE_LAYOUT(terrainVariationSettings, 800, 16);
+	CS_FEATURE_LAYOUT(iblSettings, 816, 64);
+	CS_FEATURE_LAYOUT(extendedTranslucencySettings, 880, 16);
+	CS_FEATURE_LAYOUT(linearLightingSettings, 896, 80);
+	CS_FEATURE_LAYOUT(enbSettings, 976, 512);
+	CS_FEATURE_LAYOUT(terrainBlendingSettings, 1488, 16);
+	CS_FEATURE_LAYOUT(exponentialHeightFogSettings, 1504, 208);
+	CS_FEATURE_LAYOUT(truePBRSettings, 1712, 16);
+	CS_FEATURE_LAYOUT(skinData, 1728, 112);
+	CS_FEATURE_LAYOUT(extendedHorizonSettings, 1840, 16);
+	CS_FEATURE_LAYOUT(physSkyData, 1856, 576);
+	CS_FEATURE_LAYOUT(realRainSettings, 2432, 560);
+	CS_FEATURE_LAYOUT(viewAtmosphereSettings, 2992, 64);
+	CS_FEATURE_LAYOUT(proceduralSunSettings, 3056, 48);
+	CS_FEATURE_LAYOUT(proceduralAuroraSettings, 3104, 256);
+	CS_FEATURE_LAYOUT(atmosphericOpticsSettings, 3360, 64);
 #undef CS_FEATURE_LAYOUT
-	static_assert(sizeof(SharedFeatureDataCB) == 2672);
+	static_assert(sizeof(SharedFeatureDataCB) == 3424);
 }

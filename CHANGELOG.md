@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Shader cache: shaders that expand to the same code compile once. The first launch after this update rebuilds the cache.
+- Shader Fixes: in places with 40 or more visible lights, the lighting pass for them runs about 20% faster, with the same picture.
+- Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.
+- File handling: presets, plugins, light files and heightmaps with names outside the Windows language setting no longer break loading.
+- Performance Overlay: the frame generation graph starts empty after frame generation turns back on.
+- Unified Water: a cache build that gets cut short now runs again on the next launch, so its worldspaces no longer stay on vanilla distant water.
+- Skylighting: about a second in any interior frees about 120 MiB of video memory.
+- Skylighting: with Volumetric Shadows on, sunlight through foliage and skin edges follows the soft shadow, so shadow edges on leaves flicker less.
+- Screen Space GI: bounce light keeps an even brightness across surface angles, shows less noise during camera turns and has the right color strength.
+- Extended Materials: object parallax no longer skips thin details and parallax shadows have softer edges; landscape height blending fades out with distance.
+- Terrain Variation: the varied tiling no longer shows a seam every four cells. The option for distant terrain is gone, as in upstream.
+- Shader Fixes: after a load or fast travel, wet ground reflects the worldspace's outdoor cube instead of the eye cube.
+- Wetness Effects: new feature. Rain wets surfaces per pixel: covered spots stay dry, flat ground gathers puddles with ripples and splashes, walls carry running water and shores stay wet. Puddles, painted ones included, reflect the scene like water. Held items, metal and clothes keep their own finish under the rain.
 - Sky Sync: in a cell with a north rotation, such as a sky-lit interior, light and shadows come from the sun again.
 - Grass Collision: new feature. Grass bends under the player and nearby actors and eases back after they pass.
 - Hair Specular: new feature. Opaque hair gets Marschner highlights, light passing through strands, screen-space self-shadowing, and ambient and Screen Space GI bounce light that follow the strands.

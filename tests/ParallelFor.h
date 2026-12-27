@@ -1,14 +1,24 @@
 #pragma once
 
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
+#include <Windows.h>
+
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <thread>
 #include <vector>
 
+// hardware_concurrency ignores the affinity that caps a background run.
 inline unsigned ParallelThreadCount()
 {
-	return std::max(std::thread::hardware_concurrency(), 1u);
+	DWORD_PTR process = 0;
+	DWORD_PTR system = 0;
+	GetProcessAffinityMask(GetCurrentProcess(), &process, &system);
+	return std::max(static_cast<unsigned>(std::popcount(process)), 1u);
 }
 
 // Runs a_body(index) for every index in [0, a_count) across worker threads.

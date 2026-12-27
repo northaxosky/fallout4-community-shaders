@@ -101,7 +101,7 @@ namespace cs::features
 		_mesh = shape;
 		{
 			const LoadWatchdog watchdog;
-			_cache.LoadOrGenerateCaches(unified_water::WaterCache::LoadOrderChanged());
+			_cache.LoadOrGenerateCaches();
 		}
 		if (!_cache.IsReady() || !engine::water::DisableVanillaWaterLOD()) {
 			throw std::runtime_error("Unified Water cache or native branch validation failed; terrain gates remain vanilla.");

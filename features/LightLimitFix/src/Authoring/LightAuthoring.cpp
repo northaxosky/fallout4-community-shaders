@@ -1,6 +1,8 @@
 #include "LightAuthoring.h"
 
 #include "Settings/FeatureConfig.h"
+#include "Utils/DirectoryScan.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 
@@ -99,9 +101,10 @@ namespace cs::features::light_limit_fix
 			return true;
 		}
 		std::vector<std::filesystem::path> files;
-		for (const auto& file : std::filesystem::directory_iterator(a_directory, ec))
-			if (file.path().extension() == ".toml")
-				files.push_back(file.path());
+		util::ForEachDirectoryEntry(a_directory, ec, [&](const std::filesystem::directory_entry& a_file) {
+			if (a_file.path().extension() == ".toml")
+				files.push_back(a_file.path());
+		});
 		if (ec) {
 			a_error = ec.message();
 			return false;
@@ -114,7 +117,7 @@ namespace cs::features::light_limit_fix
 			std::string error;
 			if (document.status != feature_config::FileLoadStatus::kParsed ||
 				!ParseLightDefinitions(document.table, entries, error)) {
-				candidate.rejected.push_back(path.string() + ": " +
+				candidate.rejected.push_back(util::PathToUtf8(path) + ": " +
 											 (document.error.empty() ? error : document.error));
 				continue;
 			}

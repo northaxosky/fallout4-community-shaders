@@ -101,6 +101,8 @@ namespace cs::render
 	// Environment, reflections, then the box-mipped sharp twin.
 	inline constexpr SlotBlock kDynamicCubemapsCompositionSlot{ SlotKind::kTexture, kSlotPixel, true, 39,
 		{ "EnvTexture", "EnvReflectionsTexture", "SharpReflectionsTexture" } };
+	// Rebound per prepass draw to the one slice its height texture owns.
+	inline constexpr SlotBlock kHeightPyramidSlot{ SlotKind::kTexture, kSlotPixel, true, 24, { "TexHeightPyramids" } };
 	inline constexpr SlotBlock kLlfStrictSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 3, { "StrictLightData" } };
 	inline constexpr SlotBlock kLlfRasterSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 11, { "LightLimitFixDraw" } };
 	inline constexpr SlotBlock kLlfForwardSlot{ SlotKind::kTexture, kSlotPixel, true, 34,
@@ -121,10 +123,15 @@ namespace cs::render
 	// Per landscape draw, one slot per layer.
 	inline constexpr SlotBlock kLandscapeDisplacementSlot{ SlotKind::kTexture, kSlotPixel, true, 78,
 		{ "g_tLandDisplacement[0]", "g_tLandDisplacement[1]", "g_tLandDisplacement[2]", "g_tLandDisplacement[3]" } };
-	inline constexpr SlotBlock kTruePBRRecordTableSlot{ SlotKind::kTexture, kSlotPixel, true, 68, { "Records" } };
 	// Per decal group; disjoint from the prepass's b8 replay buffer.
 	inline constexpr SlotBlock kTruePBRDecalDrawSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TruePBRDecalDraw" } };
+	// Per forward lighting draw; disjoint from LLF's raster and grass's vertex b11.
+	inline constexpr SlotBlock kTruePBRForwardDrawSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 11,
+		{ "TruePBRForwardDraw" } };
+	// The record textures in PrepassRecordTexture order.
+	inline constexpr SlotBlock kTruePBRForwardTexturesSlot{ SlotKind::kTexture, kSlotPixel, true, 82,
+		{ "g_tPbrDisplacement", "g_tPbrFeatures0", "g_tPbrFeatures1", "g_tPbrEmissive" } };
 	// Stock DFComposite's probe cube.
 	inline constexpr SlotBlock kVanillaPbrAuthoredCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 8, { "g_tIblProbeCube" } };
 	inline constexpr SlotBlock kVolumetricShadowsMapSlot{ SlotKind::kTexture, kSlotPixel, true, 18, { "SharedShadowMap" } };
@@ -139,6 +146,9 @@ namespace cs::render
 	// MRT0, MRT1, MRT3 (gloss, class), MRT4; contiguous for one bind.
 	inline constexpr SlotBlock kGBufferViewSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 69,
 		{ "Albedo", "Normal", "Material", "Emissive" } };
+	// The prepass MRT2, for the light and reflection passes.
+	inline constexpr SlotBlock kGBufferEnvironmentSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 43,
+		{ "Environment" } };
 
 	// Pixel and compute, by owner.
 	inline constexpr SlotBlock kIblSHSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 76,
@@ -153,10 +163,9 @@ namespace cs::render
 	inline constexpr SlotBlock kTerrainShadowsHeightSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 60,
 		{ "ShadowHeightTexture" } };
 	inline constexpr SlotBlock kTruePBRF0Slot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 67, { "F0" } };
+	inline constexpr SlotBlock kTruePBRRecordTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 68, { "Records" } };
+	inline constexpr SlotBlock kTruePBRGlintNoiseSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 20, { "Glint2023NoiseMap" } };
 	inline constexpr SlotBlock kVanillaPbrEnvmapTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "EnvmapTableTexture" } };
-	// The prepass MRT2 envmap slot, for the light passes only.
-	inline constexpr SlotBlock kVanillaPbrEnvironmentSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 43,
-		{ "EnvironmentGBufferTexture" } };
 
 	// Compute, by owner.
 	inline constexpr SlotBlock kLlfTiledSlot{ SlotKind::kTexture, kSlotCompute, false, 8, { "LightLimitFixLights" } };
@@ -173,14 +182,15 @@ namespace cs::render
 		&kSubstrateBuffers, &kCanonicalDepthSlot, &kFullscreenDebugTextureSlot, &kForwardDrawSlot,
 		&kLinearClampSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
 		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
-		&kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
+		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
 		&kLandscapeDisplacementSlot, &kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kTruePBRF0Slot,
-		&kTruePBRRecordTableSlot, &kTruePBRDecalDrawSlot, &kGBufferViewSlot, &kIblSHSlot, &kSsgiConsumerSlot,
+		&kTruePBRRecordTableSlot, &kTruePBRGlintNoiseSlot, &kTruePBRDecalDrawSlot, &kTruePBRForwardDrawSlot,
+		&kTruePBRForwardTexturesSlot, &kGBufferViewSlot, &kGBufferEnvironmentSlot, &kIblSHSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot,
-		&kVanillaPbrEnvironmentSlot, &kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
+		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
 	};
 
 	// Position in kSlotTable; kSlotTable.size() for an unlisted block.

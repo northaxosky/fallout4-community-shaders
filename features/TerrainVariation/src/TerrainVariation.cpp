@@ -228,7 +228,6 @@ namespace cs::features
 		if (!_injectionsOperational.load(std::memory_order_acquire))
 			return;
 		a_fo4.EnabledTerrainVariation = 1u;
-		a_feature.terrainVariationSettings.enableLODTerrainTilingFix = _settings.enableLODTerrainTilingFix ? 1u : 0u;
 		a_feature.terrainVariationSettings.enableMeshSupport = _settings.enableMeshSupport ? 1u : 0u;
 	}
 
@@ -237,7 +236,6 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "terrain-variation-coverage", "Coverage" }; section) {
-			field(&Settings::enableLODTerrainTilingFix);
 			field(&Settings::enableMeshSupport);
 		}
 	}

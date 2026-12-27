@@ -219,7 +219,10 @@ namespace cs::features
 		const auto dispatches = diagnostics.dispatches - _dispatches;
 		_presentedFrames = diagnostics.providerPresentedFrames;
 		_dispatches = diagnostics.dispatches;
-		_frameGeneration = diagnostics.active;
+		const bool wasGenerating = std::exchange(_frameGeneration, diagnostics.active);
+		// A new session or a reopened overlay starts an empty post-FG graph.
+		if (_frameGeneration && (!wasGenerating || !baseline))
+			_postHistory.Clear();
 		_postMeasured = _frameGeneration && diagnostics.providerPresentedFrameCountAvailable;
 		// A provider that reports no count generates one frame per real frame.
 		if (!_postMeasured)

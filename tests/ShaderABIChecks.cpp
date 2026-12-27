@@ -87,7 +87,7 @@ namespace
 			F(RaindropFxRange), F(RaindropGridSizeRcp), F(RaindropIntervalRcp), F(RaindropChance), F(SplashesLifetime), F(SplashesStrength),
 			F(SplashesMinRadius), F(SplashesMaxRadius), F(RippleStrength), F(RippleRadius), F(RippleBreadth), F(RippleLifetimeRcp), F(WallRainDensity),
 			F(WallRainDropSize), F(WallRainSpeed), F(WallRainLayering), F(WallRainNormalStrength), F(WallRainWetness), F(WallRainDarkening),
-			F(EnableWallRain), F(WallRainTrailLength));
+			F(EnableWallRain), F(WallRainTrailLength), F(LoadedArea));
 		const auto sky = FIELDS(SkylightingSettings, F(OcclusionViewProj), F(ZenithViewProj), F(OcclusionSHBasis4Pi), F(PosOffset), F(ArrayOrigin),
 			F(ValidMargin), F(ZenithOffset), F(ZenithValid), F(MinDiffuseVisibility), F(MinSpecularVisibility), F(AccumulateOcclusion), F(pad0));
 		const auto cloud = FIELDS(CloudShadowsSettings, F(Opacity), F(pad0));
@@ -96,7 +96,7 @@ namespace
 		const auto hair = FIELDS(HairSpecularSettings, F(Enabled), F(HairGlossiness), F(SpecularMult), F(DiffuseMult), F(EnableTangentShift),
 			F(PrimaryTangentShift), F(SecondaryTangentShift), F(HairSaturation), F(SpecularIndirectMult), F(DiffuseIndirectMult), F(BaseColorMult),
 			F(Transmission), F(EnableSelfShadow), F(SelfShadowStrength), F(SelfShadowExponent), F(SelfShadowScale), F(HairMode), F(pad));
-		const auto variation = FIELDS(TerrainVariationSettings, F(enableLODTerrainTilingFix), F(enableMeshSupport), F(pad));
+		const auto variation = FIELDS(TerrainVariationSettings, F(enableMeshSupport), F(pad));
 		const auto ibl = FIELDS(IBLSettings, F(EnableIBL), F(PreserveFogLuminance), F(UseStaticIBL), F(DALCAmount), F(EnvIBLScale), F(SkyIBLScale),
 			F(EnvIBLSaturation), F(SkyIBLSaturation), F(FogAmount), F(DALCMode), F(EnableReflectionFallback), F(ReflectionFallbackDistance),
 			F(ENBSkyFalloff), F(pad0), F(pad1), F(pad2));
@@ -136,10 +136,10 @@ namespace
 			F(volumetricFogExtinctionScale), F(volumetricLocalLightScatteringIntensity), F(volumetricFogNoiseScale), F(volumetricFogNoiseThreshold), F(pad3), F(volumetricFogNoiseVelocity), F(pad0), F(originalFogColorOverride));
 		const auto pbr = FIELDS(TruePBRSettings, F(VertexAOStrength), F(EnableMicroShadows), F(MicroShadowStrength), F(pad));
 		const auto skin = FIELDS(SkinData, F(skinParams), F(skinParams2), F(skinDetailParams), F(sssParams), F(fuzzParams), F(physicalParams), F(wetParams));
-		const auto horizon = FIELDS(HorizonFixSettings, F(farWaterDistance), F(pad));
+		const auto horizon = FIELDS(ExtendedHorizonSettings, F(farWaterDistance), F(pad));
 		const auto physSky = FIELDS(PhysSkyData, F(texDim), F(rcpTexDim), F(frameDim), F(rcpFrameDim), F(zCameraPlanet), F(sunDir),
 			F(sunlightColor), F(trMix), F(masserDir), F(apLumMix), F(masserColor), F(apTrMix), F(secundaDir), F(sunDiskCos), F(secundaColor),
-			F(enabled), F(pad), F(vanillaMix), F(zBottom), F(rPlanet), F(rAtmosphere), F(groundAlbedo), F(cloudShadowRemapRange),
+			F(enabled), F(directionalLightEnabled), F(vanillaMix), F(zBottom), F(rPlanet), F(rAtmosphere), F(groundAlbedo), F(cloudShadowRemapRange),
 			F(aerosolFalloff), F(aerosolPhaseG), F(aerosolScatter), F(halfResApShadow), F(aerosolAbsorption), F(rayleighFalloff),
 			F(rayleighScatter), F(ozoneAltitude), F(ozoneThickness), F(ozoneAbsorption), F(enableVanillaClouds), F(cloudRelightMix),
 			F(cloudOriginalMix), F(silverLiningMix), F(silverLiningSpread), F(enableVolumetricClouds), F(shadowVolumeRange),
@@ -147,15 +147,21 @@ namespace
 			F(volCloudLowBottom), F(volCloudLowThickness), F(lightSkyStatics), F(skyStaticsBrightness), F(lightningPositionRadius),
 			F(lightningEndPosition), F(lightningColorIntensity), F(lightningControl), F(lightningPhotometry), F(lightningPlacement),
 			F(lightningChannelEmitter), F(lightningPreparationPositionRadius), F(lightningPreparationControl), F(diskAngularRadius),
-			F(dirLightBodyDir), F(dirLightDiskIndex), F(dirLightDisc), F(diskBillboardScale), F(moonDiscRadiance));
+			F(dirLightBodyDir), F(dirLightDiskIndex), F(dirLightDisc), F(diskBillboardScale), F(moonDiscRadiance), F(dirLightDiskSinCos));
 		const auto atmosphere = FIELDS(ViewAtmosphereSettings, F(enabled), F(nearPixelSize), F(nearSlices), F(middlePixelSize),
 			F(middleSlices), F(distantPixelSize), F(distantSlices), F(historyMissSamples), F(nearRange), F(localRange), F(historyWeight),
 			F(sampleJitter), F(shadowBias), F(depthDistribution), F(lookupJitter), F(padding));
-		const auto rain = FIELDS(RainRefractionSettings, F(Enable), F(MotionStretch), F(MotionTransparency), F(pad0), F(TextureBounds), F(TextureRadiusScale), F(pad1));
+		const auto rain = FIELDS(RealRainSettings, F(Enable), F(MotionStretch), F(MotionTransparency), F(FallPhase), F(TextureBounds),
+			F(TextureRadiusScale), F(RainVisibility), F(ShellVisibility), F(DropVelocity), F(RainRate), F(ShellDensity), F(Storminess),
+			F(CurtainChance), F(Gust), F(Wind), F(GustPush), F(WindSwing), F(CameraVelocity), F(MotionHistory), F(SkyUpper), F(SkyHorizon),
+			F(CloudColor), F(LightCount), F(CurtainStrength), F(ShellOverlap), F(RainContrast), F(ShellClasses), F(ShellRain),
+			F(LightPosition), F(LightColor));
 		const auto sun = FIELDS(ProceduralSunSettings, F(enabled), F(sunDiskCos), F(diskIntensity), F(edgeSoftness), F(haloEnabled),
 			F(sunHaloCos), F(haloIntensity), F(haloFalloff), F(cloudOcclusionStrength), F(sunQuadModelRadius), F(pad0));
-		const auto aurora = FIELDS(ProceduralAuroraSettings, F(FringeColor), F(BodyColor), F(CrownColor), F(Brightness), F(Time), F(RayDetail),
-			F(Softness), F(FoldStrength), F(RayStrength), F(Seed), F(Enabled), F(Atmosphere), F(CurtainSize), F(CurtainCount), F(BodyDisplayColor));
+		const auto aurora = FIELDS(ProceduralAuroraSettings, F(FringeColor), F(BodyColor), F(CrownColor), F(Brightness), F(Time), F(Softness),
+			F(RayStrength), F(Seed), F(CoronaAmount), F(Enabled), F(pad0), F(Atmosphere), F(CurtainSize), F(CurtainCount), F(BodyDisplayColor),
+			F(RibbonMotion), F(CoronaMotion), F(SkyMotion));
+		const auto optics = FIELDS(AtmosphericOpticsSettings, F(Crystals), F(Look), F(Time), F(Enabled), F(MoonLight), F(Moons));
 #undef FIELDS
 #undef F
 		struct Block
@@ -174,10 +180,10 @@ namespace
 			{ 6, "extendedTranslucencySettings", translucency }, { 6, "linearLightingSettings", linear },
 			{ 6, "enbSettings", enb }, { 6, "terrainBlendingSettings", blending },
 			{ 6, "exponentialHeightFogSettings", fog }, { 6, "truePBRSettings", pbr },
-			{ 6, "skinData", skin }, { 6, "horizonFixSettings", horizon },
-			{ 6, "physSkyData", physSky }, { 6, "rainRefractionSettings", rain },
+			{ 6, "skinData", skin }, { 6, "extendedHorizonSettings", horizon },
+			{ 6, "physSkyData", physSky }, { 6, "realRainSettings", rain },
 			{ 6, "viewAtmosphereSettings", atmosphere }, { 6, "proceduralSunSettings", sun },
-			{ 6, "proceduralAuroraSettings", aurora }
+			{ 6, "proceduralAuroraSettings", aurora }, { 6, "atmosphericOpticsSettings", optics }
 		};
 		D3D11_SHADER_DESC shader{};
 		a_reflection->GetDesc(&shader);
@@ -289,10 +295,10 @@ namespace
 			ABI(SharedFeatureDataCB, extendedTranslucencySettings), ABI(SharedFeatureDataCB, linearLightingSettings),
 			ABI(SharedFeatureDataCB, enbSettings), ABI(SharedFeatureDataCB, terrainBlendingSettings),
 			ABI(SharedFeatureDataCB, exponentialHeightFogSettings), ABI(SharedFeatureDataCB, truePBRSettings),
-			ABI(SharedFeatureDataCB, skinData), ABI(SharedFeatureDataCB, horizonFixSettings),
-			ABI(SharedFeatureDataCB, physSkyData), ABI(SharedFeatureDataCB, rainRefractionSettings),
+			ABI(SharedFeatureDataCB, skinData), ABI(SharedFeatureDataCB, extendedHorizonSettings),
+			ABI(SharedFeatureDataCB, physSkyData), ABI(SharedFeatureDataCB, realRainSettings),
 			ABI(SharedFeatureDataCB, viewAtmosphereSettings), ABI(SharedFeatureDataCB, proceduralSunSettings),
-			ABI(SharedFeatureDataCB, proceduralAuroraSettings)
+			ABI(SharedFeatureDataCB, proceduralAuroraSettings), ABI(SharedFeatureDataCB, atmosphericOpticsSettings)
 		};
 		const ABIField fo4[]{
 			ABI(FO4SharedDataCB, DebugOwner), ABI(FO4SharedDataCB, DebugMode),
@@ -634,7 +640,7 @@ namespace
 		if (!tiled)
 			return error;
 		if (BindPoint(tiled.Get(), "VanillaPBR::EnvmapTableTexture") != cs::render::kVanillaPbrEnvmapTableSlot ||
-			BindPoint(tiled.Get(), "VanillaPBR::EnvironmentGBufferTexture") != cs::render::kVanillaPbrEnvironmentSlot)
+			BindPoint(tiled.Get(), "FO4GBufferViews::Environment") != cs::render::kGBufferEnvironmentSlot)
 			return "DFTiledLighting: ABI slot mismatch";
 		const auto detail = Reflect(a_root, "FO4/VanillaPBR/BlurDetailCS.hlsl", vpbr::kBlurMatchShaderDefines, "cs_5_0", error);
 		if (!detail)

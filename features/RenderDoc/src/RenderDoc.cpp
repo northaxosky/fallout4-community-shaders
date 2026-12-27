@@ -499,8 +499,7 @@ namespace cs::features
 			for (std::size_t i = 0; i < awaited.files.size(); ++i) {
 				auto& file = awaited.files[i];
 				if (file.path.empty() && listed > awaited.countBefore + i) {
-					const auto utf8 = _captures.PathUtf8(awaited.countBefore + static_cast<std::uint32_t>(i));
-					file.path = std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+					file.path = util::PathFromUtf8(_captures.PathUtf8(awaited.countBefore + static_cast<std::uint32_t>(i)));
 					awaited.lastChange = now;
 				}
 				std::error_code error;

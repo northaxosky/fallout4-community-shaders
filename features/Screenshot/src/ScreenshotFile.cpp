@@ -1,6 +1,7 @@
 #include "ScreenshotFile.h"
 
 #include "Log.h"
+#include "Utils/PathUtf8.h"
 
 #include <ShlObj.h>
 #include <malloc.h>
@@ -73,7 +74,7 @@ namespace cs::features::screenshot_file
 			std::error_code ec;
 			const auto size = std::filesystem::file_size(a_path, ec);
 			if (ec || size == 0) {
-				L->warn("Screenshot is missing or empty, skipping clipboard: {}", a_path.string());
+				L->warn("Screenshot is missing or empty, skipping clipboard: {}", util::PathToUtf8(a_path));
 				return;
 			}
 			if (!CopyFilePathToClipboard(a_path.wstring()))
@@ -175,7 +176,7 @@ namespace cs::features::screenshot_file
 
 	std::filesystem::path ResolveFolder(const std::string& a_folder)
 	{
-		return ResolveToAbsoluteGamePath(std::filesystem::path(a_folder));
+		return ResolveToAbsoluteGamePath(util::PathFromUtf8(a_folder));
 	}
 
 	std::filesystem::path BuildPath(const std::string& a_folder)

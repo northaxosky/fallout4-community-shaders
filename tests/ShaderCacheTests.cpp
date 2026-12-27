@@ -235,6 +235,52 @@ float4 main() : SV_Target { return Wrapped() * 0.5; }
 			"failed compilation must publish no cache artifact");
 	}
 
+	void TestIdenticalTextSharesBytecode()
+	{
+		Workspace workspace("identical-text");
+		workspace.WriteDefaultTree();
+		const auto recipe = workspace.Recipe();
+		const auto primed = Prime(workspace, recipe);
+		const auto reuses = [&](const ShaderRecipe& a_recipe, CacheDisposition a_expected, std::string_view a_message) {
+			const auto before = GetShaderCacheCounters().reused;
+			const auto outcome = LoadOrCompileShader(a_recipe, workspace.Options());
+			CheckDisposition(outcome, a_expected, a_message);
+			CHECK_MSG(
+				outcome.succeeded && outcome.recordWritten && outcome.bytecode == primed.cold.bytecode && GetShaderCacheCounters().reused == before + 1,
+				std::string(a_message));
+		};
+
+		auto unread = recipe;
+		unread.defines.emplace_back("UNREAD", "1");
+		reuses(unread, CacheDisposition::kAbsent, "a define the source never reads must reuse the bytecode");
+
+		Workspace copy("identical-text-copy");
+		copy.WriteDefaultTree();
+		reuses(copy.Recipe(), CacheDisposition::kAbsent, "the same tree in another folder must reuse the bytecode");
+
+		workspace.Write("Sub/Wrapper.hlsli", R"(// A new comment shifts every line.
+#include "Shared.hlsli"
+
+float4 Wrapped() { return SharedValue(); }
+)");
+		reuses(recipe, CacheDisposition::kStale, "a comment edit must reuse the bytecode");
+
+		for (const auto& entry : std::filesystem::recursive_directory_iterator(workspace.CacheRoot())) {
+			if (entry.is_regular_file() && entry.path() != primed.cold.recordPath)
+				std::filesystem::remove(entry.path());
+		}
+		const auto trimmed = LoadOrCompileShader(recipe, workspace.Options());
+		CHECK_MSG(
+			trimmed.succeeded && trimmed.origin == CompileOrigin::kFreshCompile && trimmed.bytecode == primed.cold.bytecode,
+			"a record whose bytecode was trimmed must recompile");
+
+		workspace.Write("Sub/Wrapper.hlsli", "float4 Wrapped() { return Missing; }\n");
+		const auto broken = LoadOrCompileShader(recipe, workspace.Options());
+		CHECK_MSG(
+			!broken.succeeded && broken.error.find("Wrapper.hlsli(1,27") != std::string::npos,
+			"a compile error must name the original file and column: " + broken.error);
+	}
+
 	void TestDebugCompileSeparatesCache()
 	{
 		Workspace workspace("debug-compile");
@@ -321,11 +367,12 @@ float4 main() : SV_Target { return Wrapped() * 0.5; }
 		std::vector<std::vector<std::uint8_t>> encoded(writers);
 		for (int index = 0; index < writers; ++index) {
 			auto variant = record;
-			variant.payload.back() = static_cast<std::uint8_t>(index);
+			variant.contentDigest.bytes.back() = static_cast<std::uint8_t>(index);
 			CHECK_MSG(
 				SerializeShaderCacheRecord(variant, encoded[index]),
 				"writer record must serialize");
 		}
+		WriteAll(primed.cold.recordPath, encoded.front());
 
 		std::barrier start(writers + 1);
 		std::atomic<bool> running{ true };
@@ -557,6 +604,7 @@ float4 main() : SV_Target { return Wrapped() * 0.5; }
 
 	constexpr TestCase tests[]{
 		{ "hit-and-invalidation", &TestHitAndInvalidation },
+		{ "identical-text-shares-bytecode", &TestIdenticalTextSharesBytecode },
 		{ "debug-compile-separates-cache", &TestDebugCompileSeparatesCache },
 		{ "compiler-identity-reset", &TestCompilerIdentityReset },
 		{ "corrupt-record", &TestCorruptRecord },

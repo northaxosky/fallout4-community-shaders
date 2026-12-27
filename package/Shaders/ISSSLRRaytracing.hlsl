@@ -86,7 +86,8 @@ namespace WaterReflections
 	float4 GetReflectionColor(
 		float3 projReflectionDirection,
 		float3 projPosition,
-		float3 reflectionDirection)
+		float3 reflectionDirection,
+		bool skyHits)
 	{
 		float3 prevRaySample;
 		float3 raySample = projPosition;
@@ -148,7 +149,7 @@ namespace WaterReflections
 
 				if (fadeFactor > 0.0) {
 					if (iterationDepth > skyDepth) {
-						if (SharedData::InInterior || SharedData::HideSky)
+						if (!skyHits || SharedData::InInterior || SharedData::HideSky)
 							return 0.0;
 						// FO4: without a host engine cube a sky hit is a miss.
 						uint cubeWidth, cubeHeight;
@@ -172,8 +173,8 @@ namespace WaterReflections
 		return 0.0;
 	}
 
-	// FO4: the water ray pass marks the pixel and supplies its surface depth.
-	float4 Trace(float2 uv, float depth)
+	// FO4: a flat march, so the caller picks level water and gives its depth.
+	float4 Trace(float2 uv, float depth, bool skyHits)
 	{
 		// FO4: upstream's DefaultNormal, world up in view space.
 		float3 viewNormal = FrameBuffer::WorldToView(float3(0.0, 0.0, 1.0), false);
@@ -208,7 +209,7 @@ namespace WaterReflections
 
 		float3 projPosition = float3(uv, depth);
 
-		return GetReflectionColor(projReflectionDirection, projPosition, reflectionDirection);
+		return GetReflectionColor(projReflectionDirection, projPosition, reflectionDirection, skyHits);
 	}
 }
 #	endif
@@ -227,7 +228,11 @@ float4 main(PS_INPUT input) : SV_Target0
 #	ifdef DYNAMIC_CUBEMAPS
 	[branch] if (surfaceDepth < 0.0)
 	{
-		return WaterReflections::Trace(input.TexCoord, -surfaceDepth);
+		// FO4: water marks NDC depth; puddles mark view depth, always past one.
+		bool puddle = surfaceDepth < -1.0;
+		float depth = puddle ? WaterReflections::SampleDepth(input.TexCoord) : -surfaceDepth;
+		// The composite's cube already holds the sky a puddle would hit.
+		return WaterReflections::Trace(input.TexCoord, depth, !puddle);
 	}
 #	endif
 	// The branch preserves stock confidence scheduling.

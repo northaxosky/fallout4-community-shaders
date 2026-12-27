@@ -1,5 +1,6 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <charconv>
@@ -193,7 +194,7 @@ namespace cs::feature_config
 
 		WriteResult WriteError(const std::filesystem::path& a_path, std::string_view a_detail)
 		{
-			return { false, "Failed to write configuration file '" + a_path.string() + "': " + std::string(a_detail) };
+			return { false, "Failed to write configuration file '" + util::PathToUtf8(a_path) + "': " + std::string(a_detail) };
 		}
 
 		WriteResult WriteText(const std::filesystem::path& a_path, std::string_view a_text)
@@ -323,7 +324,7 @@ namespace cs::feature_config
 	FileLoadResult LoadFile(const std::filesystem::path& a_path)
 	{
 		const auto ioError = [&](std::string_view detail) -> FileLoadResult {
-			return { FileLoadStatus::kIoError, {}, "Failed to read configuration file '" + a_path.string() + "': " + std::string(detail) };
+			return { FileLoadStatus::kIoError, {}, "Failed to read configuration file '" + util::PathToUtf8(a_path) + "': " + std::string(detail) };
 		};
 		std::error_code ec;
 		const bool exists = std::filesystem::exists(a_path, ec);
@@ -349,10 +350,10 @@ namespace cs::feature_config
 				return ioError("stream read failed before end of file");
 		}
 		try {
-			return { FileLoadStatus::kParsed, toml::parse(contents, a_path.string()), {} };
+			return { FileLoadStatus::kParsed, toml::parse(contents, util::PathToUtf8(a_path)), {} };
 		} catch (const toml::parse_error& error) {
 			return { FileLoadStatus::kParseError, {},
-				"Failed to parse configuration file '" + a_path.string() + "': " + std::string(error.description()) };
+				"Failed to parse configuration file '" + util::PathToUtf8(a_path) + "': " + std::string(error.description()) };
 		}
 	}
 

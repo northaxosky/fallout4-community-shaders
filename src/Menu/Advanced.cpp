@@ -120,7 +120,7 @@ namespace cs
 			if (!ui::DrawRow(a_client, "shader-cache-location", "Cache directory", "", [&](auto&) {
 					return dmui::DrawStyledText(
 						a_client,
-						cacheRoot.string(),
+						util::PathToUtf8(cacheRoot),
 						{ .wrapped = true });
 				}))
 				return false;

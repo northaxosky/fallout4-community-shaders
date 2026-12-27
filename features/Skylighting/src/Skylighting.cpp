@@ -174,6 +174,8 @@ namespace cs::features
 	{
 		using Target = cs::engine::ShaderInjectionTarget;
 		switch (a_target) {
+		case Target::kDeferredPrepass:
+			return Consumer::kPrepass;
 		case Target::kBsWater:
 			return Consumer::kWater;
 		case Target::kEffect:
@@ -210,7 +212,8 @@ namespace cs::features
 		}
 		if (shadowVisibility && ActiveLightReadsShadowVisibility())
 			_probeCounters.shadowVisDraws.fetch_add(1, std::memory_order_relaxed);
-		auto& counter = a_consumer == Consumer::kWater     ? _probeCounters.waterDraws :
+		auto& counter = a_consumer == Consumer::kPrepass   ? _probeCounters.prepassDraws :
+		                a_consumer == Consumer::kWater     ? _probeCounters.waterDraws :
 		                a_consumer == Consumer::kEffect    ? _probeCounters.effectDraws :
 		                a_consumer == Consumer::kComposite ? _probeCounters.compositeDraws :
 		                a_consumer == Consumer::kLight     ? _probeCounters.lightDraws :
@@ -233,8 +236,14 @@ namespace cs::features
 		CreateDebugResources();
 	}
 
-	void Skylighting::CreateProbeResources(ID3D11Device* a_device)
+	bool Skylighting::EnsureProbeVolumes()
 	{
+		if (_texProbeArray)
+			return true;
+		// FO4: allocation runs in the capture hook, so a failure backs off.
+		const auto frame = cs::engine::GetFrameCount();
+		if (_probeVolumesFailFrame && frame - *_probeVolumesFailFrame < kProbeVolumeRetryFrames)
+			return false;
 		D3D11_TEXTURE3D_DESC texDesc{
 			.Width = kProbeArrayDims[0],
 			.Height = kProbeArrayDims[1],
@@ -248,16 +257,51 @@ namespace cs::features
 		};
 		const auto create = [&](DXGI_FORMAT a_format, std::string_view a_name) {
 			texDesc.Format = a_format;
-			auto texture = std::make_unique<cs::buffer::Texture3D>(a_device, texDesc, true);
+			auto texture = std::make_unique<cs::buffer::Texture3D>(cs::engine::GetDevice(), texDesc, true);
 			texture->SetName(a_name);
 			return texture;
 		};
-		_texProbeArray = create(DXGI_FORMAT_R16G16B16A16_FLOAT, "Skylighting/ProbeArray");
-		_texAccumFramesArray = create(DXGI_FORMAT_R8_UINT, "Skylighting/AccumFramesArray");
-		_texProbeCoverage = create(DXGI_FORMAT_R8_UINT, "Skylighting/ProbeCoverage");
-		_texShadowBitmask = create(DXGI_FORMAT_R32_UINT, "Skylighting/ShadowBitmask");
-		_texShadowVisibility = create(DXGI_FORMAT_R8_UNORM, "Skylighting/ShadowVisibility");
+		// Readers test the probe array alone, so all five publish together.
+		try {
+			auto probeArray = create(DXGI_FORMAT_R16G16B16A16_FLOAT, "Skylighting/ProbeArray");
+			auto accumFramesArray = create(DXGI_FORMAT_R8_UINT, "Skylighting/AccumFramesArray");
+			auto probeCoverage = create(DXGI_FORMAT_R8_UINT, "Skylighting/ProbeCoverage");
+			auto shadowBitmask = create(DXGI_FORMAT_R32_UINT, "Skylighting/ShadowBitmask");
+			auto shadowVisibility = create(DXGI_FORMAT_R8_UNORM, "Skylighting/ShadowVisibility");
+			_texProbeArray = std::move(probeArray);
+			_texAccumFramesArray = std::move(accumFramesArray);
+			_texProbeCoverage = std::move(probeCoverage);
+			_texShadowBitmask = std::move(shadowBitmask);
+			_texShadowVisibility = std::move(shadowVisibility);
+		} catch (const std::exception& error) {
+			L->error("Probe volume creation failed ({}); retrying in {} frames.", error.what(), kProbeVolumeRetryFrames);
+			_probeVolumesFailFrame = frame;
+			return false;
+		}
+		_probeVolumesFailFrame.reset();
+		CaptureLog->info("probe arrays: {}x{}x{} R16G16B16A16_FLOAT, R8_UINT x2, R32_UINT, R8_UNORM",
+			kProbeArrayDims[0], kProbeArrayDims[1], kProbeArrayDims[2]);
+		return true;
+	}
 
+	void Skylighting::ReleaseProbeVolumes()
+	{
+		if (!_texProbeArray)
+			return;
+		if (auto* context = cs::engine::GetImmediateContext())
+			UnbindProbes(context);
+		_texProbeArray.reset();
+		_texAccumFramesArray.reset();
+		_texProbeCoverage.reset();
+		_texShadowBitmask.reset();
+		_texShadowVisibility.reset();
+		// The probe update waits for a capture into the recreated volumes.
+		_hasOcclusion = false;
+		QueueReset(kResetRebuild);
+	}
+
+	void Skylighting::CreateProbeResources(ID3D11Device* a_device)
+	{
 		{
 			D3D11_SAMPLER_DESC samplerDesc = {};
 			samplerDesc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;  // Use comparison filtering
@@ -274,12 +318,9 @@ namespace cs::features
 		// FO4: the substrate defines the CS camera and shared-data inputs.
 		_probeUpdateCompute = cs::util::RequireComputeShader("Skylighting/UpdateProbes.CS", L"Data\\Shaders\\Skylighting\\UpdateProbesCS.hlsl", { { "SKYLIGHTING_SUN_CASCADES", cs::engine::kSunCascadesDefine } });
 
-		winrt::com_ptr<ID3D11DeviceContext> context;
-		a_device->GetImmediateContext(context.put());
-		ResetSkylighting(context.get());
+		// The first exterior capture creates the volumes and runs this reset.
+		QueueReset(kResetRebuild);
 		_probesReady.store(true, std::memory_order_release);
-		CaptureLog->info("probe arrays: {}x{}x{} R16G16B16A16_FLOAT, R8_UINT x2, R32_UINT, R8_UNORM",
-			kProbeArrayDims[0], kProbeArrayDims[1], kProbeArrayDims[2]);
 	}
 
 	void Skylighting::CreateDebugResources()
@@ -325,6 +366,16 @@ namespace cs::features
 		a_context->PSSetShaderResources(cs::render::kSkylightingCoverageSlot.first, 2, none);
 	}
 
+	void Skylighting::UnbindProbes(ID3D11DeviceContext* a_context)
+	{
+		ID3D11ShaderResourceView* const none = nullptr;
+		for (const auto slot : { cs::render::kSkylightingProbeSlot.first, cs::render::kSkylightingShadowVisibilitySlot.first }) {
+			a_context->CSSetShaderResources(slot, 1, &none);
+			a_context->PSSetShaderResources(slot, 1, &none);
+		}
+		UnbindCoverage(a_context);
+	}
+
 	void Skylighting::CreateOcclusionResources(ID3D11Device* a_device)
 	{
 		_occlusionMap.Create(a_device, "Skylighting/Occlusion");
@@ -363,7 +414,7 @@ namespace cs::features
 		_debugFrameReady = false;
 		cs::render::InvalidateFullscreenDebugData();
 		const auto mode = Visualization();
-		if (mode == DebugVisualization::kOff || !IsEnabled() || !_injectionsOperational.load(std::memory_order_acquire) || !_probesReady.load(std::memory_order_acquire))
+		if (mode == DebugVisualization::kOff || !IsEnabled() || !GetBindableProbeArraySRV())
 			return;
 		auto* shader = _debugCompute[mode == DebugVisualization::kUp ? 1 : 0].get();
 		auto* normals = cs::engine::GetRenderTargetSRV(RE::BSGraphics::RenderTargetID::kGBufferNormal);
@@ -468,6 +519,8 @@ namespace cs::features
 		}
 
 		ApplyQueuedReset();
+		if (!_texProbeArray)
+			return CaptureState::kTargets;
 
 		const bool capture = _cadence.ShouldCapture(_grid.cellID, _settings.StillCaptureInterval);
 		_counters.settled.store(_cadence.Settled(), std::memory_order_relaxed);
@@ -710,6 +763,7 @@ namespace cs::features
 			.Field("valid_margin_z", static_cast<std::int64_t>(_probeCounters.grid[8].load(std::memory_order_relaxed)))
 			.Field("probe_update_gpu_ms", static_cast<double>(_probeCounters.gpuMs.load(std::memory_order_relaxed)))
 			.Field("debug_frames", count(_probeCounters.debugFrames))
+			.Field("prepass_draws_bound", count(_probeCounters.prepassDraws))
 			.Field("water_draws_bound", count(_probeCounters.waterDraws))
 			.Field("effect_draws_bound", count(_probeCounters.effectDraws))
 			.Field("composite_draws_bound", count(_probeCounters.compositeDraws))
@@ -796,6 +850,9 @@ namespace cs::features
 
 	void Skylighting::ApplyQueuedReset()
 	{
+		// Without volumes the reset stays queued until they exist.
+		if (!_queuedReset.load(std::memory_order_acquire) || !EnsureProbeVolumes())
+			return;
 		if (const auto reasons = _queuedReset.exchange(0, std::memory_order_acq_rel)) {
 			ResetSkylighting(cs::engine::GetImmediateContext());
 			_probeCounters.resets.fetch_add(1, std::memory_order_relaxed);
@@ -817,6 +874,10 @@ namespace cs::features
 
 	void Skylighting::Prepass()
 	{
+		// Shaders read unit SH indoors, so a longer stay frees the volumes.
+		_interiorFrames = cs::engine::IsInterior() ? _interiorFrames + 1 : 0;
+		if (_interiorFrames > kReleaseInteriorFrames)
+			ReleaseProbeVolumes();
 		// FO4 captures occlusion before the world-frame reset commits at the prepass.
 		if (const auto resets = cs::render::GetFrameState().resets & cs::render::kWorldAnchoredResets) {
 			QueueReset(static_cast<cs::render::ResetMask>(resets));
@@ -922,10 +983,7 @@ namespace cs::features
 		cs::render::ScopedComputeSharedDataBinding substrate(a_context);
 
 		// Consumers bind the probes as SRVs at t50; the UAV writes need them free.
-		ID3D11ShaderResourceView* const noProbes = nullptr;
-		a_context->CSSetShaderResources(cs::render::kSkylightingProbeSlot.first, 1, &noProbes);
-		a_context->PSSetShaderResources(cs::render::kSkylightingProbeSlot.first, 1, &noProbes);
-		UnbindCoverage(a_context);
+		UnbindProbes(a_context);
 
 		// FO4: no ESRAM shadow, so t3 repeats the cascades; none binds null.
 		std::array<ID3D11ShaderResourceView*, 5> srvs = {

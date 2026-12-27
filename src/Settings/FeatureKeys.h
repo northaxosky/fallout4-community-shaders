@@ -16,6 +16,7 @@ namespace cs::feature_config
 		"DynamicCubemaps",
 		"ImageBasedLighting",
 		"WaterEffects",
+		"WetnessEffects",
 		"UnifiedWater",
 		"ScreenSpaceShadows",
 		"TerrainShadows",
