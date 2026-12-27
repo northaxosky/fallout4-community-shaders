@@ -80,7 +80,7 @@ namespace cs::util
 			a_outError->clear();
 		const auto recipe = MakeUtilityShaderRecipe(
 			a_filePath, a_defines, a_programType, a_program, a_shaderRoot, a_flags);
-		auto outcome = shader_cache::CompileSourceWithManifest(recipe);
+		auto outcome = shader_cache::CompileSource(recipe);
 		if (a_outError)
 			*a_outError = outcome.error;
 		if (!outcome.succeeded)

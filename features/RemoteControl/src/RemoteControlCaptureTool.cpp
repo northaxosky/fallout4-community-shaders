@@ -62,10 +62,10 @@ namespace cs::features::remote_control
 			return Queued(*request, "renderdoc", frame, { { "device", a_device.name }, { "frames", a_frames } });
 		}
 
-		Json RequestScreenshot()
+		Json RequestScreenshot(Screenshot::Range a_range)
 		{
 			const auto frame = render::profiling::FrameSequence();
-			const auto request = Screenshot::GetSingleton()->RequestCapture();
+			const auto request = Screenshot::GetSingleton()->RequestCapture(a_range);
 			if (!request)
 				return Refused(request.error());
 			return Queued(*request, "screenshot", frame);
@@ -77,8 +77,10 @@ namespace cs::features::remote_control
 			if (kind.empty())
 				return Error("missing required parameter 'kind'");
 			// The request sets the engine queued flag, so it runs at the frame boundary.
-			if (kind == "screenshot")
-				return OnFrame([] { return RequestScreenshot(); });
+			if (kind == "screenshot") {
+				const auto range = a_args.value("hdr", false) ? Screenshot::Range::kDisplay : Screenshot::Range::kSdr;
+				return OnFrame([range] { return RequestScreenshot(range); });
+			}
 			if (kind != "renderdoc")
 				return Error("unknown kind", { { "kind", kind }, { "supported", Json::array({ "renderdoc", "screenshot" }) } });
 
@@ -115,6 +117,7 @@ namespace cs::features::remote_control
 			if (a_done.error.empty()) {
 				payload["path"] = util::PathToUtf8(a_done.path);
 				payload["bytes"] = a_done.bytes;
+				payload["hdr"] = a_done.hdr;
 			} else {
 				payload["error"] = a_done.error;
 			}
@@ -126,7 +129,7 @@ namespace cs::features::remote_control
 
 	const Tool kCaptureTool{
 		"communityshaders.capture",
-		R"({"description":"Trigger a frame capture. Kind-dispatched. kind=renderdoc: a RenderDoc capture of 'frames' frames (1-120, default 1), one .rdc per frame, bracketed on the chosen 'device' (d3d11 default: the engine device; d3d12: the temporal pipeline device, available only in Frame Generation sessions, outside exclusive fullscreen). Returns immediately with {queued,requestId,kind,device,frames,enqueued_at_frame}; when RenderDoc has finished the file the event communityshaders.capture.completed carries {requestId,device,frames,captures:[{path,bytes}]} with one entry per frame, or {requestId,device,error} on failure. One capture runs at a time. kind=screenshot: queues the engine's screenshot, which the Screenshot feature saves as a PNG (HDR10 when HDR output is on); returns {queued,requestId,kind,enqueued_at_frame}, and the same event carries {requestId,kind,path,bytes} or {requestId,kind,error}; requires the Screenshot feature to be loaded.","inputSchema":{"type":"object","properties":{"kind":{"type":"string","enum":["renderdoc","screenshot"]},"frames":{"type":"number"},"device":{"type":"string","enum":["d3d11","d3d12"]}},"required":["kind"]}})",
+		R"({"description":"Trigger a frame capture. Kind-dispatched. kind=renderdoc: a RenderDoc capture of 'frames' frames (1-120, default 1), one .rdc per frame, bracketed on the chosen 'device' (d3d11 default: the engine device; d3d12: the temporal pipeline device, available only in Frame Generation sessions, outside exclusive fullscreen). Returns immediately with {queued,requestId,kind,device,frames,enqueued_at_frame}; when RenderDoc has finished the file the event communityshaders.capture.completed carries {requestId,device,frames,captures:[{path,bytes}]} with one entry per frame, or {requestId,device,error} on failure. One capture runs at a time. kind=screenshot: queues the engine's screenshot, which the Screenshot feature saves as an SDR PNG; hdr=true saves HDR10 instead while HDR output is on; returns {queued,requestId,kind,enqueued_at_frame}, and the same event carries {requestId,kind,path,bytes,hdr} or {requestId,kind,error}; requires the Screenshot feature to be loaded.","inputSchema":{"type":"object","properties":{"kind":{"type":"string","enum":["renderdoc","screenshot"]},"frames":{"type":"number"},"device":{"type":"string","enum":["d3d11","d3d12"]},"hdr":{"type":"boolean"}},"required":["kind"]}})",
 		&Handle
 	};
 }

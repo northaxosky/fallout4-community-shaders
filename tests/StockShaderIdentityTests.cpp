@@ -213,22 +213,23 @@ namespace
 		});
 	}
 
-	// Pairwise define coverage per target and stage bounds debug-view cost.
-	std::vector<bool> SelectDebugRows(const std::vector<Row>& a_rows)
+	// Pairwise define coverage per target, stage and source bounds compile cost.
+	template <class Predicate>
+	std::vector<bool> SelectPairwiseRows(const std::vector<Row>& a_rows, Predicate&& a_eligible)
 	{
-		using Key = std::pair<cs::engine::ShaderInjectionTarget, cs::engine::ShaderStage>;
+		using Key = std::tuple<cs::engine::ShaderInjectionTarget, cs::engine::ShaderStage, std::string>;
 		std::map<Key, std::vector<std::size_t>> groups;
 		std::vector<cs::engine::ShaderInjectionDefines> defines(a_rows.size());
 		for (std::size_t index = 0; index < a_rows.size(); ++index) {
 			const auto& row = a_rows[index];
 			const auto family = row.source.Family();
-			if (!row.contributed || !HasFullscreenDebug(family))
+			if (!row.contributed || !a_eligible(family))
 				continue;
 			const auto descriptor = cs::engine::BuildShaderFamilyCompilationDescriptor(family);
 			if (!descriptor)
 				continue;
 			defines[index] = descriptor->defines;
-			groups[{ family.target, family.stage }].push_back(index);
+			groups[{ family.target, family.stage, std::string(cs::engine::ResolveShaderSourceName(family)) }].push_back(index);
 		}
 		std::vector<bool> selected(a_rows.size());
 		for (const auto& [key, members] : groups) {
@@ -356,13 +357,18 @@ int main(int a_argc, char** a_argv)
 				return 1;
 		}
 		ResolveOwnership(rows, shaderRoot);
+		if (isolated) {
+			const auto selected = SelectPairwiseRows(rows, [](const auto&) { return true; });
+			for (std::size_t index = 0; index < rows.size(); ++index)
+				rows[index].contributed = selected[index];
+		}
 		const auto total = featuresOn ?
 		                       static_cast<std::size_t>(std::ranges::count(rows, true, &Row::contributed)) :
 		                       rows.size();
 		CHECK_MSG(total != 0, "No contributor targets in the identity corpus");
 		if (total == 0)
 			return 1;
-		const auto debugRows = featuresOn && !isolated ? SelectDebugRows(rows) : std::vector<bool>(rows.size());
+		const auto debugRows = featuresOn && !isolated ? SelectPairwiseRows(rows, HasFullscreenDebug) : std::vector<bool>(rows.size());
 		const auto start = std::chrono::steady_clock::now();
 		ParallelFor(rows.size(), [&](std::size_t index) {
 			if (!rows[index].owned || (featuresOn && !rows[index].contributed))
@@ -410,6 +416,7 @@ int main(int a_argc, char** a_argv)
 		for (const auto& [target, result] : targetResults)
 			std::printf("  %s: %zu passed, %zu failed\n", target.c_str(), result.first, result.second);
 		cs::shader_test::ReportCache();
+		cs::shader_test::TrimCache();
 		std::printf("%s: %zu passed, %zu failed, %zu unowned, %zu total; %.3fs wall time (%u threads)\n",
 			isolated ? "Isolated feature shader corpus" : featuresOn ? "Feature-on shader corpus" :
 																	   "Stock shader identity",

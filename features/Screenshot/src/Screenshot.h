@@ -29,7 +29,7 @@
 
 namespace cs::features
 {
-	// Saves the engine's screenshot request as a PNG, HDR10 under HDR output.
+	// Saves the engine's screenshot request as a PNG.
 	class Screenshot : public Feature
 	{
 	public:
@@ -37,11 +37,18 @@ namespace cs::features
 		using RequestId = capture::RequestId;
 		using CaptureRefusal = capture::Refusal;
 
+		enum class Range : std::uint8_t
+		{
+			kDisplay,  // HDR10 while HDR output is on
+			kSdr
+		};
+
 		struct CaptureCompletion
 		{
 			RequestId id{};
 			std::filesystem::path path;
 			std::uint64_t bytes{};
+			bool hdr = false;
 			std::string error;
 		};
 
@@ -63,7 +70,7 @@ namespace cs::features
 		void DrawSettings() override;
 
 		// Queues the engine screenshot; the completion carries the id.
-		[[nodiscard]] std::expected<RequestId, CaptureRefusal> RequestCapture();
+		[[nodiscard]] std::expected<RequestId, CaptureRefusal> RequestCapture(Range a_range = Range::kDisplay);
 		// Runs on the main thread, after Main::Swap.
 		void AddCaptureObserver(CaptureObserver a_observer);
 
@@ -97,7 +104,7 @@ namespace cs::features
 		void OnSceneFinal();
 		void OnFrameBoundary();
 		[[nodiscard]] bool Capture();
-		[[nodiscard]] ID3D11Texture2D* SelectSource(bool a_interface, bool& a_hdr);
+		[[nodiscard]] ID3D11Texture2D* SelectSource(bool a_interface, Range a_range, bool& a_hdr);
 		void PollReadbacks();
 		void Save(const Readback& a_readback, DirectX::ScratchImage&& a_image);
 		void RunEncoder(std::stop_token a_stop);
@@ -115,6 +122,8 @@ namespace cs::features
 		static constexpr std::uint32_t kIdleFrames = 600;
 		std::optional<std::uint32_t> _captureFrame;
 		std::vector<Readback> _readbacks;
+		// The range is stored before the id that publishes it.
+		std::atomic<Range> _requestedRange{ Range::kDisplay };
 		std::atomic<RequestId> _requested{ 0 };
 		std::mutex _completionMutex;
 		std::vector<CaptureCompletion> _completions;

@@ -26,6 +26,8 @@ pwsh scripts\deploy-dev.ps1 -Mod <MO2 mod folder> -Toml <settings.toml>
 
 Every launch repeats game startup and the save load.
 
+- Launch at once while the user plays another game. Only a performance measurement waits until no
+  other game runs.
 - List every check before launching, then run all of them in one launch.
 - Change settings, poses, weather and debug views in the running game. Only a new DLL or a
   restart-only setting justifies a second launch. Feature activation needs a restart.
@@ -57,5 +59,7 @@ Every launch repeats game startup and the save load.
 ## Evidence
 
 - A GPU-state claim needs a RenderDoc capture (`runtime-render-diagnostics` skill).
+- `communityshaders.capture` screenshots are SDR even while the game runs in HDR. Pass `hdr: true`
+  only to check highlights above paper white, which SDR clips.
 - RenderDoc's API hooks add CPU cost and change timings. Pass `-NoRenderDoc` for every
   performance measurement.

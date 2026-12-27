@@ -79,7 +79,7 @@ namespace cs::features::remote_control
 				{ "totalTasks", batch.totalTasks },
 				{ "failedTasks", batch.failedTasks },
 				{ "durationMs", batch.duration.count() },
-				{ "cache", { { "hit", cache.hit }, { "absent", cache.absent }, { "stale", cache.stale }, { "rejected", cache.rejected }, { "written", cache.written } } },
+				{ "cache", { { "hit", cache.hit }, { "absent", cache.absent }, { "stale", cache.stale }, { "rejected", cache.rejected }, { "reused", cache.reused }, { "written", cache.written } } },
 				{ "frame_count", render::profiling::FrameSequence() },
 			};
 		}
