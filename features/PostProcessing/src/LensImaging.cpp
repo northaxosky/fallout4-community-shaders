@@ -123,6 +123,7 @@ namespace cs::features::post_processing
 		winrt::com_ptr<ID3D11PixelShader> ghostPS, ghostVioletPS, ghostAreaPS;
 		winrt::com_ptr<ID3D11BlendState> additive;
 		winrt::com_ptr<ID3D11RasterizerState> twoSided;
+		bool recordedWork = false;
 		bool outputReady = false;
 		bool cameraReady = false, cameraValid = false;
 		std::unique_ptr<Texture2D> cameraMap;
@@ -520,7 +521,7 @@ namespace cs::features::post_processing
 			cameraParameters->Update(data);
 			cameraTableParameters->Update(table);
 			auto* ctx = commands.get();
-			render::annotation::ScopedEvent event("PostProcessing::PhysicalLensMapping");
+			recordedWork = true;
 			{
 				ctx->OMSetRenderTargets(0, nullptr, nullptr);
 				ID3D11Buffer* buffers[]{ cameraParameters->CB(), cameraTableParameters->CB() };
@@ -588,7 +589,7 @@ namespace cs::features::post_processing
 			cameraTableParameters->Update(table);
 			waveParameters->Update(sampling);
 			auto* ctx = commands.get();
-			render::annotation::ScopedEvent event("PostProcessing::PhysicalLensDiffractionCache");
+			recordedWork = true;
 			{
 				ctx->OMSetRenderTargets(0, nullptr, nullptr);
 				ID3D11UnorderedAccessView* empty[6]{};
@@ -643,7 +644,7 @@ namespace cs::features::post_processing
 		if (ghostWaveValid && data.aperture == cachedGhostWave.aperture && data.surface == cachedGhostWave.surface)
 			return true;
 		auto* ctx = commands.get();
-		render::annotation::ScopedEvent event("PostProcessing::PhysicalLensGhostWaveCache");
+		recordedWork = true;
 		{
 			ctx->OMSetRenderTargets(0, nullptr, nullptr);
 			ID3D11ShaderResourceView* empty[6]{};
@@ -664,7 +665,7 @@ namespace cs::features::post_processing
 	void LensImaging::Pipeline::Render(const Settings& settings, const LensSettings& lensSettings, ID3D11ShaderResourceView* scene,
 		ID3D11ShaderResourceView* adaptation, ID3D11Buffer* meter, float dt)
 	{
-		outputReady = cameraReady = waveReady = false;
+		recordedWork = outputReady = cameraReady = waveReady = false;
 		const auto frame = render::GetFrameState();
 		const auto s = NormaliseLens(lensSettings);
 		const float aspect = float(inputDesc.Width) / inputDesc.Height;
@@ -779,7 +780,7 @@ namespace cs::features::post_processing
 		data.manualExposure = settings.UsesLocalExposure() ? settings.Exposure : 1.f;
 		parameters->Update(data);
 		auto* ctx = commands.get();
-		render::annotation::ScopedEvent event("PostProcessing::PhysicalLensFlare");
+		recordedWork = true;
 		{
 			ctx->OMSetRenderTargets(0, nullptr, nullptr);
 			ID3D11Buffer* cb = parameters->CB();
@@ -1026,6 +1027,8 @@ namespace cs::features::post_processing
 		_pipeline->Render(settings, optics, scene, exposure.adaptation, exposure.meter, dt);
 		winrt::com_ptr<ID3D11CommandList> list;
 		DX::ThrowIfFailed(_pipeline->commands->FinishCommandList(FALSE, list.put()));
+		// Only execution on the immediate context produces measurable GPU work.
+		const render::annotation::ScopedEvent event(kPassName, _pipeline->recordedWork);
 		context->ExecuteCommandList(list.get(), TRUE);
 	}
 

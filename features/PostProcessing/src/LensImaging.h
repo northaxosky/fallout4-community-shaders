@@ -4,6 +4,7 @@
 
 #include <d3d11.h>
 #include <memory>
+#include <string_view>
 #include <winrt/base.h>
 
 namespace cs::features::post_processing
@@ -50,6 +51,8 @@ namespace cs::features::post_processing
 	class LensImaging
 	{
 	public:
+		static constexpr std::string_view kPassName = "PostProcessing::PhysicalLens";
+
 		static float MinimumFNumber(int a_preset) noexcept;
 		LensImaging(ID3D11Device* device, UINT width, UINT height, bool highlights);
 		bool HasHighlights() const noexcept;

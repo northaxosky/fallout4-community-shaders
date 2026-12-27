@@ -6,6 +6,7 @@
 #include <d3d11.h>
 #include <filesystem>
 #include <memory>
+#include <string_view>
 
 namespace cs::features::post_processing
 {
@@ -14,6 +15,8 @@ namespace cs::features::post_processing
 		using Compiler = winrt::com_ptr<ID3D11ComputeShader> (*)(const wchar_t*, const util::ShaderDefines&, const char*);
 
 	public:
+		static constexpr std::string_view kPassName = "PostProcessing::PhysicalGlare";
+
 		// Only the game links the cached compiler. Standalone tests supply their own shader root.
 		explicit PhysicalGlare(Compiler compiler = util::CompileShaderAs<ID3D11ComputeShader>);
 		explicit PhysicalGlare(std::filesystem::path root);

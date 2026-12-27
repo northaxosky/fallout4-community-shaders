@@ -1,5 +1,6 @@
 #include "PhysicalGlare.h"
 
+#include "Render/Annotation.h"
 #include "Render/SubstrateSlots.h"
 #include "Utils/ShaderCompile.h"
 
@@ -278,7 +279,10 @@ namespace cs::features::post_processing
 
 			ComPtr<ID3D11CommandList> list;
 			Check(commands->FinishCommandList(FALSE, &list));
-			context->ExecuteCommandList(list.Get(), TRUE);
+			{
+				const render::annotation::ScopedEvent event(kPassName);
+				context->ExecuteCommandList(list.Get(), TRUE);
+			}
 			previous = key;
 			return output.srv.Get();
 		}
