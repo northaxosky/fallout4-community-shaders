@@ -489,14 +489,14 @@ target("RuntimeShaderTests", function()
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
     add_files("tests/RuntimeShaderTests.cpp", "tests/GradingTests.cpp", "tests/WorldShaderTests.cpp", "tests/BorderTests.cpp", "tests/BloomTests.cpp", "tests/CameraTests.cpp", "tests/ExposureTests.cpp", "tests/OpticsTests.cpp")
     add_files("features/PostProcessing/src/GradePreset.cpp", "features/PostProcessing/src/PhysicalGlare.cpp", "features/PostProcessing/src/FlareConvolution.cpp",
-              "features/PostProcessing/src/BokehMask.cpp", "src/Utils/Bitmap.cpp")
+              "features/PostProcessing/src/BokehMask.cpp", "src/Render/Annotation.cpp", "src/Utils/Bitmap.cpp")
     add_sysincludedirs("extern/Streamline/external/json/include")
     add_includedirs("features/PostProcessing/src")
     add_files("tests/RaysTests.cpp", "features/Effects11/src/Rays.cpp")
     add_defines('FO4CS_TEST_SHADER_DIR="' .. (path.join(os.projectdir(), "tests", "shaders"):gsub("\\", "/")) .. '"')
     add_packages("vcpkg::tomlplusplus")
     add_packages("vcpkg::directxtex")
-    add_syslinks("d3d11", "ole32", "windowscodecs")
+    add_syslinks("d3d11", "dxguid", "ole32", "windowscodecs")
     add_tests("WorldShaders", {
         runargs = { "--world", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
     })
