@@ -7,6 +7,7 @@
 #include "PostProcessingSettings.h"
 #include "Render/Annotation.h"
 #include "Render/CinematicPass.h"
+#include "Render/FrameProfiler.h"
 #include "Render/RenderExtents.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedDataLayout.h"
@@ -663,6 +664,10 @@ namespace cs::features
 			{
 				auto* self = GetSingleton();
 				self->_focusFrame = UINT64_MAX;
+				// A submission in this frame takes precedence over a skipped sample.
+				auto& profiler = render::profiling::GetProfiler();
+				profiler.MarkPassSkipped(post_processing::LensImaging::kPassName);
+				profiler.MarkPassSkipped(post_processing::PhysicalGlare::kPassName);
 				const auto* camera = RE::PlayerCamera::GetSingleton();
 				self->_worldFov = camera ? camera->worldFOV : 0.f;
 				if (const auto* manager = RE::ImageSpaceManager::GetSingleton()) {
