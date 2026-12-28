@@ -42,6 +42,7 @@ namespace cs
 		void RequestClearRenderDocCaptures() noexcept;
 		void ReleaseDebugImages() noexcept;
 
+		static void ToggleCustomShaders();
 		static void ShowToast(
 			std::string a_text,
 			double a_durationSec = 3.0,

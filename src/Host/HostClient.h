@@ -100,6 +100,7 @@ namespace cs::host
 		enum Hotkey : std::size_t
 		{
 			kOverlay,
+			kCustomShaders,
 			kMultiCapture,
 			kCapture,
 			kDump,
@@ -155,6 +156,7 @@ namespace cs::host
 		ShaderCompileOverlay _shaderCompile;
 		std::array<HotkeyChannel, kHotkeyCount> _hotkeys{
 			HotkeyChannel{ "Performance Overlay" },
+			HotkeyChannel{ "custom shaders" },
 			HotkeyChannel{ "RenderDoc multi-frame capture" },
 			HotkeyChannel{ "RenderDoc single-frame capture" },
 			HotkeyChannel{ "telemetry dump" }

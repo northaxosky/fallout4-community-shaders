@@ -317,6 +317,10 @@ namespace cs::host
 					feature->IsHealthy())
 					feature->ToggleOverlay(); }, [performance] { return performance->IsHealthy(); });
 
+		RegisterHotkey(_hotkeys[kCustomShaders], "dearmodding.cs.shaders.toggle", "Toggle Custom Shaders", "NumpadMultiply", [this](bool pressed) {
+				if (pressed && _registrationComplete.load(std::memory_order_acquire))
+					Menu::ToggleCustomShaders(); }, [] { return !settings::liveComparisonActive.load(std::memory_order_acquire); });
+
 		auto* renderDoc = features::RenderDoc::GetSingleton();
 		// Multi-frame capture wins conflicting defaults by registering first.
 		RegisterHotkey(_hotkeys[kMultiCapture], "dearmodding.cs.renderdoc.multi-capture", "Capture Configured Frames (alternate)", renderDoc->SuggestedMultiCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {

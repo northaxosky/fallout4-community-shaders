@@ -90,6 +90,17 @@ namespace
 
 namespace cs
 {
+	void Menu::ToggleCustomShaders()
+	{
+		// Unsaved, so a stray key press never outlives the session.
+		render::PostToFrame([] {
+			auto config = engine::GetShaderOwnershipConfig();
+			config.enableShaders = !config.enableShaders;
+			FeatureManager::Get().ApplyShaderOwnership(config);
+			ShowToast(config.enableShaders ? "Custom shaders on" : "Custom shaders off", 2.5);
+		});
+	}
+
 	void Menu::DrawShaderSettings(dmui::Client& a_client)
 	{
 		auto config = engine::GetShaderOwnershipConfig();
