@@ -90,7 +90,7 @@ namespace cs::render
 				const float terms[3]{ row.x, row.y, row.z };
 				for (std::size_t axis = 0; axis < 6; ++axis) {
 					const float term = axis % 2 == 0 ? terms[axis / 2] : -terms[axis / 2];
-					(&axes[axis].x)[channel] = std::pow((std::max)(row.w + term, 0.0f), 2.2f);
+					(&axes[axis].x)[channel] = std::pow((std::max)(row.w + term, 0.0f), engine::kLightGamma);
 				}
 			}
 			const auto sh = SphericalHarmonics::DALCToSH(axes);

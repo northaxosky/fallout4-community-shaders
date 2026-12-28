@@ -1,5 +1,7 @@
 #include "World/Sky.h"
 
+#include "Render/Engine.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -66,29 +68,40 @@ namespace cs::engine
 
 	namespace
 	{
-		[[nodiscard]] bool TryGetLinearSunColor(float a_scale, DirectX::XMFLOAT3& a_color) noexcept
+		[[nodiscard]] const RE::NiLight* GetSunLight() noexcept
 		{
-			auto* sky = RE::Sky::GetSingleton();
-			if (!sky || !sky->sun || !sky->sun->light)
-				return false;
+			const auto* sky = RE::Sky::GetSingleton();
+			return sky && sky->sun ? reinterpret_cast<const RE::NiLight*>(sky->sun->light.get()) : nullptr;
+		}
 
-			const auto* light = reinterpret_cast<const RE::NiLight*>(sky->sun->light.get());
-			const float scale = light->dimmer * a_scale;
+		[[nodiscard]] bool TryGetLinearSunColor(const RE::NiLight& a_light, const RE::NiColor& a_diffuse, float a_scale, DirectX::XMFLOAT3& a_color) noexcept
+		{
+			const float scale = a_light.dimmer * a_scale;
 			const auto linear = [scale](float a_value) {
-				return std::pow(std::max(a_value, 0.0f), 2.2f) * scale;
+				return std::pow(std::max(a_value, 0.0f), kLightGamma) * scale;
 			};
-			a_color = { linear(light->diff.r), linear(light->diff.g), linear(light->diff.b) };
+			a_color = { linear(a_diffuse.r), linear(a_diffuse.g), linear(a_diffuse.b) };
 			return std::isfinite(a_color.x) && std::isfinite(a_color.y) && std::isfinite(a_color.z);
 		}
+
+		// BSDFLightShader::SetupGeometry: pow(diffuse, 2.2) * dimmer * HDR sunlight scale.
+		[[nodiscard]] float GetSunlightScale() noexcept
+		{
+			const auto* imageSpace = RE::ImageSpaceManager::GetSingleton();
+			return imageSpace ? imageSpace->currentEOFData.baseData.hdrData.sunlightScale : 1.0f;
+		}
+	}
+
+	bool TryGetSunLightColor(const RE::NiColor& a_diffuse, DirectX::XMFLOAT3& a_color) noexcept
+	{
+		const auto* light = GetSunLight();
+		return light && TryGetLinearSunColor(*light, a_diffuse, GetSunlightScale(), a_color);
 	}
 
 	bool TryGetSunLightColor(DirectX::XMFLOAT3& a_color) noexcept
 	{
-		// BSDFLightShader::SetupGeometry: pow(diffuse, 2.2) * dimmer * HDR sunlight scale.
-		float scale = 1.0f;
-		if (const auto* imageSpace = RE::ImageSpaceManager::GetSingleton())
-			scale = imageSpace->currentEOFData.baseData.hdrData.sunlightScale;
-		return TryGetLinearSunColor(scale, a_color);
+		const auto* light = GetSunLight();
+		return light && TryGetLinearSunColor(*light, light->diff, GetSunlightScale(), a_color);
 	}
 
 	SunGlare GetSunGlare() noexcept
@@ -96,7 +109,8 @@ namespace cs::engine
 		// BSDFCompositeShader::SetupGeometry: sun color without the HDR scale.
 		SunGlare glare{};
 		const auto* sky = RE::Sky::GetSingleton();
-		if (!sky || !sky->sun || !IsFullSky() || !TryGetLinearSunColor(1.0f, glare.color))
+		const auto* light = GetSunLight();
+		if (!light || !IsFullSky() || !TryGetLinearSunColor(*light, light->diff, 1.0f, glare.color))
 			return {};
 		// Sun::Update stores the same fade in the disc property's blend alpha.
 		const auto* property = GetSkyShaderProperty(sky->sun->sunBase.get());

@@ -31,7 +31,7 @@ namespace cs::engine
 			L->error(
 				"Injected shader compile failed: owner='{}' family={} stage={} descriptor={:#010x} source='{}' entry='{}' profile='{}' defines='{}': {}",
 				a_request.owner.empty() ? "<unknown>" : a_request.owner,
-				a_request.familyId,
+				std::to_underlying(a_request.target),
 				ShaderStageName(a_request.stage),
 				a_request.descriptor,
 				a_request.sourcePath.string(),

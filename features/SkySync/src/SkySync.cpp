@@ -5,6 +5,7 @@
 #include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Render/Engine.h"
 #include "Render/HookRegistry.h"
 #include "Telemetry/Telemetry.h"
 #include "World/CelestialTransition.h"
@@ -48,7 +49,6 @@ namespace cs::features
 		constexpr int kSunCrossingSearchIterations = 16;
 		constexpr float kSunDiscFadeStartElevation = -2.0f;  // vs effective horizon
 		constexpr float kSunDiscFadeElevation = 2.0f;
-		constexpr float kSunGlareScale = 1.0f / 255.0f;  // glare byte to alpha
 		constexpr float kSouthernSunAngle = 90.0f - 35.0f;
 		constexpr float kNorthernSunAngle = 90.0f + 35.0f;
 		constexpr float kVanillaSunAngle = 90.0f + 5.0f;
@@ -57,6 +57,12 @@ namespace cs::features
 		bool IsValidDirection(const RE::NiPoint3& a_dir)
 		{
 			return a_dir.x != 0.0f || a_dir.y != 0.0f || a_dir.z != 0.0f;
+		}
+
+		// Weather color and glare bytes, as 0 to 1
+		float GetWeatherFraction(const RE::TESWeather& a_weather, RE::TESWeather::WeatherData a_data)
+		{
+			return static_cast<std::uint8_t>(a_weather.weatherData[static_cast<std::size_t>(a_data)]) / 255.0f;
 		}
 
 		// FO4: the worldspace union holds a temp-data offset for interiors.
@@ -105,8 +111,7 @@ namespace cs::features
 		{
 			static void thunk(RE::Sky* a_sky)
 			{
-				func(a_sky);
-				SkySync::GetSingleton()->OnSkyUpdateColors(a_sky);
+				SkySync::GetSingleton()->UpdateSkyColors(a_sky, func);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -204,28 +209,59 @@ namespace cs::features
 			.Field("completed_transitions", _telemetry.completedTransitions.load(std::memory_order_relaxed));
 	}
 
-	void SkySync::OnSkyUpdateColors(RE::Sky* a_sky)
+	void SkySync::UpdateSkyColors(RE::Sky* a_sky, const REL::Relocation<void(RE::Sky*)>& a_original)
 	{
-		if (!IsEnabled() || !_active || !a_sky)
+		const bool lit = IsEnabled() && _active && a_sky;
+		if (!lit || !_weatherFlashDirectional) {
+			a_original(a_sky);
+		} else {
+			// Keep the flash out of the sun's colors; AddFlashAmbient places it
+			const float flashScale = _weatherFlashDirectional->GetFloat();
+			_weatherFlashDirectional->SetFloat(0.0f);
+			a_original(a_sky);
+			_weatherFlashDirectional->SetFloat(flashScale);
+		}
+		if (!lit)
 			return;
 
 		ApplyMoonlightColors(*a_sky);
+		AddFlashAmbient(*a_sky);
 
 		const float lightFactor = GetLightFactor(_settings.DimSunlightUnderHorizon);
 		auto& dirLight = a_sky->skyColor[RE::TESWeather::kSunlight];
-		// The flash is not the caster's light, so the light factor skips it
-		const float flash = GetDirectionalFlash(*a_sky);
-		const RE::NiColor flashLight{ std::min(flash, dirLight.r), std::min(flash, dirLight.g), std::min(flash, dirLight.b) };
-		dirLight = { (dirLight.r - flashLight.r) * lightFactor + flashLight.r,
-			(dirLight.g - flashLight.g) * lightFactor + flashLight.g,
-			(dirLight.b - flashLight.b) * lightFactor + flashLight.b };
+		dirLight = { dirLight.r * lightFactor, dirLight.g * lightFactor, dirLight.b * lightFactor };
+	}
+
+	bool SkySync::LightsFromWeather(const RE::Sky& a_sky)
+	{
+		// Lighting templates and rooms replace the weather colors
+		return a_sky.currentWeather && a_sky.mode.get() == RE::Sky::Mode::kFull && !a_sky.extLightingOverride && !a_sky.currentRoom && !a_sky.previousRoom;
 	}
 
 	bool SkySync::CanRebuildNightColors(const RE::Sky& a_sky) const
 	{
-		// Only where vanilla lights from weather colors, not templates or rooms
-		return IsEnabled() && _active && _sunBelowHorizon && a_sky.currentWeather && a_sky.mode.get() == RE::Sky::Mode::kFull &&
-		       !a_sky.extLightingOverride && !a_sky.currentRoom && !a_sky.previousRoom;
+		return IsEnabled() && _active && _sunBelowHorizon && LightsFromWeather(a_sky);
+	}
+
+	void SkySync::AddFlashAmbient(const RE::Sky& a_sky) const
+	{
+		if (!LightsFromWeather(a_sky) || a_sky.lastWeather || !_weatherFlashDirectional)
+			return;
+		const float flash = std::min(_weatherFlashDirectional->GetFloat() * a_sky.flash, 1.0f);
+		if (flash <= 0.0f)
+			return;
+
+		// Sky::SetColor adds the flash up to the weather's lightning color
+		using Data = RE::TESWeather::WeatherData;
+		const auto flashed = [&](float a_channel, Data a_cap) {
+			const float cap = GetWeatherFraction(*a_sky.currentWeather, a_cap);
+			return std::max(a_channel, std::min(a_channel + flash, cap));
+		};
+		const auto& sun = a_sky.skyColor[RE::TESWeather::kSunlight];
+		DirectX::XMFLOAT3 base, total;
+		if (engine::TryGetSunLightColor(sun, base) &&
+			engine::TryGetSunLightColor({ flashed(sun.r, Data::kLightningR), flashed(sun.g, Data::kLightningG), flashed(sun.b, Data::kLightningB) }, total))
+			engine::AddOverheadAmbient({ total.x - base.x, total.y - base.y, total.z - base.z });
 	}
 
 	void SkySync::ApplyMoonlightColors(RE::Sky& a_sky)
@@ -246,7 +282,7 @@ namespace cs::features
 
 		// Full night at once as the light dims out; undimmed, keep vanilla's blend
 		if (_settings.DimSunlightUnderHorizon)
-			a_sky.SetColor(a_sky.skyColor[RE::TESWeather::kSunlight], nightBlend(RE::TESWeather::kSunlight), GetDirectionalFlash(a_sky));
+			a_sky.SetColor(a_sky.skyColor[RE::TESWeather::kSunlight], nightBlend(RE::TESWeather::kSunlight), 0.0f);
 
 		// Moon::Update tints the discs with this; ease it in with the moonlight
 		RE::NiColor nightMoonGlare;
@@ -275,12 +311,6 @@ namespace cs::features
 		}
 
 		a_postprocess.intensity *= GetLightFactor(true);
-	}
-
-	float SkySync::GetDirectionalFlash(const RE::Sky& a_sky) const
-	{
-		// Sky::SetColor caps the added flash at 1
-		return !a_sky.lastWeather && _weatherFlashDirectional ? std::min(_weatherFlashDirectional->GetFloat() * a_sky.flash, 1.0f) : 0.0f;
 	}
 
 	void SkySync::PreparePendingTransitions()
@@ -625,7 +655,7 @@ namespace cs::features
 		const float fade = std::clamp((a_sunHeight - DirectX::XMConvertToRadians(kSunDiscFadeStartElevation)) / DirectX::XMConvertToRadians(kSunDiscFadeElevation), 0.0f, 1.0f);
 		// Rebuilt as Sun::Update blends it; its alpha carries the clock-based fade
 		const auto weatherGlare = [](const RE::TESWeather* a_weather, float a_weight) {
-			return a_weather ? static_cast<std::uint8_t>(a_weather->weatherData[static_cast<std::size_t>(RE::TESWeather::WeatherData::kSunGlare)]) * kSunGlareScale * a_weight : 0.0f;
+			return a_weather ? GetWeatherFraction(*a_weather, RE::TESWeather::WeatherData::kSunGlare) * a_weight : 0.0f;
 		};
 		const float glare = weatherGlare(a_sky.currentWeather, a_sky.currentWeatherPct) + weatherGlare(a_sky.lastWeather, 1.0f - a_sky.currentWeatherPct);
 

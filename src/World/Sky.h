@@ -6,6 +6,7 @@ namespace RE
 {
 	class BSGeometry;
 	class BSSkyShaderProperty;
+	class NiColor;
 	class TESObjectCELL;
 }
 
@@ -19,6 +20,8 @@ namespace cs::engine
 
 	// Linear sun radiance as the deferred sun pass receives it.
 	bool TryGetSunLightColor(DirectX::XMFLOAT3& a_color) noexcept;
+	// The same radiance for another sun diffuse color.
+	bool TryGetSunLightColor(const RE::NiColor& a_diffuse, DirectX::XMFLOAT3& a_color) noexcept;
 
 	// Composite fog glare: lerp(fog, color, pow(dot(view, sun), 8) * intensity).
 	struct SunGlare
