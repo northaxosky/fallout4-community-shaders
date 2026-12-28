@@ -4,6 +4,7 @@
 
 - Screen Space Shadows: nearby lamps, candles and fires cast small contact shadows. Needs Light Limit Fix; the menu has a switch and a strength slider.
 - TruePBR: new feature ported from Skyrim CS. Meshes, landscape, decals, grass, hair and item previews take physically based materials from PBR BGSM files, with parallax, clear coat, fuzz, subsurface, foliage and glints; the menu edits them live and saves them.
+- Dynamic Cubemaps: water reflections bend half as much with the waves, as in Skyrim CS, so shoreline reflections hold together better.
 - Vanilla PBR: metal highlights and live reflections take the metal's own texture color. The Metal Tint slider sets the strength, and 0 restores the old look.
 - Skylighting: with upscaling below native resolution, Vanilla PBR's live reflections in shaded places are no longer slightly too dark.
 - Path Tracing: new feature. Creation Engine Raytracing supplies hardware path tracing with optional DLSS Ray Reconstruction.
