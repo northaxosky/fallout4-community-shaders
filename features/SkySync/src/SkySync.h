@@ -51,7 +51,7 @@ namespace cs::features
 
 		// Game-thread hooks. After Sky::Update: steers lights, consumes transitions.
 		void OnSkyUpdated(RE::Sky* a_sky);
-		// Wraps Sky::UpdateColors: flash to ambient, night colors, then the dim.
+		// Wraps Sky::UpdateColors: night colors, the dim, then flash to ambient.
 		void UpdateSkyColors(RE::Sky* a_sky, const REL::Relocation<void(RE::Sky*)>& a_original);
 		// After Sky::GetGodraysSettings: scales or rebuilds the godrays.
 		void OnGodraySettings(RE::Sky* a_sky, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_postprocess);

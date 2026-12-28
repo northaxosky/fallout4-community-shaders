@@ -225,11 +225,12 @@ namespace cs::features
 			return;
 
 		ApplyMoonlightColors(*a_sky);
-		AddFlashAmbient(*a_sky);
 
 		const float lightFactor = GetLightFactor(_settings.DimSunlightUnderHorizon);
 		auto& dirLight = a_sky->skyColor[RE::TESWeather::kSunlight];
 		dirLight = { dirLight.r * lightFactor, dirLight.g * lightFactor, dirLight.b * lightFactor };
+		// The flash fills up to the lightning color, so it needs the dimmed sun
+		AddFlashAmbient(*a_sky);
 	}
 
 	bool SkySync::LightsFromWeather(const RE::Sky& a_sky)
