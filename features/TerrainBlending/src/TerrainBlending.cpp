@@ -23,6 +23,8 @@
 
 #include <array>
 #include <d3d11.h>
+#include <utility>
+#include <vector>
 #include <winrt/base.h>
 
 namespace cs::features
@@ -33,15 +35,17 @@ namespace cs::features
 
 		using namespace cs::engine::prepass_technique;
 
-		// Upstream offsets terrain whose bound is within this many units of the eye.
-		constexpr float kOffsetRange = 1024.0f;
+		// Terrain whose bound lies beyond this distance from the eye draws unblended.
+		constexpr float kBlendDistance = 1024.0f;
 
 		enum ReplayPass : std::uint32_t
 		{
 			kStock = 0,
 			kColor = 1,
 			kData = 2,
-			kOpaque = 3
+			kOpaque = 3,
+			kFar = 4,
+			kReplayPassCount
 		};
 
 		struct ReplayResources
@@ -49,10 +53,14 @@ namespace cs::features
 			winrt::com_ptr<ID3D11Texture2D> depth;
 			winrt::com_ptr<ID3D11ShaderResourceView> depthSRV;
 			D3D11_TEXTURE2D_DESC depthDesc{};
-			std::array<winrt::com_ptr<ID3D11BlendState>, 4> blend;
-			std::array<winrt::com_ptr<ID3D11Buffer>, 4> passBuffer;
+			std::array<winrt::com_ptr<ID3D11BlendState>, kReplayPassCount> blend;
+			std::array<winrt::com_ptr<ID3D11Buffer>, kReplayPassCount> passBuffer;
 			winrt::com_ptr<ID3D11VertexShader> offsetDepthVS;
 			ReplayPass replaying = kStock;
+
+			std::vector<cs::engine::HeldPrepassBucket> nearBuckets;
+			std::vector<cs::engine::HeldPrepassBucket> farBuckets;
+			std::vector<std::pair<RE::BSRenderPass*, RE::BSRenderPass*>> engineLinks;
 		};
 
 		ReplayResources g_replay;
@@ -120,10 +128,11 @@ namespace cs::features
 
 		void CreateReplayState(ID3D11Device* a_device, ReplayPass a_pass, const D3D11_BLEND_DESC& a_blend)
 		{
-			static constexpr std::array<const char*, 4> kBlendNames{ "", "TerrainBlending/ColorBlend", "TerrainBlending/DataBlend", "TerrainBlending/OpaqueBlend" };
-			static constexpr std::array<const char*, 4> kBufferNames{ "", "TerrainBlending/ColorPass.CB", "TerrainBlending/DataPass.CB", "TerrainBlending/OpaquePass.CB" };
+			static constexpr std::array<const char*, kReplayPassCount> kBlendNames{ "", "TerrainBlending/ColorBlend", "TerrainBlending/DataBlend", "TerrainBlending/OpaqueBlend", "TerrainBlending/FarBlend" };
+			static constexpr std::array<const char*, kReplayPassCount> kBufferNames{ "", "TerrainBlending/ColorPass.CB", "TerrainBlending/DataPass.CB", "TerrainBlending/OpaquePass.CB", "TerrainBlending/FarPass.CB" };
 			DX::ThrowIfFailed(a_device->CreateBlendState(&a_blend, g_replay.blend[a_pass].put()));
-			const std::array<std::uint32_t, 4> constants{ a_pass, 0, 0, 0 };
+			// The shader's pass 0 skips the depth test, so far terrain is fully in.
+			const std::array<std::uint32_t, 4> constants{ a_pass == kFar ? kStock : a_pass, 0, 0, 0 };
 			const D3D11_BUFFER_DESC bufferDesc{
 				.ByteWidth = sizeof(constants),
 				.Usage = D3D11_USAGE_IMMUTABLE,
@@ -144,10 +153,56 @@ namespace cs::features
 			case kData:
 				return kTerrainData;
 			case kOpaque:
+			case kFar:
 				return kTerrainOpaque;
 			default:
 				return kNative;
 			}
+		}
+
+		bool IsNearTerrain(const RE::BSGeometry& a_geometry) noexcept
+		{
+			const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
+			if (!camera)
+				return false;
+			const auto origin = cs::engine::CameraWorldOrigin(*camera);
+			const RE::NiPoint3 eye{ origin.x, origin.y, origin.z };
+			const auto& bound = a_geometry.worldBound;
+			return bound.center.GetDistance(eye) - bound.fRadius <= kBlendDistance;
+		}
+
+		// Relinks each held list into a near and a far one, both in engine order.
+		void SplitByDistance(std::span<const cs::engine::HeldPrepassBucket> a_buckets)
+		{
+			for (const auto& bucket : a_buckets) {
+				auto nearBucket = bucket;
+				auto farBucket = bucket;
+				auto** nearLink = &nearBucket.head;
+				auto** farLink = &farBucket.head;
+				for (auto* pass = bucket.head; pass;) {
+					auto* next = pass->batchNext;
+					g_replay.engineLinks.emplace_back(pass, next);
+					auto**& link = IsNearTerrain(*pass->geometry) ? nearLink : farLink;
+					*link = pass;
+					link = &pass->batchNext;
+					pass = next;
+				}
+				*nearLink = nullptr;
+				*farLink = nullptr;
+				if (nearBucket.head)
+					g_replay.nearBuckets.push_back(nearBucket);
+				if (farBucket.head)
+					g_replay.farBuckets.push_back(farBucket);
+			}
+		}
+
+		void RestoreEngineLists() noexcept
+		{
+			for (const auto& [pass, next] : g_replay.engineLinks)
+				pass->batchNext = next;
+			g_replay.engineLinks.clear();
+			g_replay.nearBuckets.clear();
+			g_replay.farBuckets.clear();
 		}
 
 		bool Hold(std::uint32_t a_technique) noexcept
@@ -195,6 +250,7 @@ namespace cs::features
 		CreateReplayState(a_device, kColor, ColorBlendDesc());
 		CreateReplayState(a_device, kData, DataBlendDesc());
 		CreateReplayState(a_device, kOpaque, OpaqueBlendDesc());
+		CreateReplayState(a_device, kFar, OpaqueBlendDesc());
 		g_replay.offsetDepthVS = cs::util::CompileVertexShader("TerrainBlending/OffsetDepth.VS", L"Data\\Shaders\\ZPrePass.hlsl", { { "OFFSET_DEPTH", "" } });
 		if (!g_replay.offsetDepthVS) {
 			FailLoad("Terrain Blending could not compile the offset Z-prepass vertex shader.");
@@ -231,15 +287,7 @@ namespace cs::features
 		// Only shader properties register Z-prepass passes.
 		const auto* property = static_cast<const RE::BSShaderProperty*>(a_geometry.properties[1].get());
 		if (!property || !property->flags.all(ShaderFlag::kMultiTextureLandscape) ||
-			property->flags.any(ShaderFlag::kLODLandscape) || !IsOperational())
-			return nullptr;
-		const auto camera = cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount());
-		if (!camera)
-			return nullptr;
-		const auto origin = cs::engine::CameraWorldOrigin(*camera);
-		const RE::NiPoint3 eye{ origin.x, origin.y, origin.z };
-		const auto& bound = a_geometry.worldBound;
-		if (bound.center.GetDistance(eye) - bound.fRadius > kOffsetRange)
+			property->flags.any(ShaderFlag::kLODLandscape) || !IsOperational() || !IsNearTerrain(a_geometry))
 			return nullptr;
 		_zPassesOffset.fetch_add(1, std::memory_order_relaxed);
 		return g_replay.offsetDepthVS.get();
@@ -319,16 +367,19 @@ namespace cs::features
 			cs::engine::BindFrameShaderResources(context, cs::engine::ShaderStage::kPixel, cs::render::kTerrainBlendingObjectDepthSlot, 1, &noView);
 			cs::engine::BindFrameConstantBuffers(context, cs::engine::ShaderStage::kPixel, cs::render::kTerrainBlendingReplaySlot, 1, &noBuffer);
 		} };
+		const REX::TScopeExit relink{ &RestoreEngineLists };
+		SplitByDistance(a_buckets);
 		{
 			cs::render::annotation::ScopedEvent timing("Render::LandscapePrepass");
-			DrawHeld(a_buckets, kOpaque);
+			DrawHeld(g_replay.farBuckets, kFar);
+			DrawHeld(g_replay.nearBuckets, kOpaque);
 		}
 		{
 			cs::render::annotation::ScopedEvent timing("TerrainBlending::ColorReplay");
-			DrawHeld(a_buckets, kColor);
+			DrawHeld(g_replay.nearBuckets, kColor);
 		}
 		cs::render::annotation::ScopedEvent timing("TerrainBlending::DataReplay");
-		DrawHeld(a_buckets, kData);
+		DrawHeld(g_replay.nearBuckets, kData);
 	}
 
 	void TerrainBlending::BindReplayDraw(ID3D11DeviceContext* a_context) noexcept
@@ -344,8 +395,8 @@ namespace cs::features
 		cs::engine::CaptureShaderInjectionBlendState(a_context);
 		constexpr float blendFactor[4]{};
 		a_context->OMSetBlendState(g_replay.blend[pass].get(), blendFactor, 0xFFFFFFFFu);
-		(pass == kOpaque ? _opaqueDraws : pass == kColor ? _colorDraws :
-														   _dataDraws)
+		(pass == kColor ? _colorDraws : pass == kData ? _dataDraws :
+														_opaqueDraws)
 			.fetch_add(1, std::memory_order_relaxed);
 	}
 

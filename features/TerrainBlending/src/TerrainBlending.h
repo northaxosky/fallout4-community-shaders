@@ -42,7 +42,7 @@ namespace cs::features
 
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&) override;
 
-		// Render thread: offset near terrain depth, hold landscape, replay blended.
+		// Render thread: offset near terrain depth, hold landscape, blend it near.
 		bool HoldsTechnique(std::uint32_t a_technique) const noexcept;
 		void Replay(std::span<const engine::HeldPrepassBucket> a_buckets);
 		void BindReplayDraw(ID3D11DeviceContext* a_context) noexcept;

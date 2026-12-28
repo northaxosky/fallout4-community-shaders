@@ -9,6 +9,7 @@
 - IBL: weather profiles can also set DALC Mode, both distance fallback options and Preserve Fog Luminance.
 - Menu: Advanced > Shader Cache switches playing while shaders compile and sets the cache size limit.
 - Shader Fixes: surfaces in full sun shadow skip the sun's highlight math, which saves GPU time with the same picture.
+- Terrain Blending: terrain more than 1024 units away draws once instead of three times.
 - Screen Space Shadows: nearby lamps, candles and fires cast small contact shadows. Needs Light Limit Fix; the menu has a switch and a strength slider.
 - TruePBR: new feature ported from Skyrim CS. Meshes, landscape, decals, grass, hair and item previews take physically based materials from PBR BGSM files, with parallax, clear coat, fuzz, subsurface, foliage and glints; the menu edits them live and saves them.
 - Dynamic Cubemaps: water reflections bend half as much with the waves, as in Skyrim CS, so shoreline reflections hold together better.
