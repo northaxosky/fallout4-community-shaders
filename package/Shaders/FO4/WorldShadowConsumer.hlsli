@@ -10,10 +10,9 @@
 
 namespace WorldShadow
 {
-	// Upstream's GetWorldShadow: terrain and cloud shadows of the sun.
-	float GetMultFromWorldPosition(float3 worldPosition)
+	// FO4: a disabled feature writes no settings, so the lookup skips its cost.
+	bool Active()
 	{
-		// FO4: a disabled feature writes no settings, so the lookup skips its cost.
 		bool active = false;
 #	ifdef TERRAIN_SHADOWS
 		active = SharedData::terraOccSettings.EnableTerrainShadow != 0;
@@ -21,7 +20,13 @@ namespace WorldShadow
 #	ifdef CLOUD_SHADOWS
 		active = active || SharedData::cloudShadowsSettings.Opacity > 0.0;
 #	endif
-		[branch] if (!active) return 1.0;
+		return active;
+	}
+
+	// Upstream's GetWorldShadow: terrain and cloud shadows of the sun.
+	float GetMultFromWorldPosition(float3 worldPosition)
+	{
+		[branch] if (!Active()) return 1.0;
 		// FO4: b4 supplies the absolute origin for upstream heightfield sampling.
 		return ShadowSampling::GetWorldShadow(worldPosition, FrameBuffer::CameraPosAdjust.xyz);
 	}

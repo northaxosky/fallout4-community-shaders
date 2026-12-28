@@ -2,7 +2,7 @@
 
 | Kind | Upstream | FO4 | Why |
 |---|---|---|---|
-| Forced | Skyrim native directional consumers | Directional terms of BSDFLight, BSWater and lit BSEffect; point and ambient terms stay separate | Deferred lighting |
+| Forced | Skyrim native directional consumers | Directional terms of BSDFLight, BSWater, lit BSEffect and soft falloff BSEffect volumes; point and ambient terms stay separate | Deferred lighting |
 | Divergence | `EnableTerrainShadow` setting | No feature settings (framework `enabled` only) | |
 | N/A | `ReplaceFarCascadeTerrain` setting | | FO4's loaded land casts no sun shadow |
 | Forced | Child worldspace readiness checks its own editor ID | Checks the resolved inherited-land parent | Loading resolves inherited land to the parent |

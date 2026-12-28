@@ -6,7 +6,7 @@
 #	define FO4_EFFECT_LIGHTING
 #endif
 // FO4: soft falloff volume; TEXTURE implies TEXCOORD.
-#if !defined(LIGHTING) && defined(VC) && defined(NORMALS) && defined(TEXTURE) && defined(FALLOFF) && defined(SOFT) && defined(GRAYSCALE_TO_ALPHA) && defined(TERRAIN_SHADOWS)
+#if !defined(LIGHTING) && defined(VC) && defined(NORMALS) && defined(TEXTURE) && defined(FALLOFF) && defined(SOFT) && defined(GRAYSCALE_TO_ALPHA) && (defined(TERRAIN_SHADOWS) || defined(CLOUD_SHADOWS))
 #	define FO4_EFFECT_FALLOFF_SHADOW
 #endif
 
@@ -22,6 +22,7 @@
 
 #	define EFFECT
 #	include "FO4/ShadowSamplingConsumer.hlsli"
+#	include "FO4/WorldShadowConsumer.hlsli"
 
 namespace FO4EffectLighting
 {
@@ -36,14 +37,11 @@ namespace FO4EffectLighting
 	bool SunShadowEnabled()
 	{
 		bool enabled = false;
-#		if defined(TERRAIN_SHADOWS)
-		enabled = enabled || SharedData::terraOccSettings.EnableTerrainShadow;
+#		if defined(FO4_WORLD_SHADOW)
+		enabled = WorldShadow::Active();
 #		endif
 #		if defined(VOLUMETRIC_SHADOWS)
 		enabled = enabled || FO4SharedData::EnabledVolumetricShadows != 0;
-#		endif
-#		if defined(CLOUD_SHADOWS)
-		enabled = enabled || SharedData::cloudShadowsSettings.Opacity > 0.0;
 #		endif
 		return enabled;
 	}
@@ -124,8 +122,8 @@ namespace FO4EffectLighting
 #	if defined(FO4_EFFECT_FALLOFF_SHADOW)
 	float3 GetLightingShadow(float3 color, float3 screenPosition, float depth)
 	{
-		// FO4: only terrain shadows this volume.
-		[branch] if (!SharedData::terraOccSettings.EnableTerrainShadow) return color;
+		// FO4: with no world shadow source the volume keeps its stock color.
+		[branch] if (!WorldShadow::Active()) return color;
 		float3 viewPosition = FO4Forward::ViewPosition(screenPosition);
 		float3 worldPosition = FrameBuffer::ViewToWorld(viewPosition);
 
