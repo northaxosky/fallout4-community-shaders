@@ -51,8 +51,8 @@ namespace cs::features
 
 		// Game-thread hooks. After Sky::Update: steers lights, consumes transitions.
 		void OnSkyUpdated(RE::Sky* a_sky);
-		// After Sky::UpdateColors: rebuilds night colors, then dims sunlight.
-		void OnSkyUpdateColors(RE::Sky* a_sky);
+		// Wraps Sky::UpdateColors: flash to ambient, night colors, then the dim.
+		void UpdateSkyColors(RE::Sky* a_sky, const REL::Relocation<void(RE::Sky*)>& a_original);
 		// After Sky::GetGodraysSettings: scales or rebuilds the godrays.
 		void OnGodraySettings(RE::Sky* a_sky, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_postprocess);
 
@@ -119,7 +119,7 @@ namespace cs::features
 		const RE::Setting* _sunExtremeX = nullptr;
 		const RE::Setting* _sunExtremeY = nullptr;
 		const RE::Setting* _sunAlphaTransTime = nullptr;
-		const RE::Setting* _weatherFlashDirectional = nullptr;
+		RE::Setting* _weatherFlashDirectional = nullptr;
 
 		RE::TESObjectCELL* _currentCell = nullptr;
 		bool _currentCellInterior = false;
@@ -191,8 +191,9 @@ namespace cs::features
 		void RefreshWorldspaceDisabled();
 		// Hours the active path crosses the horizon, as { sunrise, sunset }.
 		std::pair<float, float> GetSunHorizonHours(const engine::climate::Timing& a_timing) const;
-		// The flash Sky::UpdateColors adds to the light; 0 mid-transition.
-		float GetDirectionalFlash(const RE::Sky& a_sky) const;
+		static bool LightsFromWeather(const RE::Sky& a_sky);
+		// Lights the flash from above: it holds still and needs no caster.
+		void AddFlashAmbient(const RE::Sky& a_sky) const;
 		// Scale on the directional light and godrays from the caster swap, the zenith fade and, when dimmed, the horizon dim.
 		float GetLightFactor(bool a_dimmed) const { return _shadowFader.intensityFactor * _shadowFader.casterFade * (a_dimmed ? _currentDim : 1.0f); }
 

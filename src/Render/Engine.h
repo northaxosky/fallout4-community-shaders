@@ -19,6 +19,7 @@
 #include <d3d11.h>
 #include <winrt/base.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -66,6 +67,9 @@ namespace cs::engine
 		}
 	}
 
+	// Exponent the light shaders decode light colors with.
+	inline constexpr float kLightGamma = 2.2f;
+
 	// World-space directional ambient: channel c is pow(max(0, dot(rows[c], float4(N, 1))), 2.2).
 	[[nodiscard]] inline bool TryGetDirectionalAmbientRows(DirectX::XMFLOAT4 (&a_rows)[3]) noexcept
 	{
@@ -91,6 +95,31 @@ namespace cs::engine
 			};
 		}
 		return std::isfinite(scale);
+	}
+
+	// Adds linear light from above to the ambient Sky::UpdateColors just wrote.
+	inline void AddOverheadAmbient(const DirectX::XMFLOAT3& a_light) noexcept
+	{
+		auto* state = RE::BSShaderManager::State::GetSingleton();
+		if (!state)
+			return;
+		auto& transform = state->GetDirectionalAmbientTransform();
+		const float scale = transform.scale;
+		if (!(scale > 0.0f))
+			return;
+		const auto add = [scale](float& a_up, float& a_mean, float a_channel) {
+			const float before = (std::max)(a_up * scale + a_mean, 0.0f);
+			const float after = std::pow(std::pow(before, kLightGamma) + a_channel, 1.0f / kLightGamma);
+			// Equal shares give walls half the encoded step and undersides none
+			const float share = 0.5f * (after - before);
+			a_up += share / scale;
+			a_mean += share;
+		};
+		auto& up = transform.rotate.entry[2];
+		auto& mean = transform.translate;
+		add(up.x, mean.x, a_light.x);
+		add(up.y, mean.y, a_light.y);
+		add(up.z, mean.z, a_light.z);
 	}
 
 	// Index 0 is the world scene.
