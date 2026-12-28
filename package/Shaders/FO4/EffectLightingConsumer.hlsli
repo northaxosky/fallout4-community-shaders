@@ -70,10 +70,10 @@ namespace FO4EffectLighting
 		return SceneLightingEnabled() ? GetAuthoredColorScale(light) : 1.0;
 	}
 
-	float3 GetLightingColor(float3 dLightColor, float3 screenPosition)
+	float3 GetLightingColor(float3 dLightColor, float3 screenPosition, row_major float4x4 firstPersonInverse)
 	{
 		[branch] if (!SceneLightingEnabled()) return dLightColor;
-		float3 viewPosition = FO4Forward::ViewPosition(screenPosition);
+		float3 viewPosition = FO4Forward::ViewPosition(screenPosition, firstPersonInverse);
 		float3 worldPosition = FrameBuffer::ViewToWorld(viewPosition);
 
 		const float3 sceneAmbientColor = ShadowSampling::GetAmbientLighting(worldPosition);

@@ -12,11 +12,16 @@ namespace FO4Forward
 			screenPosition.xy * SharedData::BufferDim.zw);
 	}
 
-	float3 Unproject(float2 uv, float depth)
+	float3 Unproject(row_major float4x4 projectionInverse, float2 uv, float depth)
 	{
-		float4 view = mul(FrameBuffer::CameraProjInverse,
+		float4 view = mul(projectionInverse,
 			float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), depth, 1.0));
 		return view.xyz / view.w;
+	}
+
+	float3 Unproject(float2 uv, float depth)
+	{
+		return Unproject(FrameBuffer::CameraProjInverse, uv, depth);
 	}
 
 	// First-person pixels use scene depth; the world camera cannot project them.
@@ -27,6 +32,15 @@ namespace FO4Forward
 		if (FO4Depth::IsFirstPerson(screenPosition.z))
 			depth = SharedData::GetDepth(uv);
 		return Unproject(uv, depth);
+	}
+
+	// Own position in both partitions; first person shares the view space.
+	float3 ViewPosition(float3 screenPosition, row_major float4x4 firstPersonInverse)
+	{
+		[branch] if (!FO4Depth::IsFirstPerson(screenPosition.z))
+			return ViewPosition(screenPosition);
+		return Unproject(firstPersonInverse, ScreenUV(screenPosition),
+			FO4Depth::ProjectionDepth(screenPosition.z, true));
 	}
 
 	// Shared scene depth, for passes that bind no depth of their own.

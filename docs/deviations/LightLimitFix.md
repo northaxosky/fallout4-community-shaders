@@ -14,7 +14,6 @@
 | Divergence | Local shadow fades only by its fade-in | Also fades to zero toward the local shadow distance, like FO4's deferred shadow term | Native shadow-casting lights vanish at that distance |
 | Divergence | Effects and water behind a hemisphere local shadow stay lit | Dark | FO4's deferred HALFOMNI shadow term darkens that half |
 | Forced | Room index from the owning node's ancestors | Room is the owning fade node's direct parent | Engine association rule |
-| Pending | First-person effects lit from their own depth | Lit at background depth | Needs a view-space reconstruction |
 | N/A | Particle lights | | FO4 has no particle lights |
 | Pending | Effects11 point-light color override | Not applied | Effects11 not ported |
 | N/A | ACEScg and color-mode cache key | | FO4 has no color management |

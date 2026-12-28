@@ -81,7 +81,9 @@ namespace FO4LightLimitFix
 		uint clusterIndex = 0;
 		lightOffset = 0;
 		lightCount = 0;
-		if (!LightLimitFix::GetClusterIndex(FrameBuffer::ViewToUV(viewPosition), viewPosition.z, clusterIndex))
+		// A wider first-person FOV can project past the world view's edge.
+		float2 uv = clamp(FrameBuffer::ViewToUV(viewPosition), 0.0, 1.0 - 0.5 * SharedData::BufferDim.zw);
+		if (!LightLimitFix::GetClusterIndex(uv, viewPosition.z, clusterIndex))
 			return false;
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
 		lightOffset = LightLimitFix::lightGrid[clusterIndex].offset;

@@ -5,6 +5,12 @@
 #		include "FO4/ForwardPosition.hlsli"
 #		include "FO4/LightLimitFixForward.hlsli"
 #	endif
+#	if defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX))
+cbuffer PerFrame : register(b12)
+{
+	row_major float4x4 FirstPersonClipToView : packoffset(c24);
+};
+#	endif
 // FO4: only lit or shadowed variants move the test; stock keeps its clip order.
 #	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW))
 #		define FO4_EFFECT_EARLY_ALPHA_TEST
@@ -191,7 +197,7 @@ float3 GetLightingColor(float3 msPosition
 
 	float3 color = DLightColor.xyz;
 #		if defined(FO4_EFFECT_LIGHTING)
-	color = FO4EffectLighting::GetLightingColor(color, screenPosition);
+	color = FO4EffectLighting::GetLightingColor(color, screenPosition, FirstPersonClipToView);
 #		endif
 #		if defined(LIGHT_LIMIT_FIX)
 	// FO4: the cluster loop in main replaces native lanes while LLF is healthy.
@@ -816,7 +822,7 @@ PSOutput main(PSInput input)
 	uint lightCount = 0;
 	[branch] if (FO4LightLimitFix::UseClusteredLights())
 	{
-		float3 viewPosition = FO4Forward::ViewPosition(input.Position.xyz);
+		float3 viewPosition = FO4Forward::ViewPosition(input.Position.xyz, FirstPersonClipToView);
 		propertyColor += FO4LightLimitFix::GetEffectLighting(viewPosition, FrameBuffer::ViewToWorld(viewPosition), input.Position.xy, lightCount);
 	}
 #				endif
