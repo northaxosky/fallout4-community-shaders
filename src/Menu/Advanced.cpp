@@ -30,13 +30,11 @@ namespace
 {
 	auto* L = cs::log::Get("cs.menu");
 
-	void SaveShaderOwnership(const cs::feature_config::ShaderOwnershipConfig& a_config)
+	// Only the edited value: the hotkey's live state stays out of the file.
+	void SaveShaderOwnership(const cs::feature_config::ShaderOwnershipConfig& a_config, const toml::table& a_edit)
 	{
-		toml::table targets;
-		for (const auto& target : cs::engine::GetShaderInjectionTargets())
-			targets.insert(target.name, a_config.targets[target.id]);
 		const auto saved = cs::feature_config::UpdateTopLevelSection(
-			"shader_ownership", toml::table{ { "enable_shaders", a_config.enableShaders }, { "targets", std::move(targets) } });
+			"shader_ownership", a_edit, cs::feature_config::SectionWrite::kMerge);
 		if (saved)
 			cs::render::PostToFrame([config = a_config] { cs::FeatureManager::Get().ApplyShaderOwnership(config); });
 		else
@@ -110,7 +108,7 @@ namespace cs
 				const dmui::DisabledScope disabled{ cs::settings::liveComparisonActive };
 				if (!ui::DrawRow(a_client, "shader-ownership-status", "Use Custom Shaders", "", [&](auto&) {
 						if (dmui::ui::Checkbox("##enable-shaders", &config.enableShaders))
-							SaveShaderOwnership(config);
+							SaveShaderOwnership(config, toml::table{ { "enable_shaders", config.enableShaders } });
 						return true;
 					}))
 					return false;
@@ -118,7 +116,7 @@ namespace cs
 				for (const auto& target : engine::GetShaderInjectionTargets()) {
 					if (!ui::DrawRow(a_client, target.name.data(), target.label.data(), "", [&](auto&) {
 							if (dmui::ui::Checkbox("##enabled", &config.targets[target.id]))
-								SaveShaderOwnership(config);
+								SaveShaderOwnership(config, toml::table{ { "targets", toml::table{ { target.name, config.targets[target.id] } } } });
 							return true;
 						}))
 						return false;

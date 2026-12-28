@@ -29,6 +29,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Divergence | Stock shader families | Effect, DistantTree, Sky and Lighting are replaced for feature consumers; Utility, Particle and BloodSplatter stay stock | No current feature consumes the stock ones |
 | Forced | Startup shader compilation blocks the main thread at `kDataLoaded` | The main menu holds Continue, Load and New Game behind a spinner until compilation ends; loads that bypass the menu are not held | FO4 presents on the main thread, so blocking it freezes the window |
 | Divergence | Startup compile threads last until the player skips to background mode | They drop to half the performance core threads when the main menu closes | Loads are held until the batch ends, so later compiles run during play |
+| Divergence | The custom shaders hotkey changes a setting that Save Settings stores | Numpad * lasts until the game closes and is never saved | A stray key press must not turn shaders off for good |
 | N/A | Shadow Caster Flag Fix | | FO4's shadow-map pass list already skips geometry without Cast Shadows |
 | N/A | Region Light Emittance Fix | | FO4 blends the current weather at full weight, so the missing previous weather carries none |
 | Divergence | `D3D11CreateDeviceAndSwapChain` requests `{ 11_1 }` only | Native creation requests `{ 11_1, 11_0 }`; host-owned presentation still requires `11_1` | Feature-level 11.0 GPUs crashed at startup |
