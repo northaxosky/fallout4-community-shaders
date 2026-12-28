@@ -7,6 +7,13 @@
 #else
 #	define FO4_PASS_AMBIENT 0.0
 #endif
+// Lights flagged for contact shadows are point lights, raster or tiled.
+#if defined(SCREEN_SPACE_SHADOWS) && defined(LIGHT_LIMIT_FIX) && (defined(POINTOMNI) || defined(DFTILEDLIGHTING_VARIANT))
+#	define FO4_LOCAL_CONTACT
+#	define FO4_PASS_FACE_SHADOW localContactFace
+#else
+#	define FO4_PASS_FACE_SHADOW 1.0
+#endif
 // Sun factors outside the pass shadow.
 #if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS) && !defined(SHADOW_ONLY)
 #	define FO4_SUN_TRANSMISSION transmissionContactShadow
@@ -42,7 +49,7 @@
 #elif defined(BSDFLIGHT_PS_UNSHADOWED)
 #	define FO4_UNSHADOWED_SCALE attenuation
 #	define FO4_UNSHADOWED_LIGHT attenuation
-#	define FO4_UNSHADOWED_DETAILED 1.0
+#	define FO4_UNSHADOWED_DETAILED FO4_PASS_FACE_SHADOW
 #	define FO4_UNSHADOWED_SOFT 1.0
 #endif
 #endif

@@ -3,6 +3,7 @@
 #include "Clustered/ClusterGrid.h"
 #include "Clustered/LightGather.h"
 #include "Clustered/StrictLights.h"
+#include "Contact/ContactLights.h"
 #include "Deferred/DeferredLights.h"
 #include "LocalShadow/LocalShadows.h"
 #include "RE/B/BSDFTiledLighting.h"
@@ -27,6 +28,7 @@
 #include "Render/LocalLights.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderFamilyDescriptor.h"
+#include "Render/SharedData.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "Settings/LiveSettings.h"
@@ -54,6 +56,7 @@ namespace cs::features
 			LightGather gather;
 			ClusterGrid grid;
 			LocalShadows localShadows;
+			ContactLights contact;
 			buffer::CachedConstantBuffer<StrictLightDataCB> strict;
 			std::atomic<bool> gridBuilt{ false };
 			std::atomic<std::uint64_t> clusterDispatches{ 0 }, clusterSkips{ 0 };
@@ -104,6 +107,26 @@ namespace cs::features
 			if (a_renderFade)
 				result.fade *= a_light->currentFade;
 			return result;
+		}
+		// The visibility covers the world view, so only its lights carry the flag.
+		LightData ContactSnapshot(RE::BSLight* a_light)
+		{
+			auto result = Snapshot(a_light, true);
+			if (const auto* light = a_light ? a_light->GetSourceLight() : nullptr) {
+				std::scoped_lock lock(g_state.mutex);
+				if (g_state.contact.Contains(*light))
+					result.lightFlags |= static_cast<std::uint32_t>(LightFlags::kContactShadow);
+			}
+			return result;
+		}
+		LightData RasterSnapshot(RE::BSLight* a_light)
+		{
+			return render::IsDeferredLightsActive() ? ContactSnapshot(a_light) : Snapshot(a_light, true);
+		}
+		void AddContactLight(const RE::BSLight& a_light, const LightData& a_data)
+		{
+			std::scoped_lock lock(g_state.mutex);
+			g_state.contact.Add(a_light, a_data, g_state.sidecar.Find(*a_light.GetSourceLight()));
 		}
 
 		// FO4: GenDynamic and AddLight jointly identify the form, NiLight and shadow wrapper.
@@ -233,6 +256,7 @@ namespace cs::features
 				if (!a_light || !Enabled())
 					return;
 				std::scoped_lock lock(g_state.mutex);
+				g_state.contact.NoteFlicker(*a_light, *a_form);
 				if (const auto* data = g_state.sidecar.Refresh(*a_light);
 					data && IsInverseSquare(data->shaderData))
 					a_light->SetRadius(data->shaderData.radius);
@@ -286,7 +310,8 @@ namespace cs::features
 			{
 				const auto side = RE::BSDFTiledLighting::GetWriteSide();
 				const auto index = side < 2 ? RE::BSDFTiledLighting::GetLightCounts()[side] : static_cast<std::uint32_t>(RE::BSDFTiledLighting::MAX_LIGHTS);
-				const auto data = Snapshot(g_appendingLight, true);
+				// FO4: lights append before the gather, so this is last frame's set.
+				const auto data = ContactSnapshot(g_appendingLight);
 				if (side < 2 && index < RE::BSDFTiledLighting::MAX_LIGHTS) {
 					g_state.deferred.Record(side, index, data);
 					std::scoped_lock lock(g_state.mutex);
@@ -347,10 +372,9 @@ namespace cs::features
 			static void thunk(RE::BSShader* a_shader, RE::BSRenderPass* a_pass)
 			{
 				func(a_shader, a_pass);
-				g_rasterData = Snapshot(a_pass->numLights && a_pass->sceneLights ?
-											a_pass->sceneLights[0] :
-											nullptr,
-					true);
+				g_rasterData = RasterSnapshot(a_pass->numLights && a_pass->sceneLights ?
+												  a_pass->sceneLights[0] :
+												  nullptr);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -361,7 +385,7 @@ namespace cs::features
 			static bool thunk(RE::BSShader* a_shader, RE::BSLight* a_light, std::uint32_t a_technique, bool a_setState)
 			{
 				const auto result = func(a_shader, a_light, a_technique, a_setState);
-				g_rasterData = Snapshot(a_light, true);
+				g_rasterData = RasterSnapshot(a_light);
 				return result;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
@@ -426,6 +450,12 @@ namespace cs::features
 			.resolution = _localShadowResolution.load(std::memory_order_acquire),
 			.samples = _localShadowSamples.load(std::memory_order_acquire),
 			.filterScale = _localShadowFilterScale.load(std::memory_order_acquire) };
+	}
+	std::optional<std::span<const ContactLight>> LightLimitFix::GetContactLights() const noexcept
+	{
+		if (!Enabled() || !g_state.gridBuilt.load())
+			return std::nullopt;
+		return g_state.contact.Lights();
 	}
 	void LightLimitFix::Load()
 	{
@@ -543,6 +573,7 @@ namespace cs::features
 		std::scoped_lock lock(g_state.mutex);
 		g_state.gridBuilt = false;
 		g_state.localShadows.Clear();
+		g_state.contact.Clear();
 		g_state.sidecar.RestoreNativeRadii();
 		g_state.deferred.Clear();
 	}
@@ -587,6 +618,8 @@ namespace cs::features
 		g_state.gridBuilt = false;
 		if (!Enabled() || !g_state.resources.load()) {
 			g_state.localShadows.Clear();
+			std::scoped_lock lock(g_state.mutex);
+			g_state.contact.Clear();
 			return;
 		}
 		const auto* graphics = engine::GetGraphicsState();
@@ -595,7 +628,15 @@ namespace cs::features
 		if (!scene || !camera)
 			return;
 		g_state.localShadows.Begin(GetLocalShadowConfig(), camera->PosAdjust);
-		g_state.gather.Gather(*scene, camera->PosAdjust, &Snapshot, &ResolveLocalShadow);
+		{
+			std::scoped_lock lock(g_state.mutex);
+			g_state.contact.Begin(camera->PosAdjust);
+		}
+		g_state.gather.Gather(*scene, camera->PosAdjust, &Snapshot, &ResolveLocalShadow, &AddContactLight);
+		{
+			std::scoped_lock lock(g_state.mutex);
+			g_state.contact.End();
+		}
 		if (!g_state.grid.Build(g_state.gather, *camera)) {
 			++g_state.clusterSkips;
 			return;

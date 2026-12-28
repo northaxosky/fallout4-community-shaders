@@ -1,10 +1,13 @@
 #pragma once
 
+#include "Contact/ContactLights.h"
 #include "Feature.h"
 #include "LightLimitFixSettings.h"
 #include "ShaderDefines.h"
 
 #include <atomic>
+#include <optional>
+#include <span>
 
 namespace cs::features
 {
@@ -35,6 +38,8 @@ namespace cs::features
 		// Applies at the next launch: the boot value gates light creation.
 		bool DeriveUnauthoredLights() const noexcept { return _settings.deriveUnauthoredLights; }
 		light_limit_fix::LocalShadowConfig GetLocalShadowConfig() const noexcept;
+		// Render thread, after Prepass; null in frames without a light gather.
+		std::optional<std::span<const light_limit_fix::ContactLight>> GetContactLights() const noexcept;
 		void DrawFailLoadMessage() override { DrawSettings(); }
 		std::string GetStartupNotice() const override;
 		bool ProducesTelemetry() const override { return true; }

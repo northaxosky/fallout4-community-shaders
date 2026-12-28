@@ -29,13 +29,12 @@ namespace cs::features::light_limit_fix
 	}
 
 	void LightGather::Gather(RE::ShadowSceneNode& a_scene, const DirectX::XMFLOAT4& a_posAdjust,
-		SidecarSnapshot a_snapshot, LocalShadowResolver a_localShadow)
+		SidecarSnapshot a_snapshot, LocalShadowResolver a_localShadow, ContactLightVisitor a_contact)
 	{
 		Clear();
 		const auto add = [&](RE::BSLight* a_light, bool a_shadowList) {
 			auto* niLight = a_light ? a_light->GetSourceLight() : nullptr;
-			// FO4: TestFrustumCull sets cullResult and fade for both lists.
-			if (!niLight || niLight->GetAppCulled() || a_light->cullResult == 255)
+			if (!niLight || niLight->GetAppCulled())
 				return;
 
 			LightData light = a_snapshot(a_light, true);
@@ -48,6 +47,11 @@ namespace cs::features::light_limit_fix
 
 			// FO4: kNegative lights carry negated color; upstream drops them.
 			if ((std::abs(light.color.x) + std::abs(light.color.y) + std::abs(light.color.z)) * light.fade <= 1e-4f || light.radius <= 1e-4f)
+				return;
+			if (a_contact)
+				a_contact(*a_light, light);
+			// FO4: TestFrustumCull sets cullResult and fade for both lists.
+			if (a_light->cullResult == 255)
 				return;
 			if (_lights.size() >= kMaxLights) {
 				++_stats.dropped;

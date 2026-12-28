@@ -8,25 +8,24 @@
 
 namespace cs::features::sss_settings
 {
-	struct BendSettings
+	struct Settings
 	{
 		float SurfaceThickness = 0.02f;
 		float BilinearThreshold = 0.02f;
 		float ShadowContrast = 1.0f;
-		// FO4: upstream's Enable is unread by HLSL; padding keeps the layout.
-		std::uint32_t pad = 0;
 		std::uint32_t SampleCount = 1;
-		std::uint32_t pad0[3]{};
+		bool LocalContactEnable = true;
+		float LocalContactStrength = 1.0f;
 	};
-	static_assert(sizeof(BendSettings) == 32);
-	using Settings = BendSettings;
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "SurfaceThickness", "Assumed thickness of surfaces for shadow detection.", &BendSettings::SurfaceThickness, settings::Range{ 0.005f, 0.05f } },
-			settings::Field{ "BilinearThreshold", "Depth threshold for edge detection during bilinear interpolation.", &BendSettings::BilinearThreshold, settings::Range{ 0.02f, 1.0f } },
-			settings::Field{ "ShadowContrast", "Contrast boost for the shadow transition.", &BendSettings::ShadowContrast, settings::Range{ 0.0f, 4.0f } },
-			settings::Field{ "SampleCount", "Resolution-adaptive shadow ray sample-count multiplier.", &BendSettings::SampleCount,
-				settings::Range{ sss_math::kMinSampleMultiplier, sss_math::kMaxSampleMultiplier } } }
+			settings::Field{ "SurfaceThickness", "Assumed thickness of surfaces for shadow detection.", &Settings::SurfaceThickness, settings::Range{ 0.005f, 0.05f } },
+			settings::Field{ "BilinearThreshold", "Depth threshold for edge detection during bilinear interpolation.", &Settings::BilinearThreshold, settings::Range{ 0.02f, 1.0f } },
+			settings::Field{ "ShadowContrast", "Contrast boost for the shadow transition.", &Settings::ShadowContrast, settings::Range{ 0.0f, 4.0f } },
+			settings::Field{ "SampleCount", "Resolution-adaptive shadow ray sample-count multiplier.", &Settings::SampleCount,
+				settings::Range{ sss_math::kMinSampleMultiplier, sss_math::kMaxSampleMultiplier } },
+			settings::Field{ "LocalContactEnable", "Traces the depth buffer toward nearby lights to darken them with small contact detail. Needs Light Limit Fix. Costs GPU time.", &Settings::LocalContactEnable },
+			settings::Field{ "LocalContactStrength", "How dark the contact shadows of local lights get.", &Settings::LocalContactStrength, settings::Range{ 0.0f, 1.0f } } }
 	};
 }
