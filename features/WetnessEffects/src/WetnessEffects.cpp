@@ -13,11 +13,15 @@
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameState.h"
 #include "Render/GBufferViews.h"
+#include "Render/HookRegistry.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 
 #include "RE/G/GridCellArray.h"
+#include "RE/N/NiAVObject.h"
 #include "RE/T/TES.h"
+#include "RE/T/TESWaterObject.h"
+#include "RE/T/TESWaterSystem.h"
 
 namespace cs::features
 {
@@ -67,6 +71,23 @@ namespace cs::features
 			const float offset = halfSize - static_cast<float>(grid->dimension / 2);
 			return { (static_cast<float>(tes->currentGridX) + offset) * kCellSize, (static_cast<float>(tes->currentGridY) + offset) * kCellSize, halfSize * kCellSize, 0.0f };
 		}
+
+		struct TESWaterSystem_UpdateWaterSystem
+		{
+			static void thunk(RE::TESWaterSystem* a_system, RE::BSCullingProcess* a_process)
+			{
+				// FO4: the rain flag also drives native wetness, so hide only meshes.
+				if (a_system->lock.try_lock()) {
+					const bool hidden = !a_system->ripplesActive || !WetnessEffects::GetSingleton()->ShowsVanillaRipples();
+					for (const auto& water : a_system->water)
+						if (water && water->waterRipplesObject)
+							water->waterRipplesObject->SetAppCulled(hidden);
+					a_system->lock.unlock();
+				}
+				func(a_system, a_process);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
 	}
 
 	WetnessEffects* WetnessEffects::GetSingleton()
@@ -83,6 +104,9 @@ namespace cs::features
 					a_registration.bind = &cs::engine::BindGBufferEnvironmentView;
 			}))
 			FailLoad("Wetness Effects shader contribution registration failed.");
+		static bool ripplesInstalled = false;
+		if (!cs::engine::EnsureDetourInstalled<TESWaterSystem_UpdateWaterSystem>(ripplesInstalled, RE::ID::TESWaterSystem::UpdateWaterSystem, "TESWaterSystem::UpdateWaterSystem"))
+			FailLoad("Wetness Effects water ripple hook failed to install.");
 	}
 
 	float WetnessEffects::PuddleCurve::Update(float a_wetness) noexcept
@@ -195,6 +219,7 @@ namespace cs::features
 			field(&Settings::EnableRaindropFx);
 			field(&Settings::EnableSplashes);
 			field(&Settings::EnableRipples);
+			field(&Settings::EnableVanillaRipples);
 			field(&Settings::RaindropFxRange, { .format = "%.0f units" });
 			field(&Settings::RaindropGridSize, { .format = "%.1f units" });
 			field(&Settings::RaindropInterval, { .format = "%.1f sec" });

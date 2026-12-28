@@ -81,7 +81,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [Vanilla PBR](deviations/VanillaPBR.md) | Extension | — | FO4-original gloss/intensity mappings, deferred direct GGX, and the Dynamic Cubemaps live cube inside the native envmap formula, based on upstream PR #2332 | Pt | H | M | High |
 | Volumetric Lighting | Extension | — | Ext: native GFSDK godray controls and output-relative resolution (`feat/volumetric-lighting`), night-time (moon) godrays. N/A: upstream feature (targets Skyrim's froxel VL, which FO4 lacks) | NS | M | M | Med |
 | [Water Effects](deviations/WaterEffects.md) | Port | Exterior caustics, interior heights*, debug, water parallax (height from water-normal alpha); secondary caustics pending | N/A: FLOWMAP parallax (no FO4 flowmap path) | Pt | H | M | High |
-| [Wetness Effects](deviations/WetnessEffects.md) | Port | Shelter, puddles, shore wetness, ground ripples/splashes, wall rain flow | N/A: weather accumulation and wet albedo (native global wetness), water-surface rain ripples (native ripple meshes), flowmap ripples (no FO4 flowmap path) | Pt | H | M | High |
+| [Wetness Effects](deviations/WetnessEffects.md) | Port | Shelter, puddles, shore wetness, ground ripples/splashes, water-surface rain ripples, wall rain flow | N/A: weather accumulation and wet albedo (native global wetness), flowmap ripples (no FO4 flowmap path) | Pt | H | M | High |
 | Wind | Port | Shared wind service (gusts, storm shifts, lulls), precipitation gust push; grass gust front, flutter and storm waves (with Grass Optimizations) | N/A: Tree Wind consumer | NS | L | M | Med |
 
 [FrameGeneration](deviations/FrameGeneration.md) and [MotionVectorFixes](deviations/MotionVectorFixes.md)

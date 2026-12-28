@@ -3,13 +3,10 @@
 
 #include "FO4/GBufferViews.hlsli"
 #ifdef WETNESS_EFFECTS
-#	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/Depth.hlsli"
 #	include "Common/Color.hlsli"
 #	include "Common/Random.hlsli"
-#	ifdef SKYLIGHTING
-#		include "FO4/SkylightingProbes.hlsli"
-#	endif
+#	include "FO4/WetnessRain.hlsli"
 #endif
 #ifdef FO4_WETNESS
 #	include "FO4/ForwardPosition.hlsli"
@@ -100,15 +97,6 @@ namespace FO4Wetness
 		return max(3.0 * specular * sqrt(saturate(gloss - 0.3)), 1e-2);
 	}
 
-	// Upstream's wetnessOcclusion: probe sky visibility straight up.
-	float Occlusion(float3 positionWS, float3 normalWS)
-	{
-#	ifdef SKYLIGHTING
-		[branch] if (FO4SharedData::EnabledSkylighting != 0) return saturate(SphericalHarmonics::Unproject(Skylighting::SampleProbes(positionWS, normalWS), float3(0.0, 0.0, 1.0)));
-#	endif
-		return 1.0;
-	}
-
 	// Upstream gates puddles and flow at twice the occlusion.
 	float Shelter(float occlusion)
 	{
@@ -121,12 +109,9 @@ namespace FO4Wetness
 		return smoothstep(4096.0 * 2.5, 0.0, viewDepth);
 	}
 
-	// Water never reflects into itself, so ripples stop at the horizon.
 	float FilmFacing(float3 filmNormal, float3 vertexNormal, float3 view)
 	{
-		float3 reflected = reflect(-view, filmNormal);
-		reflected = normalize(reflected + vertexNormal * max(0.05 - dot(reflected, vertexNormal), 0.0));
-		return saturate(dot(normalize(view + reflected), view));
+		return saturate(dot(AboveHorizon(filmNormal, vertexNormal, view), view));
 	}
 
 	// The film's part of the reflection of a surface that stores roughness and F0.

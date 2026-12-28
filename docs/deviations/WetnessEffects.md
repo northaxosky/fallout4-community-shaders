@@ -23,5 +23,6 @@ Upstream's surface wetness drives FO4's native wet response per pixel instead of
 | Pending | Debug overrides and weather analysis | Not ported | |
 | N/A | Climate presets | Defaults are upstream's default (Nordic) preset | FO4 has no climate tiers |
 | N/A | Weather transition speed | | FO4 accumulates wetness natively at fWetSpeed and fDrySpeed |
-| N/A | Vanilla ripples toggle | | FO4 rain ripples are native meshes outside this feature |
+| Forced | Vanilla ripples off passes a cleared flag to the engine | The ripple meshes are hidden every frame and the engine keeps its flag | FO4 reads the same flag for native surface wetness, and sets it only when rain starts or stops |
+| Divergence | Water rings reflect along their full normal | The ring normal bends until its reflection clears the horizon, as on puddles | The live cube is black below the horizon and filled the rings with dark patches |
 | N/A | Flowmap ripples | | FO4 water has no flowmap path |

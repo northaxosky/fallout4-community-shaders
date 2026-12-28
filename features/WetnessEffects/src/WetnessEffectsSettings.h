@@ -23,6 +23,7 @@ namespace cs::features::wetness_effects
 		bool EnableRaindropFx = true;
 		bool EnableSplashes = true;
 		bool EnableRipples = true;
+		bool EnableVanillaRipples = false;
 		float RaindropFxRange = 1000.0f;
 		float RaindropGridSize = 3.0f;
 		float RaindropInterval = 1.0f;
@@ -62,6 +63,7 @@ namespace cs::features::wetness_effects
 			settings::Field{ "EnableRaindropFx", "Enable Raindrop Effects", &Settings::EnableRaindropFx },
 			settings::Field{ "EnableSplashes", "Enable Splashes", &Settings::EnableSplashes }.Help("Enables small splashes of wetness on dry surfaces."),
 			settings::Field{ "EnableRipples", "Enable Ripples", &Settings::EnableRipples }.Help("Enables circular ripples on puddles, and to a less extent other wet surfaces."),
+			settings::Field{ "EnableVanillaRipples", "Enable Vanilla Ripples", &Settings::EnableVanillaRipples }.Help("Enables the game's own ripple meshes on water."),
 			settings::Field{ "RaindropFxRange", "Effect Range", &Settings::RaindropFxRange, settings::Range{ 100.0f, 2000.0f } }.Help("Range for raindrop effects, in game units."),
 			settings::Field{ "RaindropGridSize", "Grid Size", &Settings::RaindropGridSize, settings::Range{ 1.0f, 10.0f } }.Help("Spatial grid size for raindrop placement (smaller = more grid cells, higher GPU cost)."),
 			settings::Field{ "RaindropInterval", "Interval", &Settings::RaindropInterval, settings::Range{ 0.1f, 2.0f } }.Help("How often raindrop effects are checked (lower = more frequent, moderate performance impact)."),

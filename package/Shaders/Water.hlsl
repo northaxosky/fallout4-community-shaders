@@ -224,19 +224,16 @@ float FO4WaterSunShadow(float3 worldPosition, float2 screenPosition)
 #		ifndef WATER
 #			define WATER
 #		endif
-#		ifdef SKYLIGHTING
-// FO4: Dynamic Cubemaps includes Skylighting; set its registers first.
-#			define SKYLIGHTING_PROBE_REGISTER t50
-#			define SKYLIGHTING_COVERAGE_REGISTER t51
-#			define SKYLIGHTING_ZENITH_REGISTER t52
-#		endif
+// FO4: Dynamic Cubemaps includes Skylighting; this sets its registers first.
+#		include "FO4/SkylightingProbes.hlsli"
 #		include "FO4/DynamicCubemaps/DynamicCubemaps.hlsli"
 SamplerState sampler3 : register(s3);
 // FO4: the host-rendered engine reflection cube, upstream's CubeMapTex.
 TextureCube<float3> CubeMapTex : register(t32);
 #	endif
-#	if defined(SKYLIGHTING) && defined(DYNAMIC_CUBEMAPS)
-#		include "Skylighting/Skylighting.hlsli"
+#	if defined(WETNESS_EFFECTS) && !defined(LOD) && !defined(STENCIL) && !defined(STENCIL_DISPLACEMENT) && !defined(FOG)
+#		define WATER_RAIN_RIPPLES
+#		include "FO4/WaterRipplesConsumer.hlsli"
 #	endif
 
 // FO4: live water-only bias tames ripple normal aliasing under TAA.
@@ -402,8 +399,9 @@ float3 blendedNormal(float2 uv0, float2 uv1, float2 uv2, float fade)
 
 #	if !defined(LOD) && !defined(BSWATER_FLAT_INPUT)
 // FO4: SSLR ray passes rebuild the normal and need the same offset.
-float3 surfaceNormal(PS_INPUT input, float fade)
+float3 surfaceNormal(PS_INPUT input, float fade, out float2 parallaxOffset)
 {
+	parallaxOffset = 0.0;
 	fade = WaterDistanceBlendFactor(fade);
 	float2 uv0 = input.normalUv01.xy;
 	float2 uv1 = input.normalUv01.zw;
@@ -412,13 +410,22 @@ float3 surfaceNormal(PS_INPUT input, float fade)
 	[branch] if (FO4SharedData::EnabledWaterEffects != 0)
 	{
 		float3 normalScalesRcp = rcp(input.normalsScale);
-		float2 parallaxOffset = WaterEffects::GetParallaxOffset(input, perMaterial[9].xyz, normalScalesRcp);
+		parallaxOffset = WaterEffects::GetParallaxOffset(input, perMaterial[9].xyz, normalScalesRcp);
 		uv0 += parallaxOffset * normalScalesRcp.x;
 		uv1 += parallaxOffset * normalScalesRcp.y;
 		uv2 += parallaxOffset * normalScalesRcp.z;
 	}
 #		endif
 	return blendedNormal(uv0, uv1, uv2, fade);
+}
+
+float3 rainRipples(PS_INPUT input, float3 normal, float2 parallaxOffset)
+{
+#		ifdef WATER_RAIN_RIPPLES
+	return FO4WaterRipples::Apply(normal, input.eyeVector.xyz, parallaxOffset);
+#		else
+	return normal;
+#		endif
 }
 #	endif
 
@@ -462,7 +469,7 @@ float skylightingSpecularVisibility(float3 positionMS, float3 normal, float3 eye
 	[branch] if (FO4SharedData::EnabledSkylighting == 0) return 1.0;
 	// FO4: callers pass eyeVector.xyz, the camera-relative position OG lacks.
 	// FO4: bias up; probes at the water plane read as occluded.
-	sh2 skylightingSH = Skylighting::Sample(positionMS, float3(0.0, 0.0, 1.0));
+	sh2 skylightingSH = Skylighting::SampleProbes(positionMS, float3(0.0, 0.0, 1.0));
 	sh2 specularLobe = SphericalHarmonics::FauxSpecularLobe(normal, -eyeDirection, 0.0);
 	return Skylighting::EvaluateSpecular(skylightingSH, specularLobe, Skylighting::GetFadeOutFactor(positionMS));
 #	else
@@ -689,8 +696,10 @@ float4 main(PS_INPUT input) : SV_Target0
 	float fade = saturate((input.eyeVector.w - 8192.0) / (perMaterial[10].x - 8192.0));
 	float strength = normalStrength(1.0);
 
-	float3 normal = surfaceNormal(input, fade);
+	float2 parallaxOffset;
+	float3 normal = surfaceNormal(input, fade, parallaxOffset);
 	normal = normalize(lerp(float3(0.0, 0.0, 1.0), normalize(normal), strength));
+	normal = rainRipples(input, normal, parallaxOffset);
 
 #		ifdef UNDERWATER
 	float grazing = 1.0 - saturate(dot(-eyeDirection, -normal));
@@ -736,13 +745,15 @@ float3 displacedNormal(float2 uv, float3 surface)
 float4 main(PS_INPUT input) : SV_Target0
 {
 	float fade = saturate((input.eyeVector.w - 8192.0) / (perMaterial[10].x - 8192.0));
-	float3 blended = surfaceNormal(input, fade);
+	float2 parallaxOffset;
+	float3 blended = surfaceNormal(input, fade, parallaxOffset);
 #		ifdef WADING
 	float3 normal = displacedNormal(input.displacement.xy, normalize(blended));
 #		else
 	float3 normal = normalize(blended);
 #		endif
 	normal = normalize(lerp(float3(0.0, 0.0, 1.0), normal, normalStrength(1.0)));
+	normal = rainRipples(input, normal, parallaxOffset);
 
 	float3 unclipped;
 	float3 refraction = refractedScene(input.screenPosition.xy, normal, unclipped);
@@ -865,8 +876,9 @@ PS_OUTPUT_SSLR main(PS_INPUT input)
 	normal = normalize(normal);
 #		elif defined(BSWATER_RAY_UNDERWATER)
 	float fade = saturate((input.eyeVector.w - 8192.0) / (perMaterial[10].x - 8192.0));
-	float3 blended = surfaceNormal(input, fade);
-	float3 normal = normalize(blended);
+	float2 parallaxOffset;
+	float3 blended = surfaceNormal(input, fade, parallaxOffset);
+	float3 normal = rainRipples(input, normalize(blended), parallaxOffset);
 	normal = normalize(lerp(float3(0.0, 0.0, 1.0), normal, 0.5 * normalStrength(1.0)));
 #		else
 	float3 hit = -eyeDirection * length(sceneDepthPosition(screenUv));
@@ -875,12 +887,14 @@ PS_OUTPUT_SSLR main(PS_INPUT input)
 	float shore = saturate(1.0 - submersion * abs(planeDistance) / perMaterial[10].w);
 
 	float strength = 0.5 * normalStrength(shore);
-	float3 blended = surfaceNormal(input, fade);
+	float2 parallaxOffset;
+	float3 blended = surfaceNormal(input, fade, parallaxOffset);
 #			ifdef WADING
 	float3 normal = displacedNormal(input.displacement.xy, normalize(blended));
 #			else
 	float3 normal = normalize(blended);
 #			endif
+	normal = rainRipples(input, normal, parallaxOffset);
 	normal = normalize(lerp(float3(0.0, 0.0, 1.0), normal, strength));
 #		endif
 
@@ -969,13 +983,15 @@ float4 main(PS_INPUT input) : SV_Target0
 	float tint = lerp(perMaterial[12].z, perMaterial[12].w, opacity);
 	float shoreBlend = smoothstep(perMaterial[11].x, 1.0, shoreAlpha);
 	float strength = normalStrength(shoreAlpha);
-	float3 blended = surfaceNormal(input, fade);
+	float2 parallaxOffset;
+	float3 blended = surfaceNormal(input, fade, parallaxOffset);
 #		ifdef WADING
 	float3 normal = displacedNormal(input.displacement.xy, normalize(blended));
 #		else
 	float3 normal = normalize(blended);
 #		endif
 	normal = normalize(lerp(float3(0.0, 0.0, 1.0), normal, strength));
+	normal = rainRipples(input, normal, parallaxOffset);
 
 	float grazing = 1.0 - saturate(dot(-eyeDirection, normal));
 	float fresnel = fresnelTerm(grazing);

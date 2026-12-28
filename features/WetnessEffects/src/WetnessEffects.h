@@ -33,6 +33,12 @@ namespace cs::features
 
 		using Settings = wetness_effects::Settings;
 
+		// Without our rain rings the game's ripple meshes stay.
+		bool ShowsVanillaRipples() const noexcept
+		{
+			return _settings.EnableVanillaRipples || !_settings.EnableWetnessEffects || !IsEnabled() || !IsInjectionOperational();
+		}
+
 	private:
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		WetnessEffects() = default;
