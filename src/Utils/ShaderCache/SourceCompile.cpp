@@ -198,7 +198,7 @@ namespace cs::shader_cache
 			return (a_recipe.flags1 & D3DCOMPILE_DEBUG) != 0;
 		}
 
-		// Line numbers and blank lines do not reach optimized bytecode.
+		// Line numbers and blank lines do not reach non-debug bytecode.
 		std::string StripLineLayout(std::string_view a_text)
 		{
 			std::string stripped;

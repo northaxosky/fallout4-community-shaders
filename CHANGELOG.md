@@ -10,6 +10,7 @@
 - Path Tracing: new feature. Creation Engine Raytracing supplies hardware path tracing with optional DLSS Ray Reconstruction.
 - Shader cache: shaders that expand to the same code compile once. The first launch after this update rebuilds the cache.
 - Shader cache: while the main menu waits for shaders, they compile on nearly all CPU threads instead of half.
+- Shader cache: surface, light and effect shaders compile faster, with an equal or up to 7% shorter frame time on NVIDIA. AMD and Intel are untested.
 - Shader Fixes: in places with 40 or more visible lights, the lighting pass for them runs about 20% faster, with the same picture.
 - Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.
 - File handling: presets, plugins, light files and heightmaps with names outside the Windows language setting no longer break loading.
