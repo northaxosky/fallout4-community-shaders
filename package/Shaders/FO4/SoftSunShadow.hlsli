@@ -91,6 +91,13 @@ namespace FO4SoftSunShadow
 #	define FO4_SOFT_SUN_LOBES(output, shadow, softShadow, sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo)
 #endif
 
+// The sun BRDF only reaches the output scaled by the pass shadow.
+#if defined(SHADER_FIXES) && defined(FO4_SUN_SHADOWED_FAMILY)
+#	define FO4_SUN_LIT_BRANCH(shadow) [branch] if ((shadow) != 0.0)
+#else
+#	define FO4_SUN_LIT_BRANCH(shadow)
+#endif
+
 // The probes' view of the sun; 1 where nothing samples it.
 #ifdef SKYLIGHTING_SHADOW_VIS
 #	define FO4_PROBE_SUN_VISIBILITY Skylighting::ShadowVisibility

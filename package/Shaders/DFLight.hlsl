@@ -1790,6 +1790,8 @@ float2 goboUV = float2(omniUV.x,
 			float specExpScale = mad(schlickFres, -0.98, 1.0);
 			float specExp = specExpBase * specExpScale;
 #	endif
+			// clang-format off
+			FO4_SUN_LIT_BRANCH(shadow) {
 			float3 tangentV = viewDirNeg - normalView * NdotV_raw;
 			float3 tangentL = LightVector.xyz - normalView * NdotL_raw;
 			float tangentVLDot = dot(tangentV, tangentL);
@@ -1808,7 +1810,6 @@ float2 goboUV = float2(omniUV.x,
 			visibilityGeom = visibilityGeom * tangentRatio + visA;
 			brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 
-			// clang-format off
 #	if defined(VANILLA_PBR)
 			[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 			brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
@@ -1860,6 +1861,7 @@ float2 goboUV = float2(omniUV.x,
 #	if defined(VANILLA_PBR)
 			}
 #	endif
+			}
 			// clang-format on
 			brdfModulator = depthScale;
 		}
@@ -2631,6 +2633,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				float specExp = specExpBase * specExpScale;
 #		endif
 #	endif
+				// clang-format off
+				FO4_SUN_LIT_BRANCH(shadow) {
 #	ifdef IGNOREROUGHNESS
 
 				brdfShadowMix = NdotL_pos;
@@ -2669,7 +2673,6 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 #	endif
 
-				// clang-format off
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
@@ -2750,6 +2753,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(VANILLA_PBR)
 				}
 #	endif
+				}
 				// clang-format on
 				brdfModulator = depthScale;
 			}
@@ -3662,6 +3666,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		endif
 #	endif
 
+				// clang-format off
+				FO4_SUN_LIT_BRANCH(shadow) {
 #	ifdef IGNOREROUGHNESS
 
 				brdfShadowMix = NdotL_pos;
@@ -3701,7 +3707,6 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		brdfShadowMix = ShaderFixes::LitOnly(NdotL_raw, NdotL_pos * visibilityGeom);
 #	endif
 
-				// clang-format off
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
@@ -3782,6 +3787,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(VANILLA_PBR)
 				}
 #	endif
+				}
 				// clang-format on
 				brdfModulator = depthScale;
 			}
