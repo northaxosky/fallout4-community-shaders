@@ -12,6 +12,7 @@
 #include "Render/ShaderInjection.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/LiveSettings.h"
+#include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 #include "Utils/F4SEUserDirectory.h"
@@ -39,6 +40,14 @@ namespace
 			cs::render::PostToFrame([config = a_config] { cs::FeatureManager::Get().ApplyShaderOwnership(config); });
 		else
 			L->warn("Failed to save shader ownership: {}", saved.error);
+	}
+
+	void SaveShaderCache(std::string_view a_key, const auto& a_value)
+	{
+		const auto saved = cs::feature_config::UpdateTopLevelSection(
+			"shader_cache", toml::table{ { a_key, a_value } }, cs::feature_config::SectionWrite::kMerge);
+		if (!saved)
+			L->warn("Failed to save shader_cache.{}: {}", a_key, saved.error);
 	}
 
 	// Keys are the TOML level names; labels capitalize them.
@@ -126,6 +135,31 @@ namespace cs
 			return;
 
 		(void)DrawSectionTable(a_client, { "section-shader-cache", "Shader Cache", "advanced-shader-cache", "draw shader cache table" }, [&] {
+			static const auto startup = settings::ParseCoreSection(settings::core::kShaderCache, feature_config::GetRoot(), "shader_cache");
+			static auto edited = startup;
+			const auto restartHint = [&](bool a_changed) {
+				if (!a_changed)
+					return true;
+				dmui::ui::SameLine();
+				return DrawRestartRequired(a_client, "draw shader cache restart status");
+			};
+			if (!ui::DrawRow(a_client, "background-compilation", "Play while shaders compile",
+					"Continue, Load and New Game work at once. Shaders not yet compiled show the game's own look.", [&](auto&) {
+						if (dmui::ui::Checkbox("##background-compilation", &edited.backgroundCompilation))
+							SaveShaderCache("background_compilation", edited.backgroundCompilation);
+						return restartHint(edited.backgroundCompilation != startup.backgroundCompilation);
+					}))
+				return false;
+			if (!ui::DrawRow(a_client, "shader-cache-size", "Cache size limit",
+					"The oldest shaders are deleted above this size.", [&](auto&) {
+						constexpr auto range = settings::core::kShaderCache.EditRange(&settings::core::ShaderCache::maxSizeMb);
+						(void)dmui::ui::SliderScalar("##shader-cache-size", &edited.maxSizeMb, &range.min, &range.max, "%u MiB", dmui::ui::SliderFlags::kAlwaysClamp);
+						if (dmui::ui::IsItemDeactivatedAfterEdit())
+							SaveShaderCache("max_size_mb", static_cast<std::int64_t>(edited.maxSizeMb));
+						return restartHint(edited.maxSizeMb != startup.maxSizeMb);
+					}))
+				return false;
+
 			const auto cacheRoot = shader_cache::DefaultCacheRoot();
 			if (!ui::DrawRow(a_client, "shader-cache-location", "Cache directory", "", [&](auto&) {
 					return dmui::DrawStyledText(

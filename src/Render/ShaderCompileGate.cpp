@@ -92,7 +92,7 @@ namespace cs::engine
 
 	bool ShaderCompileBlocksPlay()
 	{
-		// The setting is file-only, so one read serves the session.
+		// An edit applies on the next launch, so one read serves the session.
 		static const bool blocks = !settings::ParseCoreSection(
 			settings::core::kShaderCache, feature_config::GetRoot(), "shader_cache")
 		                                .backgroundCompilation;
