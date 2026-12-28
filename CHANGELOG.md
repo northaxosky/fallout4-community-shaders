@@ -8,6 +8,7 @@
 - Sky Sync: Override Sky North turns the sky, the sun's path and its shadows to a heading you choose.
 - IBL: weather profiles can also set DALC Mode, both distance fallback options and Preserve Fog Luminance.
 - Menu: Advanced > Shader Cache switches playing while shaders compile and sets the cache size limit.
+- Light Limit Fix: with Enable Local Shadows on, the shadows of flickering fires and lamps no longer shake.
 - Shader Fixes: surfaces in full sun shadow skip the sun's highlight math, which saves GPU time with the same picture.
 - Terrain Blending: terrain more than 1024 units away draws once instead of three times.
 - Cloud Shadows: soft fog and mist volumes darken under clouds even with Terrain Shadows off.

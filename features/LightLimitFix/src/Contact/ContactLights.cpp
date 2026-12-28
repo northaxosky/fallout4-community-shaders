@@ -1,5 +1,6 @@
 #include "ContactLights.h"
 
+#include "Flicker/FlickerTracker.h"
 #include "Render/SharedData.h"
 #include "Sidecar/InverseSquareMath.h"
 #include "Sidecar/LightSidecar.h"
@@ -25,20 +26,6 @@ namespace cs::features::light_limit_fix
 				a_average += (a_dimmer - a_average) * std::clamp(render::GetRealTimeDelta() / kSeconds, 0.0f, 1.0f);
 			return a_dimmer > 0.0f ? a_average / a_dimmer : 1.0f;
 		}
-
-		// FO4: LIGH::Update offsets a flickering light from its parent's origin.
-		RE::NiPoint3 RestPosition(const RE::NiLight& a_light, float a_amplitude)
-		{
-			constexpr float kFlickerReach = 1.5f;
-			const auto& position = a_light.world.translate;
-			if (a_amplitude <= 0.0f || !a_light.parent)
-				return position;
-			const auto& parent = a_light.parent->world;
-			const float reach = a_amplitude * kFlickerReach * parent.scale + 1.0f;
-			const auto offset = parent.translate - position;
-			const bool atRest = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z <= reach * reach;
-			return atRest ? parent.translate : position;
-		}
 	}
 
 	void ContactLights::Begin(const DirectX::XMFLOAT4& a_posAdjust)
@@ -51,7 +38,8 @@ namespace cs::features::light_limit_fix
 			tracked.seen = tracked.contact = false;
 	}
 
-	void ContactLights::Add(const RE::BSLight& a_light, const LightData& a_data, const RuntimeLightData* a_runtime)
+	void ContactLights::Add(const RE::BSLight& a_light, const LightData& a_data, const RuntimeLightData* a_runtime,
+		const FlickerTracker& a_flicker)
 	{
 		const auto* niLight = a_light.GetSourceLight();
 		// FO4: the trace weighs no cone, and a negative weight breaks its pick.
@@ -75,7 +63,7 @@ namespace cs::features::light_limit_fix
 			return;
 
 		tracked.contact = true;
-		const auto position = RestPosition(*niLight, tracked.flickerAmplitude);
+		const auto position = a_flicker.RestPosition(*niLight).value_or(niLight->world.translate);
 		_lights.push_back({ .position = { position.x - _posAdjust.x, position.y - _posAdjust.y, position.z - _posAdjust.z },
 			.radius = radius,
 			.intensity = (a_data.color.x * 0.2126f + a_data.color.y * 0.7152f + a_data.color.z * 0.0722f) * a_data.fade * restScale,
@@ -91,14 +79,6 @@ namespace cs::features::light_limit_fix
 	{
 		_tracked.clear();
 		_lights.clear();
-	}
-
-	void ContactLights::NoteFlicker(const RE::NiLight& a_light, const RE::TESObjectLIGH& a_form)
-	{
-		using Flag = RE::OBJ_LIGH::Flag;
-		// FO4: the only flags whose lights LIGH::Update moves.
-		if (a_form.data.flags.any(Flag::kFlicker, Flag::kPulse, Flag::kPulseSlow))
-			_tracked[&a_light].flickerAmplitude = std::abs(a_form.data.flickerMovementAmplitude);
 	}
 
 	bool ContactLights::Contains(const RE::NiLight& a_light) const

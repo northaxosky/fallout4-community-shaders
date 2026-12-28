@@ -5,6 +5,7 @@
 #include "Clustered/StrictLights.h"
 #include "Contact/ContactLights.h"
 #include "Deferred/DeferredLights.h"
+#include "Flicker/FlickerTracker.h"
 #include "LocalShadow/LocalShadows.h"
 #include "RE/B/BSDFTiledLighting.h"
 #include "Sidecar/InverseSquareMath.h"
@@ -57,6 +58,7 @@ namespace cs::features
 			ClusterGrid grid;
 			LocalShadows localShadows;
 			ContactLights contact;
+			FlickerTracker flicker;
 			buffer::CachedConstantBuffer<StrictLightDataCB> strict;
 			std::atomic<bool> gridBuilt{ false };
 			std::atomic<std::uint64_t> clusterDispatches{ 0 }, clusterSkips{ 0 };
@@ -126,7 +128,7 @@ namespace cs::features
 		void AddContactLight(const RE::BSLight& a_light, const LightData& a_data)
 		{
 			std::scoped_lock lock(g_state.mutex);
-			g_state.contact.Add(a_light, a_data, g_state.sidecar.Find(*a_light.GetSourceLight()));
+			g_state.contact.Add(a_light, a_data, g_state.sidecar.Find(*a_light.GetSourceLight()), g_state.flicker);
 		}
 
 		// FO4: GenDynamic and AddLight jointly identify the form, NiLight and shadow wrapper.
@@ -237,6 +239,7 @@ namespace cs::features
 					g_state.localShadows.Release(**a_light);
 					if (const auto* light = (*a_light)->GetSourceLight()) {
 						std::scoped_lock lock(g_state.mutex);
+						g_state.flicker.Remove(*light);
 						if (g_state.sidecar.Remove(*light))
 							++g_state.removedLights;
 					}
@@ -256,7 +259,7 @@ namespace cs::features
 				if (!a_light || !Enabled())
 					return;
 				std::scoped_lock lock(g_state.mutex);
-				g_state.contact.NoteFlicker(*a_light, *a_form);
+				g_state.flicker.Note(*a_light, *a_form);
 				if (const auto* data = g_state.sidecar.Refresh(*a_light);
 					data && IsInverseSquare(data->shaderData))
 					a_light->SetRadius(data->shaderData.radius);
@@ -282,6 +285,42 @@ namespace cs::features
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		// FO4: map and matrix follow the shadow camera; shading keeps the light.
+		template <class Call>
+		decltype(auto) WithShadowOriginAtRest(RE::BSLight& a_light, Call a_call)
+		{
+			auto* light = a_light.GetSourceLight();
+			std::optional<RE::NiPoint3> rest;
+			if (light && a_light.IsShadowLight() && Enabled() && g_state.localShadows.Ready()) {
+				std::scoped_lock lock(g_state.mutex);
+				rest = g_state.flicker.RestPosition(*light);
+			}
+			if (!rest)
+				return a_call();
+			const util::ScopedValue origin{ light->world.translate, *rest };
+			return a_call();
+		}
+
+		template <class Light>
+		struct UpdateShadowCamera
+		{
+			static bool thunk(Light* a_light, RE::NiCamera* a_camera)
+			{
+				return WithShadowOriginAtRest(*a_light, [&] { return func(a_light, a_camera); });
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// FO4: gathering a shadow light's casters moves its camera to the light again.
+		struct UpdateQueuedLight
+		{
+			static void thunk(RE::ShadowSceneNode* a_scene, RE::BSLight* a_light)
+			{
+				WithShadowOriginAtRest(*a_light, [&] { func(a_scene, a_light); });
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		// FO4: the callback supplies provenance for dense, double-buffered t6 append order.
 		struct TiledCallback
 		{
@@ -291,8 +330,11 @@ namespace cs::features
 					if (auto* light = (*a_light)->GetSourceLight()) {
 						std::scoped_lock lock(g_state.mutex);
 						// Native pruning requires the scene wrapper to be the sole NiLight owner.
-						if (std::atomic_ref(light->refCount).load() == 2 && g_state.sidecar.Remove(*light))
-							++g_state.orphaned;
+						if (std::atomic_ref(light->refCount).load() == 2) {
+							g_state.flicker.Remove(*light);
+							if (g_state.sidecar.Remove(*light))
+								++g_state.orphaned;
+						}
 					}
 				}
 				const auto previous = std::exchange(g_appendingLight, *a_light);
@@ -559,6 +601,9 @@ namespace cs::features
 		InstallHook<RemoveSceneLight>(RE::ID::ShadowSceneNode::RemoveLight);
 		InstallHook<UpdateLight>(RE::ID::TESObjectLIGH::Update);
 		InstallHook<CullLight>(RE::ID::BSLight::TestFrustumCull);
+		InstallHook<UpdateShadowCamera<RE::BSShadowFrustumLight>>(RE::ID::BSShadowFrustumLight::UpdateCamerasI);
+		InstallHook<UpdateShadowCamera<RE::BSShadowParabolicLight>>(RE::ID::BSShadowParabolicLight::UpdateCamerasI);
+		InstallHook<UpdateQueuedLight>(RE::ID::ShadowSceneNode::UpdateQueuedLight);
 		InstallHook<TiledCallback>(RE::ID::BSDFTiledLighting::UpdateLightListTiledPackingCallback);
 		InstallHook<AppendLight>(RE::ID::BSDFTiledLighting::AddLight);
 		InstallHook<UploadLights>(RE::ID::BSGraphics::Renderer::UpdateStructuredBuffer);
@@ -574,6 +619,7 @@ namespace cs::features
 		g_state.gridBuilt = false;
 		g_state.localShadows.Clear();
 		g_state.contact.Clear();
+		g_state.flicker.Clear();
 		g_state.sidecar.RestoreNativeRadii();
 		g_state.deferred.Clear();
 	}
@@ -620,6 +666,7 @@ namespace cs::features
 			g_state.localShadows.Clear();
 			std::scoped_lock lock(g_state.mutex);
 			g_state.contact.Clear();
+			g_state.flicker.Clear();
 			return;
 		}
 		const auto* graphics = engine::GetGraphicsState();

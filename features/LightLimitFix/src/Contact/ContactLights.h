@@ -4,7 +4,6 @@
 
 #include <RE/B/BSLight.h>
 #include <RE/N/NiLight.h>
-#include <RE/T/TESObjectLIGH.h>
 
 #include <DirectXMath.h>
 
@@ -15,6 +14,7 @@
 
 namespace cs::features::light_limit_fix
 {
+	class FlickerTracker;
 	struct RuntimeLightData;
 
 	// Pillars and walls would cast the contact shadows of larger lights.
@@ -34,10 +34,10 @@ namespace cs::features::light_limit_fix
 	public:
 		void Begin(const DirectX::XMFLOAT4& a_posAdjust);
 		// Skips lights whose contact shadows would be wrong.
-		void Add(const RE::BSLight& a_light, const LightData& a_data, const RuntimeLightData* a_runtime);
+		void Add(const RE::BSLight& a_light, const LightData& a_data, const RuntimeLightData* a_runtime,
+			const FlickerTracker& a_flicker);
 		void End();
 		void Clear();
-		void NoteFlicker(const RE::NiLight& a_light, const RE::TESObjectLIGH& a_form);
 
 		bool Contains(const RE::NiLight& a_light) const;
 		std::span<const ContactLight> Lights() const noexcept { return _lights; }
@@ -46,7 +46,6 @@ namespace cs::features::light_limit_fix
 		struct Tracked
 		{
 			float averageDimmer = 0;
-			float flickerAmplitude = 0;
 			bool seen = false;
 			bool contact = false;
 		};
