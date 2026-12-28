@@ -8,6 +8,7 @@
 	Presets and plugin TOML), then overwrites the plugin TOML and verifies the DLL and PDB hashes.
 	Every feature the TOML leaves without a load key is loaded, RenderDoc included unless -NoRenderDoc.
 	Path Tracing stays off unless -PathTracing.
+	The shader cache may grow to 16 GiB unless the TOML sets max_size_mb.
 	Use -WhatIf to list the steps without building or copying.
 
 .PARAMETER Mod
@@ -42,6 +43,12 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $plugin = 'F4SE\Plugins\FO4CommunityShaders'
 $install = Join-Path $root 'build\isolated-install'
+
+function Add-TomlKey([string]$Settings, [string]$Section, [string]$Line) {
+	$header = "(?m)^\[$([regex]::Escape($Section))\][ \t]*\r?$"
+	if ($Settings -match $header) { return $Settings -replace $header, "[$Section]`n$Line" }
+	return $Settings.TrimEnd() + "`n`n[$Section]`n$Line`n"
+}
 
 if (-not $Toml) { $Toml = Join-Path $PSScriptRoot "dev-presets\$Preset.toml" }
 if (-not (Test-Path -LiteralPath $Toml -PathType Leaf)) { throw "Settings TOML not found: $Toml" }
@@ -81,16 +88,16 @@ if ($PSCmdlet.ShouldProcess($modPath, "build, install and deploy with $Toml")) {
 		$load = "load = $(($pinned ? $pins[$feature] : $true).ToString().ToLower())"
 		$section = "(?ms)^\[features\.$feature\][ \t]*\r?\n(?:(?!^\[).)*?^[ \t]*#?[ \t]*load[ \t]*=[ \t]*\w+[^\r\n]*"
 		$explicit = "(?ms)^\[features\.$feature\][ \t]*\r?\n(?:(?!^\[).)*?^[ \t]*load[ \t]*="
-		if ($settings -match "(?m)^\[features\.$feature\][ \t]*\r?$") {
-			if (-not $pinned -and $settings -match $explicit) { continue }
-			if ($settings -match $section) {
-				$settings = [regex]::Replace($settings, $section, { param($m) $m.Value -replace '[ \t]*#?[ \t]*load[ \t]*=[ \t]*\w+[^\r\n]*$', $load }, 1)
-			} else {
-				$settings = $settings -replace "(?m)^\[features\.$feature\][ \t]*\r?$", "[features.$feature]`n$load"
-			}
+		if (-not $pinned -and $settings -match $explicit) { continue }
+		if ($settings -match $section) {
+			$settings = [regex]::Replace($settings, $section, { param($m) $m.Value -replace '[ \t]*#?[ \t]*load[ \t]*=[ \t]*\w+[^\r\n]*$', $load }, 1)
 		} else {
-			$settings = $settings.TrimEnd() + "`n`n[features.$feature]`n$load`n"
+			$settings = Add-TomlKey $settings "features.$feature" $load
 		}
+	}
+	# Branch builds fill the player default with variants and evict each other.
+	if ($settings -notmatch '(?ms)^\[shader_cache\][ \t]*\r?\n(?:(?!^\[).)*?^[ \t]*max_size_mb[ \t]*=') {
+		$settings = Add-TomlKey $settings 'shader_cache' 'max_size_mb = 16384'
 	}
 	Set-Content -LiteralPath (Join-Path $modPath "$plugin\FO4CommunityShaders.toml") -Value $settings -NoNewline
 
