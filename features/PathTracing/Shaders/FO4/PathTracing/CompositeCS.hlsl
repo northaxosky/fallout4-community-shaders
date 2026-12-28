@@ -12,7 +12,7 @@ float3 ApplyFog(float3 a_color, uint2 a_pixel)
 	float3 toPoint;
 	float height;
 	GetFogPoint(a_pixel, depth, toPoint, height);
-	return FO4Fog::Apply(Fog, a_color, toPoint, height);
+	return FO4Fog::Apply(Fog, a_color, toPoint, height, false);
 }
 
 [numthreads(8, 8, 1)] void main(uint2 id : SV_DispatchThreadID) {

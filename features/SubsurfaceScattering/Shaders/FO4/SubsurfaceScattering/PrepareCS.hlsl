@@ -6,7 +6,7 @@ Texture2D<float2> Normal : register(t0);
 Texture2D<float4> Material : register(t1);
 Texture2D<float4> Albedo : register(t2);
 Texture2D<float> SceneDepth : register(t3);
-Texture2D<float> Profile : register(t4);
+Texture2D<float4> Auxiliary : register(t4);
 
 RWTexture2D<float2> Mask : register(u0);
 RWTexture2D<float2> ViewNormal : register(u1);
@@ -21,7 +21,7 @@ RWTexture2D<float4> AlbedoOut : register(u2);
 		return;
 	}
 	// FO4: skin alpha is a cutout, so amount is 1; the prepass bakes the profile.
-	Mask[pixel] = float2(1.0, Profile[pixel]);
+	Mask[pixel] = float2(1.0, Auxiliary[pixel].g);
 	// FO4: spherical native normals become upstream's negated octahedral one.
 	ViewNormal[pixel] = GBuffer::EncodeNormal(FO4GBuffer::DecodeViewNormal(Normal[pixel]));
 	// FO4: native alpha is a material scalar; upstream's is opaque alpha.

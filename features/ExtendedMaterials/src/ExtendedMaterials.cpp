@@ -1,12 +1,9 @@
 #include "ExtendedMaterials.h"
 #include "Render/SharedDataLayout.h"
-#include "Render/SubstrateSlots.h"
 
 #include <DearModdingUI/Client.h>
 
-#include <array>
 #include <string>
-#include <string_view>
 
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
@@ -15,10 +12,11 @@
 #include "Render/ObjectLOD.h"
 #include "Render/OverlayShape.h"
 #include "Render/PrepassExtraTargets.h"
+#include "Render/PrepassLane.h"
 #include "Render/RenderHooks.h"
 #include "Render/ShaderInjection.h"
-#include "Render/ShaderSubclassHooks.h"
 #include "Render/SharedData.h"
+#include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 
 #include "RE/B/BSLightingShaderMaterialBase.h"
@@ -57,19 +55,13 @@ namespace cs::features
 			return HasAlphaChannel(desc.Format);
 		}
 
-		// The prepass variants that DFPrepass.hlsl leaves without EMAT_OBJECT.
-		constexpr std::array<std::string_view, 13> kNoObjectParallax{
-			"LANDSCAPE", "MODELSPACENORMALS", "TESSELLATE_DISP_HEIGHT", "LOD_LANDSCAPE", "SKIN_TINT", "HAIR", "EYE",
-			"FACE", "TREE_ANIM", "GRASS", "DISMEMBERMENT_MEATCUFF", "PIPBOY_SCREEN", "MENU_SCREEN"
-		};
-
 		// FO4: the _s format stands in for the parallax flag; no LOD or overlays.
 		bool IsParallaxEligible(cs::engine::PrepassDrawContext& a_draw) noexcept
 		{
 			auto* pass = a_draw.pass;
 			if (a_draw.InObjectLOD() || cs::engine::IsOverlayShape(pass))
 				return false;
-			const auto* property = netimmerse_cast<RE::BSLightingShaderProperty*>(pass->GetShaderProperty());
+			const auto* property = a_draw.LightingProperty();
 			const auto* material = property ? static_cast<const RE::BSLightingShaderMaterialBase*>(property->material) : nullptr;
 			return material && HasAlphaChannel(cs::engine::GetTextureFormat(material->smoothnessSpecMaskTexture.get()));
 		}
@@ -90,23 +82,18 @@ namespace cs::features
 	void ExtendedMaterials::Load()
 	{
 		const auto configure = [this](cs::engine::ShaderReplacementRegistration& a_registration) {
-			cs::engine::AttachPrepassExtraTargets(a_registration);
-			if (a_registration.targetId != cs::engine::ShaderInjectionTarget::kDeferredPrepass)
-				return;
-			a_registration.bind = [this, bindTargets = std::move(a_registration.bind)](ID3D11DeviceContext* a_context) {
-				bindTargets(a_context);
-				BindHeightPyramid(a_context);
-			};
+			if (a_registration.targetId == cs::engine::ShaderInjectionTarget::kDeferredPrepass)
+				a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindPrepassHeightPyramid(a_context); };
 		};
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, configure)) {
 			FailLoad("Extended Materials shader contribution registration failed.");
 			return;
 		}
-		if (!cs::engine::RegisterPrepassExtraTarget(*this, { .name = "ExtendedMaterials/ParallaxShadow", .rtvSlot = cs::render::kParallaxShadowTargetSlot, .format = DXGI_FORMAT_R8_UNORM, .clear = { 1, 1, 1, 1 }, .publishSlot = cs::render::kParallaxShadowSlot, .active = [this] { return ShadowsActive(); } })) {
+		if (!cs::engine::RegisterPrepassAuxChannel(*this, cs::engine::PrepassAuxChannel::kParallaxShadow, [this] { return ShadowsActive(); })) {
 			FailLoad("Extended Materials parallax shadows need the prepass target.");
 			return;
 		}
-		if (!cs::engine::RegisterPrepassDrawClassifier(*this, cs::engine::PrepassLaneComponent::kZ, &IsParallaxEligible)) {
+		if (!cs::engine::RegisterPrepassDrawClassifier(*this, cs::engine::PrepassDrawFlag::kExtendedMaterials, &IsParallaxEligible)) {
 			FailLoad("Extended Materials prepass draw classifier installation failed.");
 			return;
 		}
@@ -117,26 +104,32 @@ namespace cs::features
 		_heightPyramids.CompileShaders();
 	}
 
-	void ExtendedMaterials::BindHeightPyramid(ID3D11DeviceContext* a_context)
+	void ExtendedMaterials::BindHeightPyramid(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_height, std::uint32_t a_channel)
 	{
 		if (!_settings.EnableParallax || !_injectionsOperational.load(std::memory_order_acquire))
 			return;
-		// Texture streaming replaces the view, so each draw reads the one it bound.
-		constexpr UINT kMaterialSlot = 2;
-		constexpr std::uint32_t kHeightChannel = 3;
-		winrt::com_ptr<ID3D11ShaderResourceView> height;
-		a_context->PSGetShaderResources(kMaterialSlot, 1, height.put());
-		if (!height)
-			return;
-		auto* pyramid = _heightPyramids.Find(height.get(), kHeightChannel);
-		if (!pyramid) {
-			// Define lookups are slow, so only draws without a pyramid pay for them.
-			if (!HasAlphaChannel(height.get()) ||
-				cs::engine::ActiveShaderInjectionVariantHasAnyDefine(cs::engine::ShaderInjectionTarget::kDeferredPrepass, kNoObjectParallax))
-				return;
-			pyramid = _heightPyramids.Acquire(a_context, height.get(), kHeightChannel);
-		}
+		auto* pyramid = _heightPyramids.Acquire(a_context, a_height, a_channel);
 		cs::engine::BindInjectionShaderResources(a_context, cs::render::kHeightPyramidSlot, 1, &pyramid);
+	}
+
+	void ExtendedMaterials::BindPrepassHeightPyramid(ID3D11DeviceContext* a_context)
+	{
+		if (!_settings.EnableParallax)
+			return;
+		if (!cs::engine::ActiveShaderInjectionVariantBinds(cs::engine::ShaderInjectionTarget::kDeferredPrepass, cs::render::kHeightPyramidSlot))
+			return;
+		constexpr UINT kMaterialSlot = 2;
+		constexpr std::uint32_t kMaterialHeightChannel = 3;
+		// A PBR draw marches its displacement map; its _s slot holds RMAOS.
+		const auto record = cs::engine::GetPrepassDrawRecord();
+		winrt::com_ptr<ID3D11ShaderResourceView> height;
+		if (record.id != 0)
+			height.copy_from(record.displacement);
+		else
+			// Texture streaming replaces the view, so each draw reads the one it bound.
+			a_context->PSGetShaderResources(kMaterialSlot, 1, height.put());
+		if (height && (record.id != 0 || HasAlphaChannel(height.get())))
+			BindHeightPyramid(a_context, height.get(), record.id != 0 ? 0 : kMaterialHeightChannel);
 	}
 
 	void ExtendedMaterials::CollectTelemetry(cs::telemetry::Sink& a_sink) const
@@ -145,7 +138,7 @@ namespace cs::features
 			.Field("operational", _injectionsOperational.load(std::memory_order_relaxed))
 			.Field("height_pyramids_allocated", _heightPyramids.Allocated())
 			.Field("height_pyramid_builds", _heightPyramids.Builds());
-		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassLaneComponent::kZ, "eligible");
+		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassDrawFlag::kExtendedMaterials, "eligible");
 	}
 
 	bool ExtendedMaterials::ValidateInjectionPrerequisites(std::string& a_error)

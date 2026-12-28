@@ -113,6 +113,8 @@ namespace
 			{ "FO4/Upscaling/DepthRefractionUpscalePS.hlsl", "ps_5_0", {} },
 			{ "FO4/Upscaling/ChainInputsUpscalePS.hlsl", "ps_5_0" },
 			{ "FO4/Upscaling/AboveWaterStencilUpscalePS.hlsl", "ps_5_0" },
+			{ "FO4/TruePBR/EmissiveClampPS.hlsl", "ps_5_0" },
+			{ "Common/Glints/noisegen.cs.hlsl" },
 			{ "ZPrePass.hlsl", "ps_5_0", { { "ALPHA_TEST", "" } } },
 			{ "FO4/Upscaling/UpscaleVS.hlsl", "vs_5_0" },
 			{ "Upscaling/SpatialFallbackPS.hlsl", "ps_5_0" },

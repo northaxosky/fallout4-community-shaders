@@ -289,8 +289,9 @@ namespace
 				if (const auto options = FullscreenDebugOptions(contribution, family.target); !options.empty())
 					CompileStage(family, a_shaderRoot, AllContributions(true), a_runtime, options);
 			}
+			std::vector variants{ compiled };
 			for (const auto* define : ScopedDefines(family))
-				CompileStage(family, a_shaderRoot, AllContributions(true), a_runtime, { { define->name, "1" } });
+				variants.push_back(CompileStage(family, a_shaderRoot, AllContributions(true), a_runtime, { { define->name, "1" } }));
 			if (family.stage != cs::engine::ShaderStage::kCompute &&
 				std::ranges::any_of(cs::shader_test::GetFeatureShaderContributions(), [&](const auto& contribution) {
 					return contribution.targetId == family.target && contribution.requiresGraphicsPair;
@@ -298,15 +299,21 @@ namespace
 				const bool isVertex = family.stage == cs::engine::ShaderStage::kVertex;
 				auto paired = family;
 				paired.stage = isVertex ? cs::engine::ShaderStage::kPixel : cs::engine::ShaderStage::kVertex;
+				const auto defines = cs::engine::BuildShaderFamilyCompilationDescriptor(family)->defines;
 				// Tessellated prepass variants use the native domain stage.
-				if (cs::engine::BuildShaderFamilyCompilationDescriptor(family)->defines.contains("TESSELLATE_DISP_HEIGHT"))
+				if (defines.contains("TESSELLATE_DISP_HEIGHT"))
+					return {};
+				// The stock tables hold no vertex shader for an unskinned meat cuff.
+				if (defines.contains("DISMEMBERMENT_MEATCUFF") && !defines.contains("SKINNED"))
 					return {};
 				const auto pairedCompiled = CompileStage(paired, a_shaderRoot, AllContributions(true), a_runtime);
-				const auto outputs = ReflectSignature(isVertex ? compiled.bytecode : pairedCompiled.bytecode, false);
-				for (const auto& input : ReflectSignature(isVertex ? pairedCompiled.bytecode : compiled.bytecode, true)) {
-					Require(std::ranges::find(outputs, input) != outputs.end(),
-						"Graphics pair signature mismatch: " + std::get<1>(input) + std::to_string(std::get<2>(input)) +
-							" at register " + std::to_string(std::get<0>(input)));
+				for (const auto& variant : variants) {
+					const auto outputs = ReflectSignature(isVertex ? variant.bytecode : pairedCompiled.bytecode, false);
+					for (const auto& input : ReflectSignature(isVertex ? pairedCompiled.bytecode : variant.bytecode, true)) {
+						Require(std::ranges::find(outputs, input) != outputs.end(),
+							"Graphics pair signature mismatch: " + std::get<1>(input) + std::to_string(std::get<2>(input)) +
+								" at register " + std::to_string(std::get<0>(input)));
+					}
 				}
 			}
 			return {};

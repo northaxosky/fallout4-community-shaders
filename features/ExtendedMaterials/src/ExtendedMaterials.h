@@ -30,6 +30,9 @@ namespace cs::features
 
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&) override;
 
+		// Render thread: binds the pyramid of a height map the current draw marches.
+		void BindHeightPyramid(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_height, std::uint32_t a_channel);
+
 		using Settings = extended_materials::Settings;
 
 	private:
@@ -38,7 +41,7 @@ namespace cs::features
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		[[nodiscard]] bool ShadowsActive() const noexcept;
-		void BindHeightPyramid(ID3D11DeviceContext* a_context);
+		void BindPrepassHeightPyramid(ID3D11DeviceContext* a_context);
 
 		settings::LiveSettings<extended_materials::kSchema> _live;
 		const Settings& _settings = _live.Get();

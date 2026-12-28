@@ -1,6 +1,7 @@
 #include "ScreenshotFile.h"
 
 #include "Log.h"
+#include "Utils/AtomicFile.h"
 #include "Utils/PathUtf8.h"
 
 #include <ShlObj.h>
@@ -81,22 +82,6 @@ namespace cs::features::screenshot_file
 				L->warn("Screenshot saved but the clipboard copy failed.");
 		}
 
-		bool WriteFileAtomically(const std::filesystem::path& a_path, std::string_view a_content)
-		{
-			auto temporary = a_path;
-			temporary += L".tmp";
-			{
-				std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-				if (!file.write(a_content.data(), static_cast<std::streamsize>(a_content.size())))
-					return false;
-			}
-			std::error_code ec;
-			std::filesystem::rename(temporary, a_path, ec);
-			if (ec)
-				std::filesystem::remove(temporary, ec);
-			return !ec;
-		}
-
 		// Discord misreads cICP; the iCCP profile still describes the color space.
 		bool StripPngCicpChunk(const std::filesystem::path& a_path)
 		{
@@ -124,7 +109,7 @@ namespace cs::features::screenshot_file
 					return false;
 				if (std::memcmp(type, "cICP", 4) == 0) {
 					data.erase(offset, chunkSize);
-					return WriteFileAtomically(a_path, data);
+					return util::WriteFileAtomically(a_path, data);
 				}
 				offset += chunkSize;
 			}

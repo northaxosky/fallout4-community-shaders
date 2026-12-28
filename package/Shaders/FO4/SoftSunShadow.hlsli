@@ -38,7 +38,7 @@
 			FO4_UNLOADED_SOFT_SHADOW_NATIVE(softCap, shadow);      \
 			softShadow = min(softShadow, softCap);                 \
 		}
-#elif defined(FO4_UNLOADED_SOFT_SHADOW)
+#elif defined(FO4_UNLOADED_SOFT_SHADOW) || (defined(FO4_TRUE_PBR) && defined(FO4_SUN_SHADOWED_FAMILY))
 #	define FO4_SOFT_SUN_SHADOW_ACTIVE
 #	define FO4_SOFT_SHADOW_BEGIN(softShadow, viewPosition, normalView, albedoSample, matSample) \
 		float softShadow;                                                                        \
@@ -69,6 +69,7 @@ namespace FO4SoftSunShadow
 	}
 }
 
+#	define FO4_SOFT_SHADOW_OR(softShadow, fallback) softShadow
 // Light-wide multipliers (terrain) scale the soft shadow too.
 #	define FO4_SHADOW_LIGHT_MUL(shadow, softShadow, factor) \
 		{                                                    \
@@ -76,12 +77,25 @@ namespace FO4SoftSunShadow
 			shadow *= lightMul;                              \
 			softShadow *= lightMul;                          \
 		}
-#	define FO4_SOFT_SUN_LOBES(output, shadow, softShadow, sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo) \
-		output.diffuse.xyz += FO4SoftSunShadow::LobeDelta(sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo, FO4_SOFT_SUN_CAUSTICS_TINT, shadow, softShadow) / 3.0
+#	if defined(SKYLIGHTING_SHADOW_VIS) || defined(FO4_UNLOADED_SOFT_SHADOW)
+#		define FO4_SOFT_SUN_LOBES(output, shadow, softShadow, sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo) \
+			output.diffuse.xyz += FO4SoftSunShadow::LobeDelta(sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo, FO4_SOFT_SUN_CAUSTICS_TINT, shadow, softShadow) / 3.0
+#	else
+// Only True PBR reads the soft shadow here; native lobes keep the pass one.
+#		define FO4_SOFT_SUN_LOBES(output, shadow, softShadow, sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo)
+#	endif
 #else
+#	define FO4_SOFT_SHADOW_OR(softShadow, fallback) (fallback)
 #	define FO4_SOFT_SHADOW_BEGIN(softShadow, viewPosition, normalView, albedoSample, matSample)
 #	define FO4_SHADOW_LIGHT_MUL(shadow, softShadow, factor) shadow *= (factor)
 #	define FO4_SOFT_SUN_LOBES(output, shadow, softShadow, sunColor, rim, backfaceWrap, albedoPremult, forwardBlend, albedo)
+#endif
+
+// The probes' view of the sun; 1 where nothing samples it.
+#ifdef SKYLIGHTING_SHADOW_VIS
+#	define FO4_PROBE_SUN_VISIBILITY Skylighting::ShadowVisibility
+#else
+#	define FO4_PROBE_SUN_VISIBILITY 1.0
 #endif
 
 // Unshadowed passes fold multipliers into the diffuse sum, so lobes stay apart.
