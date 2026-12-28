@@ -1,6 +1,9 @@
 #include "CSEditor.h"
 
 #include "Menu/Section.h"
+#include "Menu/SettingsEdit.h"
+#include "Render/HookRegistry.h"
+#include "WeatherTransition.h"
 #include "World/EditorIDs.h"
 #include "World/GameTime.h"
 #include "World/Weather.h"
@@ -13,6 +16,21 @@
 
 namespace cs::features
 {
+	namespace
+	{
+		struct Sky_UpdateWeather
+		{
+			static void thunk(RE::Sky* a_sky)
+			{
+				const auto& settings = CSEditor::GetSingleton()->GetSettings();
+				cs_editor::weather_transition::BeforeUpdate(*a_sky, settings);
+				func(a_sky);
+				cs_editor::weather_transition::AfterUpdate(*a_sky, settings);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
 	CSEditor* CSEditor::GetSingleton()
 	{
 		static CSEditor instance;
@@ -24,6 +42,9 @@ namespace cs::features
 		// Editor IDs are recorded as forms load, so the cache must precede game data.
 		engine::InstallEditorIDCache();
 		engine::InstallWeatherLockHooks();
+		static bool updateInstalled = false;
+		if (!engine::EnsureDetourInstalled<Sky_UpdateWeather>(updateInstalled, RE::ID::Sky::UpdateWeather, "Sky::UpdateWeather"))
+			FailLoad("CS Editor weather transition hook failed to install.");
 	}
 
 	void CSEditor::OnDataLoaded()
@@ -44,6 +65,13 @@ namespace cs::features
 
 		if (const ui::Section section{ "cs-editor-time", "Time" }; section)
 			_weather.DrawTimeControls();
+
+		if (const ui::Section section{ "cs-editor-transitions", "Transitions" }; section) {
+			settings::SettingsEdit edit{ *this };
+			const auto field = edit.Bind(_live);
+			field(&cs_editor::Settings::weatherTransitionScale, { .format = "%.2fx", .flags = dmui::ui::SliderFlags::kLogarithmic });
+			field(&cs_editor::Settings::transitionEase, { .format = "%.2f" });
+		}
 
 		auto* sky = RE::Sky::GetSingleton();
 		if (!sky) {

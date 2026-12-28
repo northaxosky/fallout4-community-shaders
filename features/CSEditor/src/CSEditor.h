@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CSEditorSettings.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
 #include "WeatherOverrideEditor.h"
@@ -24,7 +25,12 @@ namespace cs::features
 		void Prepass() override;
 		void DrawSettings() override;
 
+		const cs_editor::Settings& GetSettings() const { return _live.Get(); }
+
 	private:
+		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
+
+		settings::LiveSettings<cs_editor::kSchema> _live;
 		cs_editor::WeatherPanel _weather;
 		cs_editor::WeatherOverrideEditor _overrides;
 	};

@@ -1,4 +1,5 @@
 #include "Authoring/LightAuthoring.h"
+#include "CSEditorSettings.h"
 #include "CloudShadowsSettings.h"
 #include "DynamicCubemapsSettings.h"
 #include "ExtendedMaterialsSettings.h"
@@ -82,7 +83,7 @@ namespace
 			std::pair{ "RenderDoc", MakeSchemaView(renderdoc_settings::kSchema) },
 			std::pair{ "Screenshot", MakeSchemaView(screenshot_settings::kSchema) },
 			std::pair{ "RemoteControl", SchemaView{} },
-			std::pair{ "CSEditor", SchemaView{} }
+			std::pair{ "CSEditor", MakeSchemaView(cs_editor::kSchema) }
 		};
 		CHECK(features.size() == kAllFeatureKeys.size());
 		// Mirrors Feature::SupportsEnableToggle, DefaultEnabled and DefaultLoaded.
