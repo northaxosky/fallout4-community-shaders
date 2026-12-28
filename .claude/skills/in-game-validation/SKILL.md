@@ -19,6 +19,7 @@ pwsh scripts\deploy-dev.ps1 -Mod <MO2 mod folder> -Toml <settings.toml>
 - `-Preset taa-all` or `-Preset dlss-all` supplies a base TOML when `-Toml` is absent.
 - `-WhatIf` lists the steps without building or copying.
 - Remote Control and CS Editor always load. RenderDoc loads unless `-NoRenderDoc` is passed.
+- Path Tracing stays off unless `-PathTracing` is passed.
 - Set every setting the test depends on in the TOML. The script copies it over the mod's TOML and
   loads every feature that has no `load` key.
 

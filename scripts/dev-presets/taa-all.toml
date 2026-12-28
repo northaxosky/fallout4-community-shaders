@@ -1,4 +1,4 @@
-# Settings only; deploy-dev.ps1 loads every feature without a load key and pins the dev tools.
+# Settings only; deploy-dev.ps1 sets each feature's load key.
 
 [logging]
 telemetry = true
