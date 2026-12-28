@@ -7,6 +7,7 @@
 	installs into build/isolated-install, mirrors that into the mod folder (keeping its ShaderCache,
 	Presets and plugin TOML), then overwrites the plugin TOML and verifies the DLL and PDB hashes.
 	Every feature the TOML leaves without a load key is loaded, RenderDoc included unless -NoRenderDoc.
+	Path Tracing stays off unless -PathTracing.
 	Use -WhatIf to list the steps without building or copying.
 
 .PARAMETER Mod
@@ -23,6 +24,9 @@
 
 .PARAMETER NoRenderDoc
 	Turn RenderDoc off for performance measurements; its API hooks skew timings.
+
+.PARAMETER PathTracing
+	Load Path Tracing. Without it the feature stays off, whatever the TOML says.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -30,7 +34,8 @@ param(
 	[string]$Toml,
 	[string]$Preset = 'taa-all',
 	[string]$ModsRoot = $env:XSE_FO4_MODS_PATH,
-	[switch]$NoRenderDoc
+	[switch]$NoRenderDoc,
+	[switch]$PathTracing
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,11 +74,11 @@ if ($PSCmdlet.ShouldProcess($modPath, "build, install and deploy with $Toml")) {
 		Select-String -Pattern 'GetName\(\) const override \{ return "(\w+)"; \}' |
 		ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique
 	if (-not $features) { throw 'No feature names found under features\.' }
-	# Pin dev tool loading so every deployed build can be inspected.
-	$tools = @{ RemoteControl = $true; CSEditor = $true; RenderDoc = -not $NoRenderDoc.IsPresent }
+	# Pins override the TOML. Path tracing replaces the lighting under test.
+	$pins = @{ RemoteControl = $true; CSEditor = $true; RenderDoc = -not $NoRenderDoc.IsPresent; PathTracing = $PathTracing.IsPresent }
 	foreach ($feature in $features) {
-		$pinned = $tools.ContainsKey($feature)
-		$load = "load = $(($pinned ? $tools[$feature] : $true).ToString().ToLower())"
+		$pinned = $pins.ContainsKey($feature)
+		$load = "load = $(($pinned ? $pins[$feature] : $true).ToString().ToLower())"
 		$section = "(?ms)^\[features\.$feature\][ \t]*\r?\n(?:(?!^\[).)*?^[ \t]*#?[ \t]*load[ \t]*=[ \t]*\w+[^\r\n]*"
 		$explicit = "(?ms)^\[features\.$feature\][ \t]*\r?\n(?:(?!^\[).)*?^[ \t]*load[ \t]*="
 		if ($settings -match "(?m)^\[features\.$feature\][ \t]*\r?$") {
