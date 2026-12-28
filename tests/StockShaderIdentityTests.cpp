@@ -146,9 +146,6 @@ namespace
 		variant.entryPoint = request->entryPoint;
 		variant.profile = request->profile;
 		variant.stage = a_descriptor.stage;
-		// Stock bytecode was compiled at O3; feature builds use the shipped flags.
-		if (!a_contributions.empty())
-			variant.target = a_descriptor.target;
 		variant.defines.assign(request->defines.begin(), request->defines.end());
 		for (const auto& [name, value] : a_options)
 			variant.defines.emplace_back(std::string(name), std::string(value));
