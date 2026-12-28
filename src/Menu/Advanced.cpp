@@ -14,6 +14,7 @@
 #include "Settings/LiveSettings.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
+#include "Utils/F4SEUserDirectory.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/ShaderCache/CacheStorage.h"
 
@@ -219,6 +220,10 @@ namespace cs
 							log::SetGlobalLevel(*selected.selected);
 							(void)log::SaveConfigToToml();
 						}
+						return true;
+					}) && ui::DrawRow(a_client, "open-log-folder", "Log file location", "", [&](auto&) {
+						if (dmui::ui::Button("Open"))
+							OpenFileLocation(a_client, util::F4SEUserDirectory() / std::format("{}.log", Plugin::NAME));
 						return true;
 					});
 				}),

@@ -15,6 +15,7 @@
 - Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.
 - File handling: presets, plugins, light files and heightmaps with names outside the Windows language setting no longer break loading.
 - Menu: Numpad * switches all custom shaders off and on, to compare with the stock look. The choice lasts until you quit.
+- Menu: Advanced > Logging opens the folder with the log file for bug reports.
 - HDR Display: the menu shows the peak brightness your display reports, and the Peak brightness slider gives the common 400 to 2,000 nit range most of its width.
 - Performance Overlay: it stays on after a restart, and the menu can switch it like the hotkey. While it is hidden, draw calls are no longer timed.
 - Performance Overlay: the frame generation graph starts empty after frame generation turns back on.
