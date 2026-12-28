@@ -12,8 +12,19 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
+#include <DirectXMath.h>
 #include <winrt/base.h>
+
+namespace cs::features::light_limit_fix
+{
+	struct ContactLight;
+}
 
 namespace cs::features
 {
@@ -40,6 +51,18 @@ namespace cs::features
 		using Settings = sss_settings::Settings;
 
 	private:
+		// Mirrors BendSettings in RaymarchCS.hlsl.
+		struct BendSettings
+		{
+			float SurfaceThickness;
+			float BilinearThreshold;
+			float ShadowContrast;
+			// FO4: upstream's Enable is unread by HLSL; padding keeps the layout.
+			std::uint32_t pad;
+			std::uint32_t SampleCount;
+			std::uint32_t pad0[3];
+		};
+		static_assert(sizeof(BendSettings) == 32);
 		struct alignas(16) RaymarchCB
 		{
 			float LightCoordinate[4];
@@ -48,16 +71,47 @@ namespace cs::features
 			float NearDepthValue;
 			float InvDepthTextureSize[2];
 			float DynamicRes[2];
-			Settings settings;
+			BendSettings settings;
 		};
 		static_assert(sizeof(RaymarchCB) == 80);
 		static_assert(offsetof(RaymarchCB, settings) == 48);
+
+		static constexpr std::uint32_t kMaxContactLights = 64;
+		// Mirrors cbuffer LocalContactCB in LocalContactCS.hlsl.
+		struct alignas(16) LocalContactCB
+		{
+			struct Light
+			{
+				DirectX::XMFLOAT3 Position;
+				float InvRange;
+				float Intensity;
+				float Strength;
+				float Reach;
+				float pad;
+			};
+			float FullSize[2];
+			float OutputSize[2];
+			float Strength;
+			std::uint32_t LightCount;
+			std::uint32_t pad[2];
+			Light Lights[kMaxContactLights];
+		};
+		static_assert(sizeof(LocalContactCB) == 32 + 32 * kMaxContactLights);
+
+		struct AsyncComputeShader
+		{
+			std::shared_ptr<engine::ShaderVariantCompilationHandle> pending;
+			winrt::com_ptr<ID3D11ComputeShader> shader;
+		};
 
 		ScreenSpaceShadows() = default;
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		void OnPreDeferredLights();
+		static void FillContactLights(LocalContactCB& a_data, std::span<const light_limit_fix::ContactLight> a_lights);
+		void DrawLocalContactShadows();
 		void BindShadowMask(ID3D11DeviceContext* a_context);
+		void BindLocalContact(ID3D11DeviceContext* a_context) const;
 		bool EnsureResources();
 		void PublishRequiredMaskExtent(render::Extent a_required);
 		bool TryGetMaskExtents(
@@ -70,9 +124,13 @@ namespace cs::features
 		bool CreateWhiteFallback(
 			ID3D11Device* a_device,
 			render::Extent a_allocation);
-		void CreateMaskTexture(std::uint32_t a_width, std::uint32_t a_height);
+		void CreateShadowTextures(std::uint32_t a_width, std::uint32_t a_height);
 		std::uint32_t GetScaledSampleCount() const;
 		ID3D11ComputeShader* GetComputeRaymarch();
+		void RequestShader(AsyncComputeShader& a_shader, std::string a_name, const wchar_t* a_path,
+			std::vector<std::pair<std::string, std::string>> a_defines);
+		// Publishes a finished compile; the previous shader stays until then.
+		static ID3D11ComputeShader* AcquireShader(AsyncComputeShader& a_shader);
 		FeatureDebugTexture GetShadowMaskDebugTexture() const;
 
 		settings::LiveSettings<sss_settings::kSchema> _live;
@@ -105,9 +163,17 @@ namespace cs::features
 		std::unique_ptr<cs::buffer::ConstantBuffer> _raymarchCB;
 		std::unique_ptr<cs::buffer::Texture2D> _maskTexture;
 		winrt::com_ptr<ID3D11SamplerState> _pointBorderSampler;
-		std::shared_ptr<engine::ShaderVariantCompilationCache> _raymarchCompiler;
-		std::shared_ptr<engine::ShaderVariantCompilationHandle> _raymarchPending;
-		winrt::com_ptr<ID3D11ComputeShader> _raymarchCS;
+		std::shared_ptr<engine::ShaderVariantCompilationCache> _compiler;
+		AsyncComputeShader _raymarch;
+		AsyncComputeShader _localContactTrace;
+		AsyncComputeShader _localContactBlur;
+		bool _localContactRequested = false;
+		std::unique_ptr<cs::buffer::ConstantBuffer> _localContactCB;
+		std::unique_ptr<cs::buffer::Texture2D> _localContactTraceTexture;
+		std::unique_ptr<cs::buffer::Texture2D> _localContactTexture;
+		// False unbinds t46, which turns the receivers off.
+		std::atomic_bool _localContactDrawn{ false };
+		std::atomic_uint32_t _localContactLights{ 0 };
 		winrt::com_ptr<ID3D11ShaderResourceView> _whiteFallbackSRV;
 		std::uint32_t _allocWidth = 0;
 		std::uint32_t _allocHeight = 0;

@@ -76,7 +76,6 @@ namespace cs::features
 		struct FadeContext
 		{
 			bool sunBelowHorizon = false;
-			bool directionalFlashActive = false;
 			float minShadowElevation = 0.0f;
 		};
 
@@ -137,7 +136,6 @@ namespace cs::features
 		float _currentDim = 1.0f;
 		float _moonlightFade = 0.0f;
 		float _twilightCap = 0.0f;
-		bool _directionalFlashActive = false;  // Sky::Update advances the flash timer after applying this frame's colors.
 		bool _sunBelowHorizon = false;
 		ShadowFader _shadowFader;
 

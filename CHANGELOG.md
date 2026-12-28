@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+- Screen Space Shadows: nearby lamps, candles and fires cast small contact shadows. Needs Light Limit Fix; the menu has a switch and a strength slider.
 - TruePBR: new feature ported from Skyrim CS. Meshes, landscape, decals, grass, hair and item previews take physically based materials from PBR BGSM files, with parallax, clear coat, fuzz, subsurface, foliage and glints; the menu edits them live and saves them.
+- Dynamic Cubemaps: water reflections bend half as much with the waves, as in Skyrim CS, so shoreline reflections hold together better.
 - Vanilla PBR: metal highlights and live reflections take the metal's own texture color. The Metal Tint slider sets the strength, and 0 restores the old look.
 - Skylighting: with upscaling below native resolution, Vanilla PBR's live reflections in shaded places are no longer slightly too dark.
 - Path Tracing: new feature. Creation Engine Raytracing supplies hardware path tracing with optional DLSS Ray Reconstruction.
 - Shader cache: shaders that expand to the same code compile once. The first launch after this update rebuilds the cache.
+- Shader cache: while the main menu waits for shaders, they compile on nearly all CPU threads instead of half.
 - Shader Fixes: in places with 40 or more visible lights, the lighting pass for them runs about 20% faster, with the same picture.
 - Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.
 - File handling: presets, plugins, light files and heightmaps with names outside the Windows language setting no longer break loading.
@@ -42,7 +45,7 @@
 - Light Limit Fix: with local shadows on, smoke and water behind wall and ceiling lamps no longer light up.
 - Cloud Shadows: after a load or leaving an interior, the previous sky's cloud shadows no longer flash on the ground for a few frames.
 - Sky Sync: at dawn after a moonless night, light and shadows no longer come from overhead before swinging to the sun.
-- Sky Sync: lightning holds light and shadows overhead for the whole flash instead of pulling them partway.
+- Sky Sync: lightning no longer moves shadows.
 - Dynamic Cubemaps: water reflections no longer show an outdated cube for a few frames when water comes back into view.
 - Unified Water: a failed water cache generation now shows an on-screen message.
 - Subsurface Scattering: with `bScreenSpaceSubsurfaceScattering=0` in `Fallout4Prefs.ini`, first-person skin is no longer blurred.

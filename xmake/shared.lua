@@ -62,6 +62,7 @@ function main(target)
             "features/Light Limit Fix/Shaders/LightLimitFix/ClusterBuildingCS.hlsl",
             "features/Light Limit Fix/Shaders/LightLimitFix/ClusterCullingCS.hlsl",
             "features/Screen-Space Shadows/Shaders/ScreenSpaceShadows/RaymarchCS.hlsl",
+            "features/Screen-Space Shadows/Shaders/ScreenSpaceShadows/LocalContactCS.hlsl",
             "features/Screen-Space Shadows/Shaders/ScreenSpaceShadows/bend_sss_gpu.hlsli",
             "features/Screen-Space Shadows/Shaders/ScreenSpaceShadows/ScreenSpaceShadows.hlsli",
             "features/Terrain Blending/Shaders/TerrainBlending/TerrainBlending.hlsli",

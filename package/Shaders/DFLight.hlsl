@@ -20,6 +20,7 @@
 #include "FO4/WetnessEffectsConsumer.hlsli"
 
 #include "FO4/LightLimitFixRaster.hlsli"
+#include "FO4/LocalContactConsumer.hlsli"
 #if defined(VANILLA_PBR)
 #	include "FO4/VanillaPBR.hlsli"
 
@@ -574,7 +575,10 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float roughness01 = 1.0 - matSample.x;
 	FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+	FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
+	FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
 #	endif
+	FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
 
 #	ifndef FO4_DEFERRED_BRANCH_LOCAL_DIFFUSE
 
@@ -1082,6 +1086,8 @@ float ambientTerm = toLightDotView * edge * NdotL_clamped * roughness01;
 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm + diffuseAccum;
 #			endif
 #		endif
+		FO4_LOCAL_CONTACT_FACE_SCALE(diffuseAccum);
+		FO4_LOCAL_CONTACT_FACE_SCALE(brdfSpecular);
 		FO4_HAIR_LIGHT(hair, diffuseAccum, brdfSpecular, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_HAIR_SPECULAR);
 #	else
 
@@ -1295,6 +1301,8 @@ float2 goboUV = float2(omniUV.x,
 			return output;
 		}
 
+		FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, positionView.z, FO4_LOCAL_CONTACT_NO_CLASS);
+		FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
 		output.diffuse = float4(FO4LocalLightColor(LightColor_row0.xyz), 0.0);
 		FO4_TRUE_PBR_TINT(input.position.xy, output.diffuse.xyz);
 		output.diffuse *= attenuation;
@@ -4102,6 +4110,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample, normalView, posView);
 			FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+			FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
+			FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
+			FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
 #	ifndef IGNOREROUGHNESS
 			float roughness01 = 1.0 - matSample.x;
 #	endif
@@ -4289,6 +4300,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * brdfShadowMix;
 			diffuseAccum += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
 
+			FO4_LOCAL_CONTACT_FACE_SCALE(diffuseAccum);
+			FO4_LOCAL_CONTACT_FACE_SCALE(brdfSpecular);
+
 			float4 posViewHomog = float4(posView, 1.0);
 			float4 lsDir;
 			lsDir.x = dot(ShadowMapProj_row0, posViewHomog);
@@ -4308,7 +4322,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			output.diffuse = float4(diffuseAccum, 0.0);
 			output.diffuse *= attenuation;
 			output.diffuse /= 3.0;
-			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation, 1.0, 1.0, FO4_TRUE_PBR_SPECULAR);
+			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation, FO4_PASS_FACE_SHADOW, 1.0, FO4_TRUE_PBR_SPECULAR);
 			FO4_HAIR_OUTPUT(hair, output, cookieRGB * attenuation, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_HAIR_SPECULAR);
 			return output;
 		}
@@ -5258,6 +5272,9 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 
 			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 			FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+			FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
+			FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
+			FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
 
 #	ifdef AMBIENT
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
@@ -5624,6 +5641,9 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 
 			FO4_SOFT_LOBE(finalDiffuse, softDiffuse) += FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm;
 #	endif
+
+			FO4_LOCAL_CONTACT_FACE_SCALE(finalDiffuse);
+			FO4_LOCAL_CONTACT_FACE_SCALE(brdfSpecular);
 
 #	ifdef DIRECTIONAL
 #		ifdef SCREEN_SPACE_SHADOWS

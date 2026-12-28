@@ -29,7 +29,7 @@
 #	define FO4_TRUE_PBR_PREPARE(surface, normalView, viewDirection) \
 		[branch] if (surface.active) FO4TruePBR::Prepare(surface, normalView, viewDirection)
 #	define FO4_TRUE_PBR_DIRECT(surface, normalView, viewDirection, lightDirection, lightColor, hasSpecular, diffuse, specular) \
-		[branch] if (surface.active) FO4TruePBR::DirectLight(surface, normalView, viewDirection, lightDirection, lightColor, 1.0, 1.0, 1.0, hasSpecular, diffuse, specular)
+		[branch] if (surface.active) FO4TruePBR::DirectLight(surface, normalView, viewDirection, lightDirection, lightColor, FO4_PASS_FACE_SHADOW, 1.0, 1.0, hasSpecular, diffuse, specular)
 // Written last, past the native shadow multiply and specular gates.
 #	define FO4_TRUE_PBR_OUTPUT(surface, output, normalView, viewDirection, lightDirection, lightColor, detailedShadow, softShadow, hasSpecular)         \
 		[branch] if (surface.active)                                                                                                                     \

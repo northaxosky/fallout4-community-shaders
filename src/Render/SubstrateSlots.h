@@ -113,8 +113,6 @@ namespace cs::render
 		{ "OcclusionTexture", "BounceLumaTexture", "BounceChromaTexture", "NormalTexture" } };
 	inline constexpr SlotBlock kSsgiSpecularSlot{ SlotKind::kTexture, kSlotPixel, true, 38, { "SpecularTexture" } };
 	inline constexpr SlotBlock kSssConsumerSlot{ SlotKind::kConstantBuffer, kSlotPixel, true, 9, { "Consumer" } };
-	inline constexpr SlotBlock kScreenSpaceShadowsMaskSlot{ SlotKind::kTexture, kSlotPixel, true, 45,
-		{ "ScreenSpaceShadowsTexture" } };
 	inline constexpr SlotBlock kTerrainBlendingObjectDepthSlot{ SlotKind::kTexture, kSlotPixel, true, 55,
 		{ "TerrainBlendingMaskTexture" } };
 	inline constexpr SlotBlock kTerrainBlendingReplaySlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
@@ -153,6 +151,9 @@ namespace cs::render
 	inline constexpr SlotBlock kIblSHSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 76,
 		{ "EnvIBLTexture", "SkyIBLTexture" } };
 	inline constexpr SlotBlock kSsgiConsumerSlot{ SlotKind::kConstantBuffer, kSlotPixel | kSlotCompute, true, 10, { "Consumer" } };
+	// The sun mask, then the half-resolution result for local lights.
+	inline constexpr SlotBlock kScreenSpaceShadowsSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 45,
+		{ "ScreenSpaceShadowsTexture", "LocalContactShadowTexture" } };
 	inline constexpr SlotBlock kSkylightingProbeSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 50,
 		{ "SkylightingProbeArray" } };
 	inline constexpr SlotBlock kSkylightingCoverageSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 51,
@@ -182,7 +183,7 @@ namespace cs::render
 		&kLinearClampSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
 		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
-		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsMaskSlot,
+		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,
 		&kLandscapeDisplacementSlot, &kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kTruePBRF0Slot,

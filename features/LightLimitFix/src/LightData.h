@@ -16,6 +16,7 @@ namespace cs::features::light_limit_fix
 		kShadowCaster = 1 << 3,
 		kLocalShadow = 1 << 4,
 		kNoWater = 1 << 6,
+		kContactShadow = 1 << 7,
 		kInitialised = 1 << 8,
 		kDisabled = 1 << 9,
 		kInverseSquare = 1 << 10,

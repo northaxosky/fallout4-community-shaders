@@ -25,6 +25,9 @@ namespace cs::features::light_limit_fix
 	// Sets a gathered shadow caster's local shadow flag and index; may be null.
 	using LocalShadowResolver = void (*)(RE::BSShadowLight&, LightData&);
 
+	// Sees each lit light before the view cull; may be null.
+	using ContactLightVisitor = void (*)(const RE::BSLight&, const LightData&);
+
 	struct GatherStats
 	{
 		std::uint32_t lights = 0;
@@ -40,7 +43,7 @@ namespace cs::features::light_limit_fix
 		LightGather();
 
 		void Gather(RE::ShadowSceneNode& a_scene, const DirectX::XMFLOAT4& a_posAdjust,
-			SidecarSnapshot a_snapshot, LocalShadowResolver a_localShadow = nullptr);
+			SidecarSnapshot a_snapshot, LocalShadowResolver a_localShadow = nullptr, ContactLightVisitor a_contact = nullptr);
 		void Clear();
 
 		std::span<const LightData> Lights() const noexcept { return _lights; }

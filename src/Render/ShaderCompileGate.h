@@ -3,6 +3,7 @@
 #include "Render/ShaderCompileBatch.h"
 
 #include <chrono>
+#include <cstddef>
 
 namespace cs::engine
 {
@@ -22,6 +23,9 @@ namespace cs::engine
 
 	// False when background_compilation lets play start while shaders compile.
 	[[nodiscard]] bool ShaderCompileBlocksPlay();
+
+	// Compiles to run at once; few in play or background mode to avoid stutter.
+	[[nodiscard]] std::size_t ShaderCompileConcurrency(bool a_inGame);
 
 	// True while MainMenu loads are deferred; fails open when quitting.
 	[[nodiscard]] bool ShaderCompileHoldsLoads();

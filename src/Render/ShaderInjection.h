@@ -320,6 +320,7 @@ namespace cs::engine
 	void ResetShaderInjectionVariants();
 	// Drops queued compiles and joins the workers; later requests fail fast.
 	void StopNativeShaderVariantCompilations() noexcept;
+	void SetNativeShaderCompileConcurrency(std::size_t a_limit);
 	// Define change: retires a_targets' lookups, keeps compiles, re-queues.
 	void RebuildShaderInjectionVariants(std::span<const ShaderInjectionTarget> a_targets);
 

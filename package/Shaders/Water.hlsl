@@ -486,6 +486,9 @@ float3 surfaceColor(
 #		ifdef DYNAMIC_CUBEMAPS
 	[branch] if (DynamicCubemaps::IsUsable())
 	{
+		// Upstream: the reflection magnitude flattens the wave normal.
+		reflectionDirection = reflect(eyeDirection, perMaterial[10].y * normal + float3(0.0, 0.0, 1.0 - perMaterial[10].y));
+
 #			if defined(REFLECTIONS)
 		// FO4: without a fresh engine cube the sky gradient stays the far reflection.
 		uint engineWidth, engineHeight;

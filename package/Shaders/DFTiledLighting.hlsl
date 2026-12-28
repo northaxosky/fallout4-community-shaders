@@ -19,6 +19,7 @@
 #	include "FO4/ShaderFixes.hlsli"
 #	include "FO4/SphereMapNormal.hlsli"
 #	include "FO4/HairSpecularConsumer.hlsli"
+#	include "FO4/LocalContactConsumer.hlsli"
 #	ifdef LIGHT_LIMIT_FIX
 #		include "FO4/LightLimitFixConsumer.hlsli"
 StructuredBuffer<LightLimitFix::Light> LightLimitFixLights : register(t8);
@@ -300,6 +301,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 #	endif
 
 		FO4_TRUE_PBR_PREPARE(pbr, normalView, viewDirection);
+		FO4_LOCAL_CONTACT_DECODE(contact, FO4_LOCAL_CONTACT_ANY_LIGHT, float2(pixel), depth, positionView.z, materialStored.w);
 		[loop] for (uint i = 0; i < lightCount; ++i)
 		{
 			TiledLight light = Lights[TileLists[tileIndex].Indices[i]];
@@ -332,6 +334,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 				FO4_TRUE_PBR_OVERRIDE(pbr, litFromBehind, true);
 				[branch] if (!litFromBehind && normalDotLight <= 0.0) continue;
 #	endif
+				FO4_LOCAL_CONTACT_FACE(contact, lightData.lightFlags, lightDirection);
 				float normalDotLightPositive = max(normalDotLight, 0.0);
 				float3 normalDotLightSaturated =
 					min(normalDotLightPositive.xxx, 1.0.xxx);
@@ -514,6 +517,8 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 					}
 				}
 
+				FO4_LOCAL_CONTACT_FACE_SCALE(diffuse);
+				FO4_LOCAL_CONTACT_FACE_SCALE(specular);
 				// FO4: flag 16 mirrors the raster specular choice.
 				FO4_TRUE_PBR_DIRECT(pbr, normalView, viewDirection, lightDirection, light.Color, (light.Flags & 16u) != 0, diffuse, specular);
 				FO4_TRUE_PBR_OVERRIDE(pbr, ignoreRim, true);
@@ -524,6 +529,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 					rim *= rimView;
 					rim *= normalDotLightSaturated.z;
 					rim *= roughness;
+					FO4_LOCAL_CONTACT_FACE_SCALE(rim);
 					diffuse += light.Color * rim;
 				}
 				FO4_HAIR_LIGHT(hair, diffuse, specular, float2(pixel), positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
@@ -536,6 +542,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 			float attenuation = LightAttenuation(light, distanceSquared TILED_LLF_ARG);
 #	endif
 
+			FO4_LOCAL_CONTACT_SHADOW(contact, lightData.lightFlags, attenuation);
 			diffuseAccum += diffuse * attenuation;
 			specularAccum += specular * attenuation;
 		}

@@ -646,6 +646,14 @@ namespace cs::engine
 			plan->compilationCache->Stop();
 	}
 
+	void SetNativeShaderCompileConcurrency(std::size_t a_limit)
+	{
+		const auto plan =
+			GetService().published.load(std::memory_order_acquire);
+		if (plan && plan->compilationCache)
+			plan->compilationCache->SetConcurrency(a_limit);
+	}
+
 	void ObserveNativeShader(
 		RE::BSShader* a_shader,
 		bool a_streamIsGood) noexcept

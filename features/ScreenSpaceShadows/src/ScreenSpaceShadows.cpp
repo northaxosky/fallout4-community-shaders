@@ -11,14 +11,17 @@
 #include <cfloat>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <toml++/toml.hpp>
 
+#include "LightLimitFix.h"
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Menu/Section.h"
@@ -31,6 +34,7 @@
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
 #include "Render/ShaderInjection.h"
+#include "Render/SharedData.h"
 #include "ScreenSpaceShadowsMath.h"
 #include "Settings/FeatureConfig.h"
 #include "Telemetry/Telemetry.h"
@@ -49,6 +53,9 @@ namespace cs::features
 		auto* L = cs::log::Get("cs.feature.screenspaceshadows");
 
 		constexpr const wchar_t* kRaymarchPath = L"Data\\Shaders\\ScreenSpaceShadows\\RaymarchCS.hlsl";
+		constexpr const wchar_t* kLocalContactPath = L"Data\\Shaders\\ScreenSpaceShadows\\LocalContactCS.hlsl";
+		// View depth past which the shadows are too small to see; MAX_DISTANCE.
+		constexpr float kContactMaxDistance = 1024.0f;
 
 		constexpr std::uint8_t kWhiteR8Unorm = 0xFF;
 
@@ -127,14 +134,18 @@ namespace cs::features
 	{
 		// FO4: directional consumers execute inside DeferredLightsImpl under shader ownership.
 		const bool replacementRegistered =
-			cs::engine::RegisterFeatureShaderBindings(*this);
+			cs::engine::RegisterFeatureShaderBindings(*this, [](engine::ShaderReplacementRegistration& registration) {
+				registration.bind = [](ID3D11DeviceContext* a_context) { GetSingleton()->BindLocalContact(a_context); };
+				registration.bindWhileDisabled = true;
+			});
 		if (!replacementRegistered) {
-			FailLoad("Failed to register the ScreenSpaceShadows BSDF light shader replacement");
+			FailLoad("Failed to register the ScreenSpaceShadows light shader replacements");
 			return;
 		}
 
 		cs::engine::RegisterPreDeferredLightsImpl(*this, [] {
 			ScreenSpaceShadows::GetSingleton()->OnPreDeferredLights();
+			ScreenSpaceShadows::GetSingleton()->DrawLocalContactShadows();
 			ScreenSpaceShadows::GetSingleton()->Prepass();
 		});
 		L->info(
@@ -142,8 +153,12 @@ namespace cs::features
 			IsEnabled());
 	}
 
-	void ScreenSpaceShadows::CreateMaskTexture(std::uint32_t a_width, std::uint32_t a_height)
+	void ScreenSpaceShadows::CreateShadowTextures(std::uint32_t a_width, std::uint32_t a_height)
 	{
+		// Half resolution, traced at a quarter; the mask comes last to mark all ready.
+		const auto half = [](std::uint32_t a_size) { return (a_size + 1) / 2; };
+		_localContactTraceTexture = CreateShadowTexture(half(half(a_width)), half(half(a_height)), DXGI_FORMAT_R16G16_FLOAT, "ScreenSpaceShadows/LocalContactTrace");
+		_localContactTexture = CreateShadowTexture(half(a_width), half(a_height), DXGI_FORMAT_R16G16_FLOAT, "ScreenSpaceShadows/LocalContact");
 		_maskTexture = CreateShadowTexture(a_width, a_height, DXGI_FORMAT_R8G8_UNORM, "ScreenSpaceShadows/Mask");
 		_allocWidth = a_width;
 		_allocHeight = a_height;
@@ -310,10 +325,16 @@ namespace cs::features
 			_resourceInitFailed = false;
 			_realMaskReadyForDraw = false;
 			_raymarchCB.reset();
+			_localContactCB.reset();
 			_maskTexture.reset();
+			_localContactTexture.reset();
+			_localContactTraceTexture.reset();
+			_localContactDrawn = false;
 			_pointBorderSampler = nullptr;
-			_raymarchCS = nullptr;
-			_raymarchPending.reset();
+			_raymarch = {};
+			_localContactTrace = {};
+			_localContactBlur = {};
+			_localContactRequested = false;
 			_whiteFallbackSRV = nullptr;
 			_allocWidth = 0;
 			_allocHeight = 0;
@@ -321,15 +342,13 @@ namespace cs::features
 			_whiteFallbackExtent = {};
 			_whiteFallbackFailedExtent.reset();
 			// Sample counts track resolution; variants compile off-thread.
-			_raymarchCompiler = engine::CreateAsyncShaderVariantCompilationCache([](engine::ShaderVariantCompilationRequest a_request) {
-				const auto& sampleCount = a_request.defines.front().second;
-				const std::vector<std::pair<const char*, const char*>> defines{
-					{ "SAMPLE_COUNT", sampleCount.c_str() },
-					// FO4: upstream's R32_FLOAT declaration also serves canonical depth.
-					{ "TERRAIN_BLENDING", "" }
-				};
+			_compiler = engine::CreateAsyncShaderVariantCompilationCache([](engine::ShaderVariantCompilationRequest a_request) {
+				// FO4: upstream's R32_FLOAT declaration also serves canonical depth.
+				std::vector<std::pair<const char*, const char*>> defines{ { "TERRAIN_BLENDING", "" } };
+				for (const auto& [name, value] : a_request.defines)
+					defines.emplace_back(name.c_str(), value.c_str());
 				engine::ShaderVariantCompilationOutput output;
-				const auto shader = cs::util::CompileComputeShader("ScreenSpaceShadows/Raymarch.CS", kRaymarchPath, defines);
+				const auto shader = cs::util::CompileComputeShader(a_request.owner, a_request.sourcePath.c_str(), defines);
 				output.shader.copy_from(shader.get());
 				if (!shader)
 					output.error = "compile failed; see the shader log";
@@ -372,6 +391,9 @@ namespace cs::features
 			_raymarchCB = std::make_unique<cs::buffer::ConstantBuffer>(
 				cs::buffer::ConstantBufferDesc<RaymarchCB>());
 			_raymarchCB->SetName("ScreenSpaceShadows/RaymarchConstants.Buffer");
+			_localContactCB = std::make_unique<cs::buffer::ConstantBuffer>(
+				cs::buffer::ConstantBufferDesc<LocalContactCB>());
+			_localContactCB->SetName("ScreenSpaceShadows/LocalContactConstants.Buffer");
 
 			D3D11_SAMPLER_DESC samplerDesc{};
 			samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
@@ -394,7 +416,7 @@ namespace cs::features
 			if (!TryGetMaskExtents(required, allocation)) {
 				throw std::runtime_error("graphics state has no screen dimensions");
 			}
-			CreateMaskTexture(allocation.width, allocation.height);
+			CreateShadowTextures(allocation.width, allocation.height);
 			_resourcesReady.store(true, std::memory_order_release);
 			L->info("Resources ready ({}x{}).", _allocWidth, _allocHeight);
 			return true;
@@ -431,30 +453,36 @@ namespace cs::features
 
 	ID3D11ComputeShader* ScreenSpaceShadows::GetComputeRaymarch()
 	{
-		if (!_raymarchCompiler)
+		if (!_compiler)
 			return nullptr;
 		const auto scaledSampleCount = GetScaledSampleCount();
 		if (scaledSampleCount != _requestedSampleCount) {
 			_requestedSampleCount = scaledSampleCount;
-			engine::ShaderVariantCompilationRequest request{
-				.sourcePath = kRaymarchPath,
-				.profile = "cs_5_0",
-				.stage = engine::ShaderStage::kCompute,
-				.defines = { { "SAMPLE_COUNT", std::to_string(scaledSampleCount) } }
-			};
-			_raymarchPending = _raymarchCompiler->Request(std::move(request));
+			RequestShader(_raymarch, "ScreenSpaceShadows/Raymarch.CS", kRaymarchPath, { { "SAMPLE_COUNT", std::to_string(scaledSampleCount) } });
 		}
-		// The previous count keeps drawing until its replacement compiles.
-		if (_raymarchPending && _raymarchPending->GetState() != engine::ShaderVariantCompilationState::kPending) {
-			if (const auto shader = _raymarchPending->Acquire()) {
-				_raymarchCS = shader.try_as<ID3D11ComputeShader>();
-				L->info("Compiled raymarch shader with {} samples.", scaledSampleCount);
-			} else {
-				L->error("Raymarch shader with {} samples failed: {}", scaledSampleCount, _raymarchPending->GetError());
-			}
-			_raymarchPending.reset();
+		return AcquireShader(_raymarch);
+	}
+
+	void ScreenSpaceShadows::RequestShader(AsyncComputeShader& a_shader, std::string a_name, const wchar_t* a_path,
+		std::vector<std::pair<std::string, std::string>> a_defines)
+	{
+		a_shader.pending = _compiler->Request({ .sourcePath = a_path,
+			.profile = "cs_5_0",
+			.stage = engine::ShaderStage::kCompute,
+			.defines = std::move(a_defines),
+			.owner = std::move(a_name) });
+	}
+
+	ID3D11ComputeShader* ScreenSpaceShadows::AcquireShader(AsyncComputeShader& a_shader)
+	{
+		if (a_shader.pending && a_shader.pending->GetState() != engine::ShaderVariantCompilationState::kPending) {
+			if (const auto shader = a_shader.pending->Acquire())
+				a_shader.shader = shader.try_as<ID3D11ComputeShader>();
+			else
+				L->error("Compute shader failed: {}", a_shader.pending->GetError());
+			a_shader.pending.reset();
 		}
-		return _raymarchCS.get();
+		return a_shader.shader.get();
 	}
 
 	void ScreenSpaceShadows::OnPreDeferredLights()
@@ -491,7 +519,7 @@ namespace cs::features
 		const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 		if (allocation.width != _allocWidth || allocation.height != _allocHeight) {
 			try {
-				CreateMaskTexture(
+				CreateShadowTextures(
 					allocation.width,
 					allocation.height);
 			} catch (const std::exception& e) {
@@ -588,7 +616,10 @@ namespace cs::features
 							cb.InvDepthTextureSize[1] = 1.0f / static_cast<float>(viewportSize[1]);
 							cb.DynamicRes[0] = resolution.widthRatio;
 							cb.DynamicRes[1] = resolution.heightRatio;
-							cb.settings = _settings;
+							cb.settings = { .SurfaceThickness = _settings.SurfaceThickness,
+								.BilinearThreshold = _settings.BilinearThreshold,
+								.ShadowContrast = _settings.ShadowContrast,
+								.SampleCount = _settings.SampleCount };
 							_raymarchCB->Update(cb);
 							context->Dispatch(
 								static_cast<UINT>(dispatch.WaveCount[0]),
@@ -612,6 +643,115 @@ namespace cs::features
 		}
 	}
 
+	void ScreenSpaceShadows::FillContactLights(LocalContactCB& a_data, std::span<const light_limit_fix::ContactLight> a_lights)
+	{
+		constexpr float kRange = 0.5f;  // Fraction of a light's radius its contact shadows reach
+
+		struct Candidate
+		{
+			const light_limit_fix::ContactLight* light;
+			float distance;
+		};
+		std::vector<Candidate> candidates;
+		candidates.reserve(a_lights.size());
+		for (const auto& light : a_lights)
+			candidates.push_back({ &light, std::hypot(light.position.x, light.position.y, light.position.z) });
+
+		// Fade the farthest before they drop; unseen lights keep the cutoff stable.
+		float cutoff = FLT_MAX;
+		if (candidates.size() > kMaxContactLights) {
+			std::ranges::nth_element(candidates, candidates.begin() + kMaxContactLights, {}, &Candidate::distance);
+			cutoff = candidates[kMaxContactLights].distance;
+			candidates.resize(kMaxContactLights);
+		}
+		// Rays are dealt out in list order, and the engine reorders its lights.
+		std::ranges::sort(candidates, {}, [](const Candidate& a_candidate) {
+			const auto& position = a_candidate.light->position;
+			return std::tuple(position.x, position.y, position.z);
+		});
+		for (const auto& [light, distance] : candidates) {
+			const float range = kRange * light->radius;
+			// FO4: the engine's own light cull replaces upstream's frustum test.
+			if (!light->inView || distance - range >= kContactMaxDistance)
+				continue;
+			a_data.Lights[a_data.LightCount++] = { .Position = light->position,
+				.InvRange = 1.0f / range,
+				.Intensity = light->intensity,
+				.Strength = std::clamp(4.0f * (1.0f - distance / cutoff), 0.0f, 1.0f),
+				// A third of a meter for a candle, twice that for a forge.
+				.Reach = std::clamp(light->radius * (24.0f / 256.0f), 24.0f, 48.0f) };
+		}
+	}
+
+	void ScreenSpaceShadows::DrawLocalContactShadows()
+	{
+		_localContactDrawn.store(false, std::memory_order_relaxed);
+		_localContactLights.store(0, std::memory_order_relaxed);
+		if (!IsEnabled() || !_settings.LocalContactEnable || !_realMaskReadyForDraw || !_compiler)
+			return;
+		const auto lights = LightLimitFix::GetSingleton()->GetContactLights();
+		auto* context = cs::engine::GetImmediateContext();
+		auto* depthSRV = cs::render::GetCanonicalSceneDepthSRV();
+		if (!lights || !context || !depthSRV)
+			return;
+		if (!std::exchange(_localContactRequested, true)) {
+			RequestShader(_localContactTrace, "ScreenSpaceShadows/LocalContactTrace.CS", kLocalContactPath, {});
+			RequestShader(_localContactBlur, "ScreenSpaceShadows/LocalContactBlur.CS", kLocalContactPath, { { "BLUR", "" } });
+		}
+		auto* trace = AcquireShader(_localContactTrace);
+		auto* blur = AcquireShader(_localContactBlur);
+		if (!trace || !blur)
+			return;
+
+		cs::render::annotation::ScopedEvent annotationScope("ScreenSpaceShadows::LocalContact");
+		LocalContactCB data{};
+		FillContactLights(data, *lights);
+		if (!data.LightCount) {
+			// Stays bound, so the face term does not switch off for untraced lights.
+			constexpr float kUnoccluded[4]{};
+			context->ClearUnorderedAccessViewFloat(_localContactTexture->uav.get(), kUnoccluded);
+			_localContactDrawn.store(true, std::memory_order_relaxed);
+			return;
+		}
+
+		cs::engine::ComputeOMScope scope(context, 2, 0, 1, 2);
+		cs::render::ScopedComputeSharedDataBinding substrate(context);
+		if (!substrate.IsActive())
+			return;
+		const auto resolution = render::GetRenderResolution();
+		const auto sizeX = (std::min)((resolution.render.width + 1) / 2, _localContactTexture->desc.Width);
+		const auto sizeY = (std::min)((resolution.render.height + 1) / 2, _localContactTexture->desc.Height);
+		data.FullSize[0] = static_cast<float>(resolution.output.width);
+		data.FullSize[1] = static_cast<float>(resolution.output.height);
+		data.OutputSize[0] = static_cast<float>(sizeX);
+		data.OutputSize[1] = static_cast<float>(sizeY);
+		data.Strength = _settings.LocalContactStrength;
+		_localContactCB->Update(data);
+
+		auto* buffer = _localContactCB->CB();
+		context->CSSetConstantBuffers(1, 1, &buffer);
+		context->CSSetShaderResources(0, 1, &depthSRV);
+		auto* uav = _localContactTraceTexture->uav.get();
+		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+		context->CSSetShader(trace, nullptr, 0);
+		context->Dispatch(((sizeX + 1) / 2 + 7) / 8, ((sizeY + 1) / 2 + 7) / 8, 1);  // quarter resolution
+
+		uav = _localContactTexture->uav.get();
+		context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+		auto* traceSRV = _localContactTraceTexture->srv.get();
+		context->CSSetShaderResources(1, 1, &traceSRV);
+		context->CSSetShader(blur, nullptr, 0);
+		context->Dispatch((sizeX + 7) / 8, (sizeY + 7) / 8, 1);
+		_localContactLights.store(data.LightCount, std::memory_order_relaxed);
+		_localContactDrawn.store(true, std::memory_order_relaxed);
+	}
+
+	void ScreenSpaceShadows::BindLocalContact(ID3D11DeviceContext* a_context) const
+	{
+		ID3D11ShaderResourceView* view = _localContactDrawn.load(std::memory_order_relaxed) ? _localContactTexture->srv.get() : nullptr;
+		cs::engine::BindInjectionShaderResources(a_context, cs::render::kScreenSpaceShadowsSlot.last(), 1, &view);
+	}
+
 	void ScreenSpaceShadows::Prepass()
 	{
 		if (auto* context = cs::engine::GetImmediateContext())
@@ -631,9 +771,9 @@ namespace cs::features
 			return;
 		}
 		const auto bind = [&](ID3D11ShaderResourceView* a_view) {
-			cs::engine::BindFrameShaderResources(a_context, cs::engine::ShaderStage::kPixel, cs::render::kScreenSpaceShadowsMaskSlot.first, 1, &a_view);
+			cs::engine::BindFrameShaderResources(a_context, cs::engine::ShaderStage::kPixel, cs::render::kScreenSpaceShadowsSlot.first, 1, &a_view);
 			winrt::com_ptr<ID3D11ShaderResourceView> actual;
-			a_context->PSGetShaderResources(cs::render::kScreenSpaceShadowsMaskSlot.first, 1, actual.put());
+			a_context->PSGetShaderResources(cs::render::kScreenSpaceShadowsSlot.first, 1, actual.put());
 			return actual.get() == a_view;
 		};
 		_maskBound.store(
@@ -667,6 +807,8 @@ namespace cs::features
 					!_whiteFallbackReady.load(
 						std::memory_order_acquire))
 			.Field("mask_bound", _maskBound.load(std::memory_order_relaxed))
+			.Field("local_contact_bound", _localContactDrawn.load(std::memory_order_relaxed))
+			.Field("local_contact_lights", static_cast<std::int64_t>(_localContactLights.load(std::memory_order_relaxed)))
 			.Field("dispatches", static_cast<std::int64_t>(_dispatchedLastFrame.load(std::memory_order_relaxed)))
 			.Dimensions("mask", _allocWidth, _allocHeight)
 			.Dimensions(
@@ -694,6 +836,10 @@ namespace cs::features
 			field(&Settings::BilinearThreshold, { .label = "Bilinear threshold" });
 			field(&Settings::ShadowContrast, { .label = "Shadow contrast" });
 			field(&Settings::SampleCount, { .label = "Sample count multiplier" });
+		}
+		if (const ui::Section section{ "sss-local-contact", "Local Light Contact Shadows" }; section) {
+			field(&Settings::LocalContactEnable, { .label = "Enable Local Light Contact Shadows" });
+			field(&Settings::LocalContactStrength, { .label = "Strength" });
 		}
 	}
 
