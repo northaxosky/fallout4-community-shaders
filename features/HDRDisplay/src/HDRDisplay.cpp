@@ -329,7 +329,7 @@ namespace cs::features
 																							 "This display does not report HDR.");
 			field(&Settings::enableHDR);
 			field(&Settings::paperWhite, { .format = "%d nits", .flags = clamped });
-			field(&Settings::peakNits, { .format = "%d nits", .flags = clamped });
+			field(&Settings::peakNits, { .format = "%d nits", .flags = clamped | dmui::ui::SliderFlags::kLogarithmic });
 			if (const float peak = _displayPeakNits.load(std::memory_order_acquire); peak > 0.0f)
 				dmui::ui::TextDisabled("Your display reports a peak of %.0f nits.", peak);
 			field(&Settings::uiBrightness, { .format = "%.2f", .flags = clamped });
