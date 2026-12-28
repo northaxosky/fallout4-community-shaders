@@ -161,7 +161,6 @@ namespace cs::host
 		};
 		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};
-		std::atomic_bool _overlayVisible{ false };
 		std::atomic_bool _registrationComplete{};
 		std::atomic_bool _readySeen{};
 		std::atomic_bool _unavailableLogged{};

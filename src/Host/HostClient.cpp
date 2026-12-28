@@ -314,12 +314,8 @@ namespace cs::host
 				auto* feature = features::PerformanceOverlay::GetSingleton();
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire) &&
-					feature->IsHealthy() &&
-					feature->IsOverlayActive()) {
-					_overlayVisible.store(
-						!_overlayVisible.load(std::memory_order_relaxed),
-						std::memory_order_relaxed);
-				} }, [performance] { return performance->IsHealthy() && performance->IsOverlayActive(); });
+					feature->IsHealthy())
+					feature->ToggleOverlay(); }, [performance] { return performance->IsHealthy(); });
 
 		auto* renderDoc = features::RenderDoc::GetSingleton();
 		// Multi-frame capture wins conflicting defaults by registering first.
@@ -586,8 +582,6 @@ namespace cs::host
 
 	void HostClient::DrawOverlayPage()
 	{
-		if (!_overlayVisible.load(std::memory_order_relaxed))
-			return;
 		DrawFeatureOverlay(*features::PerformanceOverlay::GetSingleton());
 	}
 
@@ -613,7 +607,7 @@ namespace cs::host
 
 	bool HostClient::ShowsStatusOverlay(const Feature& a_feature) noexcept
 	{
-		// Performance Overlay's flag means "has content"; it owns its own window.
+		// Performance Overlay owns its own window.
 		return &a_feature != features::PerformanceOverlay::GetSingleton() && a_feature.IsHealthy() && a_feature.IsOverlayActive();
 	}
 
@@ -642,7 +636,7 @@ namespace cs::host
 			FeatureManager::Get().RunRuntimeCallback(*performance, "DearModdingUI::TickHostFrame", [&] {
 				// Memory is shown by the visible overlay and in telemetry only.
 				const bool wantsMemory = telemetry::pump::Enabled() ||
-				                         (_overlayVisible.load(std::memory_order_relaxed) && performance->IsHealthy() && performance->IsOverlayActive());
+				                         (performance->IsHealthy() && performance->IsOverlayActive());
 				decltype(_client.QueryVideoMemory()) videoMemory;
 				if (wantsMemory)
 					videoMemory = _client.QueryVideoMemory();
@@ -720,7 +714,6 @@ namespace cs::host
 	{
 		auto* performance = features::PerformanceOverlay::GetSingleton();
 		const bool wanted =
-			_overlayVisible.load(std::memory_order_relaxed) &&
 			performance->IsHealthy() &&
 			performance->IsOverlayActive();
 		SyncOverlay(

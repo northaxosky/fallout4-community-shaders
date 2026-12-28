@@ -40,7 +40,7 @@ namespace cs::render::profiling
 			ID3D11DeviceContext* context{};
 			Profiler profiler;
 			bool initialized{};
-			bool enabled{};
+			std::uint32_t shaderTimingFrames{};
 			std::vector<std::string> passStack;
 			std::map<int, ShaderTiming> shaderFrame;
 			std::vector<ShaderTiming> shaderTimings;
@@ -119,9 +119,9 @@ namespace cs::render::profiling
 		}
 		++state.sequence;
 		state.shaderType = -1;
-		// Per-shader timings are collected only while the overlay wants them.
-		if (!state.enabled)
+		if (!state.shaderTimingFrames)
 			return;
+		--state.shaderTimingFrames;
 		for (auto& timing : state.shaderTimings) {
 			const auto& sample = state.shaderFrame[timing.type];
 			timing.calls = timing.calls * 0.95f + sample.calls * 0.05f;
@@ -141,15 +141,15 @@ namespace cs::render::profiling
 		State().profiler.KeepActive(a_frames);
 	}
 
-	void SetEnabled(bool a_enabled) noexcept
+	void KeepShaderTimings(std::uint32_t a_frames) noexcept
 	{
 		auto& state = State();
-		if (state.enabled == a_enabled)
-			return;
-		state.enabled = a_enabled;
-		state.shaderFrame.clear();
-		state.shaderType = -1;
-		state.lastDraw = Util::GetNowSecs();
+		if (!state.shaderTimingFrames) {
+			state.shaderFrame.clear();
+			state.shaderType = -1;
+			state.lastDraw = Util::GetNowSecs();
+		}
+		state.shaderTimingFrames = std::max(state.shaderTimingFrames, a_frames);
 	}
 
 	bool BeginPass(std::string_view a_name)
@@ -197,7 +197,7 @@ namespace cs::render::profiling
 	void SetShaderFamily(int a_type, std::string_view a_name)
 	{
 		auto& state = State();
-		if (!state.enabled)
+		if (!state.shaderTimingFrames)
 			return;
 		state.shaderType = a_type;
 		// FO4: deferred prepass and lighting share native batch ID 4.
@@ -210,7 +210,7 @@ namespace cs::render::profiling
 	void RecordDraw()
 	{
 		auto& state = State();
-		if (!state.enabled)
+		if (!state.shaderTimingFrames)
 			return;
 		const double now = Util::GetNowSecs();
 		if (state.shaderType >= 0) {

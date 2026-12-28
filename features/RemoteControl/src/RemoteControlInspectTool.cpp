@@ -26,6 +26,7 @@ namespace cs::features::remote_control
 		{
 			// A tool window outlasts the overlay's, so later polls see live passes.
 			render::profiling::KeepActive(3600);
+			render::profiling::KeepShaderTimings(3600);
 			auto& profiler = render::profiling::GetProfiler();
 			auto passes = Json::array();
 			auto d3d12Passes = Json::array();

@@ -94,7 +94,6 @@ namespace cs::features
 		engine::InstallShaderSubclassHooks();
 		if (!engine::EnsureDrawProfilingInstalled())
 			FailLoad("Cannot install shader draw timing boundary");
-		render::profiling::SetEnabled(settings.ShowInOverlay);
 		QueryPerformanceFrequency(&_frequency);
 		QueryPerformanceCounter(&_lastFrame);
 		if (!render::RegisterPreSwap(*this, [this] { QueryPerformanceCounter(&_presentStart); }) ||
@@ -149,7 +148,6 @@ namespace cs::features
 
 	void PerformanceOverlay::OnRuntimeQuarantined(std::string_view, std::string_view) noexcept
 	{
-		render::profiling::SetEnabled(false);
 		_comparison.Abort("Performance Overlay was quarantined; restart required");
 	}
 
@@ -291,10 +289,11 @@ namespace cs::features
 		_vramBudget = a_budget;
 		// A cost run needs frame time only, so draw profiling stays off for it.
 		const bool drawTimings = settings.ShowInOverlay || _comparison.WantsDrawTimings();
-		const bool consuming = drawTimings || _comparison.Testing();
-		render::profiling::SetEnabled(drawTimings);
-		if (drawTimings)
+		const bool consuming = drawTimings || _comparison.Testing() || telemetry::pump::Enabled();
+		if (drawTimings) {
 			render::profiling::KeepActive();
+			render::profiling::KeepShaderTimings();
+		}
 		if (!consuming) {
 			QueryPerformanceCounter(&_lastFrame);
 			_overlayFrequency = {};
@@ -422,38 +421,36 @@ namespace cs::features
 	{
 		if (!IsOverlayActive())
 			return;
-		if (settings.ShowInOverlay) {
-			if (settings.ShowFPS) {
-				dmui::ui::Text("%s %.1f FPS (%.2f ms)", _frameGeneration ? "[Pre-FG]" : "[Engine]", _displayFps, _displayMs);
-				if (_windowAvgMs > 0.0f)
-					dmui::ui::Text("Avg: %.1f FPS | 1%% Low: %.1f FPS", Util::CalcFPS(_windowAvgMs), Util::CalcFPS(_windowP99Ms));
-				if (settings.ShowPreFGFrameTimeGraph) {
-					const auto overlay = std::format("{}{:.2f} ms ({:.1f} FPS)", _frameGeneration ? "Pre-FG: " : "", _displayMs, _displayFps);
-					DrawGraph("##frametime", overlay.c_str(), _history, &DMUI_ThemeColors::success);
-				}
-				if (_frameGeneration) {
-					dmui::ui::Text("[Post-FG %s, %.1fx] %.1f FPS (%.2f ms)", _postMeasured ? "measured" : "calculated", _postMultiplier, _postDisplayFps, _postDisplayMs);
-					if (settings.ShowPostFGFrameTimeGraph) {
-						const auto overlay = std::format("Post-FG: {:.2f} ms ({:.1f} FPS)", _postDisplayMs, _postDisplayFps);
-						DrawGraph("##postfgframetime", overlay.c_str(), _postHistory, &DMUI_ThemeColors::info);
-					}
+		if (settings.ShowFPS) {
+			dmui::ui::Text("%s %.1f FPS (%.2f ms)", _frameGeneration ? "[Pre-FG]" : "[Engine]", _displayFps, _displayMs);
+			if (_windowAvgMs > 0.0f)
+				dmui::ui::Text("Avg: %.1f FPS | 1%% Low: %.1f FPS", Util::CalcFPS(_windowAvgMs), Util::CalcFPS(_windowP99Ms));
+			if (settings.ShowPreFGFrameTimeGraph) {
+				const auto overlay = std::format("{}{:.2f} ms ({:.1f} FPS)", _frameGeneration ? "Pre-FG: " : "", _displayMs, _displayFps);
+				DrawGraph("##frametime", overlay.c_str(), _history, &DMUI_ThemeColors::success);
+			}
+			if (_frameGeneration) {
+				dmui::ui::Text("[Post-FG %s, %.1fx] %.1f FPS (%.2f ms)", _postMeasured ? "measured" : "calculated", _postMultiplier, _postDisplayFps, _postDisplayMs);
+				if (settings.ShowPostFGFrameTimeGraph) {
+					const auto overlay = std::format("Post-FG: {:.2f} ms ({:.1f} FPS)", _postDisplayMs, _postDisplayFps);
+					DrawGraph("##postfgframetime", overlay.c_str(), _postHistory, &DMUI_ThemeColors::info);
 				}
 			}
-			if (settings.ShowVRAM) {
-				if (_vramBudget) {
-					const float fraction = static_cast<float>(static_cast<double>(_vramUsed) / static_cast<double>(_vramBudget));
-					dmui::ui::Text("VRAM %.2f / %.2f GB (%.1f%%)",
-						_vramUsed / (1024.0 * 1024 * 1024), _vramBudget / (1024.0 * 1024 * 1024), fraction * 100.0f);
-					dmui::ui::ProgressBar(fraction, { OverlayContentWidth(), 0.0f }, "");
-				} else {
-					dmui::ui::TextDisabled("VRAM unavailable");
-				}
-			}
-			if (settings.ShowDrawCalls)
-				DrawDrawCalls(BuildRows(_displayMs));
-			if (settings.ShowCSPasses)
-				ProfilingRenderer::RenderStatistics(ProfilingRenderer::Surface::kOverlay, settings.HiddenProfilerGroups);
 		}
+		if (settings.ShowVRAM) {
+			if (_vramBudget) {
+				const float fraction = static_cast<float>(static_cast<double>(_vramUsed) / static_cast<double>(_vramBudget));
+				dmui::ui::Text("VRAM %.2f / %.2f GB (%.1f%%)",
+					_vramUsed / (1024.0 * 1024 * 1024), _vramBudget / (1024.0 * 1024 * 1024), fraction * 100.0f);
+				dmui::ui::ProgressBar(fraction, { OverlayContentWidth(), 0.0f }, "");
+			} else {
+				dmui::ui::TextDisabled("VRAM unavailable");
+			}
+		}
+		if (settings.ShowDrawCalls)
+			DrawDrawCalls(BuildRows(_displayMs));
+		if (settings.ShowCSPasses)
+			ProfilingRenderer::RenderStatistics(ProfilingRenderer::Surface::kOverlay, settings.HiddenProfilerGroups);
 		_comparison.DrawResults();
 	}
 
@@ -551,6 +548,16 @@ namespace cs::features
 			.borderVisible = settings.ShowBorder ? 1u : 0u,
 			.allowArrangement = settings.ShowBorder ? 1u : 0u
 		};
+	}
+
+	void PerformanceOverlay::ToggleOverlay()
+	{
+		render::PostToFrame([this] {
+			std::string error;
+			if (!FeatureManager::Get().CommitLiveSettings(*this, toml::table{ { "ShowInOverlay", !settings.ShowInOverlay } },
+					cs::settings::Scope::kImmediate, cs::settings::Persist::kNow, "PerformanceOverlay::ToggleOverlay", error))
+				L->warn("Could not toggle the overlay: {}", error);
+		});
 	}
 
 	void PerformanceOverlay::RestoreDefaultSettings()

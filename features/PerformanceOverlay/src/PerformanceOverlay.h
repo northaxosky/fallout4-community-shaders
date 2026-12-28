@@ -28,7 +28,8 @@ namespace cs::features
 		void OnRuntimeQuarantined(std::string_view, std::string_view) noexcept override;
 		void DrawSettings() override;
 		void DrawOverlay() override;
-		bool IsOverlayActive() const override { return settings.ShowInOverlay || _comparison.Testing() || _comparison.RestorePending(); }
+		bool IsOverlayActive() const override { return settings.ShowInOverlay; }
+		void ToggleOverlay();
 		void RestoreDefaultSettings() override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;

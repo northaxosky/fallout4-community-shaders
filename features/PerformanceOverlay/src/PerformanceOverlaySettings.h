@@ -24,7 +24,7 @@ namespace cs::features::performance_overlay
 		static constexpr float kMinSmoothingSeconds = 0.01f;
 		static constexpr float kMinStatsRefreshSeconds = 0.25f;
 
-		bool ShowInOverlay = true;
+		bool ShowInOverlay = false;
 		bool ShowDrawCalls = true;
 		bool ShowCSPasses = true;
 		bool ShowVRAM = true;
@@ -48,7 +48,7 @@ namespace cs::features::performance_overlay
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "ShowInOverlay", "Show in Overlay", &Settings::ShowInOverlay },
+			settings::Field{ "ShowInOverlay", "Show Overlay", &Settings::ShowInOverlay }.Help("The overlay hotkey switches this too, and it stays set for the next launch."),
 			settings::Field{ "ShowDrawCalls", "Show Draw Calls", &Settings::ShowDrawCalls },
 			settings::Field{ "ShowCSPasses", "Show CS Render Passes", &Settings::ShowCSPasses },
 			settings::Field{ "ShowVRAM", "Show VRAM Usage", &Settings::ShowVRAM },
