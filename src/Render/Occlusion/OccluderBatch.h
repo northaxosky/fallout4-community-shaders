@@ -228,9 +228,10 @@ namespace cs::engine
 		ID3D11RenderTargetView* color = nullptr;
 		// Opaque classes only; alpha-tested records keep their own shader.
 		ID3D11PixelShader* pixelShader = nullptr;
-		// Bound from t0 and b0; the draw replaces the caller's context state.
+		// Two-sided records; null uses pixelShader.
+		ID3D11PixelShader* twoSidedPixelShader = nullptr;
+		// Bound from t0; the draw replaces the caller's context state.
 		std::span<ID3D11ShaderResourceView* const> pixelViews;
-		std::span<ID3D11Buffer* const> pixelConstants;
 		// Null culls by each record's two-sided flag.
 		ID3D11RasterizerState* rasterizer = nullptr;
 	};

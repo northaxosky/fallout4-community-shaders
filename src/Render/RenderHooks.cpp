@@ -1101,6 +1101,12 @@ namespace cs::engine
 		PrepassBucket_Hook::func(a_bucket.renderer, a_bucket.head, a_bucket.technique, a_bucket.alpha);
 	}
 
+	void RunInstancedDrawRoute(const RenderHookCallback& a_draw)
+	{
+		const DrawRouteScope scope(DrawRoute::kInstancedTriShape);
+		a_draw();
+	}
+
 	bool RegisterAlphaTestZPrepassPixelShader(ZPrepassPixelShaderSelector a_selector, HookPriority a_priority)
 	{
 		if (!RegistrationAllowed("AlphaTestZPrepassPixelShader") || !EnsureAlphaTestZPrepassDrawInstalled())

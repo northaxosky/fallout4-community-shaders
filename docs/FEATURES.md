@@ -48,7 +48,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Extended Translucency | N/A | — | N/A: FO4 never forward-renders lit alpha-blended world geometry; vanilla has no translucent lit fabric | — | L | — | High |
 | [Grass Collision](deviations/GrassCollision.md) | Port | Contact field, blade deformation/motion, optimized-grass consumer (with Grass Optimizations) | — | Pt | M | M | Med |
 | Grass Lighting | N/A | — | N/A: FO4 grass is a deferred prepass material relit by DFLight | — | L | — | High |
-| Grass Optimizations | Mixed | Culling policy, HiZ, complex detection (no standalone payoff) | Ext: instance/bucket renderer + indirect submission, mesh LOD | NS | H | L | Med |
+| [Better Grass](deviations/GrassOptimizations.md) (Grass Optimizations) | Mixed | Distance, frustum and Hi-Z culling per instance, density thinning, edge fade; complex detection pending | Ext: indirect submission from the engine's own instance buffers (done), object clipping (done), far clumps built from each grass mesh (done) | Pt | H | L | Med |
 | [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, sun gain, DLSS-G and FSR-G transport | AutoHDR ports with Effects11 or Post Processing color grading | Pt | H | L | Med |
 | [IBL](deviations/IBL.md) | Port | Environment SH, sky SH*, ambient/fog/effect consumers, occlusion integration, specular IBL | N/A: static IBL, world-map toggle, ENB | Pt | H | L | Med |
 | Interior Sun | Port | Two-sided shadow casters, interior shadow distance, AI light raycasts, window shadows through mapped windows and detected openings | N/A: sun shadow forcing (FO4 renders `0x900` interiors natively), portal caster culling (previs covers it) | Pt | L | M/L | High |
@@ -114,9 +114,6 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
 Port a Release upstream feature, core or optional, when FO4 has its engine path, neither vanilla nor CS-FO4
 covers it and no upstream feature supersedes it; for an upgrade of a vanilla effect, port only the delta. Partial
 features' pending slices are in rows and deviation records.
-
-**Conditional**
-- Grass Optimizations (L): only if a capture shows grass cost.
 
 **Later**
 - Scene Manager scopes (M/L): CS Editor follow-on.

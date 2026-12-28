@@ -66,6 +66,12 @@ namespace
 
 			{ "GrassCollision/CollisionUpdateCS.hlsl" },
 
+			{ "FO4/GrassOptimizations/CullCS.hlsl" },
+			{ "FO4/GrassOptimizations/ObjectMapPS.hlsl", "ps_5_0", {}, { Toggle("TWO_SIDED") } },
+			{ "FO4/GrassOptimizations/ObjectMapPreviewCS.hlsl" },
+			{ "Common/HiZ/GrassHiZCS.hlsl" },
+			{ "Common/HiZ/SPD.hlsl" },
+
 			{ "IBL/DiffuseIBLCS.hlsl" },
 			{ "FO4/Raytracing/CubeToHemiCS.hlsl", "cs_5_0", { { "RESOLUTION", "512" } } },
 			{ "FO4/Raytracing/ConvertGBufferCS.hlsl" },

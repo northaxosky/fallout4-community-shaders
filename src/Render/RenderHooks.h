@@ -154,6 +154,9 @@ namespace cs::engine
 		ZPrepassPixelShaderSelector a_selector,
 		HookPriority a_priority = HookPriority::Default);
 
+	// Runs a replacement instanced draw with the engine draw's injections.
+	void RunInstancedDrawRoute(const RenderHookCallback& a_draw);
+
 	// Install the post-dirty-state deferred draw anchor.
 	bool EnsureDeferredDrawAnchorInstalled();
 }

@@ -17,6 +17,8 @@ function main(target)
             "package/Shaders/Common/BRDF.hlsli",
             "package/Shaders/Common/GBuffer.hlsli",
             "package/Shaders/Common/Glints",
+            "package/Shaders/Common/HiZ/GrassHiZCS.hlsl",
+            "package/Shaders/Common/HiZ/SPD.hlsl",
             "package/Shaders/Common/LightDisk.hlsli",
             "package/Shaders/Common/LightingCommon.hlsli",
             "package/Shaders/Common/PBR.hlsli",

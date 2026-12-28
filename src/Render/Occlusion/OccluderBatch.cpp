@@ -706,10 +706,8 @@ namespace cs::engine
 		context->RSSetViewports(1, &viewport);
 		context->OMSetDepthStencilState(resources.depth.get(), 0);
 		context->OMSetRenderTargets(a_draw.color ? 1 : 0, &a_draw.color, a_draw.depth);
-		context->PSSetShader(a_draw.pixelShader, nullptr, 0);
 		if (a_draw.pixelShader) {
 			context->PSSetShaderResources(0, static_cast<UINT>(a_draw.pixelViews.size()), a_draw.pixelViews.data());
-			context->PSSetConstantBuffers(0, static_cast<UINT>(a_draw.pixelConstants.size()), a_draw.pixelConstants.data());
 		}
 
 		const auto draw = [&](std::uint32_t a_group, bool a_merge, bool a_alpha, bool a_twoSided) {
@@ -722,11 +720,17 @@ namespace cs::engine
 		};
 		for (std::uint32_t group = 0; group < std::min(groups, kOpaqueGroupCount); ++group) {
 			const auto batchClass = group / 2;
-			if (groupChunks[group] && classes & 1u << batchClass)
-				draw(group, batchClass == static_cast<std::uint32_t>(BatchClass::kMergeInstanced), false, group & 1);
+			if (!groupChunks[group] || !(classes & 1u << batchClass))
+				continue;
+			const bool twoSided = group & 1;
+			context->PSSetShader(twoSided && a_draw.twoSidedPixelShader ? a_draw.twoSidedPixelShader : a_draw.pixelShader, nullptr, 0);
+			draw(group, batchClass == static_cast<std::uint32_t>(BatchClass::kMergeInstanced), false, twoSided);
 		}
-		if (!(classes & BatchClassBit(BatchClass::kAlpha)))
+		if (!(classes & BatchClassBit(BatchClass::kAlpha))) {
+			// The pass state would keep the caller's targets alive.
+			context->ClearState();
 			return;
+		}
 
 		// The engine's own texture view and sampler; the cull fills the args.
 		context->PSSetShader(resources.alpha.get(), nullptr, 0);

@@ -16,10 +16,9 @@
 #include "Render/HookRegistry.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
+#include "World/LoadedCells.h"
 
-#include "RE/G/GridCellArray.h"
 #include "RE/N/NiAVObject.h"
-#include "RE/T/TES.h"
 #include "RE/T/TESWaterObject.h"
 #include "RE/T/TESWaterSystem.h"
 
@@ -62,14 +61,8 @@ namespace cs::features
 		// Center xy and half size of the loaded cells; interiors never fade.
 		DirectX::XMFLOAT4 LoadedArea() noexcept
 		{
-			constexpr float kCellSize = 4096.0f;
-			const auto* tes = RE::TES::GetSingleton();
-			const auto* grid = tes && !tes->interiorCell ? tes->gridCells : nullptr;
-			if (!grid)
-				return { 0.0f, 0.0f, 1e9f, 0.0f };
-			const float halfSize = static_cast<float>(grid->dimension) * 0.5f;
-			const float offset = halfSize - static_cast<float>(grid->dimension / 2);
-			return { (static_cast<float>(tes->currentGridX) + offset) * kCellSize, (static_cast<float>(tes->currentGridY) + offset) * kCellSize, halfSize * kCellSize, 0.0f };
+			const auto cells = cs::engine::GetLoadedCells();
+			return cells ? DirectX::XMFLOAT4{ cells->centerX, cells->centerY, cells->halfSize, 0.0f } : DirectX::XMFLOAT4{ 0.0f, 0.0f, 1e9f, 0.0f };
 		}
 
 		struct TESWaterSystem_UpdateWaterSystem

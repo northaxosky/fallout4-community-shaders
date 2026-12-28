@@ -22,6 +22,7 @@ namespace cs::engine
 	enum class OccluderConsumer : std::uint8_t
 	{
 		kSkylighting,
+		kGrassOptimizations,
 		kCount
 	};
 

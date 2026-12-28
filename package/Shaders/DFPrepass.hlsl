@@ -3578,6 +3578,10 @@ VertexOutput main(VertexInput input)
 	// A blade fades out with distance, so its alpha lane carries the fade instead.
 	output.color = float4(pow(grassColor, 2.2),
 		1.0 - saturate((length(projected.xyz) - AlphaParam_row0.z) / AlphaParam_row0.w));
+#			if defined(GRASS_OPTIMIZATIONS)
+	// FO4: the cull stores thinning and edge fade in a lane the engine zeroes.
+	output.color.a *= 1.0 - input.grass_row2.z;
+#			endif
 #			if defined(FO4_ENCODED_VERTEX_COLOR)
 	output.encodedColor = grassColor;
 #			endif
