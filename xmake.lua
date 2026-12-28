@@ -420,7 +420,7 @@ target("ShaderTestSupport", function()
         "src/Utils/ShaderCache/ShaderRecipe.cpp",
         "src/Utils/ShaderCache/SourceCompile.cpp"
     )
-    add_headerfiles("src/Utils/ByteCodec.h", "src/Utils/CSSha256.h", "src/Utils/ShaderCompile.h", "src/Utils/ShaderCache/*.h")
+    add_headerfiles("src/Utils/CSSha256.h", "src/Utils/ShaderCompile.h", "src/Utils/ShaderCache/*.h")
     add_syslinks("bcrypt", "d3dcompiler", "version", { public = true })
 end)
 
