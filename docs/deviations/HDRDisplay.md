@@ -6,7 +6,6 @@
 | Forced | The Reinhard and Hejl curves continue linearly past a branch point before the shoulder | Hable continues linearly past its inflection point, solved at run time from the toe numerator; it is vanilla below that point | FO4's tonemap is Hable, not Reinhard or Hejl |
 | Divergence | The UI draws into its own target; the compose scales it by the interface brightness | The UI draws onto the fp16 scene, which is first scaled by 1 / interface brightness; the compose lifts paper white by it | FO4's UI blends depend on the destination color, which a premultiplied layer cannot express |
 | Forced | No LUT stage | The gamma LUT grades values above 1 by radial scaling: the color is divided by its largest channel above 1, graded, and scaled back | FO4 grades through 3D LUTs after the tonemap and clamps there |
-| Divergence | The pause freeze-frame and TAA history stay 8-bit | The menu background, freeze-frame and TAA history targets are fp16 | The stores copy from the scene target, and the history's gamma luma exceeds 1 in HDR, which UNORM8 clamps |
 | Divergence | ReShade has no HDR handling | The hosted runtime runs on the scene before the UI, as scRGB on an fp16 copy | Effects get the HDR scene |
 | Divergence | The UI composites over the scene in gamma space | Frame-generation inputs are encoded as the output is: PQ with HDR on, gamma 2.2 with it off | Real and generated frames must match |
 | Pending | Bink video white, AutoHDR | Omitted | Their consumers are not ported |
