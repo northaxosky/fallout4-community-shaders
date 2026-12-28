@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Utils/ShaderBufferBindings.h"
-#include "Utils/ShaderSamplerBindings.h"
+#include "Utils/ShaderResourceUse.h"
 
 #include <cstdint>
 #include <optional>
@@ -14,7 +14,7 @@ namespace cs::util
 	struct ShaderBytecodeInfo
 	{
 		std::string slotError;
-		std::optional<ShaderSamplerUse> samplers;
+		std::optional<ShaderResourceUse> samplers;
 	};
 
 	[[nodiscard]] inline ShaderBytecodeInfo InspectShaderBytecode(std::span<const std::uint8_t> a_bytecode)
@@ -22,6 +22,6 @@ namespace cs::util
 		winrt::com_ptr<ID3D11ShaderReflection> reflection;
 		if (FAILED(D3DReflect(a_bytecode.data(), a_bytecode.size(), IID_PPV_ARGS(reflection.put()))))
 			return { .slotError = "Substrate slot validation could not reflect shader" };
-		return { .slotError = ValidateSubstrateSlots(reflection.get()), .samplers = ReflectShaderSamplers(reflection.get()) };
+		return { .slotError = ValidateSubstrateSlots(reflection.get()), .samplers = ReflectShaderResources(reflection.get()) };
 	}
 }

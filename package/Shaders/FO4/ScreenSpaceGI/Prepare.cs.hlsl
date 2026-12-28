@@ -2,6 +2,7 @@
 #include "FO4/HairSpecular/Lighting.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
 #include "FO4/ShaderFixes.hlsli"
+#include "FO4/TruePBR/Record.h"
 #include "ScreenSpaceGI/common.hlsli"
 
 Texture2D<float2> Normal : register(t0);
@@ -30,6 +31,9 @@ RWTexture2D<float3> ShadedDiffuse : register(u1);
 	// FO4: native shadow offsets read MRT1, so hair's facing normal lands here.
 	[branch] if (hair)
 		normal = FO4Hair::AmbientNormal(FO4Hair::Tangent(material), ScreenToViewPosition((pixel + 0.5) * RcpFrameDim, 1.0));
+	// Lighting.hlsl:2473-2474: a thin surface's lit normal can face away.
+	else if (TruePBRRecord::IsThinClassTag(material.w) && dot(normal, ScreenToViewPosition((pixel + 0.5) * RcpFrameDim, 1.0)) > 0.0)
+		normal = -normal;
 	// FO4: spherical native normals become upstream's negated octahedral normal/gloss input.
 #ifdef GI_SPECULAR
 	NormalGloss[pixel] = float4(GBuffer::EncodeNormal(normal), ShaderFixes::VanillaMaterial(material).x, 0);
@@ -46,8 +50,8 @@ RWTexture2D<float3> ShadedDiffuse : register(u1);
 	float3 diffuse = Diffuse[pixel];
 	if (ScreenSpaceGI::Tiled)
 		diffuse += DiffuseTiled[pixel];
-	// FO4: encode native linear radiance only at the unchanged RadianceToLinear input boundary.
-	float3 shaded = 3.0 * Albedo[pixel].rgb * diffuse + Emissive[pixel].rgb;
+	// FO4: native radiance is linear; PBR light holds its base color already.
+	float3 shaded = 3.0 * (TruePBRRecord::IsClassTag(material.w) ? 1.0 : Albedo[pixel].rgb) * diffuse + Emissive[pixel].rgb;
 	// FO4: hair's direct light is in the specular targets.
 	[branch] if (hair)
 	{

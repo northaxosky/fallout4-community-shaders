@@ -23,6 +23,7 @@
 #include "SkylightingSettings.h"
 #include "SubsurfaceScatteringSettings.h"
 #include "TerrainVariationSettings.h"
+#include "TruePBRSettings.h"
 #include "VanillaPBRSettings.h"
 #include "WaterEffectsSettings.h"
 #include "WetnessEffectsSettings.h"
@@ -35,6 +36,8 @@
 #include <iostream>
 #include <set>
 #include <sstream>
+
+void RunTruePbrTests(const std::filesystem::path& a_directory);
 
 namespace
 {
@@ -68,6 +71,7 @@ namespace
 			std::pair{ "TerrainBlending", SchemaView{} },
 			std::pair{ "GrassCollision", SchemaView{} },
 			std::pair{ "ExtendedMaterials", MakeSchemaView(extended_materials::kSchema) },
+			std::pair{ "TruePBR", MakeSchemaView(true_pbr::kSchema) },
 			std::pair{ "ShaderFixes", SchemaView{} },
 			std::pair{ "MotionVectorFixes", SchemaView{} },
 			std::pair{ "PathTracing", MakeSchemaView(path_tracing::kSchema) },
@@ -446,6 +450,7 @@ int main()
 		TestWeatherProfiles(registry, directory / "weather.toml");
 		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
+		RunTruePbrTests(std::filesystem::path(FO4CS_TRUEPBR_TEST_DATA));
 	} catch (const std::exception& error) {
 		std::cerr << "Unexpected exception: " << error.what() << '\n';
 		++cs::tests::failures;

@@ -134,10 +134,10 @@ namespace cs::engine
 		ShaderDefineDeclaration(std::string_view a_name,
 			std::initializer_list<ShaderInjectionTarget> a_targets,
 			std::string_view a_debug = {},
-			ShaderInjectionTarget a_pair = ShaderInjectionTarget::kCount,
+			std::initializer_list<ShaderInjectionTarget> a_pairs = {},
 			ShaderStageMask a_stages = 0,
 			std::initializer_list<ShaderInjectionTarget> a_debugTargets = { ShaderInjectionTarget::kBsdfComposite }) :
-			name(a_name), targets(a_targets), debug(a_debug), pair(a_pair), stages(a_stages), debugTargets(a_debugTargets)
+			name(a_name), targets(a_targets), debug(a_debug), pairs(a_pairs), stages(a_stages), debugTargets(a_debugTargets)
 		{}
 
 		std::string_view GetShaderDefineName() const override { return name; }
@@ -156,7 +156,7 @@ namespace cs::engine
 		{
 			return std::ranges::find(targets, a_target) != targets.end();
 		}
-		bool RequiresShaderGraphicsPair(ShaderInjectionTarget a_target) const override { return pair == a_target; }
+		bool RequiresShaderGraphicsPair(ShaderInjectionTarget a_target) const override { return std::ranges::find(pairs, a_target) != pairs.end(); }
 		// A zero mask keeps the target's default stage.
 		ShaderStageMask GetShaderDefineStages(ShaderInjectionTarget a_target) const override
 		{
@@ -166,7 +166,7 @@ namespace cs::engine
 		std::string_view name;
 		std::vector<ShaderInjectionTarget> targets;
 		std::string_view debug;
-		ShaderInjectionTarget pair;
+		std::vector<ShaderInjectionTarget> pairs;
 		ShaderStageMask stages;
 		std::vector<ShaderInjectionTarget> debugTargets;
 

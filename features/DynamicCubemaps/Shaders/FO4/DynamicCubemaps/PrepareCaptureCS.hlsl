@@ -2,6 +2,8 @@
 #include "Common/SharedData.hlsli"
 #include "DynamicCubemaps/CubemapCommon.hlsli"
 #include "FO4/Depth.hlsli"
+#include "FO4/HairSpecular/Lighting.hlsli"
+#include "FO4/TruePBR/Record.h"
 
 Texture2D<float> DepthTexture : register(t0);
 Texture2D<float4> ColorTexture : register(t1);
@@ -9,6 +11,9 @@ Texture2D<float4> AlbedoTexture : register(t2);
 Texture2D<float4> DiffuseTexture : register(t3);
 Texture2D<float4> TiledDiffuseTexture : register(t4);
 Texture2D<float4> EmissiveTexture : register(t5);
+Texture2D<float4> MaterialTexture : register(t6);
+Texture2D<float4> SpecularTexture : register(t7);
+Texture2D<float4> TiledSpecularTexture : register(t8);
 RWTexture2DArray<float4> CapturePosition : register(u0);
 RWTexture2DArray<float4> CaptureColor : register(u1);
 RWTexture2DArray<float2> CaptureUV : register(u2);
@@ -61,7 +66,13 @@ cbuffer PrepareData : register(b0)
 	// FO4 has no diffuse-only main target; the composite's inputs exclude reflected light.
 	if (depth < 1.0) {
 		float3 diffuse = DiffuseTexture.Load(sampleTexel).rgb + TiledDiffuseTexture.Load(sampleTexel).rgb;
-		radiance = 3.0 * AlbedoTexture.Load(sampleTexel).rgb * diffuse + EmissiveTexture.Load(sampleTexel).rgb;
+		const float materialClass = MaterialTexture.Load(sampleTexel).w;
+		// FO4: PBR light holds its base color already.
+		const float3 albedo = TruePBRRecord::IsClassTag(materialClass) ? 1.0 : AlbedoTexture.Load(sampleTexel).rgb;
+		radiance = 3.0 * albedo * diffuse + EmissiveTexture.Load(sampleTexel).rgb;
+		// FO4: Marschner hair keeps its direct light in the specular targets.
+		[branch] if (FO4Hair::IsPixel(materialClass))
+			radiance += SpecularTexture.Load(sampleTexel).rgb + TiledSpecularTexture.Load(sampleTexel).rgb;
 	}
 	if (!all(isfinite(position)) || !all(isfinite(radiance)))
 		return;

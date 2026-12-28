@@ -8,7 +8,7 @@ namespace cs::features::wetness_effects
 		"WETNESS_EFFECTS",
 		{ engine::ShaderInjectionTarget::kDeferredPrepass, engine::ShaderInjectionTarget::kBsdfLight, engine::ShaderInjectionTarget::kBsdfComposite },
 		{},
-		engine::ShaderInjectionTarget::kDeferredPrepass
+		{ engine::ShaderInjectionTarget::kDeferredPrepass }
 	};
 
 	inline const engine::RegisterShaderContribution kRegisterShaderContribution{ "WetnessEffects", kShaderDefines };

@@ -1,0 +1,152 @@
+#pragma once
+
+#include "../../package/Shaders/FO4/PrepassLane.h"
+#include "Render/ObjectLOD.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+struct ID3D11ShaderResourceView;
+
+namespace RE
+{
+	class BSLightingShaderProperty;
+	class BSRenderPass;
+	class NiTexture;
+}
+
+namespace cs
+{
+	class Feature;
+}
+
+namespace cs::telemetry
+{
+	class Sink;
+}
+
+namespace cs::engine
+{
+	struct ScopedShaderDefine;
+
+	enum class PrepassBakePath
+	{
+		kCommandBuffer,  // once, when the pass is created
+		kImmediate       // every frame, from BSDFPrePassShader::SetupGeometry
+	};
+
+	enum class PrepassDrawFlag : std::uint32_t
+	{
+		kObjectLOD = PrepassLaneFlag::ObjectLOD,
+		kTerrainVariation = PrepassLaneFlag::TerrainVariation,
+		kExtendedMaterials = PrepassLaneFlag::ExtendedMaterials,
+		kHumanSkin = PrepassLaneFlag::HumanSkin
+	};
+
+	struct PrepassLanePayload
+	{
+		std::uint32_t flags = 0;
+		std::uint32_t recordId = 0;
+		// Float bits of the live emissive multiplier; set with a record id.
+		std::uint32_t emissiveScaleBits = 0;
+		// PrepassLaneTexture bits of the record textures bound for this draw.
+		std::uint32_t texturesBound = 0;
+	};
+	static_assert(sizeof(PrepassLanePayload) == 16);
+
+	// Computes each shared draw fact at most once.
+	class PrepassDrawContext
+	{
+	public:
+		PrepassDrawContext(RE::BSRenderPass* a_pass, PrepassBakePath a_path) noexcept :
+			pass(a_pass), path(a_path) {}
+
+		[[nodiscard]] bool InObjectLOD() noexcept
+		{
+			if (!_inObjectLOD)
+				_inObjectLOD = IsObjectLODShape(pass);
+			return *_inObjectLOD;
+		}
+
+		[[nodiscard]] RE::BSLightingShaderProperty* LightingProperty() noexcept;
+
+		// World and Interface3D prepasses replay the baked draws.
+		[[nodiscard]] bool HasExtraTargets() const noexcept;
+
+		RE::BSRenderPass* pass;
+		PrepassBakePath path;
+
+	private:
+		std::optional<bool> _inObjectLOD;
+		std::optional<RE::BSLightingShaderProperty*> _lightingProperty;
+	};
+
+	enum class PrepassRecordTexture : std::size_t
+	{
+		kDisplacement,
+		kFeatures0,
+		kFeatures1,
+		// Skinned decals only: their material class has no glow map.
+		kEmissive,
+		// Landscape only: replaces the engine's _s at t8 + layer.
+		kRmaos,
+		kCount
+	};
+
+	inline constexpr std::size_t kPrepassRecordLayers = PrepassLandscapeLane::LayerCount;
+
+	struct PrepassRecordLayer
+	{
+		std::uint16_t id = 0;  // 0 is none
+		std::array<RE::NiTexture*, static_cast<std::size_t>(PrepassRecordTexture::kCount)> textures{};
+
+		[[nodiscard]] RE::NiTexture* Texture(PrepassRecordTexture a_texture) const noexcept { return textures[static_cast<std::size_t>(a_texture)]; }
+	};
+
+	// Objects use layer 0, landscape quads all four.
+	struct PrepassRecord
+	{
+		std::array<PrepassRecordLayer, kPrepassRecordLayers> layers{};
+		// MRT3 class a blended draw writes while the owner is enabled; 0 is none.
+		std::uint8_t blendedClass = 0;
+
+		[[nodiscard]] const PrepassRecordLayer& Object() const noexcept { return layers[0]; }
+	};
+
+	using PrepassDrawClassifier = bool (*)(PrepassDrawContext& a_draw) noexcept;
+	using PrepassRecordClassifier = PrepassRecord (*)(PrepassDrawContext& a_draw) noexcept;
+
+	struct PrepassLaneStats
+	{
+		std::uint64_t baked = 0;          // draws whose lane was written
+		std::uint64_t unavailable = 0;    // the variant has no lane constant
+		std::uint64_t textured = 0;       // immediate draws that bound a record texture
+		std::uint64_t keptImmediate = 0;  // bakes skipped for record draws
+		std::uint64_t blendedClaims = 0;  // immediate draws that claimed a blended class
+	};
+
+	struct PrepassClassifierStats
+	{
+		std::uint64_t classified = 0;
+		std::uint64_t flagged = 0;
+	};
+
+	// Baked records ignore enablement; immediate draws skip disabled owners.
+	[[nodiscard]] bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassDrawFlag a_flag, PrepassDrawClassifier a_classifier);
+	// Always runs; a record draw binds a_variant while the owner is enabled.
+	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, const ScopedShaderDefine& a_variant);
+	// What the current immediate draw bound; empty for a baked or vanilla draw.
+	struct PrepassDrawRecord
+	{
+		std::uint32_t id = 0;
+		ID3D11ShaderResourceView* displacement = nullptr;
+	};
+	[[nodiscard]] PrepassDrawRecord GetPrepassDrawRecord() noexcept;
+	[[nodiscard]] PrepassLaneStats GetPrepassLaneStats() noexcept;
+	[[nodiscard]] PrepassClassifierStats GetPrepassClassifierStats(PrepassDrawFlag a_flag, PrepassBakePath a_path) noexcept;
+
+	void WritePrepassLaneTelemetry(telemetry::Sink& a_sink, PrepassDrawFlag a_flag, std::string_view a_flagged);
+}

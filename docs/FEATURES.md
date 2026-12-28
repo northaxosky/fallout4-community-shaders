@@ -74,9 +74,8 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [Terrain Blending](deviations/TerrainBlending.md) | Port | Deferred landscape replay, depth-ramp alpha blend into the G-buffer, offset Z-prepass for near terrain | Pending: no-blend mesh flag | Pt | H | L | Med |
 | Terrain Helper | N/A | — | N/A: Extended Materials terrain POM reads `_s` alpha height | — | L | — | High |
 | [Terrain Shadows](deviations/TerrainShadows.md) | Port | Height-field producer, world receivers, time/transition events, secondary/remaining receivers, diagnostics | — | Pt | H | L | High |
-| [Terrain Variation](deviations/TerrainVariation.md) | Port | Landscape stochastic sampling, landscape-textured meshes, height/PBR coherence (needs Extended Materials/TruePBR consumers) | — | Pt | H | M | High |
+| [Terrain Variation](deviations/TerrainVariation.md) | Port | Landscape stochastic sampling, landscape-textured meshes, height/PBR coherence | — | Pt | H | M | High |
 | Tree Wind | N/A | — | N/A: vanilla FO4 ships no billboard tree LOD; near trees already sway | — | L | — | High |
-| TruePBR | Mixed | Surface POM (EM marcher under `TRUE_PBR`+`HasDisplacement`; same slice as Extended Materials POM) | Ext: PBR material loader + RMAOS lighting, coat/fuzz/SSS/hair, landscape/grass PBR, glints | NS | H | M | Med |
 | [Unified Water](deviations/UnifiedWater.md) | Port | Optical distance blend, distant terrain tile generation/lifetime, cache UI, material identity fix | FO4-specific requirement: preserve vanilla placed-water distance rendering. N/A: Skyrim world flowmap | Pt | M | S/M | Med |
 | [Upscaling](deviations/Upscaling.md) | Port | SR/native AA, DR/RCAS/reflection/depth consumers, canonical SDK depth, masks, underwater chain, FG/UI/Reflex | — | Pt | H | L | High |
 | [Vanilla PBR](deviations/VanillaPBR.md) | Extension | — | FO4-original gloss/intensity mappings, deferred direct GGX, and the Dynamic Cubemaps live cube inside the native envmap formula, based on upstream PR #2332 | Pt | H | M | High |
@@ -89,7 +88,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 are FO4-only rule-4 port features. Two upstream features are covered without a row: Developer Tools (mechanical)
 by [RenderDoc](deviations/RenderDoc.md) and [Remote Control](deviations/RemoteControl.md), and Terrain Shadows -
 Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five FO4 worldspace heightmaps.
-[Volumetric Shadows](deviations/VolumetricShadows.md) is finished.
+[Volumetric Shadows](deviations/VolumetricShadows.md) and [TruePBR](deviations/TruePBR.md) are finished.
 
 ## Slice notes
 
@@ -115,9 +114,6 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
 Port a Release upstream feature, core or optional, when FO4 has its engine path, neither vanilla nor CS-FO4
 covers it and no upstream feature supersedes it; for an upgrade of a vanilla effect, port only the delta. Partial
 features' pending slices are in rows and deviation records.
-
-**Do**
-1. TruePBR (M): `feat/true-pbr`.
 
 **Conditional**
 - Grass Optimizations (L): only if a capture shows grass cost.

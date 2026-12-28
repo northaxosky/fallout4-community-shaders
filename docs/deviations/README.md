@@ -26,7 +26,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Forced | Effect lighting reads `input.WorldPosition` and `ExtraFlags` | Position rebuilt from `SV_POSITION` and depth; `InWorld` is published per draw in a b8 descriptor | FO4 `BSEffect` PS has no world position or per-draw flags |
 | Forced | Skyrim point-light term in `Effect.hlsl` | FO4's four-light term stays for draws outside the world or without a built light grid; world draws replace it with the clustered term | FO4 `PerGeometry` layout |
 | Divergence | Lit effects always take scene sun and ambient | Only while an effect-lighting consumer (Skylighting, Terrain, Volumetric or Cloud Shadows, IBL) is enabled; otherwise stock `DLightColor` | Reconstructed Effect stays stock unless a loaded feature consumes it; a live-disabled consumer matches unloaded |
-| Divergence | Stock shader families | Effect, DistantTree and Sky are replaced for feature consumers; Utility, Particle, BloodSplatter and Lighting stay stock | No current feature consumes the stock ones |
+| Divergence | Stock shader families | Effect, DistantTree, Sky and Lighting are replaced for feature consumers; Utility, Particle and BloodSplatter stay stock | No current feature consumes the stock ones |
 | Forced | Startup shader compilation blocks the main thread at `kDataLoaded` | The main menu holds Continue, Load and New Game behind a spinner until compilation ends; loads that bypass the menu are not held | FO4 presents on the main thread, so blocking it freezes the window |
 | N/A | Shadow Caster Flag Fix | | FO4's shadow-map pass list already skips geometry without Cast Shadows |
 | N/A | Region Light Emittance Fix | | FO4 blends the current weather at full weight, so the missing previous weather carries none |
@@ -51,6 +51,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Image Based Lighting](IBL.md)
 - [RenderDoc](RenderDoc.md)
 - [Remote Control](RemoteControl.md)
+- [TruePBR](TruePBR.md)
 - [Screenshot](Screenshot.md)
 - [Upscaling](Upscaling.md)
 - [FrameGeneration](FrameGeneration.md)

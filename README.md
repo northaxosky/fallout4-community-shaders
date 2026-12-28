@@ -71,6 +71,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Skylighting** | Scales ambient light and reflections by how much sky a surface can see. |
 | **Light Limit Fix** | Smoke, fire, glow, rain and water receive every nearby light, with portal-strict lights bound to rooms and a clustered light count debug view; physically based inverse-square falloff for lights authored in [light TOML files](features/LightLimitFix/README.md), with converting unauthored lights opt-in. |
 | **Vanilla PBR** | GGX highlights for vanilla materials; with Dynamic Cubemaps, reflective surfaces reflect the live world. |
+| **TruePBR** | Physically based materials from [PBR BGSM files](features/TruePBR/README.md) for meshes, landscape, decals, grass and hair, with a live material editor. |
 | **Dynamic Cubemaps** | Water reflections that respond to the surrounding scene, and the live environment for Vanilla PBR and Image Based Lighting. |
 | **Image Based Lighting** | Ambient light and fog tint from environment and sky cubemaps; requires Dynamic Cubemaps. |
 | **Water Effects** | Water parallax and sunlight caustics on submerged surfaces. |

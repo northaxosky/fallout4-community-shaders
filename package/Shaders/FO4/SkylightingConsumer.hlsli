@@ -1,49 +1,37 @@
 #ifndef FO4_SKYLIGHTING_CONSUMER
 #define FO4_SKYLIGHTING_CONSUMER
 
-#include "FO4/FO4ShaderData.hlsli"
 #include "FO4/GBufferViews.hlsli"
-#include "FO4/SunShadowFamilies.hlsli"
-
-#ifdef SKYLIGHTING
-// FO4: directional families with sun lobes read visibility at t53.
-#	if defined(FO4_SUN_SHADOWED_FAMILY) || (defined(DIRECTIONAL) && defined(BSDFLIGHT_PS_UNSHADOWED))
-#		define SKYLIGHTING_SHADOW_VIS
-#	endif
-// FO4: pixel and compute lighting read the probe array at the same slot.
-#	define SKYLIGHTING_PROBE_REGISTER t50
-// FO4: compute lighting reads coverage too; upstream names only PS slots.
-#	define SKYLIGHTING_COVERAGE_REGISTER t51
-#	define SKYLIGHTING_ZENITH_REGISTER t52
-#	include "Common/Color.hlsli"
-#	include "Skylighting/Skylighting.hlsli"
-#endif
+#include "FO4/SkylightingProbes.hlsli"
+#include "FO4/TruePBRConsumer.hlsli"
 
 namespace Skylighting
 {
+#ifdef IBL
+	// FO4: both scalars of one probe sample for a composite reflection.
+	struct SpecularVisibility
+	{
+		float specular;
+		float visibility;
+	};
+
+	SpecularVisibility Unoccluded()
+	{
+		SpecularVisibility result;
+		result.specular = 1.0;
+		result.visibility = 1.0;
+		return result;
+	}
+#	define FO4_SPECULAR_UNOCCLUDED Skylighting::Unoccluded()
+#else
+	// FO4: only IBL reads the cosine visibility, so other builds keep the scalar.
+	typedef float SpecularVisibility;
+#	define FO4_SPECULAR_UNOCCLUDED 1.0
+#endif
+
 #ifdef SKYLIGHTING
 	// FO4: shadow visibility of the last SampleShadowVisibility; lobes share it.
 	static float ShadowVisibility = 1.0;
-
-	// FO4: one receiver per invocation; later calls reuse its sample.
-	static bool ProbesSampled = false;
-	static sh2 ProbesSH = 0;
-
-	sh2 SampleProbes(float3 positionMS, float3 normalWS)
-	{
-		[branch] if (!ProbesSampled)
-		{
-#	ifdef SKYLIGHTING_SHADOW_VIS
-			// FO4: SampleShadowVisibility runs first and fills this cache when unclamped.
-			float unusedVisibility;
-			ProbesSH = Sample(positionMS, normalWS, unusedVisibility, false);
-#	else
-			ProbesSH = Sample(positionMS, normalWS);
-#	endif
-			ProbesSampled = true;
-		}
-		return ProbesSH;
-	}
 
 	// Upstream's composite takes the faded cosine lobe, without vertex AO.
 	float GetCompositeDiffuse(sh2 skylightingSH, float3 positionMS, float3 normalWS)
@@ -51,26 +39,72 @@ namespace Skylighting
 		return EvaluateDiffuse(skylightingSH, normalWS, GetFadeOutFactor(positionMS));
 	}
 
-	// FO4: ambient is a linear addend and gamma is the identity, so scale it.
-	float3 GetAmbientScale(sh2 skylightingSH, float3 positionMS, float3 normalWS, float3 albedo, float vertexAO)
+	// PBRMath.hlsli GetFoliageSkyVisibility; opacity 1 keeps the occlusion.
+	float OccluderVisibility(float visibility, float occluderOpacity)
 	{
-		return MultiBounceAO(albedo, GetSkylightingDiffuse(skylightingSH, positionMS, normalWS, vertexAO));
+		return occluderOpacity >= 1.0 ? visibility : lerp(1.0, saturate(visibility), saturate(occluderOpacity));
 	}
 
-	float3 GetAmbientScale(float3 viewPosition, float3 normalView, float3 albedo, float vertexAO)
+	// FO4: ambient is a linear addend and gamma is the identity, so scale it.
+	float3 GetAmbientScale(sh2 skylightingSH, float3 positionMS, float3 normalWS, float3 albedo, float vertexAO, float occluderOpacity)
+	{
+		return MultiBounceAO(albedo, OccluderVisibility(GetSkylightingDiffuse(skylightingSH, positionMS, normalWS, vertexAO), occluderOpacity));
+	}
+
+	// LightingEval.hlsli:309-315: no upward bias, so it serves any hemisphere.
+	float3 GetTransmittedScale(sh2 skylightingSH, float3 positionMS, float3 normalWS, float3 weight, float vertexAO, float occluderOpacity)
+	{
+		const float visibility = SharedData::InInterior ? 1.0 : saturate(EvaluateDiffuse(skylightingSH, normalWS, GetFadeOutFactor(positionMS)) / max(vertexAO, EPSILON_DIVISION));
+		return MultiBounceAO(weight, OccluderVisibility(visibility, occluderOpacity));
+	}
+
+	float3 GetAmbientScale(float3 viewPosition, float3 normalView, float3 albedo, float vertexAO, float occluderOpacity)
 	{
 		[branch] if (FO4SharedData::EnabledSkylighting == 0) return 1.0;
 		float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
 		float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
-		return GetAmbientScale(SampleProbes(positionMS, normalWS), positionMS, normalWS, albedo, vertexAO);
+		return GetAmbientScale(SampleProbes(positionMS, normalWS), positionMS, normalWS, albedo, vertexAO, occluderOpacity);
 	}
 
 	float3 GetAmbientScale(float2 pixelPosition, float3 viewPosition, float3 normalView)
 	{
 		[branch] if (FO4SharedData::EnabledSkylighting == 0) return 1.0;
 		int3 texel = int3(int2(pixelPosition), 0);
+		float3 albedo = FO4GBufferViews::Albedo.Load(texel).xyz;
 		// FO4: MRT4 alpha stores 1 - vertexAO, upstream's Masks2.x.
-		return GetAmbientScale(viewPosition, normalView, FO4GBufferViews::Albedo.Load(texel).xyz, 1.0 - FO4GBufferViews::Emissive.Load(texel).w);
+		return GetAmbientScale(viewPosition, normalView, albedo, 1.0 - FO4GBufferViews::Emissive.Load(texel).w, 1.0);
+	}
+
+#	ifdef FO4_TRUE_PBR
+	float3 GetAmbientScale(FO4TruePBR::Surface surface, float2 pixelPosition, float3 viewPosition, float3 normalView)
+	{
+		[branch] if (FO4SharedData::EnabledSkylighting == 0) return 1.0;
+		const int3 texel = int3(int2(pixelPosition), 0);
+		// Lighting.hlsl:3086-3095: upstream passes the exported indirect albedo.
+		const float3 albedo = surface.active ? surface.lobes.diffuse : FO4GBufferViews::Albedo.Load(texel).xyz;
+		return GetAmbientScale(viewPosition, normalView, albedo, 1.0 - FO4GBufferViews::Emissive.Load(texel).w, surface.foliageOpacity);
+	}
+#	endif
+
+	// FO4: composite reflections share upstream's lobe; positions are view space.
+	SpecularVisibility GetSpecularVisibilityRoughness(float3 viewPosition, float3 normalView, float roughness)
+	{
+		// FO4: the interior branch samples EnvTexture and never reads visibility.
+		[branch] if (SharedData::InInterior || FO4SharedData::EnabledSkylighting == 0) return FO4_SPECULAR_UNOCCLUDED;
+		float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
+		float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
+		float3 V = normalize(FrameBuffer::ViewToWorld(-viewPosition, false));
+		// Normal-biased: a reflection-vector bias shows the probe grid.
+		sh2 skylightingSH = SampleSpecular(SampleProbes(positionMS, normalWS), positionMS);
+		float fadeOut = GetHorizontalFadeOutFactor(positionMS);
+#	ifdef IBL
+		SpecularVisibility result;
+		result.specular = EvaluateSpecular(skylightingSH, SphericalHarmonics::FauxSpecularLobe(normalWS, V, roughness), fadeOut);
+		result.visibility = EvaluateVisibility(skylightingSH, fadeOut);
+		return result;
+#	else
+		return EvaluateSpecular(skylightingSH, SphericalHarmonics::FauxSpecularLobe(normalWS, V, roughness), fadeOut);
+#	endif
 	}
 
 	// FO4: lighting evaluates the ambient gradient at several directions per pixel.
@@ -131,9 +165,19 @@ namespace Skylighting
 #	define FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView) \
 		Skylighting::AmbientScale = Skylighting::GetAmbientScale(pixelPosition, viewPosition, normalView)
 #	define FO4_AMBIENT_SKYLIGHTING(ambient) ((ambient) * Skylighting::AmbientScale)
+#	define FO4_SKYLIGHTING_SPECULAR_ROUGHNESS(viewPosition, normalView, roughness) Skylighting::GetSpecularVisibilityRoughness(viewPosition, normalView, roughness)
 #else
 #	define FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView)
 #	define FO4_AMBIENT_SKYLIGHTING(ambient) (ambient)
+#	define FO4_SKYLIGHTING_SPECULAR_ROUGHNESS(viewPosition, normalView, roughness) FO4_SPECULAR_UNOCCLUDED
+#endif
+
+#if defined(SKYLIGHTING) && defined(FO4_TRUE_PBR)
+#	define FO4_TRUE_PBR_SKYLIGHTING_SET(surface, pixelPosition, viewPosition, normalView) \
+		Skylighting::AmbientScale = Skylighting::GetAmbientScale(surface, pixelPosition, viewPosition, normalView)
+#else
+#	define FO4_TRUE_PBR_SKYLIGHTING_SET(surface, pixelPosition, viewPosition, normalView) \
+		FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView)
 #endif
 
 // Sun lobes use probe visibility where upstream's SHADOW_VIS does.

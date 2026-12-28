@@ -106,7 +106,6 @@ namespace cs::features
 		std::array<float, 12> _kernelKey{};
 		bool _kernelsBuilt = false;
 		std::unique_ptr<cs::buffer::ConstantBuffer> _constants, _consumer;
-		std::optional<cs::engine::PrepassExtraTargetId> _profileTarget;
 		std::optional<ConsumerCB> _consumerData;
 		winrt::com_ptr<ID3D11ComputeShader> _prepare, _extract, _extractBurley, _horizontal, _vertical, _burley;
 		std::optional<NativeSnapshot> _native;

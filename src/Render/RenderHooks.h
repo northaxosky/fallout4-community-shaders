@@ -52,6 +52,12 @@ namespace cs::engine
 
 	CS_DECLARE_RENDER_HOOK(RegisterPostDeferredPrePass);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredPrePass);
+	// Around DrawWorld::DeferredDecals, the projected decal pass into the G-buffer.
+	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredDecals);
+	CS_DECLARE_RENDER_HOOK(RegisterPostDeferredDecals);
+	// Around the G-buffer draws of a deferred Interface3D model (item previews).
+	CS_DECLARE_RENDER_HOOK(RegisterPreInterfacePrepass);
+	CS_DECLARE_RENDER_HOOK(RegisterPostInterfacePrepass);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredLightsImpl);
 	CS_DECLARE_RENDER_HOOK(RegisterPostDeferredLightsImpl);
 	CS_DECLARE_RENDER_HOOK(RegisterPreDeferredComposite);

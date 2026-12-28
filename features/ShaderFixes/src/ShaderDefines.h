@@ -8,7 +8,7 @@ namespace cs::features::shader_fixes
 		"SHADER_FIXES",
 		{ engine::ShaderInjectionTarget::kDeferredPrepass, engine::ShaderInjectionTarget::kBsdfLight, engine::ShaderInjectionTarget::kBsdfComposite, engine::ShaderInjectionTarget::kDfTiledLighting, engine::ShaderInjectionTarget::kBsWater, engine::ShaderInjectionTarget::kImageSpace, engine::ShaderInjectionTarget::kBsSky },
 		{},
-		engine::ShaderInjectionTarget::kBsSky
+		{ engine::ShaderInjectionTarget::kBsSky }
 	};
 
 	inline const engine::RegisterShaderContribution kRegisterShaderContribution{ "ShaderFixes", kShaderDefines };

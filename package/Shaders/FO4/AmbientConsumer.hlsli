@@ -26,7 +26,21 @@ namespace FO4Ambient
 	}
 
 #ifdef FO4CS_SUBSTRATE
-	float3 DiffuseAlbedo(float3 viewPosition, float3 normalWS, float3 albedo, float vertexAO)
+	// Lets occlusion weigh the replayed ambient apart from direct light.
+	float3 SplitOcclusion(float3 color, float3 ambient, float3 ambientVisibility, float3 directVisibility)
+	{
+		float maxScale = 1.0;
+		if (ambient.x > 0.0)
+			maxScale = min(maxScale, color.x / ambient.x);
+		if (ambient.y > 0.0)
+			maxScale = min(maxScale, color.y / ambient.y);
+		if (ambient.z > 0.0)
+			maxScale = min(maxScale, color.z / ambient.z);
+		ambient *= maxScale;
+		return max(0.0, color - ambient) * directVisibility + ambient * ambientVisibility;
+	}
+
+	float3 DiffuseAlbedo(float3 viewPosition, float3 normalWS, float3 albedo, float vertexAO, float skyOpacity)
 	{
 		float3 vanillaDALC = FO4SharedData::GetAmbientLinear(normalWS);
 		float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
@@ -38,7 +52,7 @@ namespace FO4Ambient
 		{
 			sh2 skylightingSH = Skylighting::SampleProbes(positionMS, normalWS);
 			// FO4: lighting scaled the ambient addend; scale the separated term too.
-			ambientScale = Skylighting::GetAmbientScale(skylightingSH, positionMS, normalWS, albedo, vertexAO);
+			ambientScale = Skylighting::GetAmbientScale(skylightingSH, positionMS, normalWS, albedo, vertexAO, skyOpacity);
 			skylightingDiffuse = Skylighting::GetCompositeDiffuse(skylightingSH, positionMS, normalWS);
 		}
 #	endif
@@ -56,6 +70,35 @@ namespace FO4Ambient
 			ambient = max(0, Color::YCoCgToRGB(directionalAmbientColor));
 		}
 #	endif
+		return ambient;
+	}
+
+	// LightingEval.hlsli:299-317: ambient entering a sheet at a_directionWS.
+	float3 TransmittedSide(float3 positionMS, float3 normalWS, float3 directionWS, float3 weight, float vertexAO, float skyOpacity)
+	{
+		float3 ambient = FO4SharedData::GetAmbientLinear(directionWS);
+#	ifdef IBL
+		[branch] if (SharedData::iblSettings.EnableIBL)
+			ambient = ImageBasedLighting::GetDiffuseIBL(ambient, -directionWS, positionMS);
+#	endif
+		ambient *= weight;
+#	ifdef SKYLIGHTING
+		[branch] if (FO4SharedData::EnabledSkylighting != 0)
+			ambient *= Skylighting::GetTransmittedScale(Skylighting::SampleProbes(positionMS, normalWS), positionMS, directionWS, weight, vertexAO, skyOpacity);
+#	endif
+		return ambient;
+	}
+
+	float3 Transmitted(float2 pixelPosition, float3 viewPosition, float3 normalView, float3 frontWeight, float3 backWeight, float skyOpacity)
+	{
+		const float3 positionMS = FrameBuffer::ViewToWorld(viewPosition);
+		const float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
+		const float vertexAO = 1.0 - FO4GBufferViews::Emissive.Load(int3(int2(pixelPosition), 0)).w;
+		float3 ambient = 0.0;
+		[branch] if (any(frontWeight > 0.0))
+			ambient += TransmittedSide(positionMS, normalWS, normalWS, frontWeight, vertexAO, skyOpacity);
+		[branch] if (any(backWeight > 0.0))
+			ambient += TransmittedSide(positionMS, normalWS, -normalWS, backWeight, vertexAO, skyOpacity);
 		return ambient;
 	}
 #endif

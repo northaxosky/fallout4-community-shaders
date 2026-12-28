@@ -16,7 +16,11 @@ function main(target)
             "package/Shaders/Common/SharedData.hlsli",
             "package/Shaders/Common/BRDF.hlsli",
             "package/Shaders/Common/GBuffer.hlsli",
+            "package/Shaders/Common/Glints",
             "package/Shaders/Common/LightDisk.hlsli",
+            "package/Shaders/Common/LightingCommon.hlsli",
+            "package/Shaders/Common/PBR.hlsli",
+            "package/Shaders/Common/PBRMath.hlsli",
             "package/Shaders/Common/PreExposure.hlsli",
             "package/Shaders/Common/Random.hlsli",
             "package/Shaders/Common/Shading.hlsli",
@@ -41,6 +45,7 @@ function main(target)
             "features/Extended Materials/Shaders/ExtendedMaterials/HeightPyramid.cs.hlsl",
             "features/Grass Collision/Shaders/GrassCollision/CollisionUpdateCS.hlsl",
             "features/Grass Collision/Shaders/GrassCollision/GrassCollision.hlsli",
+            "features/Grass Lighting/Shaders/GrassLighting/GrassLighting.hlsli",
             "features/HDR Display/Shaders/HDRDisplay/HDROutputCS.hlsl",
             "features/HDR Display/Shaders/HDRDisplay/HDRSun.hlsli",
             "features/Hair Specular/Shaders/Hair/HairShading.hlsli",
@@ -144,9 +149,6 @@ function main(target)
         if target then
             target:add("includedirs", directory)
         end
-    end
-    if target then
-        target:add("sysincludedirs", path.join(os.projectdir(), "extern/Streamline/external/json/include"))
     end
     return shared
 end
