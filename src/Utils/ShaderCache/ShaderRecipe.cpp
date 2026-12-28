@@ -132,12 +132,6 @@ namespace cs::shader_cache
 		return bytes;
 	}
 
-	void SkipOptimization(ShaderRecipe& a_recipe) noexcept
-	{
-		constexpr std::uint32_t optimizationMask = D3DCOMPILE_OPTIMIZATION_LEVEL0 | D3DCOMPILE_OPTIMIZATION_LEVEL2 | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-		a_recipe.flags1 = (a_recipe.flags1 & ~optimizationMask) | D3DCOMPILE_SKIP_OPTIMIZATION;
-	}
-
 	void SetDebugCompile(DebugCompile a_mode) noexcept
 	{
 		g_debugCompile.store(a_mode, std::memory_order_relaxed);
@@ -148,8 +142,10 @@ namespace cs::shader_cache
 		const auto mode = g_debugCompile.load(std::memory_order_relaxed);
 		if (mode == DebugCompile::kOff)
 			return;
-		if (mode == DebugCompile::kUnoptimized)
-			SkipOptimization(a_recipe);
+		if (mode == DebugCompile::kUnoptimized) {
+			constexpr std::uint32_t optimizationMask = D3DCOMPILE_OPTIMIZATION_LEVEL0 | D3DCOMPILE_OPTIMIZATION_LEVEL2 | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+			a_recipe.flags1 = (a_recipe.flags1 & ~optimizationMask) | D3DCOMPILE_SKIP_OPTIMIZATION;
+		}
 		a_recipe.flags1 |= D3DCOMPILE_DEBUG;
 		a_recipe.defines.emplace_back("D3DCOMPILE_DEBUG", "");
 	}

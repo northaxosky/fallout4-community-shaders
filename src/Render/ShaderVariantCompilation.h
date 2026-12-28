@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Render/ShaderCompileBatch.h"
-#include "Render/ShaderInjectionTargets.h"
 #include "Render/ShaderStage.h"
 #include "Utils/ShaderResourceUse.h"
 
@@ -35,7 +34,7 @@ namespace cs::engine
 		std::string profile;
 		ShaderStage stage = ShaderStage::kPixel;
 		std::vector<std::pair<std::string, std::string>> defines;
-		ShaderInjectionTarget target = ShaderInjectionTarget::kCount;
+		std::uint32_t familyId = 0xFFFFFFFFU;
 		std::uint32_t descriptor = 0;
 		std::string owner;
 		std::uint64_t sourceGeneration = 0;
