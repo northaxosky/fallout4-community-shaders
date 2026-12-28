@@ -21,6 +21,7 @@
 - Performance Overlay: it stays on after a restart, and the menu can switch it like the hotkey. While it is hidden, draw calls are no longer timed.
 - Performance Overlay: the frame generation graph starts empty after frame generation turns back on.
 - Unified Water: a cache build that gets cut short now runs again on the next launch, so its worldspaces no longer stay on vanilla distant water.
+- Unified Water: distant water now follows the same land height as the game when several plugins edit a cell.
 - Skylighting: about a second in any interior frees about 120 MiB of video memory.
 - Skylighting: with Volumetric Shadows on, sunlight through foliage and skin edges follows the soft shadow, so shadow edges on leaves flicker less.
 - Screen Space GI: bounce light keeps an even brightness across surface angles, shows less noise during camera turns and has the right color strength.

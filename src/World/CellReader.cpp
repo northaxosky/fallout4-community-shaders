@@ -7,6 +7,7 @@
 #include <cfloat>
 #include <cstddef>
 #include <mutex>
+#include <ranges>
 #include <utility>
 
 namespace cs::engine
@@ -30,10 +31,63 @@ namespace cs::engine
 			return a_file->actualChunkSize == a_size && a_file->GetChunkData(a_data, a_size);
 		}
 
-		constexpr std::uint32_t kGroup = 0x50555247u;
-		constexpr std::uint32_t kCell = 0x4C4C4543u;
-		constexpr std::uint32_t kWorld = 0x444C5257u;
-		constexpr std::uint32_t kExteriorCoords = 0x434C4358u;
+		template <class T>
+		T LoadChunk(RE::TESFile* a_file)
+		{
+			T data{};
+			(void)a_file->GetChunkData(&data, sizeof(data));
+			return data;
+		}
+
+		// Calls a_visit with each remaining chunk's type.
+		template <class Visit>
+		void ForEachChunk(RE::TESFile* a_file, Visit&& a_visit)
+		{
+			for (auto type = a_file->GetTESChunk(); type; type = a_file->GetTESChunk()) {
+				a_visit(type);
+				if (!a_file->NextChunk())
+					break;
+			}
+		}
+
+		// Chunk and record types as the file stores them.
+		consteval std::uint32_t FourCC(const char (&a_name)[5])
+		{
+			std::uint32_t value = 0;
+			for (std::uint32_t i = 0; i < 4; ++i)
+				value |= static_cast<std::uint32_t>(static_cast<unsigned char>(a_name[i])) << (i * 8);
+			return value;
+		}
+
+		struct HeightChunk
+		{
+			float offset;
+			std::int8_t deltas[kLandCellVertices];
+			std::byte padding[3];
+		};
+		static_assert(sizeof(HeightChunk) == 1096);
+
+		struct LayerChunk
+		{
+			RE::TESFormID texture;
+			std::uint8_t quad;
+			std::uint8_t pad;
+			std::uint16_t layer;
+		};
+		static_assert(sizeof(LayerChunk) == 8);
+
+		struct WeightEntry
+		{
+			std::uint16_t vertex;
+			std::uint16_t pad;
+			float opacity;
+		};
+		static_assert(sizeof(WeightEntry) == 8);
+
+		constexpr std::uint32_t kGroup = FourCC("GRUP");
+		constexpr std::uint32_t kCell = FourCC("CELL");
+		constexpr std::uint32_t kWorld = FourCC("WRLD");
+		constexpr std::uint32_t kExteriorCoords = FourCC("XCLC");
 		constexpr std::uint32_t kPersistentCell = 0x400;
 
 		enum class GroupType : std::uint32_t
@@ -41,16 +95,27 @@ namespace cs::engine
 			kTop = 0,
 			kWorldChildren = 1,
 			kExteriorBlock = 4,
-			kExteriorSubBlock = 5
+			kExteriorSubBlock = 5,
+			kCellChildren = 6,
+			kPersistentChildren = 8,
+			kTemporaryChildren = 9
 		};
-
-		std::uint64_t CellKey(std::int32_t a_x, std::int32_t a_y)
-		{
-			return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(a_x)) << 32) | static_cast<std::uint32_t>(a_y);
-		}
 	}
 
-	bool CellReader::Seek(RE::TESFile* a_file, RE::TESWorldSpace* a_world, std::int32_t a_x, std::int32_t a_y)
+	WorldFiles OpenWorldFiles(const RE::TESWorldSpace& a_world)
+	{
+		WorldFiles result{ .world = a_world.GetFormID() };
+		if (const auto* files = a_world.sourceFiles.array) {
+			result.files.reserve(files->size());
+			for (auto* file : *files) {
+				if (auto* clone = file ? file->GetThreadSafeFile(16 * 1024) : nullptr)
+					result.files.push_back(clone);
+			}
+		}
+		return result;
+	}
+
+	bool CellReader::Seek(RE::TESFile* a_file, RE::TESFormID a_world, std::int32_t a_x, std::int32_t a_y)
 	{
 		auto found = _cellOffsets.find(a_file);
 		if (found == _cellOffsets.end()) {
@@ -91,11 +156,38 @@ namespace cs::engine
 			}
 			found = _cellOffsets.emplace(a_file, std::move(cells)).first;
 		}
-		const auto world = found->second.find(a_world->GetFormID());
+		const auto world = found->second.find(a_world);
 		if (world == found->second.end())
 			return false;
 		const auto cell = world->second.find(CellKey(a_x, a_y));
 		return cell != world->second.end() && a_file->SetOffset(cell->second);
+	}
+
+	RE::TESFile* CellReader::SeekCell(const WorldFiles& a_world, std::int32_t a_x, std::int32_t a_y)
+	{
+		for (auto* file : a_world.files | std::views::reverse) {
+			if (Seek(file, a_world.world, a_x, a_y))
+				return file;
+		}
+		return nullptr;
+	}
+
+	RE::TESFile* CellReader::SeekLand(const WorldFiles& a_world, std::int32_t a_x, std::int32_t a_y)
+	{
+		const auto seek = [&](RE::TESFile* a_file) {
+			return Seek(a_file, a_world.world, a_x, a_y) && RE::TESObjectCELL::FindLandDataInFile(a_file);
+		};
+		// Plain plugins load their land at startup; the last one wins.
+		for (auto* file : a_world.files | std::views::reverse) {
+			if (!file->flags.all(RE::TESFile::RecordFlag::kMaster) && seek(file))
+				return file;
+		}
+		// The first master to load the form keeps it.
+		for (auto* file : a_world.files) {
+			if (file->flags.all(RE::TESFile::RecordFlag::kMaster) && seek(file) && RE::TESFile::GetTempIDCanLoadFromFile(file->currentform.formID, file))
+				return file;
+		}
+		return nullptr;
 	}
 
 	bool CellReader::Read(RE::TESWorldSpace* a_world, std::int32_t a_x, std::int32_t a_y,
@@ -106,45 +198,23 @@ namespace cs::engine
 		a_form = 0;
 		a_water = FLT_MAX;
 		a_land = FLT_MAX;
-		const auto files = a_world->sourceFiles.array;
-		if (!files || files->empty())
+		const auto files = OpenWorldFiles(*a_world);
+		auto* file = SeekCell(files, a_x, a_y);
+		if (!file)
 			return false;
-		std::int32_t index = static_cast<std::int32_t>(files->size()) - 1;
-		// Search files in reverse load order so the winning CELL record is read
-		RE::TESFile* file = nullptr;
-		for (; index >= 0; --index) {
-			file = (*files)[index]->GetThreadSafeFile(16 * 1024);
-			if (file && Seek(file, a_world, a_x, a_y))
-				break;
-		}
-		if (index < 0)
+		if (SeekChunk(file, FourCC("XCLW")) && !ReadChunk(file, &a_water, 4))
 			return false;
-		constexpr auto xclw = 0x574C4358u;
-		constexpr auto xcwt = 0x54574358u;
-		if (SeekChunk(file, xclw) && !ReadChunk(file, &a_water, 4))
-			return false;
-		if (SeekChunk(file, xcwt)) {
+		if (SeekChunk(file, FourCC("XCWT"))) {
 			if (!ReadChunk(file, &a_form, 4))
 				return false;
 			if (a_form)
 				RE::TESForm::AddCompileIndex(a_form, file);
 		}
-		// Continue from that file to the original record, which has the LAND
-		for (; index >= 0; --index) {
-			file = (*files)[index]->GetThreadSafeFile(16 * 1024);
-			if (file && Seek(file, a_world, a_x, a_y) && RE::TESObjectCELL::FindLandDataInFile(file))
-				break;
-		}
-		if (index < 0)
+		file = SeekLand(files, a_x, a_y);
+		if (!file)
 			return false;
-		if (SeekChunk(file, 0x54474856u)) {
-			struct VHGT
-			{
-				float offset;
-				std::int8_t deltas[1089];
-				std::byte padding[3];
-			} data{};
-			static_assert(sizeof(data) == 1096);
+		if (SeekChunk(file, FourCC("VHGT"))) {
+			HeightChunk data{};
 			if (!ReadChunk(file, &data, sizeof(data)))
 				return false;
 			float offset = data.offset;
@@ -163,5 +233,142 @@ namespace cs::engine
 		if (a_land == FLT_MAX)
 			a_land = a_world->defaultLandHeight;
 		return true;
+	}
+
+	std::optional<CellRecord> CellReader::ReadCell(const WorldFiles& a_world, std::int32_t a_x, std::int32_t a_y)
+	{
+		auto* file = SeekCell(a_world, a_x, a_y);
+		if (!file)
+			return std::nullopt;
+		CellRecord cell;
+		ForEachChunk(file, [&](std::uint32_t a_type) {
+			switch (a_type) {
+			case FourCC("DATA"):
+				cell.hasWater = (LoadChunk<std::uint16_t>(file) & std::to_underlying(RE::TESObjectCELL::Flag::kHasWater)) != 0;
+				break;
+			case kExteriorCoords:
+				cell.hiddenQuads = static_cast<std::uint8_t>(LoadChunk<std::array<std::uint32_t, 3>>(file)[2] & 0xF);
+				break;
+			case FourCC("XCLW"):
+				cell.waterHeight = LoadChunk<float>(file);
+				break;
+			default:
+				break;
+			}
+		});
+		return cell;
+	}
+
+	bool CellReader::ReadLand(const WorldFiles& a_world, std::int32_t a_x, std::int32_t a_y, float a_defaultHeight, LandRecord& a_land)
+	{
+		auto* file = SeekLand(a_world, a_x, a_y);
+		if (!file)
+			return false;
+		a_land.heights.fill(a_defaultHeight);
+		a_land.normals.fill({ 0, 0, 127 });
+		a_land.colors.fill({ 255, 255, 255 });
+		a_land.quads = {};
+		a_land.brokenLayers = false;
+
+		// DATA names the parts the record holds; the engine skips the others.
+		constexpr std::uint32_t kGeometry = 1, kColors = 2, kTextures = 4;
+		std::uint32_t parts = 0;
+		// Weights belong to the layer chunk before them.
+		std::optional<LayerChunk> layer;
+		ForEachChunk(file, [&](std::uint32_t a_type) {
+			switch (a_type) {
+			case FourCC("DATA"):
+				parts = LoadChunk<std::uint32_t>(file);
+				break;
+			case FourCC("VHGT"):
+				if (parts & kGeometry) {
+					const auto data = LoadChunk<HeightChunk>(file);
+					float row = data.offset;
+					float height = 0.0f;
+					for (std::size_t i = 0; i < kLandCellVertices; ++i) {
+						height = static_cast<float>(data.deltas[i]) + (i % kLandCellSide ? height : row);
+						if (i % kLandCellSide == 0)
+							row = height;
+						// The engine drops the fraction before the scale.
+						a_land.heights[i] = static_cast<float>(8 * static_cast<std::int32_t>(height));
+					}
+				}
+				break;
+			case FourCC("VNML"):
+				if (parts & kGeometry)
+					a_land.normals = LoadChunk<decltype(a_land.normals)>(file);
+				break;
+			case FourCC("VCLR"):
+				if (parts & kColors)
+					a_land.colors = LoadChunk<decltype(a_land.colors)>(file);
+				break;
+			case FourCC("BTXT"):
+				if (parts & kTextures) {
+					auto data = LoadChunk<LayerChunk>(file);
+					if (data.quad >= a_land.quads.size())
+						break;
+					RE::TESForm::AddCompileIndex(data.texture, file);
+					a_land.quads[data.quad].base = data.texture;
+				}
+				break;
+			case FourCC("ATXT"):
+				if (parts & kTextures) {
+					auto data = LoadChunk<LayerChunk>(file);
+					if (data.layer >= kLandQuadLayers) {
+						data.layer = kLandQuadLayers - 1;
+						a_land.brokenLayers = true;
+					}
+					layer.reset();
+					if (data.quad >= a_land.quads.size())
+						break;
+					if (data.texture)
+						RE::TESForm::AddCompileIndex(data.texture, file);
+					a_land.quads[data.quad].layers[data.layer] = data.texture;
+					layer = data;
+				}
+				break;
+			case FourCC("VTXT"):
+				if ((parts & kTextures) && layer) {
+					const auto size = file->actualChunkSize;
+					if (size % sizeof(WeightEntry) != 0) {
+						a_land.brokenLayers = true;
+					} else {
+						std::vector<WeightEntry> entries(size / sizeof(WeightEntry));
+						if (!entries.empty())
+							(void)file->GetChunkData(entries.data(), size);
+						auto& weights = a_land.quads[layer->quad].weights;
+						for (const auto& entry : entries) {
+							if (entry.vertex < kLandQuadVertices)
+								weights[entry.vertex][layer->layer] = ToLandWeight(entry.opacity);
+						}
+					}
+				}
+				if (parts & kTextures)
+					layer.reset();
+				break;
+			default:
+				break;
+			}
+		});
+		return true;
+	}
+
+	bool CellReader::HasReferences(const WorldFiles& a_world, std::int32_t a_x, std::int32_t a_y)
+	{
+		return std::ranges::any_of(a_world.files, [&](RE::TESFile* a_file) {
+			if (!Seek(a_file, a_world.world, a_x, a_y))
+				return false;
+			const auto& form = a_file->currentform;
+			while (a_file->NextForm(true)) {
+				if (form.form == kGroup) {
+					const auto type = static_cast<GroupType>(form.formID);
+					if (type != GroupType::kCellChildren && type != GroupType::kPersistentChildren && type != GroupType::kTemporaryChildren)
+						return false;
+				} else if (form.form != FourCC("LAND") && form.form != FourCC("NAVM")) {
+					return form.form != kCell;
+				}
+			}
+			return false;
+		});
 	}
 }
