@@ -28,6 +28,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Divergence | Lit effects always take scene sun and ambient | Only while an effect-lighting consumer (Skylighting, Terrain, Volumetric or Cloud Shadows, IBL) is enabled; otherwise stock `DLightColor` | Reconstructed Effect stays stock unless a loaded feature consumes it; a live-disabled consumer matches unloaded |
 | Divergence | Stock shader families | Effect, DistantTree, Sky and Lighting are replaced for feature consumers; Utility, Particle and BloodSplatter stay stock | No current feature consumes the stock ones |
 | Forced | Startup shader compilation blocks the main thread at `kDataLoaded` | The main menu holds Continue, Load and New Game behind a spinner until compilation ends; loads that bypass the menu are not held | FO4 presents on the main thread, so blocking it freezes the window |
+| Divergence | Startup compile threads last until the player skips to background mode | They drop to half the performance core threads when the main menu closes | Loads are held until the batch ends, so later compiles run during play |
 | N/A | Shadow Caster Flag Fix | | FO4's shadow-map pass list already skips geometry without Cast Shadows |
 | N/A | Region Light Emittance Fix | | FO4 blends the current weather at full weight, so the missing previous weather carries none |
 | Divergence | `D3D11CreateDeviceAndSwapChain` requests `{ 11_1 }` only | Native creation requests `{ 11_1, 11_0 }`; host-owned presentation still requires `11_1` | Feature-level 11.0 GPUs crashed at startup |

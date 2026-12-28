@@ -571,6 +571,34 @@ float4 Wrapped() { return SharedValue(); }
 			"a demanded compilation must run ahead of earlier queued ones");
 	}
 
+	void TestVariantCompilationConcurrency()
+	{
+		using namespace cs::engine;
+		VariantFixture fixture("variant-concurrency", 2);
+		if (!fixture.device) {
+			FAIL("could not create WARP device");
+			return;
+		}
+
+		fixture.cache->SetConcurrency(1);
+		const auto first = fixture.cache->Request(fixture.Request("A"));
+		const auto second = fixture.cache->Request(fixture.Request("B"));
+		fixture.gate.WaitEntered();
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		CHECK_MSG(fixture.attempts.load() == 1, "an idle worker must not exceed the concurrency limit");
+
+		// The gate holds the first compile; only the raise can start the second.
+		fixture.cache->SetConcurrency(2);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (fixture.attempts.load() != 2 && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+		CHECK_MSG(fixture.attempts.load() == 2, "raising the limit must wake a waiting worker");
+		fixture.gate.Release();
+		CHECK_MSG(
+			WaitForState(first, ShaderVariantCompilationState::kReady) && WaitForState(second, ShaderVariantCompilationState::kReady),
+			"both compilations must complete");
+	}
+
 	void TestVariantCompilationSafeShutdown()
 	{
 		using namespace cs::engine;
@@ -611,6 +639,7 @@ float4 Wrapped() { return SharedValue(); }
 		{ "concurrent-writers", &TestConcurrentWriters },
 		{ "variant-compilation-coalesces", &TestVariantCompilationCoalescesAndPublishes },
 		{ "variant-compilation-demand", &TestVariantCompilationDemandPromotes },
+		{ "variant-compilation-concurrency", &TestVariantCompilationConcurrency },
 		{ "variant-compilation-shutdown", &TestVariantCompilationSafeShutdown }
 	};
 }

@@ -3,20 +3,18 @@
 
 #include "Log.h"
 #include "Render/Annotation.h"
+#include "Render/ShaderCompileGate.h"
 #include "Render/ShaderInjection.h"
 #include "Utils/CSUtil.h"
 #include "Utils/ShaderCache/ShaderCache.h"
 #include "Utils/ShaderResourceUse.h"
-#include "Utils/WinApi.h"
 
-#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstdio>
 #include <format>
 #include <mutex>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -136,11 +134,6 @@ namespace cs::engine
 			result.cacheHit = outcome.origin == shader_cache::CompileOrigin::kCacheHit;
 			return result;
 		}
-
-		std::size_t DefaultWorkerCount() noexcept
-		{
-			return std::max<std::size_t>(Util::GetPerformanceCoreCount() / 2, 1);
-		}
 	}
 
 	std::shared_ptr<ShaderVariantCompilationCache>
@@ -160,6 +153,6 @@ namespace cs::engine
 					revalidation.get(),
 					*reportedCacheFailure);
 			},
-			DefaultWorkerCount());
+			ShaderCompileConcurrency(false));
 	}
 }

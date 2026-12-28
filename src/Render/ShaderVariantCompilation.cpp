@@ -231,6 +231,7 @@ namespace cs::engine
 				_compiler(std::move(a_compiler))
 			{
 				a_workerCount = std::max<std::size_t>(a_workerCount, 1);
+				_concurrency = a_workerCount;
 				_workers.reserve(a_workerCount);
 				for (std::size_t index = 0;
 					index < a_workerCount;
@@ -334,6 +335,15 @@ namespace cs::engine
 				_queuedPositions.erase(queued);
 			}
 
+			void SetConcurrency(std::size_t a_limit) override
+			{
+				{
+					std::scoped_lock lock(_mutex);
+					_concurrency = std::max<std::size_t>(a_limit, 1);
+				}
+				_condition.notify_all();
+			}
+
 		private:
 			std::list<CompilationTask> TakeQueuedTasks()
 			{
@@ -356,7 +366,7 @@ namespace cs::engine
 							lock,
 							a_stopToken,
 							[this] {
-								return _stopped || !_demandedQueue.empty() || !_queue.empty();
+								return _stopped || (_running < _concurrency && (!_demandedQueue.empty() || !_queue.empty()));
 							});
 						if (a_stopToken.stop_requested() || _stopped)
 							return;
@@ -364,6 +374,7 @@ namespace cs::engine
 						task = std::move(queue.front());
 						queue.pop_front();
 						_queuedPositions.erase(task.handle.get());
+						++_running;
 					}
 
 					ShaderVariantCompilationOutput output;
@@ -377,6 +388,7 @@ namespace cs::engine
 					bool publish = false;
 					{
 						std::scoped_lock lock(_mutex);
+						--_running;
 						publish =
 							!_stopped && task.generation == _generation;
 					}
@@ -397,6 +409,8 @@ namespace cs::engine
 			std::condition_variable_any _condition;
 			std::uint64_t _generation = 1;
 			bool _stopped = false;
+			std::size_t _concurrency = 1;
+			std::size_t _running = 0;
 			std::list<CompilationTask> _queue;
 			std::list<CompilationTask> _demandedQueue;
 			// Undemanded queue positions, so Demand never scans the queue.

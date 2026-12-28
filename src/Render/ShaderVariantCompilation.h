@@ -71,6 +71,8 @@ namespace cs::engine
 		virtual std::shared_ptr<ShaderVariantCompilationHandle> Request(
 			ShaderVariantCompilationRequest a_request) = 0;
 		virtual void Demand(const std::shared_ptr<ShaderVariantCompilationHandle>& a_handle) = 0;
+		// Caps running compiles below the worker count; running ones finish.
+		virtual void SetConcurrency(std::size_t a_limit) = 0;
 		virtual void Invalidate() = 0;
 		virtual void Stop() noexcept = 0;
 	};

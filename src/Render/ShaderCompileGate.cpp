@@ -1,12 +1,17 @@
 #include "Render/ShaderCompileGate.h"
 
 #include "Log.h"
+#include "Render/FrameState.h"
 #include "Render/ShaderInjection.h"
 #include "Render/ShaderVariantCompilation.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
+#include "Utils/WinApi.h"
 
 #include <RE/M/Main.h>
+
+#include <algorithm>
+#include <thread>
 
 namespace cs::engine
 {
@@ -60,12 +65,19 @@ namespace cs::engine
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		void OnTrackedMenu(render::TrackedMenu a_menu, bool a_opening)
+		{
+			if (a_menu == render::TrackedMenu::kMain)
+				SetNativeShaderCompileConcurrency(ShaderCompileConcurrency(!a_opening));
+		}
 	}
 
 	void InstallShaderCompileLoadGate()
 	{
 		if (!ShaderCompileBlocksPlay())
 			return;
+		render::AddMenuListener(&OnTrackedMenu);
 		stl::detour_thunk<GetCanLoad_Hook>(RE::ID::Main::GetCanLoad);
 		if (GetCanLoad_Hook::func.address() == 0)
 			L->error("Hook failed on Main::GetCanLoad; loads will not wait for shaders");
@@ -85,6 +97,16 @@ namespace cs::engine
 			settings::core::kShaderCache, feature_config::GetRoot(), "shader_cache")
 		                                .backgroundCompilation;
 		return blocks;
+	}
+
+	std::size_t ShaderCompileConcurrency(bool a_inGame)
+	{
+		if (a_inGame || !ShaderCompileBlocksPlay())
+			return std::max<std::size_t>(Util::GetPerformanceCoreCount() / 2, 1);
+		// As upstream: leave the game two threads, or one on small CPUs.
+		const std::size_t threads = std::thread::hardware_concurrency();
+		const std::size_t reserved = threads <= 8 ? 1 : 2;
+		return threads > reserved ? threads - reserved : 1;
 	}
 
 	bool ShaderCompileHoldsLoads()
