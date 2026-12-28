@@ -133,6 +133,7 @@ namespace cs::features
 		L->info("HDR display detection: supported={}, enabled={}", capability->hdrSupported, capability->hdrEnabled);
 		_displaySupportsHdr.store(capability->hdrSupported, std::memory_order_release);
 		_windowsHdrOn.store(capability->hdrEnabled, std::memory_order_release);
+		_displayPeakNits.store(hdr_display::QueryDisplayPeakNits(a_window).value_or(0.0f), std::memory_order_release);
 		_displayKnown.store(true, std::memory_order_release);
 		if (_settings.autoDetected)
 			return;
@@ -157,8 +158,10 @@ namespace cs::features
 		const auto capability = hdr_display::QueryDisplayCapability(window);
 		if (!capability)
 			return;
-		if (_windowsHdrOn.exchange(capability->hdrEnabled, std::memory_order_acq_rel) != capability->hdrEnabled)
+		if (_windowsHdrOn.exchange(capability->hdrEnabled, std::memory_order_acq_rel) != capability->hdrEnabled) {
 			L->info("Windows HDR is now {} for the game monitor", capability->hdrEnabled ? "on" : "off");
+			_displayPeakNits.store(hdr_display::QueryDisplayPeakNits(window).value_or(0.0f), std::memory_order_release);
+		}
 		_displaySupportsHdr.store(capability->hdrSupported, std::memory_order_release);
 	}
 
@@ -327,6 +330,8 @@ namespace cs::features
 			field(&Settings::enableHDR);
 			field(&Settings::paperWhite, { .format = "%d nits", .flags = clamped });
 			field(&Settings::peakNits, { .format = "%d nits", .flags = clamped });
+			if (const float peak = _displayPeakNits.load(std::memory_order_acquire); peak > 0.0f)
+				dmui::ui::TextDisabled("Your display reports a peak of %.0f nits.", peak);
 			field(&Settings::uiBrightness, { .format = "%.2f", .flags = clamped });
 		}
 	}

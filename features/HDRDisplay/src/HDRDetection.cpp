@@ -75,8 +75,7 @@ namespace cs::features::hdr_display
 			return false;
 		}
 
-		// DXGI reports the monitor's current color space; PQ means Windows HDR is on.
-		std::optional<bool> OutputIsPQ(HMONITOR a_monitor)
+		std::optional<DXGI_OUTPUT_DESC1> FindOutput(HMONITOR a_monitor)
 		{
 			winrt::com_ptr<IDXGIFactory1> factory;
 			if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.put()))))
@@ -95,11 +94,29 @@ namespace cs::features::hdr_display
 					const auto output6 = output.try_as<IDXGIOutput6>();
 					DXGI_OUTPUT_DESC1 desc1{};
 					if (output6 && SUCCEEDED(output6->GetDesc1(&desc1)))
-						return desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+						return desc1;
 				}
 			}
 			return std::nullopt;
 		}
+
+		// DXGI reports the monitor's current color space; PQ means Windows HDR is on.
+		std::optional<bool> OutputIsPQ(HMONITOR a_monitor)
+		{
+			return FindOutput(a_monitor).transform([](const auto& a_desc) {
+				return a_desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+			});
+		}
+	}
+
+	std::optional<float> QueryDisplayPeakNits(HWND a_window)
+	{
+		const auto output = FindOutput(MonitorFromWindow(a_window, MONITOR_DEFAULTTONEAREST));
+		// As upstream: a lower value means the display did not report one.
+		constexpr float kPlausibleNits = 80.0f;
+		if (!output || output->MaxLuminance < kPlausibleNits)
+			return std::nullopt;
+		return output->MaxLuminance;
 	}
 
 	std::optional<DisplayCapability> QueryDisplayCapability(HWND a_window)

@@ -89,6 +89,8 @@ namespace cs::features
 		std::atomic_bool _displayKnown{ false };
 		std::atomic_bool _displaySupportsHdr{ false };
 		std::atomic_bool _windowsHdrOn{ false };
+		// 0 when the display reports none.
+		std::atomic<float> _displayPeakNits{ 0.0f };
 		static constexpr std::int64_t kDisplayPollMs = 1000;
 		std::atomic<HWND> _window{ nullptr };
 		std::atomic<std::int64_t> _lastDisplayCheckMs{ 0 };
