@@ -17,6 +17,7 @@
 | Divergence | Water reflection weight is fresnel with the authored F0 | F0 is scaled by FO4's reflection amount (`VarAmounts.y`); weight is fresnel alone | FO4 F0 is about 4x Skyrim's; unscaled it mirrors the sky on near water |
 | Divergence | Loaded DC defines `ENABLESSR` for water | Live `enabled_ssr` gates all SSLR while DC is enabled | Avoids recompilation; SSLR feeds surfaces and water |
 | Divergence | SSLR confidence is linear | FO4 squares it; linear while DC is enabled | Stock bytes stay identical without DC |
+| Forced | Any water with the dynamic cube also takes SSR | Water whose record or mesh turns screen reflections off takes the cube alone | FO4 neither traces nor binds the SSR targets for that water; 2 of about 1,090 base-game water uses |
 | Forced | Water SSR hits add the previous frame's alpha-only target, reprojected, times `fAlphaWeight` | Not added | FO4 effect shaders write no separate alpha-only target |
 | Divergence | `ApplyReflections` is disabled, so SSR reaches water only | Puddles take the water march; other deferred surfaces keep native SSLR and its Hi-Z tracer | Upstream applies no reflections to deferred surfaces, so no surface slice remains to port |
 | N/A | Forward `Lighting.hlsl` sentinel path | | FO4 world and first-person emit no forward BSLighting passes |
