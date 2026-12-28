@@ -9,5 +9,4 @@
 | Divergence | Lightning color uses a color editor | Three 0-255 sliders | The forwarding UI has no color editor |
 | Divergence | Wind panel shows wind relative to the player using a 30.5 degree offset | Player heading only | The offset is Skyrim-calibrated |
 | Divergence | Transition length and easing always run | They run while CS Editor is loaded | Upstream's editor is core code; FO4 loads each feature from the TOML |
-| Pending | Game-hour scrubbing requests a time-jump transition | Not ported | |
 | Pending | Weather detail overlay, editor window shell, form widgets, light editor, palette, interior-only panel | Not ported | |

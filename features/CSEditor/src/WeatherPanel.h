@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -42,5 +43,6 @@ namespace cs::features::cs_editor
 		RE::TESWeather* _cachedLastWeather = nullptr;
 		std::string _search;
 		float _timeScaleSlider = 20.0f;
+		std::chrono::steady_clock::time_point _lastScrubRefresh;
 	};
 }

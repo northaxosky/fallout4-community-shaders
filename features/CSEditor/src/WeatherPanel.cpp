@@ -4,6 +4,7 @@
 #include "Host/HostClient.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
+#include "World/CelestialTransition.h"
 #include "World/EditorIDs.h"
 #include "World/GameTime.h"
 #include "World/Weather.h"
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <numbers>
@@ -263,8 +265,18 @@ namespace cs::features::cs_editor
 		dmui::ui::SameLine();
 		float gameHour = *hour;
 		constexpr float hourMin = 0.0f, hourMax = kGameHourMax;
-		if (dmui::ui::SliderScalar("Game Time", &gameHour, &hourMin, &hourMax, "%.2f"))
+		if (dmui::ui::SliderScalar("Game Time", &gameHour, &hourMin, &hourMax, "%.2f")) {
 			engine::SetGameHour(gameHour);
+			// A drag refreshes the sky at most every 0.1 s
+			const auto now = std::chrono::steady_clock::now();
+			if (now - _lastScrubRefresh >= std::chrono::milliseconds{ 100 }) {
+				engine::RequestTimeJumpTransition();
+				_lastScrubRefresh = now;
+			}
+		}
+		// The release always refreshes, so the final hour never gets skipped
+		if (dmui::ui::IsItemDeactivatedAfterEdit())
+			engine::RequestTimeJumpTransition();
 		ui::Tooltip("Adjust the current game time");
 
 		// Sync slider with actual value.
