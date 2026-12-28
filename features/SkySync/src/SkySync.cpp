@@ -361,13 +361,13 @@ namespace cs::features
 													 GetCellWorldspace(cell) != _currentWorldspace.load(std::memory_order_relaxed));
 			// Crossing exterior cells must not cut a fade short; only a new space or first cell snaps it
 			resetTransition = !prevCell || resetFaderForCellChange;
-			if (cell)
-				SetSkyRotation(*a_sky, cell);
-			else
+			if (!cell)
 				_currentCell = nullptr;  // a cell-less frame must not reset every frame
 			if (resetFaderForCellChange)
 				_shadowFader.Reset();
 		}
+		if (cell)
+			SetSkyRotation(*a_sky, cell);
 
 		// Exteriors run unless disabled or skyless; interiors need the sun shadow bits.
 		const bool vanillaDrivesSun = _worldspaceDisabled.load(std::memory_order_relaxed) || a_sky->mode.get() == RE::Sky::Mode::kNone;
@@ -567,15 +567,19 @@ namespace cs::features
 
 	void SkySync::SetSkyRotation(const RE::Sky& a_sky, RE::TESObjectCELL* a_cell)
 	{
-		// An uninitialized interior has no north rotation yet; skip a frame
-		if (a_cell->IsInterior() && a_cell->cellState == RE::TESObjectCELL::CELL_STATE::kNotLoaded)
-			return;
+		if (a_cell != _currentCell) {
+			// An uninitialized interior has no north rotation yet; skip a frame
+			if (a_cell->IsInterior() && a_cell->cellState == RE::TESObjectCELL::CELL_STATE::kNotLoaded)
+				return;
 
-		_currentCell = a_cell;
-		_currentCellInterior = a_cell->IsInterior();
-		_currentWorldspace.store(GetCellWorldspace(a_cell), std::memory_order_relaxed);
-		RefreshWorldspaceDisabled();
-		const float rotation = a_cell->GetNorthRotation();
+			_currentCell = a_cell;
+			_currentCellInterior = a_cell->IsInterior();
+			_currentWorldspace.store(GetCellWorldspace(a_cell), std::memory_order_relaxed);
+			RefreshWorldspaceDisabled();
+			_cellNorthRotation = a_cell->GetNorthRotation();
+		}
+		// A north marker's Z angle has the opposite sign to the cell's north rotation
+		const float rotation = _settings.OverrideSkyNorth ? -DirectX::XMConvertToRadians(_settings.SkyNorthAngle) : _cellNorthRotation;
 		if (rotation == _currentSkyRotation)
 			return;
 
@@ -872,6 +876,12 @@ namespace cs::features
 				field(&Settings::HorizonFadeHours, { .format = "%.1f h", .flags = clamped });
 				field(&Settings::HorizonFadeElevation, { .format = "%.1f deg", .flags = clamped });
 			}
+		}
+
+		if (const ui::Section section{ "sky-sync-north", "Sky North" }; section) {
+			field(&Settings::OverrideSkyNorth);
+			if (_live.Draft().OverrideSkyNorth)
+				field(&Settings::SkyNorthAngle, { .format = "%.2f deg", .flags = dmui::ui::SliderFlags::kAlwaysClamp });
 		}
 
 		if (const ui::Section section{ "sky-sync-worldspaces", "Disabled Worldspaces", ui::Collapsible{ .count = _live.Draft().DisabledWorldspaces.size() } }; section) {

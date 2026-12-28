@@ -44,6 +44,8 @@ namespace cs::features::sky_sync
 		float NewMoonIntensity = 0.05f;
 		float CrescentMoonIntensity = 0.25f;
 		float FullMoonIntensity = 1.0f;
+		bool OverrideSkyNorth = false;
+		float SkyNorthAngle = 0.0f;
 		// Editor IDs; Skyrim's constant-light realms have no FO4 equivalent.
 		settings::StringList DisabledWorldspaces;
 	};
@@ -68,6 +70,8 @@ namespace cs::features::sky_sync
 			settings::Field{ "NewMoonIntensity", "New Moon Intensity", &Settings::NewMoonIntensity, settings::Range{ 0.0f, 1.0f } },
 			settings::Field{ "CrescentMoonIntensity", "Crescent Intensity", &Settings::CrescentMoonIntensity, settings::Range{ 0.0f, 1.0f } },
 			settings::Field{ "FullMoonIntensity", "Full Moon Intensity", &Settings::FullMoonIntensity, settings::Range{ 0.0f, 1.0f } },
+			settings::Field{ "OverrideSkyNorth", "Override Sky North", &Settings::OverrideSkyNorth }.Help("Set the north heading for the sky and its lighting. The compass keeps the cell's original north."),
+			settings::Field{ "SkyNorthAngle", "Sky North Angle", &Settings::SkyNorthAngle, settings::Range{ 0.0f, 360.0f } }.Help("Heading the sky takes as north, in degrees."),
 			settings::StringListField<Settings>{ "DisabledWorldspaces", "Disabled Worldspaces", &Settings::DisabledWorldspaces }.Help("Sky Sync leaves lighting to vanilla in these worldspaces.") }
 	};
 }

@@ -128,6 +128,7 @@ namespace cs::features
 		bool _active = false;                           // the last Update steered the light
 		static constexpr float kNoSkyRotation = FLT_MAX;
 		float _currentSkyRotation = kNoSkyRotation;
+		float _cellNorthRotation = 0.0f;
 		bool _skyRotationApplied = false;  // survives the game-load cache reset until the root is restored
 		float _lastGameHour = -1.0f;
 		bool _immediateTransitionReady = false;
