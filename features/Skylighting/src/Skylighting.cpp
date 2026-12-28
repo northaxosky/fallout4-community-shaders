@@ -105,8 +105,8 @@ namespace cs::features
 
 	void Skylighting::OnRuntimeQuarantined(std::string_view, std::string_view) noexcept
 	{
-		// Stops the detours queueing and releases the held geometry.
-		cs::engine::ClearOccluderScene();
+		// The scene releases its geometry once no consumer is left.
+		cs::engine::DropOccluderScene(cs::engine::OccluderConsumer::kSkylighting);
 	}
 
 	void Skylighting::Load()
@@ -506,9 +506,9 @@ namespace cs::features
 		const auto readiness = CaptureReadiness();
 		// The scene follows the engine on every frame the batch may capture.
 		if (readiness == CaptureState::kCaptured && _settings.BatchOccluders)
-			cs::engine::SyncOccluderScene({ .minOccluderRadius = MIN_OCCLUDER_RADIUS, .belowGridMargin = OCCLUSION_BELOW_GRID_MARGIN });
+			cs::engine::RequestOccluderScene(cs::engine::OccluderConsumer::kSkylighting, { .minOccluderRadius = MIN_OCCLUDER_RADIUS, .belowGridMargin = OCCLUSION_BELOW_GRID_MARGIN });
 		else
-			cs::engine::ClearOccluderScene();
+			cs::engine::DropOccluderScene(cs::engine::OccluderConsumer::kSkylighting);
 		if (readiness == CaptureState::kDisabled) {
 			_counters.skippedDisabled.fetch_add(1, std::memory_order_relaxed);
 			return CaptureState::kDisabled;

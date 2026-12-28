@@ -227,7 +227,7 @@ namespace cs::engine
 					}
 					_frustum = MakeFrustum(*_precipitation.occlusionData.camera);
 					if (_batchMode == OccluderBatchMode::kBatch)
-						DrawOccluderScene(_frustum, g_active.occluders, _target, kOcclusionMapSize);
+						DrawOccluderScene({ .frustum = _frustum, .policy = g_active.occluders, .depth = _target, .extent = kOcclusionMapSize });
 				}
 				std::memcpy(&a_matrix, RE::Precipitation::GetOcclusionMatrix(), sizeof(a_matrix));
 			}
@@ -272,11 +272,11 @@ namespace cs::engine
 		};
 	}
 
-	void OcclusionDepthMap::Create(ID3D11Device* a_device, std::string_view a_name)
+	void OcclusionDepthMap::Create(ID3D11Device* a_device, std::string_view a_name, std::uint32_t a_size)
 	{
 		const D3D11_TEXTURE2D_DESC textureDesc{
-			.Width = kOcclusionMapSize,
-			.Height = kOcclusionMapSize,
+			.Width = a_size,
+			.Height = a_size,
 			.MipLevels = 1,
 			.ArraySize = 1,
 			.Format = DXGI_FORMAT_R16_TYPELESS,
@@ -419,9 +419,9 @@ namespace cs::engine
 			const auto& result = a_run.result;
 			L->log(result.mismatchedTexels ? spdlog::level::warn : spdlog::level::info,
 				"occluder batch validation [{}]: mismatched_texels={} max_delta={} batch_nearer={} engine_nearer={} "
-				"bounds=({},{})-({},{}) plain={} merge={} alpha={}",
+				"bounds=({},{})-({},{}) plain={} merge={} landscape={} alpha={}",
 				a_label, result.mismatchedTexels, result.maxDelta, result.batchNearer, result.engineNearer,
-				result.bounds[0], result.bounds[1], result.bounds[2], result.bounds[3], a_run.recorded.plain, a_run.recorded.mergeInstanced, a_run.recorded.alpha);
+				result.bounds[0], result.bounds[1], result.bounds[2], result.bounds[3], a_run.recorded.plain, a_run.recorded.mergeInstanced, a_run.recorded.landscape, a_run.recorded.alpha);
 		}
 
 		// On a mismatch each class is batched alone to say which one differs.
@@ -444,9 +444,9 @@ namespace cs::engine
 			CheckOccluderScene(run->reached, run->fed, run->frustum, a_request.occluders);
 			if (!run->result.mismatchedTexels)
 				return;
-			constexpr std::array<std::pair<std::string_view, BatchClass>, 3> kClasses{ { { "plain", BatchClass::kPlain }, { "merge", BatchClass::kMergeInstanced }, { "alpha", BatchClass::kAlpha } } };
+			constexpr std::array<std::pair<std::string_view, BatchClass>, 4> kClasses{ { { "plain", BatchClass::kPlain }, { "merge", BatchClass::kMergeInstanced }, { "landscape", BatchClass::kLandscape }, { "alpha", BatchClass::kAlpha } } };
 			for (const auto& [label, batchClass] : kClasses) {
-				if (const auto alone = RunValidation(a_request, a_precipitation, a_stockTarget, 1u << static_cast<unsigned>(batchClass)))
+				if (const auto alone = RunValidation(a_request, a_precipitation, a_stockTarget, BatchClassBit(batchClass)))
 					LogValidation(label, *alone);
 			}
 		}

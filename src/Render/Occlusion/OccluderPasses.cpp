@@ -101,7 +101,7 @@ namespace cs::engine
 					stats.accepted.fetch_add(1, std::memory_order_relaxed);
 
 				// Class bisecting drops the other classes from every validation capture.
-				if (validating && verdict.kind == OccluderVerdictKind::kRecord && !(BatchClassMask() & 1u << static_cast<unsigned>(verdict.batch.batchClass)))
+				if (validating && verdict.kind == OccluderVerdictKind::kRecord && !(BatchClassMask() & BatchClassBit(verdict.batch.batchClass)))
 					return nullptr;
 				NoteReached(*a_geometry);
 

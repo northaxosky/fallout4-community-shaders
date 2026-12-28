@@ -40,6 +40,8 @@ namespace cs::engine
 		// The below-grid cut the classifier, feed, cull and set check share.
 		[[nodiscard]] float GridCut() const noexcept { return probeGridBottomZ - belowGridMargin; }
 		[[nodiscard]] bool BelowGrid(const RE::NiBound& a_bound) const noexcept { return a_bound.center.z + a_bound.fRadius < GridCut(); }
+
+		[[nodiscard]] bool operator==(const OccluderPolicy&) const noexcept = default;
 	};
 
 	// Whether a capture draws the scene's records on the GPU.
@@ -73,7 +75,7 @@ namespace cs::engine
 	{
 	public:
 		// Throws on device failure. a_name prefixes the debug names.
-		void Create(ID3D11Device* a_device, std::string_view a_name);
+		void Create(ID3D11Device* a_device, std::string_view a_name, std::uint32_t a_size = kOcclusionMapSize);
 		[[nodiscard]] bool Ready() const noexcept { return _texture != nullptr; }
 		[[nodiscard]] OcclusionCaptureTarget Target() const noexcept { return { _texture.get(), _depthView.get(), _depthSRV.get() }; }
 

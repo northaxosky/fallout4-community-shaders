@@ -1,6 +1,9 @@
 #pragma once
 
+#include "Render/Occlusion/OrthoFrustum.h"
 #include "Render/Occlusion/PrecipitationOcclusion.h"
+
+#include <DirectXMath.h>
 
 #include <array>
 #include <atomic>
@@ -11,6 +14,10 @@
 
 struct ID3D11Buffer;
 struct ID3D11DepthStencilView;
+struct ID3D11PixelShader;
+struct ID3D11RasterizerState;
+struct ID3D11RenderTargetView;
+struct ID3D11ShaderResourceView;
 
 namespace RE
 {
@@ -25,10 +32,18 @@ namespace cs::engine
 	{
 		kPlain,
 		kMergeInstanced,
-		// Alpha-tested, plain or merge-instanced.
+		// Loaded-cell terrain on the plain vertex path.
+		kLandscape,
+		// Alpha-tested, plain or merge-instanced; every opaque class precedes it.
 		kAlpha,
 		kCount
 	};
+
+	[[nodiscard]] constexpr std::uint32_t BatchClassBit(BatchClass a_class) noexcept
+	{
+		return 1u << static_cast<std::uint32_t>(a_class);
+	}
+	inline constexpr std::uint32_t kAllBatchClasses = BatchClassBit(BatchClass::kCount) - 1;
 
 	// Why an accepted occluder stays on the engine path.
 	enum class BatchFallback : std::uint8_t
@@ -93,6 +108,8 @@ namespace cs::engine
 		std::uint32_t indexCount;
 		std::uint32_t trianglesPerSlot;
 		std::uint32_t instanceBase;
+
+		[[nodiscard]] bool operator==(const BatchRecord&) const noexcept = default;
 	};
 	static_assert(sizeof(BatchRecord) == 96);
 
@@ -107,6 +124,8 @@ namespace cs::engine
 		// Byte offsets of the UV and colour attributes in a vertex.
 		std::uint32_t uvOffset;
 		std::uint32_t colorOffset;
+
+		[[nodiscard]] bool operator==(const BatchAlphaRecord&) const noexcept = default;
 	};
 	static_assert(sizeof(BatchAlphaRecord) == 32);
 
@@ -128,6 +147,8 @@ namespace cs::engine
 	{
 		BatchAlphaKey key;
 		BatchAlphaRecord record{};
+
+		[[nodiscard]] bool operator==(const BatchAlphaState&) const noexcept = default;
 	};
 
 	// Whether an accepted occluder batches, and the record that draws it.
@@ -160,12 +181,12 @@ namespace cs::engine
 	[[nodiscard]] std::uint32_t BatchClassMask() noexcept;
 	[[nodiscard]] bool ValidatingBatch() noexcept;
 
-	// Device ready: the cull and draw resources; none on failure.
+	// Device ready: the shared cull and draw resources, created once.
 	void CreateOccluderBatchResources();
 	[[nodiscard]] bool OccluderBatchReady() noexcept;
 
-	// Opaque draw groups: plain or merge, single or two sided; alpha follows.
-	inline constexpr std::uint32_t kOpaqueGroupCount = 4;
+	// Opaque draw groups: each class, single or two sided; alpha follows.
+	inline constexpr std::uint32_t kOpaqueGroupCount = static_cast<std::uint32_t>(BatchClass::kAlpha) * 2;
 	// Groups the cull's packed entry can name.
 	inline constexpr std::uint32_t kMaxBatchGroups = 1u << 12;
 	// Triangles per instance; each chunk draws 64 triangles of one record.
@@ -184,15 +205,41 @@ namespace cs::engine
 		RE::NiBound bound{};
 	};
 
-	class OccluderRecordTable;
-	struct OrthoFrustum;
+	// A draw's own camera: clip = viewProj * (world - posAdjust), column vectors.
+	struct OccluderCamera
+	{
+		DirectX::XMFLOAT4X4 viewProj{};
+		DirectX::XMFLOAT3 posAdjust{};
+	};
 
-	// After the engine pass: culls and draws a_records above a_bottom.
+	// One draw of the held records; the caller clears the targets.
+	struct OccluderDraw
+	{
+		OrthoFrustum frustum;
+		// Empty reads the engine's bound per-frame camera, set during a capture.
+		std::optional<OccluderCamera> camera;
+		// The radius and grid cuts of this draw.
+		OccluderPolicy policy;
+		// A bit per BatchClass.
+		std::uint32_t classes = kAllBatchClasses;
+		ID3D11DepthStencilView* depth = nullptr;
+		// The square viewport's side.
+		std::uint32_t extent = kOcclusionMapSize;
+		ID3D11RenderTargetView* color = nullptr;
+		// Opaque classes only; alpha-tested records keep their own shader.
+		ID3D11PixelShader* pixelShader = nullptr;
+		// Bound from t0 and b0; the draw replaces the caller's context state.
+		std::span<ID3D11ShaderResourceView* const> pixelViews;
+		std::span<ID3D11Buffer* const> pixelConstants;
+		// Null culls by each record's two-sided flag.
+		ID3D11RasterizerState* rasterizer = nullptr;
+	};
+
+	class OccluderRecordTable;
+
+	// Render thread: culls a_records on the GPU and draws the survivors.
 	void DrawOccluderBatch(
-		ID3D11DepthStencilView* a_target,
-		std::uint32_t a_extent,
-		const OrthoFrustum& a_frustum,
-		float a_bottom,
+		const OccluderDraw& a_draw,
 		OccluderRecordTable& a_records,
 		std::span<const BatchAlphaGroup> a_alphaGroups);
 
@@ -201,6 +248,7 @@ namespace cs::engine
 	{
 		std::uint32_t plain = 0;
 		std::uint32_t mergeInstanced = 0;
+		std::uint32_t landscape = 0;
 		std::uint32_t alpha = 0;
 	};
 	// Blocks on the GPU; validation only.

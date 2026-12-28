@@ -29,6 +29,7 @@ namespace cs::engine
 		constexpr std::size_t kMismatchLog = 8;
 		constexpr std::uint32_t kNoSlot = ~0u;
 		constexpr std::uint32_t kUnlisted = ~0u;
+		constexpr std::uint64_t kNeverSynced = ~0ull;
 
 		struct OccluderSceneStats
 		{
@@ -60,6 +61,8 @@ namespace cs::engine
 		std::atomic<bool> g_enabled{ false };
 		// Starts set: the first sync walks whatever attached before it.
 		std::atomic<bool> g_rebuild{ true };
+		// Render thread: what each consumer asks for; empty while it is out.
+		std::array<std::optional<OccluderPolicy>, static_cast<std::size_t>(OccluderConsumer::kCount)> g_requests;
 
 		enum class Event : std::uint8_t
 		{
@@ -193,6 +196,12 @@ namespace cs::engine
 			return a_leaf.slot != kNoSlot;
 		}
 
+		// Whether a_policy alone would hold the leaf; only lighting has a radius cut.
+		[[nodiscard]] bool HeldUnder(const Leaf& a_leaf, const OccluderPolicy& a_policy) noexcept
+		{
+			return a_leaf.kind == OccluderVerdictKind::kEngineOnly || a_leaf.bound.fRadius > a_policy.minOccluderRadius;
+		}
+
 		[[nodiscard]] bool NeedsPoll(const Leaf& a_leaf) noexcept
 		{
 			const auto reason = a_leaf.outcome.fallback;
@@ -304,10 +313,13 @@ namespace cs::engine
 		public:
 			void Sync(const OccluderPolicy& a_policy)
 			{
+				const auto frame = cs::render::profiling::FrameSequence();
+				const bool policyChanged = _policy != a_policy;
+				if (frame == _frame && !policyChanged)
+					return;
 				const ScopedCaptureTimer timer{ GetCaptureTimings().sync };
-				// The cut below the grid follows the grid, so it is applied at cull.
-				_policy = { .minOccluderRadius = a_policy.minOccluderRadius, .belowGridMargin = a_policy.belowGridMargin };
-				_frame = cs::render::profiling::FrameSequence();
+				_policy = a_policy;
+				_frame = frame;
 				RetryReleases();
 
 				std::vector<QueuedEvent> events = std::exchange(_deferred, {});
@@ -316,7 +328,7 @@ namespace cs::engine
 					events.insert(events.end(), g_queue.begin(), g_queue.end());
 					g_queue.clear();
 				}
-				if (g_rebuild.exchange(false, std::memory_order_relaxed)) {
+				if (g_rebuild.exchange(false, std::memory_order_relaxed) || policyChanged) {
 					Rebuild();
 					// Moves whose 3D has not followed yet still need their walk.
 					std::erase_if(events, [&](const QueuedEvent& a_event) { return a_event.event != Event::kMove || a_event.frame < _frame; });
@@ -339,6 +351,7 @@ namespace cs::engine
 				_coverageDirty = false;
 				_deferred.clear();
 				_suspects.clear();
+				_frame = kNeverSynced;
 				RetryReleases();
 				Publish();
 			}
@@ -358,19 +371,21 @@ namespace cs::engine
 			void Feed(const OrthoFrustum& a_frustum, const OccluderPolicy& a_policy, const std::function<void(RE::BSGeometry&)>& a_feed) const
 			{
 				// The pass hook would reject leaves below the grid only after the cull.
-				for (auto* geometry : _lists[static_cast<std::size_t>(List::kFed)]) {
-					const auto& bound = geometry->worldBound;
-					if (!a_policy.BelowGrid(bound) && !BoundOutside(a_frustum, bound))
-						a_feed(*geometry);
+				for (const auto* leaf : _lists[static_cast<std::size_t>(List::kFed)]) {
+					const auto& bound = leaf->geometry->worldBound;
+					if (HeldUnder(*leaf, a_policy) && !a_policy.BelowGrid(bound) && !BoundOutside(a_frustum, bound))
+						a_feed(*leaf->geometry);
 				}
 			}
 
-			void Draw(const OrthoFrustum& a_frustum, const OccluderPolicy& a_policy, ID3D11DepthStencilView* a_target, std::uint32_t a_extent)
+			void Draw(const OccluderDraw& a_draw)
 			{
 				const auto groups = _alphaGroups.Active();
 				GetBatchStats().alphaGroups.store(static_cast<std::uint32_t>(groups.size()), std::memory_order_relaxed);
-				DrawOccluderBatch(a_target, a_extent, a_frustum, a_policy.GridCut(), _table, groups);
+				DrawOccluderBatch(a_draw, _table, groups);
 			}
+
+			[[nodiscard]] std::uint64_t Revision() const noexcept { return _revision; }
 
 			// A mismatch persists over checks whose frustum held it, not consecutive ones.
 			void Check(
@@ -389,6 +404,10 @@ namespace cs::engine
 					// A negative radius keeps only spheres well inside every plane.
 					return !SphereOutside(a_frustum, { a_bound.center.x, a_bound.center.y, a_bound.center.z }, -(a_bound.fRadius + 1.0f));
 				};
+				const auto held = [&](const RE::BSGeometry* a_geometry) {
+					const auto leaf = _leaves.find(a_geometry);
+					return leaf != _leaves.end() && HeldUnder(leaf->second, a_policy);
+				};
 				SuspectMap found;
 				const auto note = [&](const RE::BSGeometry* a_geometry, const RE::NiBound& a_bound, bool a_missing) {
 					const auto seen = _suspects.find(a_geometry);
@@ -397,6 +416,8 @@ namespace cs::engine
 
 				std::uint32_t fedMissing = 0;
 				for (const auto& [geometry, leaf] : _leaves) {
+					if (!HeldUnder(leaf, a_policy))
+						continue;
 					const bool drawn = reached.contains(geometry);
 					if (drawn && !Resident(leaf) && !fed.contains(geometry) && fedMissing++ < kMismatchLog)
 						L->warn("occluder scene fed missing: '{}' ref={:08X} cell={:08X}", geometry->name.c_str(), leaf.ref, leaf.cell);
@@ -406,7 +427,7 @@ namespace cs::engine
 				}
 				std::uint32_t outside = 0;
 				for (const auto& geometry : a_reached) {
-					if (_leaves.contains(geometry.get()))
+					if (held(geometry.get()))
 						continue;
 					if (!CellRootAbove(*geometry))
 						++outside;
@@ -424,7 +445,7 @@ namespace cs::engine
 				}
 				// An unseen suspect stays until a check containing its bound clears it.
 				for (const auto& [geometry, suspect] : _suspects) {
-					const bool resolved = suspect.missing == _leaves.contains(geometry);
+					const bool resolved = suspect.missing == held(geometry);
 					if (!found.contains(geometry) && !resolved && !inside(suspect.bound))
 						found.emplace(geometry, suspect);
 				}
@@ -600,8 +621,10 @@ namespace cs::engine
 					return;
 				auto [entry, added] = _leaves.try_emplace(&a_geometry);
 				auto& leaf = entry->second;
-				if (added)
+				if (added) {
 					leaf.geometry.reset(&a_geometry);
+					++_revision;
+				}
 				if (a_owner.ref && (added || leaf.ref != a_owner.ref))
 					_byRef[a_owner.ref].push_back(&a_geometry);
 				if (added || leaf.cell != a_owner.cell)
@@ -615,19 +638,24 @@ namespace cs::engine
 			// Moves a leaf to its verdict; a record keeps its slot while it can.
 			void Settle(Leaf& a_leaf, const OccluderVerdict& a_verdict)
 			{
-				a_leaf.bound = a_leaf.geometry->worldBound;
+				const auto bound = std::exchange(a_leaf.bound, a_leaf.geometry->worldBound);
 				const auto& outcome = a_verdict.batch;
 				const bool keep = Resident(a_leaf) && a_verdict.kind == OccluderVerdictKind::kRecord && outcome.instances == a_leaf.outcome.instances &&
 				                  outcome.batchClass == a_leaf.outcome.batchClass && outcome.twoSided == a_leaf.outcome.twoSided &&
 				                  (!outcome.alpha || outcome.alpha->key == a_leaf.outcome.alpha->key);
 				if (keep) {
-					const auto instanceBase = a_leaf.outcome.record.instanceBase;
-					a_leaf.outcome = outcome;
-					a_leaf.outcome.record.instanceBase = instanceBase;
+					const auto previous = std::exchange(a_leaf.outcome, outcome);
+					a_leaf.outcome.record.instanceBase = previous.record.instanceBase;
+					// Re-walks settle every leaf again; most records come back the same.
+					if (a_leaf.outcome.record == previous.record && a_leaf.outcome.alpha == previous.alpha &&
+						a_leaf.bound.center == bound.center && a_leaf.bound.fRadius == bound.fRadius)
+						return;
+					++_revision;
 					if (a_leaf.outcome.alpha)
 						_alphaGroups.Grow(a_leaf.group, a_leaf.bound);
 					_table.Write(a_leaf.slot, a_leaf.outcome.record, AlphaRecordOf(a_leaf), a_leaf.bound);
 				} else {
+					const bool wasResident = Resident(a_leaf);
 					Uninstall(a_leaf);
 					Count(a_leaf, -1);
 					a_leaf.kind = a_verdict.kind;
@@ -637,6 +665,8 @@ namespace cs::engine
 						a_leaf.outcome.fallback = BatchFallback::kPoolFull;
 					}
 					Count(a_leaf, 1);
+					if (wasResident || Resident(a_leaf))
+						++_revision;
 				}
 				Link(a_leaf, List::kFed, !Resident(a_leaf));
 				Link(a_leaf, List::kPending, NeedsPoll(a_leaf));
@@ -701,12 +731,12 @@ namespace cs::engine
 					return;
 				if (a_listed) {
 					position = static_cast<std::uint32_t>(items.size());
-					items.push_back(a_leaf.geometry.get());
+					items.push_back(&a_leaf);
 					return;
 				}
 				if (position != items.size() - 1) {
 					items[position] = items.back();
-					_leaves.at(items[position]).listed[static_cast<std::size_t>(a_list)] = position;
+					items[position]->listed[static_cast<std::size_t>(a_list)] = position;
 				}
 				items.pop_back();
 				position = kUnlisted;
@@ -715,6 +745,7 @@ namespace cs::engine
 			LeafMap::iterator Drop(LeafMap::iterator a_leaf)
 			{
 				auto& leaf = a_leaf->second;
+				++_revision;
 				Uninstall(leaf);
 				Link(leaf, List::kFed, false);
 				Link(leaf, List::kPending, false);
@@ -746,13 +777,12 @@ namespace cs::engine
 				if (_lists[static_cast<std::size_t>(List::kPending)].empty())
 					return;
 				const auto polled = _lists[static_cast<std::size_t>(List::kPending)];
-				for (auto* geometry : polled) {
-					const auto leaf = _leaves.find(geometry);
-					const auto verdict = ClassifyLeaf(*geometry, _policy);
+				for (auto* leaf : polled) {
+					const auto verdict = ClassifyLeaf(*leaf->geometry, _policy);
 					if (verdict.kind == OccluderVerdictKind::kReject)
-						Drop(leaf);
+						Drop(_leaves.find(leaf->geometry.get()));
 					else
-						Settle(leaf->second, verdict);
+						Settle(*leaf, verdict);
 				}
 			}
 
@@ -808,7 +838,7 @@ namespace cs::engine
 			std::unordered_map<const RE::NiAVObject*, RE::TESFormID> _cellRoots;
 			std::unordered_set<const RE::NiAVObject*> _cellAncestors;
 			bool _coverageDirty = true;
-			std::array<std::vector<RE::BSGeometry*>, static_cast<std::size_t>(List::kCount)> _lists;
+			std::array<std::vector<Leaf*>, static_cast<std::size_t>(List::kCount)> _lists;
 			std::array<std::uint32_t, static_cast<std::size_t>(OccluderVerdictKind::kEngineOnly) + 1> _kinds{};
 			std::array<std::uint32_t, static_cast<std::size_t>(BatchFallback::kCount)> _fallbacks{};
 			std::vector<RE::NiPointer<RE::NiRefObject>> _releases;
@@ -817,8 +847,9 @@ namespace cs::engine
 			OccluderRecordTable _table;
 			AlphaGroups _alphaGroups;
 			OccluderPolicy _policy;
-			std::uint64_t _frame = 0;
+			std::uint64_t _frame = kNeverSynced;
 			std::uint64_t _stamp = 0;
+			std::uint64_t _revision = 0;
 		};
 
 		// Never destroyed: releasing held objects at exit would touch a dead engine.
@@ -827,20 +858,39 @@ namespace cs::engine
 			static auto* scene = new Scene;
 			return *scene;
 		}
+
+		// The policy that holds every consumer's leaves; none without a consumer.
+		[[nodiscard]] std::optional<OccluderPolicy> LoosestPolicy() noexcept
+		{
+			std::optional<OccluderPolicy> loosest;
+			for (const auto& request : g_requests) {
+				if (!request)
+					continue;
+				// The grid moves between draws, so its cut applies at draw and feed.
+				if (!loosest)
+					loosest = { .minOccluderRadius = request->minOccluderRadius, .belowGridMargin = request->belowGridMargin };
+				loosest->minOccluderRadius = std::min(loosest->minOccluderRadius, request->minOccluderRadius);
+				loosest->belowGridMargin = std::max(loosest->belowGridMargin, request->belowGridMargin);
+			}
+			return loosest;
+		}
 	}
 
 	std::vector<HookInstall> InstallOccluderSceneHooks()
 	{
-		std::vector<HookInstall> installs{
-			InstallDetourHook<Set3DVerySimple_Hook>(RE::ID::TESObjectREFR::Set3DVerySimple, "TESObjectREFR::Set3DVerySimple"),
-			InstallDetourHook<PerformCellNodeAttach_Hook>(RE::ID::TESObjectCELL::PerformCellNodeAttach, "TESObjectCELL::PerformCellNodeAttach"),
-			InstallDetourHook<SetTransform_Hook<LocationTag>>(RE::ID::TESObjectREFR::SetLocationOnReference, "TESObjectREFR::SetLocationOnReference"),
-			InstallDetourHook<SetTransform_Hook<AngleTag>>(RE::ID::TESObjectREFR::SetAngleOnReference, "TESObjectREFR::SetAngleOnReference")
-		};
-		for (auto& install : installs)
-			install.required = false;
-		g_hooked.store(std::ranges::all_of(installs, &HookInstall::installed), std::memory_order_release);
-		return installs;
+		static const auto installed = [] {
+			std::vector<HookInstall> installs{
+				InstallDetourHook<Set3DVerySimple_Hook>(RE::ID::TESObjectREFR::Set3DVerySimple, "TESObjectREFR::Set3DVerySimple"),
+				InstallDetourHook<PerformCellNodeAttach_Hook>(RE::ID::TESObjectCELL::PerformCellNodeAttach, "TESObjectCELL::PerformCellNodeAttach"),
+				InstallDetourHook<SetTransform_Hook<LocationTag>>(RE::ID::TESObjectREFR::SetLocationOnReference, "TESObjectREFR::SetLocationOnReference"),
+				InstallDetourHook<SetTransform_Hook<AngleTag>>(RE::ID::TESObjectREFR::SetAngleOnReference, "TESObjectREFR::SetAngleOnReference")
+			};
+			for (auto& install : installs)
+				install.required = false;
+			g_hooked.store(std::ranges::all_of(installs, &HookInstall::installed), std::memory_order_release);
+			return installs;
+		}();
+		return installed;
 	}
 
 	void RegisterOccluderSceneSinks()
@@ -860,16 +910,20 @@ namespace cs::engine
 		return g_enabled.load(std::memory_order_acquire);
 	}
 
-	void SyncOccluderScene(const OccluderPolicy& a_policy)
+	void RequestOccluderScene(OccluderConsumer a_consumer, const OccluderPolicy& a_policy)
 	{
+		g_requests[static_cast<std::size_t>(a_consumer)] = a_policy;
 		if (!g_hooked.load(std::memory_order_acquire) || !g_sinked.load(std::memory_order_acquire) || !OccluderBatchReady())
 			return;
 		g_enabled.store(true, std::memory_order_release);
-		GetScene().Sync(a_policy);
+		GetScene().Sync(*LoosestPolicy());
 	}
 
-	void ClearOccluderScene()
+	void DropOccluderScene(OccluderConsumer a_consumer)
 	{
+		g_requests[static_cast<std::size_t>(a_consumer)].reset();
+		if (LoosestPolicy())
+			return;
 		if (!g_enabled.exchange(false, std::memory_order_acq_rel)) {
 			GetScene().RetryReleases();
 			return;
@@ -880,6 +934,11 @@ namespace cs::engine
 		}
 		g_rebuild.store(true, std::memory_order_relaxed);
 		GetScene().Clear();
+	}
+
+	std::uint64_t OccluderSceneRevision() noexcept
+	{
+		return GetScene().Revision();
 	}
 
 	void RequestOccluderSceneRebuild() noexcept
@@ -897,13 +956,9 @@ namespace cs::engine
 		return GetScene().CoverageOf(a_node);
 	}
 
-	void DrawOccluderScene(
-		const OrthoFrustum& a_frustum,
-		const OccluderPolicy& a_policy,
-		ID3D11DepthStencilView* a_target,
-		std::uint32_t a_extent)
+	void DrawOccluderScene(const OccluderDraw& a_draw)
 	{
-		GetScene().Draw(a_frustum, a_policy, a_target, a_extent);
+		GetScene().Draw(a_draw);
 	}
 
 	void CheckOccluderScene(

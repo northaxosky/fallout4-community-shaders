@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Render/Occlusion/OccluderBatch.h"
 #include "Render/Occlusion/OrthoFrustum.h"
 #include "Render/Occlusion/PrecipitationOcclusion.h"
 
@@ -8,8 +9,6 @@
 #include <functional>
 #include <span>
 #include <vector>
-
-struct ID3D11DepthStencilView;
 
 namespace RE
 {
@@ -20,7 +19,13 @@ namespace cs::engine
 {
 	// Attached cells' occluders, kept by engine events; render thread.
 
-	// Load: detours the reference parent, 3D and transform setters.
+	enum class OccluderConsumer : std::uint8_t
+	{
+		kSkylighting,
+		kCount
+	};
+
+	// Load: detours the reference parent, 3D and transform setters once.
 	[[nodiscard]] std::vector<HookInstall> InstallOccluderSceneHooks();
 
 	// Data loaded: sinks cell attach and detach.
@@ -29,11 +34,14 @@ namespace cs::engine
 	// Whether the scene runs and follows every change.
 	[[nodiscard]] bool OccluderSceneActive() noexcept;
 
-	// Each frame the batch may capture: applies events; ignores the grid cut.
-	void SyncOccluderScene(const OccluderPolicy& a_policy);
+	// Render thread, each frame a consumer draws: syncs once; ignores the grid cut.
+	void RequestOccluderScene(OccluderConsumer a_consumer, const OccluderPolicy& a_policy);
 
-	// While the batch cannot capture: drops every leaf; the next sync rebuilds.
-	void ClearOccluderScene();
+	// While a consumer cannot draw; the last one out drops every leaf.
+	void DropOccluderScene(OccluderConsumer a_consumer);
+
+	// Render thread: advances when the held set or a held record changes.
+	[[nodiscard]] std::uint64_t OccluderSceneRevision() noexcept;
 
 	// Any thread: the next sync re-walks every attached cell.
 	void RequestOccluderSceneRebuild() noexcept;
@@ -54,12 +62,8 @@ namespace cs::engine
 	// Walk thread, in a batch capture: how the scene covers a scene-graph node.
 	[[nodiscard]] OccluderSceneCoverage OccluderSceneCoverageOf(const RE::NiAVObject& a_node);
 
-	// After the engine's pass: culls the records on the GPU and draws them.
-	void DrawOccluderScene(
-		const OrthoFrustum& a_frustum,
-		const OccluderPolicy& a_policy,
-		ID3D11DepthStencilView* a_target,
-		std::uint32_t a_extent);
+	// Render thread, after a request: culls the records on the GPU and draws them.
+	void DrawOccluderScene(const OccluderDraw& a_draw);
 
 	// Validation: diffs the scene against the stock and batch sets; logs both.
 	void CheckOccluderScene(
