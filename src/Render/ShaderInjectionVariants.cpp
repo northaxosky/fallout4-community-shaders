@@ -199,7 +199,8 @@ namespace cs::engine
 			request.entryPoint = effective->entryPoint;
 			request.profile = effective->profile;
 			request.stage = descriptor.stage;
-			request.target = descriptor.target;
+			request.familyId =
+				static_cast<std::uint32_t>(descriptor.target);
 			request.descriptor = descriptor.descriptor;
 			request.owner =
 				!descriptor.nativeClassName.empty() ?

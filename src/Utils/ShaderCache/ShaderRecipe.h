@@ -40,8 +40,6 @@ namespace cs::shader_cache
 		kUnoptimized
 	};
 
-	void SkipOptimization(ShaderRecipe& a_recipe) noexcept;
-
 	// RenderDoc sets this in Load(), before any compile.
 	void SetDebugCompile(DebugCompile a_mode) noexcept;
 	// Flags and defines are digested, so debug and optimized caches stay apart.
