@@ -14,6 +14,6 @@ namespace cs::features::hdr_display
 
 	// Null when the window's monitor cannot be matched to a display path.
 	[[nodiscard]] std::optional<DisplayCapability> QueryDisplayCapability(HWND a_window);
-	// The peak brightness Windows reports for the window's monitor.
+	// Null when the display reports no plausible peak.
 	[[nodiscard]] std::optional<float> QueryDisplayPeakNits(HWND a_window);
 }

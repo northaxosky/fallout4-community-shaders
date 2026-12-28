@@ -32,7 +32,7 @@ namespace cs::render::profiling
 	}
 	// Any thread; the one GPU-query gate. Call each frame timings are read.
 	void KeepActive(std::uint32_t a_frames = 2) noexcept;
-	// Same for the per-shader draw timings, which hook every draw.
+	// Render thread; keeps per-shader draw timings, which hook every draw.
 	void KeepShaderTimings(std::uint32_t a_frames = 2) noexcept;
 	// Nested passes pause their parent, so every row is self time.
 	bool BeginPass(std::string_view a_name);

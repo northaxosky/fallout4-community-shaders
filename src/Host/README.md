@@ -22,7 +22,7 @@ descriptors before any page that references their stable IDs:
 - the managed Performance Overlay and Shader Compilation Overlay pages;
 - the Clear Shader Cache action;
 - frame and page-activity observers;
-- contextual Performance Overlay, RenderDoc, and log-dump hotkeys.
+- the custom shaders toggle and contextual Performance Overlay, RenderDoc, and log-dump hotkeys.
 
 The host-ready state remains authoritative for render services. The final D3D11-facing swapchain
 is attached from `D3D11Bootstrap` after any upscaling proxy has replaced the native chain. A busy
@@ -45,7 +45,7 @@ Only categories referenced by pages are registered. The client explicitly reques
 and Lighting requests `sun-horizon` without changing its label or ID. Other categories retain
 host-inferred defaults, including the gear icon for General.
 
-Folder actions pass the absolute UTF-8 path of the configuration or cache identity file to
+Folder actions pass the absolute UTF-8 path of the configuration, log or cache identity file to
 `Client::OpenExternal` with `DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT`. The host resolves that
 existing file's physical backing location through MO2/USVFS before opening its containing folder;
 Community Shaders neither resolves the backing path nor launches Explorer itself. Configuration
