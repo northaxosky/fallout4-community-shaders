@@ -244,7 +244,7 @@ namespace
 
 		const auto profile = toml::parse("__enabled = true\nEnvIBLScale = 0.5\n");
 		CHECK(edited.Set("0x2A~DLCCoast.esm", &profile, error));
-		const auto invalid = toml::parse("DALCMode = 1\n");
+		const auto invalid = toml::parse("DisableInLoadingScreen = false\n");
 		CHECK(!edited.Set("0x2a~dlccoast.esm", &invalid, error));
 		const auto disabled = toml::parse("__enabled = false\nSkyIBLScale = 3.0\n");
 		CHECK(edited.Set("0x1~fallout4.esm", &disabled, error));

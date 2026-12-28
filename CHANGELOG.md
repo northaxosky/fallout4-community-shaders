@@ -6,6 +6,7 @@
 - CS Editor: weather changes ease in and out, and Weather Transition Length makes them up to 10 times shorter or longer.
 - CS Editor: the sky, sun and shadows follow the Game Time slider while you drag it.
 - Sky Sync: Override Sky North turns the sky, the sun's path and its shadows to a heading you choose.
+- IBL: weather profiles can also set DALC Mode, both distance fallback options and Preserve Fog Luminance.
 - Screen Space Shadows: nearby lamps, candles and fires cast small contact shadows. Needs Light Limit Fix; the menu has a switch and a strength slider.
 - TruePBR: new feature ported from Skyrim CS. Meshes, landscape, decals, grass, hair and item previews take physically based materials from PBR BGSM files, with parallax, clear coat, fuzz, subsurface, foliage and glints; the menu edits them live and saves them.
 - Dynamic Cubemaps: water reflections bend half as much with the waves, as in Skyrim CS, so shoreline reflections hold together better.

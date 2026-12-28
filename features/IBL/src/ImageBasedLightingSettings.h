@@ -27,9 +27,10 @@ namespace cs::features::image_based_lighting
 		bool DisableInLoadingScreen = true;
 	};
 
-	inline constexpr std::array<std::string_view, 7> kWeatherVariables{
+	inline constexpr std::array<std::string_view, 11> kWeatherVariables{
 		"EnableIBL", "EnvIBLScale", "SkyIBLScale", "EnvIBLSaturation",
-		"SkyIBLSaturation", "DALCAmount", "FogAmount"
+		"SkyIBLSaturation", "DALCAmount", "DALCMode", "EnableReflectionFallback",
+		"ReflectionFallbackDistance", "FogAmount", "PreserveFogLuminance"
 	};
 
 	inline constexpr settings::Schema kSchema{
