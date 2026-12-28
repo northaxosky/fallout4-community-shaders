@@ -206,22 +206,19 @@ namespace cs::features
 
 	void SkySync::OnSkyUpdateColors(RE::Sky* a_sky)
 	{
-		if (!IsEnabled() || !_active || !a_sky) {
-			_directionalFlashActive = false;
+		if (!IsEnabled() || !_active || !a_sky)
 			return;
-		}
 
 		ApplyMoonlightColors(*a_sky);
 
 		const float lightFactor = GetLightFactor(_settings.DimSunlightUnderHorizon);
 		auto& dirLight = a_sky->skyColor[RE::TESWeather::kSunlight];
-		// Lightning strikes overhead, so only the light under the flash dims
+		// The flash is not the caster's light, so the light factor skips it
 		const float flash = GetDirectionalFlash(*a_sky);
 		const RE::NiColor flashLight{ std::min(flash, dirLight.r), std::min(flash, dirLight.g), std::min(flash, dirLight.b) };
 		dirLight = { (dirLight.r - flashLight.r) * lightFactor + flashLight.r,
 			(dirLight.g - flashLight.g) * lightFactor + flashLight.g,
 			(dirLight.b - flashLight.b) * lightFactor + flashLight.b };
-		_directionalFlashActive = flashLight.r > 0.0f || flashLight.g > 0.0f || flashLight.b > 0.0f;
 	}
 
 	bool SkySync::CanRebuildNightColors(const RE::Sky& a_sky) const
@@ -380,7 +377,7 @@ namespace cs::features
 		_lastGameHour = hour;
 
 		const bool transitionCompleted = std::exchange(_immediateTransitionReady, false);
-		const FadeContext context{ _sunBelowHorizon, _directionalFlashActive, _settings.MinShadowElevation };
+		const FadeContext context{ _sunBelowHorizon, _settings.MinShadowElevation };
 		const bool wasTransitioning = _shadowFader.transitioning;
 		const Caster previousTarget = _shadowFader.target;
 		_shadowFader.Update(*a_sky, context, directions, intensities, _settings.ShadowTransitionDuration, fadeAdvance, transitionCompleted || resetTransition);
@@ -761,11 +758,8 @@ namespace cs::features
 
 	void SkySync::ShadowFader::SetLighting(const RE::Sky& a_sky, const FadeContext& a_context, RE::NiPoint3 a_dir)
 	{
-		// Lightning strikes from overhead: hold the light there for the whole visible flash, not just while it outshines the caster
-		if (a_context.directionalFlashActive)
-			a_dir = kZenithDirection;
-		else
-			ClampDirection(a_dir, a_context.minShadowElevation);
+		// FO4: lightning keeps the caster's direction, so shadows hold still.
+		ClampDirection(a_dir, a_context.minShadowElevation);
 		engine::SetSunLightDirection(a_sky, a_dir);
 	}
 
