@@ -102,8 +102,9 @@ main menu's Continue, Load, and New Game queued behind its own spinner. Escape, 
 (console `load`, autoload mods) proceed with stock shaders. Quitting stops pending compiles. The
 window is centered with the ABI 2.2 `SCREEN_POSITION` anchor; older hosts do not show it.
 
-Performance Overlay offset and size are author defaults. DearModdingUI persists the user's
-arrangement in its `imgui.ini`; Reset Layout discards it and reapplies the defaults.
+Performance Overlay's offset is an author default, and its size follows the drawn content.
+DearModdingUI persists the user's arrangement in its `imgui.ini`; Reset Layout discards it and
+reapplies the defaults.
 The host applies content scaling exactly once.
 Overlay sampling runs from the frame observer rather than depending on a visible settings page.
 `render::FrameBoundary` (the `Main::OnIdle -> Main::Swap` call) owns the `render::FrameDispatcher`

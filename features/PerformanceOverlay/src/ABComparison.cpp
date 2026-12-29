@@ -536,7 +536,7 @@ namespace cs::features::performance_overlay
 		if (!summary)
 			return;
 		if (_scripted && summary->comparable) {
-			dmui::ui::Text("%s minus %s per frame: %s (%.2f ms / %.1f FPS %s, %.2f ms / %.1f FPS %s)",
+			dmui::ui::TextWrapped("%s minus %s per frame: %s (%.2f ms / %.1f FPS %s, %.2f ms / %.1f FPS %s)",
 				_labelB.c_str(), _labelA.c_str(), DescribeDelta(*summary).c_str(),
 				summary->meanB, summary->fpsB, _labelB.c_str(), summary->meanA, summary->fpsA, _labelA.c_str());
 		}

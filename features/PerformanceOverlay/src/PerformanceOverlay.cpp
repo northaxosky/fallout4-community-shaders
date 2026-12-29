@@ -185,7 +185,6 @@ namespace cs::features
 		const float deviation = std::sqrt(variance / static_cast<float>(samples.size()));
 		const float spread = std::clamp(deviation * Settings::kGraphSpreadMultiplier,
 			Settings::kGraphMinSpread, Settings::kGraphMaxSpread);
-		_graphMin += Settings::kSmoothingFactor * (std::max(0.0f, _averageMs - spread) - _graphMin);
 		_graphMax += Settings::kSmoothingFactor * (_averageMs + spread - _graphMax);
 		if (_frameGeneration) {
 			_postHistory.Push(_frameMs / _postMultiplier);
@@ -196,10 +195,6 @@ namespace cs::features
 		} else {
 			_displayMs = _frameMs;
 			_displayFps = _fps;
-		}
-		if (_frameGeneration) {
-			_postDisplayMs = _displayMs / _postMultiplier;
-			_postDisplayFps = _displayFps * _postMultiplier;
 		}
 		// Avg and 1% low sort the whole window, so they refresh on an interval.
 		_updateTimer += delta;
@@ -243,8 +238,7 @@ namespace cs::features
 		_smoothFrameWeight = 0.0;
 		_windowFrameMs.clear();
 		_windowSumMs = 0.0;
-		_windowAvgMs = 0.0f;
-		_windowP99Ms = 0.0f;
+		_windowAvgMs = _windowP99Ms = _windowFastestMs = _windowSlowestMs = 0.0f;
 	}
 
 	void PerformanceOverlay::AccumulateFrameStats()
@@ -271,8 +265,7 @@ namespace cs::features
 	void PerformanceOverlay::UpdateFrameStats()
 	{
 		if (_windowFrameMs.empty() || _windowSumMs < Settings::kStatsMinSeconds * 1000.0) {
-			_windowAvgMs = 0.0f;
-			_windowP99Ms = 0.0f;
+			_windowAvgMs = _windowP99Ms = _windowFastestMs = _windowSlowestMs = 0.0f;
 			return;
 		}
 		_windowAvgMs = static_cast<float>(_windowSumMs / static_cast<double>(_windowFrameMs.size()));
@@ -281,6 +274,9 @@ namespace cs::features
 		const auto index = static_cast<std::size_t>(0.99 * static_cast<double>(sorted.size() - 1));
 		std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(index), sorted.end());
 		_windowP99Ms = sorted[index];
+		const auto [fastest, slowest] = std::ranges::minmax(_windowFrameMs);
+		_windowFastestMs = fastest;
+		_windowSlowestMs = slowest;
 	}
 
 	void PerformanceOverlay::TickHostFrame(std::uint64_t a_used, std::uint64_t a_budget)
@@ -349,40 +345,38 @@ namespace cs::features
 		return rows;
 	}
 
-	void PerformanceOverlay::DrawGraph(const char* a_id, const char* a_overlay, const CircularBuffer<float>& a_history, dmui::ui::Vec4 DMUI_ThemeColors::* a_role)
+	performance_overlay::OverlayMetrics PerformanceOverlay::CollectMetrics() const
 	{
-		const auto theme = dmui::ui::GetThemeColors();
-		const std::array references{
-			DMUI_PlotReferenceLine{ 1000.0f / 30.0f, theme.error },
-			DMUI_PlotReferenceLine{ 1000.0f / 60.0f, theme.warning },
-			DMUI_PlotReferenceLine{ 1000.0f / 120.0f, theme.success }
+		float calls{};
+		if (settings.ShowDrawCalls) {
+			for (const auto& timing : render::profiling::GetShaderTimings())
+				calls += timing.calls;
+		}
+		return {
+			.fps = _displayFps,
+			.frameMs = _displayMs,
+			.averageMs = _windowAvgMs,
+			.p99Ms = _windowP99Ms,
+			.fastestMs = _windowFastestMs,
+			.slowestMs = _windowSlowestMs,
+			.graphMaxMs = _graphMax,
+			.frameGeneration = _frameGeneration,
+			.postMeasured = _postMeasured,
+			.postMultiplier = _frameGeneration ? _postMultiplier : 1.0f,
+			.vramUsed = _vramUsed,
+			.vramBudget = _vramBudget,
+			.drawCalls = calls,
+			.history = _history,
+			.postHistory = _postHistory
 		};
-		const auto samples = a_history.GetData();
-		dmui::ui::PushStyleColor(dmui::ui::Color::kPlotLines, theme.*a_role);
-		dmui::ui::PlotAnnotated(a_id,
-			{ .samples = samples.data(),
-				.sampleCount = static_cast<std::uint32_t>(samples.size()),
-				.sampleOffset = static_cast<std::uint32_t>(a_history.GetHeadIdx()),
-				.scaleMinimum = _graphMin,
-				// The host rejects an empty scale range.
-				.scaleMaximum = std::max(_graphMax, _graphMin + 0.001f),
-				.size = { OverlayContentWidth(), 50.0f * Util::GetUIScale() * settings.TextSize },
-				.overlayText = a_overlay,
-				.referenceLines = references.data(),
-				.referenceLineCount = static_cast<std::uint32_t>(references.size()) });
-		dmui::ui::PopStyleColor();
-		ui::Tooltip("Reference lines: 30 FPS = 33.3 ms, 60 FPS = 16.7 ms, 120 FPS = 8.3 ms");
-	}
-
-	float PerformanceOverlay::OverlayContentWidth() noexcept
-	{
-		return dmui::ui::GetContentRegionAvail().x * 0.9f;
 	}
 
 	void PerformanceOverlay::DrawDrawCalls(const std::vector<DrawCallRow>& a_rows)
 	{
 		auto rows = a_rows;
-		if (!dmui::ui::BeginTable("ShaderTimings", 4, dmui::ui::TableFlags::kSortable))
+		if (!dmui::ui::BeginTable("ShaderTimings", 4,
+				dmui::ui::TableFlags::kSortable | dmui::ui::TableFlags::kRowBg | dmui::ui::TableFlags::kBordersOuterH |
+					dmui::ui::TableFlags::kSizingStretchProp | dmui::ui::TableFlags::kPadOuterX))
 			return;
 		const char* labels[]{ "Shader Type", "Draw Calls", "Frame Time", "Cost/Call" };
 		const auto sort = SortHeaders(labels, 2);
@@ -421,37 +415,38 @@ namespace cs::features
 	{
 		if (!IsOverlayActive())
 			return;
-		if (settings.ShowFPS) {
-			dmui::ui::Text("%s %.1f FPS (%.2f ms)", _frameGeneration ? "[Pre-FG]" : "[Engine]", _displayFps, _displayMs);
-			if (_windowAvgMs > 0.0f)
-				dmui::ui::Text("Avg: %.1f FPS | 1%% Low: %.1f FPS", Util::CalcFPS(_windowAvgMs), Util::CalcFPS(_windowP99Ms));
-			if (settings.ShowPreFGFrameTimeGraph) {
-				const auto overlay = std::format("{}{:.2f} ms ({:.1f} FPS)", _frameGeneration ? "Pre-FG: " : "", _displayMs, _displayFps);
-				DrawGraph("##frametime", overlay.c_str(), _history, &DMUI_ThemeColors::success);
+		using performance_overlay::OverlayStyle;
+		performance_overlay::OverlayCanvas canvas{ settings, _overlaySize };
+		const auto metrics = CollectMetrics();
+		const auto passGraph = [&] {
+			canvas.Widgets([&] { ProfilingRenderer::RenderStatistics(ProfilingRenderer::Surface::kOverlay, settings.HiddenProfilerGroups); });
+		};
+		if (settings.Style == OverlayStyle::kClassic) {
+			// A fixed width that every section fills, so numbers never resize it.
+			const bool tables = settings.ShowDrawCalls || settings.ShowCSPasses;
+			const float width = tables ? Settings::kClassicTableWidth : Settings::kClassicWidth;
+			canvas.Widen((_comparisonShown ? Settings::kComparisonWidth : width) * canvas.Scale());
+			if (settings.ShowFPS)
+				performance_overlay::DrawClassicRates(canvas, metrics, settings);
+			if (settings.ShowDrawCalls) {
+				performance_overlay::DrawClassicHeading(canvas, "Draw Calls");
+				canvas.Widgets([&] { DrawDrawCalls(BuildRows(_displayMs)); });
 			}
-			if (_frameGeneration) {
-				dmui::ui::Text("[Post-FG %s, %.1fx] %.1f FPS (%.2f ms)", _postMeasured ? "measured" : "calculated", _postMultiplier, _postDisplayFps, _postDisplayMs);
-				if (settings.ShowPostFGFrameTimeGraph) {
-					const auto overlay = std::format("Post-FG: {:.2f} ms ({:.1f} FPS)", _postDisplayMs, _postDisplayFps);
-					DrawGraph("##postfgframetime", overlay.c_str(), _postHistory, &DMUI_ThemeColors::info);
-				}
+			if (settings.ShowCSPasses) {
+				performance_overlay::DrawClassicHeading(canvas, "Render Passes", performance_overlay::Milliseconds(render::profiling::GetProfiler().GetTotalTimeMs()));
+				passGraph();
 			}
+			if (settings.ShowVRAM)
+				performance_overlay::DrawClassicVRAM(canvas, metrics);
+		} else {
+			performance_overlay::DrawStyle(canvas, metrics, settings);
+			if (settings.Style == OverlayStyle::kAnalysis && settings.ShowCSPasses)
+				passGraph();
 		}
-		if (settings.ShowVRAM) {
-			if (_vramBudget) {
-				const float fraction = static_cast<float>(static_cast<double>(_vramUsed) / static_cast<double>(_vramBudget));
-				dmui::ui::Text("VRAM %.2f / %.2f GB (%.1f%%)",
-					_vramUsed / (1024.0 * 1024 * 1024), _vramBudget / (1024.0 * 1024 * 1024), fraction * 100.0f);
-				dmui::ui::ProgressBar(fraction, { OverlayContentWidth(), 0.0f }, "");
-			} else {
-				dmui::ui::TextDisabled("VRAM unavailable");
-			}
-		}
-		if (settings.ShowDrawCalls)
-			DrawDrawCalls(BuildRows(_displayMs));
-		if (settings.ShowCSPasses)
-			ProfilingRenderer::RenderStatistics(ProfilingRenderer::Surface::kOverlay, settings.HiddenProfilerGroups);
-		_comparison.DrawResults();
+		_comparisonShown = canvas.Widgets([&] { _comparison.DrawResults(); });
+		if (_comparisonShown)
+			canvas.Widen(Settings::kComparisonWidth * canvas.Scale());
+		_overlaySize = canvas.Finish();
 	}
 
 	void PerformanceOverlay::DrawGroupFilter(cs::settings::SettingsEdit& a_edit, Settings& a_draft)
@@ -517,6 +512,15 @@ namespace cs::features
 		if (_live.Draft().ShowInOverlay && _live.Draft().ShowCSPasses)
 			DrawGroupFilter(edit, field.Values());
 		if (_live.Draft().ShowInOverlay) {
+			if (const ui::Section section{ "overlay-style", "Style" }; section) {
+				using performance_overlay::OverlayStyle;
+				field.Choice(&Settings::Style, { .help = performance_overlay::StyleHint(_live.Draft().Style) });
+				if (_live.Draft().Style != OverlayStyle::kClassic) {
+					field(&Settings::TargetFPS, { .format = "%.0f", .flags = clamped });
+					field(&Settings::ColorCodeValues);
+					field(&Settings::HighlightStutters);
+				}
+			}
 			if (const ui::Section section{ "overlay-layout", "Appearance" }; section) {
 				field(&Settings::TextSize, { .format = "%.2f", .flags = clamped });
 				field(&Settings::BackgroundOpacity, { .format = "%.2f", .flags = clamped });
@@ -539,14 +543,15 @@ namespace cs::features
 		return {
 			.anchor = DMUI_OVERLAY_ANCHOR_FREE,
 			.offset = { 10.0f, 10.0f },
-			.size = { 0.0f, 0.0f },
-			.minimumSize = { 600.0f, 0.0f },
-			.maximumSize = { 1000.0f, 10000.0f },
+			.size = _overlaySize,
+			.minimumSize = { 0.0f, 0.0f },
+			.maximumSize = { 0.0f, 0.0f },
 			.opacity = settings.BackgroundOpacity,
 			.contentScale = settings.TextSize,
-			.backgroundVisible = settings.ShowBorder ? 1u : 0u,
-			.borderVisible = settings.ShowBorder ? 1u : 0u,
-			.allowArrangement = settings.ShowBorder ? 1u : 0u
+			// The canvas draws both in the style's own colors.
+			.backgroundVisible = 0u,
+			.borderVisible = 0u,
+			.allowArrangement = 1u
 		};
 	}
 
@@ -565,9 +570,8 @@ namespace cs::features
 		_comparison.SetInterval(0);
 		_history.Resize(600);
 		_postHistory.Resize(600);
-		_displayMs = _displayFps = _postDisplayMs = _postDisplayFps = 0.0f;
+		_displayMs = _displayFps = 0.0f;
 		ResetFrameStats();
-		_graphMin = 0.0f;
 		_graphMax = 50.0f;
 	}
 

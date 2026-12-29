@@ -2,6 +2,7 @@
 
 #include "ABComparison.h"
 #include "Feature.h"
+#include "OverlayStyles.h"
 #include "PerformanceOverlaySettings.h"
 #include "Utils/GraphSampleGate.h"
 #include <DearModdingUI/API.h>
@@ -54,8 +55,7 @@ namespace cs::features
 	private:
 		void DrawGroupFilter(cs::settings::SettingsEdit&, Settings& a_draft);
 		void DrawDrawCalls(const std::vector<DrawCallRow>&);
-		void DrawGraph(const char*, const char*, const CircularBuffer<float>&, dmui::ui::Vec4 DMUI_ThemeColors::*);
-		static float OverlayContentWidth() noexcept;
+		performance_overlay::OverlayMetrics CollectMetrics() const;
 		void UpdateGraphValues();
 		void AccumulateFrameGeneration(double a_decay);
 		void ResetFrameStats();
@@ -69,8 +69,8 @@ namespace cs::features
 		CircularBuffer<float> _history{ 600 }, _postHistory{ 600 };
 		LARGE_INTEGER _frequency{}, _lastFrame{}, _overlayFrequency{}, _lastUpdate{};
 		float _frameMs{}, _fps{}, _displayMs{}, _displayFps{};
-		float _postDisplayMs{}, _postDisplayFps{}, _updateTimer{};
-		float _graphMin{}, _graphMax = 50.0f;
+		float _updateTimer{};
+		float _graphMax = 50.0f;
 		float _averageMs{}, _refreshHz{};
 		// Both sums decay with wall time, so smoothing is frame-rate independent.
 		double _smoothTimeSumMs{}, _smoothFrameWeight{};
@@ -78,7 +78,11 @@ namespace cs::features
 		float _smoothPresentMs{};
 		std::deque<float> _windowFrameMs;
 		double _windowSumMs{};
-		float _windowAvgMs{}, _windowP99Ms{};
+		float _windowAvgMs{}, _windowP99Ms{}, _windowFastestMs{}, _windowSlowestMs{};
+		// Measured by the last draw; the host sizes the window from it.
+		dmui::ui::Vec2 _overlaySize{};
+		// Whether the last frame showed A/B results, which need more width.
+		bool _comparisonShown{};
 		bool _frameGeneration{}, _postMeasured{}, _postBaseline{};
 		float _postMultiplier = Settings::kFrameGenerationMultiplier;
 		std::uint64_t _presentedFrames{}, _dispatches{};
