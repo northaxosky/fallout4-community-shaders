@@ -1,8 +1,14 @@
 #include "FarClumps.h"
 
+#include "FarGrass.h"
 #include "Features/GrassOptimizations/GrassClump.h"
+#include "GrassWorker.h"
 #include "Log.h"
+#include "RE/B/BSLightingShaderMaterialBase.h"
+#include "RE/B/BSLightingShaderProperty.h"
+#include "RE/T/TESGrass.h"
 #include "Render/Annotation.h"
+#include "Render/EngineHeaps.h"
 
 #include <DirectXPackedVector.h>
 
@@ -10,7 +16,12 @@
 #include <array>
 #include <cstring>
 #include <exception>
+#include <format>
+#include <mutex>
+#include <optional>
+#include <ranges>
 #include <span>
+#include <string_view>
 #include <utility>
 
 namespace cs::features::grass_optimizations
@@ -25,6 +36,10 @@ namespace cs::features::grass_optimizations
 		constexpr std::uint32_t kMaxTextureSize = 256;
 		// Three halves, one pad half, then the texture coordinates.
 		constexpr std::uint32_t kHalfPositionBytes = 8;
+		// What the engine adds to a mesh's descriptor when it makes it grass.
+		constexpr std::uint64_t kInstancedDesc = 0x8000000000000080;
+		// The vertex attributes, without the precision and instance bits.
+		constexpr std::uint64_t kAttributes = 0x1FFull << 44;
 
 		using Half2 = std::array<std::uint16_t, 2>;
 		using Half3 = std::array<std::uint16_t, 3>;
@@ -125,6 +140,71 @@ namespace cs::features::grass_optimizations
 			}
 			return out;
 		}
+
+		// Engine grass type IDs by shape; empty while the engine holds the map.
+		[[nodiscard]] std::optional<std::unordered_map<const RE::BSMultiStreamInstanceTriShape*, std::uint32_t>> ReadGrassTypes(RE::BGSGrassManager& a_manager)
+		{
+			// Waiting could last as long as a model load.
+			const std::unique_lock lock{ a_manager.grassTypeLock, std::try_to_lock };
+			if (!lock)
+				return std::nullopt;
+			std::unordered_map<const RE::BSMultiStreamInstanceTriShape*, std::uint32_t> types;
+			for (const auto& [key, type] : a_manager.grassTypes)
+				types.emplace(type->shape, static_cast<std::uint32_t>(key));
+			return types;
+		}
+
+		[[nodiscard]] std::string FileStem(std::string_view a_path)
+		{
+			a_path.remove_prefix(a_path.find_last_of("\\/") + 1);
+			return std::string{ a_path.substr(0, a_path.rfind('.')) };
+		}
+
+		// Exporters leave rounding errors, so an exact match is too strict.
+		[[nodiscard]] bool IsIdentity(const RE::NiTransform& a_transform) noexcept
+		{
+			constexpr std::array points{ RE::NiPoint3{ 0.0f, 0.0f, 0.0f }, RE::NiPoint3{ 1.0f, 0.0f, 0.0f }, RE::NiPoint3{ 0.0f, 1.0f, 0.0f }, RE::NiPoint3{ 0.0f, 0.0f, 1.0f } };
+			return std::ranges::all_of(points, [&](const RE::NiPoint3& a_point) { return (a_transform * a_point).GetSquaredDistance(a_point) < 1e-6f; });
+		}
+
+		// Upstream's FindLODShape: false with a second mesh or a transform.
+		[[nodiscard]] bool FindShape(RE::NiAVObject* a_object, RE::BSTriShape*& a_shape)
+		{
+			if (!a_object)
+				return true;
+			if (!IsIdentity(a_object->local))
+				return false;
+			if (auto* shape = a_object->IsTriShape()) {
+				if (a_shape)
+					return false;
+				a_shape = shape;
+			} else if (auto* node = a_object->IsNode()) {
+				auto& children = node->GetChildren();
+				for (std::uint16_t i = 0; i < children.end_index(); ++i) {
+					if (!FindShape(children[i].get(), a_shape))
+						return false;
+				}
+			}
+			return true;
+		}
+
+		// Why the grass's draw cannot use this model; empty when it can.
+		[[nodiscard]] std::string_view FindFault(RE::NiNode* a_root, RE::BSTriShape*& a_shape, const RE::BSGraphics::VertexDesc& a_grass, const RE::NiTexture* a_diffuse)
+		{
+			if (!FindShape(a_root, a_shape) || !a_shape)
+				return "it needs exactly one mesh and no node or mesh transforms";
+			const auto* mesh = static_cast<const RE::BSGraphics::TriShape*>(a_shape->rendererData);
+			if (!mesh || !mesh->vertexBuffer || !mesh->indexBuffer || !a_shape->numTriangles)
+				return "it has no triangles";
+			if (a_grass.desc & ~mesh->vertexDesc.desc & kAttributes)
+				return "it lacks a vertex attribute that the grass mesh has";
+			// The draw keeps the grass's textures and alpha test.
+			const auto* property = netimmerse_cast<RE::BSLightingShaderProperty*>(a_shape->properties[1].get());
+			const auto* material = property ? static_cast<const RE::BSLightingShaderMaterialBase*>(property->material) : nullptr;
+			if (!material || material->diffuseTexture.get() != a_diffuse)
+				return "its diffuse texture is not the grass mesh's";
+			return {};
+		}
 	}
 
 	void FarClumps::Create(ID3D11Device* a_device)
@@ -132,34 +212,93 @@ namespace cs::features::grass_optimizations
 		_device.copy_from(a_device);
 		_worker.Start([] {
 			return [](const Job& a_job) {
-				try {
-					return Build(a_job);
-				} catch (const std::exception& error) {
-					L->error("Could not simplify a grass mesh: {}", error.what());
-					return Result{ .source = a_job.source, .vertices = {}, .indices = {} };
-				}
+				return std::visit([](const auto& a_work) {
+					try {
+						return Run(a_work);
+					} catch (const std::exception& error) {
+						L->error("Could not make a far grass mesh: {}", error.what());
+						return Result{ .source = a_work.source, .model = {}, .vertices = {}, .indices = {}, .bound = {} };
+					}
+				},
+					a_job);
 			};
 		});
 	}
 
-	void FarClumps::Update(ID3D11DeviceContext* a_context)
+	void FarClumps::Stop() noexcept
 	{
-		for (const auto& result : _worker.TakeResults()) {
+		_worker.Stop();
+		// Main thread, like the engine's own release of a grass model.
+		_entries.clear();
+	}
+
+	void FarClumps::TakeResults()
+	{
+		for (auto& result : _worker.TakeResults()) {
 			auto& entry = _entries.at(result.source);
+			if (entry.state == State::kLoading) {
+				entry.model = std::move(result.model);
+				entry.state = entry.model.root ? State::kUploading : State::kNoModel;
+				continue;
+			}
 			entry.state = State::kDone;
 			if (result.indices.empty())
 				continue;
 			Mesh mesh{
 				.vertices = Upload(_device.get(), result.vertices, D3D11_BIND_VERTEX_BUFFER, "GrassOptimizations::FarClump.Vertices"),
 				.indices = Upload(_device.get(), result.indices, D3D11_BIND_INDEX_BUFFER, "GrassOptimizations::FarClump.Indices"),
-				.indexCount = static_cast<std::uint32_t>(result.indices.size())
+				.indexCount = static_cast<std::uint32_t>(result.indices.size()),
+				.vertexDesc = entry.vertexDesc.desc,
+				.bound = result.bound
 			};
 			if (mesh.vertices && mesh.indices)
 				entry.mesh = std::move(mesh);
 		}
+	}
+
+	void FarClumps::RequestModels(RE::BGSGrassManager& a_manager, const FarGrass& a_farGrass)
+	{
+		const auto isNew = [](const auto& a_entry) { return a_entry.second.state == State::kNew; };
+		if (std::ranges::none_of(_entries, isNew))
+			return;
+		const auto types = ReadGrassTypes(a_manager);
+		if (!types)
+			return;
+		for (auto& [source, entry] : _entries | std::views::filter(isNew)) {
+			const auto type = types->find(entry.shape);
+			const auto* grass = type != types->end() ? RE::TESForm::GetFormByID<RE::TESGrass>(a_farGrass.FindForm(type->second)) : nullptr;
+			entry.state = grass ? State::kLoading : State::kNoModel;
+			if (grass)
+				_worker.Push(ModelJob{ .source = source, .name = FileStem(grass->GetModel()), .vertexDesc = entry.vertexDesc, .diffuse = entry.diffuse });
+		}
+	}
+
+	void FarClumps::FinishUpload(Entry& a_entry)
+	{
+		const auto& shape = *a_entry.model.shape;
+		const auto& mesh = *static_cast<const RE::BSGraphics::TriShape*>(shape.rendererData);
+		if (!engine::IsUploaded(mesh.vertexBuffer) || !engine::IsUploaded(mesh.indexBuffer))
+			return;
+		auto& out = a_entry.mesh;
+		out.vertices.copy_from(reinterpret_cast<ID3D11Buffer*>(mesh.vertexBuffer->buffer));
+		out.indices.copy_from(reinterpret_cast<ID3D11Buffer*>(mesh.indexBuffer->buffer));
+		out.vertexOffset = mesh.vertexBuffer->dataOffset;
+		out.indexOffset = mesh.indexBuffer->dataOffset;
+		out.indexCount = shape.numTriangles * 3;
+		out.vertexDesc = mesh.vertexDesc.desc | kInstancedDesc;
+		const auto& bound = shape.modelBound;
+		out.bound = { { bound.center.x, bound.center.y, bound.center.z }, bound.fRadius };
+		a_entry.state = State::kDone;
+	}
+
+	void FarClumps::Update(ID3D11DeviceContext* a_context, RE::BGSGrassManager& a_manager, const FarGrass& a_farGrass)
+	{
+		TakeResults();
+		RequestModels(a_manager, a_farGrass);
 
 		std::uint32_t pending = 0;
 		std::uint32_t simplified = 0;
+		std::uint32_t handMade = 0;
 		for (auto it = _entries.begin(); it != _entries.end();) {
 			auto& [source, entry] = *it;
 			if (entry.state == State::kReading && !FinishRead(a_context, source, entry)) {
@@ -167,19 +306,24 @@ namespace cs::features::grass_optimizations
 				++it;
 				continue;
 			}
+			if (entry.state == State::kUploading)
+				FinishUpload(entry);
 			// The last reference is this one, so the game dropped the mesh.
-			if (entry.state == State::kDone && source->refCount == 1) {
+			const bool working = entry.state == State::kLoading || entry.state == State::kBuilding;
+			if (!working && source->refCount == 1) {
 				RE::BSGraphics::Renderer::GetSingleton()->DecRef(source);
 				it = _entries.erase(it);
 				continue;
 			}
 			pending += entry.state != State::kDone;
-			simplified += entry.mesh.indexCount != 0;
+			if (entry.mesh.indexCount)
+				++(entry.model.root ? handMade : simplified);
 			++it;
 		}
 		_stats.pending.store(pending, std::memory_order_relaxed);
 		_stats.simplified.store(simplified, std::memory_order_relaxed);
-		_stats.whole.store(static_cast<std::uint32_t>(_entries.size()) - pending - simplified, std::memory_order_relaxed);
+		_stats.handMade.store(handMade, std::memory_order_relaxed);
+		_stats.whole.store(static_cast<std::uint32_t>(_entries.size()) - pending - simplified - handMade, std::memory_order_relaxed);
 	}
 
 	const FarClumps::Mesh* FarClumps::Find(ID3D11DeviceContext* a_context, const Source& a_source)
@@ -189,9 +333,13 @@ namespace cs::features::grass_optimizations
 		auto& entry = found->second;
 		if (added) {
 			RE::BSGraphics::Renderer::GetSingleton()->IncRef(key);
-			if (BeginRead(a_context, a_source, entry))
-				entry.state = State::kReading;
-			else
+			entry.shape = &a_source.shape;
+			entry.diffuse = &a_source.diffuse;
+			entry.vertexDesc = a_source.vertexDesc;
+		} else if (entry.state == State::kNoModel) {
+			const bool reading = BeginRead(a_context, a_source, entry);
+			entry.state = reading ? State::kReading : State::kDone;
+			if (!reading)
 				entry.readback = {};
 		}
 		return entry.mesh.indexCount ? &entry.mesh : nullptr;
@@ -210,7 +358,7 @@ namespace cs::features::grass_optimizations
 		readback.vertices = CopyOut(_device.get(), a_context, *a_source.mesh.vertexBuffer, readback.vertexBytes);
 		readback.indices = CopyOut(_device.get(), a_context, *a_source.mesh.indexBuffer, readback.indexCount * sizeof(std::uint16_t));
 		// Last, so the buffers are ready once it is.
-		readback.texture = CopyOut(_device.get(), a_context, a_source.diffuse, readback.textureDesc);
+		readback.texture = CopyOut(_device.get(), a_context, reinterpret_cast<ID3D11ShaderResourceView*>(a_source.diffuse.rendererTexture->srView), readback.textureDesc);
 		return readback.vertices && readback.indices && readback.texture;
 	}
 
@@ -221,7 +369,7 @@ namespace cs::features::grass_optimizations
 		const auto result = a_context->Map(readback.texture.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
 		if (result == DXGI_ERROR_WAS_STILL_DRAWING)
 			return false;
-		Job job{ .source = a_key, .layout = a_entry.layout, .vertices = {}, .indices = {}, .texture = {}, .alphaRef = readback.alphaRef };
+		ClumpJob job{ .source = a_key, .layout = a_entry.layout, .vertices = {}, .indices = {}, .texture = {}, .alphaRef = readback.alphaRef };
 		bool read = false;
 		if (SUCCEEDED(result)) {
 			const auto& desc = readback.textureDesc;
@@ -243,11 +391,32 @@ namespace cs::features::grass_optimizations
 		return true;
 	}
 
-	FarClumps::Result FarClumps::Build(const Job& a_job)
+	FarClumps::Result FarClumps::Run(const ModelJob& a_job)
+	{
+		Result out{ .source = a_job.source, .model = {}, .vertices = {}, .indices = {}, .bound = {} };
+		// FO4: one band draws far clumps, so either of upstream's tiers serves.
+		for (const auto* tier : { "_LOD0", "_LOD1" }) {
+			const auto path = std::format("LOD\\Grass\\{}{}.nif", a_job.name, tier);
+			RE::NiPointer<RE::NiNode> root;
+			if (RE::BSModelDB::Demand(path.c_str(), &root, GrassModelArgs()) != RE::BSResource::ErrorCode::kNone || !root)
+				continue;
+			RE::BSTriShape* shape = nullptr;
+			const auto fault = FindFault(root.get(), shape, a_job.vertexDesc, a_job.diffuse);
+			if (fault.empty()) {
+				L->debug("Far grass uses {}", path);
+				out.model = { std::move(root), shape };
+				break;
+			}
+			L->warn("Far grass cannot use {}: {}", path, fault);
+		}
+		return out;
+	}
+
+	FarClumps::Result FarClumps::Run(const ClumpJob& a_job)
 	{
 		using namespace DirectX::PackedVector;
 		const auto [stride, uvOffset] = a_job.layout;
-		Result out{ .source = a_job.source, .vertices = {}, .indices = {} };
+		Result out{ .source = a_job.source, .model = {}, .vertices = {}, .indices = {}, .bound = {} };
 		const auto count = static_cast<std::uint32_t>(a_job.vertices.size() / stride);
 		if (std::ranges::any_of(a_job.indices, [&](std::uint16_t a_index) { return a_index >= count; }))
 			return out;
@@ -274,8 +443,10 @@ namespace cs::features::grass_optimizations
 			std::memcpy(out.vertices.data() + first + uvOffset, uv.data(), sizeof(uv));
 		}
 		out.indices = simple.indices;
-		if (!out.indices.empty())
+		if (!out.indices.empty()) {
+			DirectX::BoundingSphere::CreateFromPoints(out.bound, simple.vertices.size(), &simple.vertices.front().position, sizeof(GrassClump::Vertex));
 			L->debug("Simplified a grass mesh from {} to {} vertices", count, simple.vertices.size());
+		}
 		return out;
 	}
 }

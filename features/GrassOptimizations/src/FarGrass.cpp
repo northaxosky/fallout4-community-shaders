@@ -348,6 +348,12 @@ namespace cs::features::grass_optimizations
 		return entry->second.get();
 	}
 
+	RE::TESFormID FarGrass::FindForm(std::uint32_t a_grassID) const noexcept
+	{
+		const auto found = std::ranges::find(_grassIDs, a_grassID, [](const auto& a_entry) { return a_entry.second; });
+		return found != _grassIDs.end() ? found->first : a_grassID;
+	}
+
 	FarGrass::Cells::iterator FarGrass::Remove(GrassWorker& a_worker, Cells::iterator a_cell) noexcept
 	{
 		auto& cell = a_cell->second;

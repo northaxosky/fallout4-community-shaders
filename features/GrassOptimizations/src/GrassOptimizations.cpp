@@ -346,7 +346,7 @@ namespace cs::features
 			_culledFrame = frame;
 			_camera = *camera;
 			FeatureManager::Get().RunRuntimeCallback(*this, "Grass cull", [&] {
-				_culled = _culler.Cull(*manager, _camera, _settings, _farGrass.GetFade(), _objectMap.GetView(), _terrainMap.GetView());
+				_culled = _culler.Cull(*manager, _camera, _settings, _farGrass, _objectMap.GetView(), _terrainMap.GetView());
 			});
 			(_culled ? _culledFrames : _uncullableFrames).fetch_add(1, std::memory_order_relaxed);
 		}
@@ -441,6 +441,7 @@ namespace cs::features
 		const auto& clumpStats = _culler.GetFarClumpStats();
 		a_sink
 			.Field("far_clump_meshes", clumpStats.simplified.load(std::memory_order_relaxed))
+			.Field("far_clump_meshes_hand_made", clumpStats.handMade.load(std::memory_order_relaxed))
 			.Field("far_clump_meshes_pending", clumpStats.pending.load(std::memory_order_relaxed))
 			.Field("far_clump_meshes_whole", clumpStats.whole.load(std::memory_order_relaxed));
 		const auto& farStats = _farGrass.GetStats();

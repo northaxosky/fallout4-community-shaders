@@ -35,7 +35,7 @@
 - Skylighting: with upscaling below native resolution, Vanilla PBR's live reflections in shaded places are no longer slightly too dark.
 - Path Tracing: new feature. Creation Engine Raytracing supplies hardware path tracing with optional DLSS Ray Reconstruction.
 - Shader cache: shaders that expand to the same code compile once. The first launch after this update rebuilds the cache.
-- Better Grass: new feature. Grass grows 8 cells out (Far Grass Radius goes up to 16), stays out of rocks, roads, floors and walls, and thins out where it looks small. Distant clumps use a simpler version made from the grass mod's own meshes (Far Clump Pixel Size), and hidden grass is no longer drawn.
+- Better Grass: new feature. Grass grows 8 cells out (Far Grass Radius goes up to 16), stays out of rocks, roads, floors and walls, and thins out where it looks small. Distant clumps use the grass mod's LOD models from meshes\LOD\Grass, named as in Skyrim CS, or a simpler version made from its own meshes (Far Clump Pixel Size), and hidden grass is no longer drawn.
 - Shader cache: while the main menu waits for shaders, they compile on nearly all CPU threads instead of half.
 - Shader Fixes: in places with 40 or more visible lights, the lighting pass for them runs about 20% faster, with the same picture.
 - Screen Space GI: turning the effect off frees its textures, about 464 MiB at 4K.

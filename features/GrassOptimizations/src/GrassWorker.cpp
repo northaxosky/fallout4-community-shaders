@@ -14,6 +14,14 @@ namespace cs::features::grass_optimizations
 		auto* L = log::Get("cs.feature.grassoptimizations.worker");
 	}
 
+	RE::BSModelDB::DBTraits::ArgsType GrassModelArgs() noexcept
+	{
+		RE::BSModelDB::DBTraits::ArgsType args{};
+		args.loadLevel = 3;
+		args.loadTextures = 1;
+		return args;
+	}
+
 	void GrassWorker::Start()
 	{
 		Stop();
@@ -71,11 +79,7 @@ namespace cs::features::grass_optimizations
 		const auto path = a_forms.models.find(a_grass);
 		if (path == a_forms.models.end())
 			return false;
-		// LoadGrassType's own arguments, so it finds this entry loaded.
-		RE::BSModelDB::DBTraits::ArgsType args{};
-		args.loadLevel = 3;
-		args.loadTextures = 1;
-		const auto error = RE::BSModelDB::Demand(path->second.c_str(), entry->second, args);
+		const auto error = RE::BSModelDB::Demand(path->second.c_str(), entry->second, GrassModelArgs());
 		if (error != RE::BSResource::ErrorCode::kNone || !entry->second)
 			L->warn("Grass {:08X} has no model: {} ({})", a_grass, path->second, std::to_underlying(error));
 		return entry->second;
