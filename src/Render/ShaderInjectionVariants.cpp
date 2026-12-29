@@ -304,7 +304,7 @@ namespace cs::engine
 			}
 			a_outcome.pending = {};
 
-			variant->samplers.store(compilation->GetSamplerUse(), std::memory_order_relaxed);
+			variant->samplers.store(compilation->GetSamplerUse());
 			return static_cast<TShader*>(shader.detach());
 		}
 

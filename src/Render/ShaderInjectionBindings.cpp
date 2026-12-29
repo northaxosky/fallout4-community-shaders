@@ -414,7 +414,7 @@ namespace cs::engine
 			ID3D11DeviceContext* a_context,
 			util::ShaderResourceUse a_samplers) noexcept
 		{
-			const auto previousMask = std::exchange(t_samplerMask, static_cast<std::uint16_t>(a_samplers.declared));
+			const auto previousMask = std::exchange(t_samplerMask, a_samplers.declared);
 			if (a_samplers.Binds(render::kLinearClampSamplerSlot)) {
 				auto* sampler = render::GetLinearClampSampler();
 				BindInjectionSamplers(a_context, render::kLinearClampSamplerSlot, 1, &sampler);
@@ -714,7 +714,7 @@ namespace cs::engine
 		if (const auto* bound = FindBoundPixelVariant()) {
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
-			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
+			DispatchTarget(*bound->published, a_context, variant->samplers.load());
 		}
 	}
 
@@ -739,7 +739,7 @@ namespace cs::engine
 		const render::SlotBlock& a_block) noexcept
 	{
 		const auto* variant = t_activeVariant;
-		return variant && variant->target == a_target && variant->samplers.load(std::memory_order_relaxed).Binds(a_block);
+		return variant && variant->target == a_target && variant->samplers.load().Binds(a_block);
 	}
 
 	const ShaderInjectionDefines* GetActiveShaderInjectionVariantDefines(
