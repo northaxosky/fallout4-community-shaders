@@ -474,9 +474,7 @@ namespace cs::engine
 		} else {
 			auto& desc = renderer->vertexDesc;
 			record.stride = desc.GetSize();
-			// Exactly one of the vertex and full-precision bits means half floats.
-			using Vertex = RE::BSGraphics::Vertex;
-			if (desc.HasFlag(Vertex::VF_VERTEX) != desc.HasFlag(Vertex::VF_FULLPREC))
+			if (HasHalfPosition(desc))
 				record.heaps |= kHalfPosition;
 		}
 

@@ -23,6 +23,13 @@ namespace cs::engine
 	// Uploaded, and suballocated from a shared heap a shader can read.
 	[[nodiscard]] bool IsHeapReady(const RE::BSGraphics::Buffer* a_buffer) noexcept;
 
+	// Exactly one of the vertex and full-precision bits means half floats.
+	[[nodiscard]] inline bool HasHalfPosition(const RE::BSGraphics::VertexDesc& a_desc) noexcept
+	{
+		using Vertex = RE::BSGraphics::Vertex;
+		return a_desc.HasFlag(Vertex::VF_VERTEX) != a_desc.HasFlag(Vertex::VF_FULLPREC);
+	}
+
 	// Whole-heap views of the engine's shared geometry heaps.
 	class EngineHeapViews
 	{
