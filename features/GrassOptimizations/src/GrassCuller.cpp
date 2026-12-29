@@ -422,7 +422,7 @@ namespace cs::features::grass_optimizations
 																  .vertices = a_shape.numVertices,
 																  .triangles = a_shape.numTriangles,
 																  .diffuse = *material->diffuseTexture,
-																  .alphaRef = a_alphaRef });
+																  .sampling = { .alphaRef = a_alphaRef, .wrap = material->textureClampMode != RE::BSGraphics::TextureAddressMode::kClamp_S_Clamp_T } });
 	}
 
 	void GrassCuller::Dispatch(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_objectMap, ID3D11ShaderResourceView* a_terrainMap)

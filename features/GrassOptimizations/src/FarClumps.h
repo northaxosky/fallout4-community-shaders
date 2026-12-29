@@ -30,6 +30,14 @@ namespace cs::features::grass_optimizations
 	class FarClumps
 	{
 	public:
+		// How the grass draw samples its texture.
+		struct Sampling
+		{
+			// 0 without an alpha test.
+			float alphaRef = 0.0f;
+			bool wrap = true;
+		};
+
 		struct Source
 		{
 			const RE::BSMultiStreamInstanceTriShape& shape;
@@ -38,8 +46,7 @@ namespace cs::features::grass_optimizations
 			std::uint32_t vertices;
 			std::uint32_t triangles;
 			const RE::NiTexture& diffuse;
-			// 0 without an alpha test.
-			float alphaRef;
+			Sampling sampling;
 		};
 
 		struct Mesh
@@ -100,7 +107,7 @@ namespace cs::features::grass_optimizations
 			D3D11_TEXTURE2D_DESC textureDesc{};
 			std::uint32_t vertexBytes = 0;
 			std::uint32_t indexCount = 0;
-			float alphaRef = 0.0f;
+			Sampling sampling;
 		};
 
 		// The shape points into the root.
@@ -141,7 +148,7 @@ namespace cs::features::grass_optimizations
 			std::vector<std::byte> vertices;
 			std::vector<std::uint16_t> indices;
 			DirectX::ScratchImage texture;
-			float alphaRef = 0.0f;
+			Sampling sampling;
 		};
 
 		using Job = std::variant<ModelJob, ClumpJob>;

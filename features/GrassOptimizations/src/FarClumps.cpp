@@ -117,7 +117,7 @@ namespace cs::features::grass_optimizations
 			return out;
 		}
 
-		[[nodiscard]] GrassClump::Texture Decode(const DirectX::ScratchImage& a_source, float a_alphaRef)
+		[[nodiscard]] GrassClump::Texture Decode(const DirectX::ScratchImage& a_source, const FarClumps::Sampling& a_sampling)
 		{
 			const auto& image = *a_source.GetImage(0, 0, 0);
 			// The stored bytes, so sRGB formats decode without a conversion.
@@ -133,7 +133,7 @@ namespace cs::features::grass_optimizations
 					return {};
 				decoded = converted.GetImage(0, 0, 0);
 			}
-			GrassClump::Texture out{ .width = static_cast<std::uint32_t>(decoded->width), .height = static_cast<std::uint32_t>(decoded->height), .texels = {}, .alphaRef = a_alphaRef };
+			GrassClump::Texture out{ .width = static_cast<std::uint32_t>(decoded->width), .height = static_cast<std::uint32_t>(decoded->height), .texels = {}, .alphaRef = a_sampling.alphaRef, .wrap = a_sampling.wrap };
 			for (std::size_t y = 0; y < decoded->height; ++y) {
 				const auto* row = decoded->pixels + y * decoded->rowPitch;
 				out.texels.insert(out.texels.end(), row, row + decoded->width * 4);
@@ -354,7 +354,7 @@ namespace cs::features::grass_optimizations
 		auto& readback = a_entry.readback;
 		readback.vertexBytes = a_source.vertices * a_entry.layout.stride;
 		readback.indexCount = a_source.triangles * 3;
-		readback.alphaRef = a_source.alphaRef;
+		readback.sampling = a_source.sampling;
 		readback.vertices = CopyOut(_device.get(), a_context, *a_source.mesh.vertexBuffer, readback.vertexBytes);
 		readback.indices = CopyOut(_device.get(), a_context, *a_source.mesh.indexBuffer, readback.indexCount * sizeof(std::uint16_t));
 		// Last, so the buffers are ready once it is.
@@ -369,7 +369,7 @@ namespace cs::features::grass_optimizations
 		const auto result = a_context->Map(readback.texture.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
 		if (result == DXGI_ERROR_WAS_STILL_DRAWING)
 			return false;
-		ClumpJob job{ .source = a_key, .layout = a_entry.layout, .vertices = {}, .indices = {}, .texture = {}, .alphaRef = readback.alphaRef };
+		ClumpJob job{ .source = a_key, .layout = a_entry.layout, .vertices = {}, .indices = {}, .texture = {}, .sampling = readback.sampling };
 		bool read = false;
 		if (SUCCEEDED(result)) {
 			const auto& desc = readback.textureDesc;
@@ -430,7 +430,7 @@ namespace cs::features::grass_optimizations
 				.uv = { XMConvertHalfToFloat(uv[0]), XMConvertHalfToFloat(uv[1]) },
 				.source = i });
 		}
-		const auto simple = GrassClump::Simplify(clump, Decode(a_job.texture, a_job.alphaRef));
+		const auto simple = GrassClump::Simplify(clump, Decode(a_job.texture, a_job.sampling));
 
 		out.vertices.reserve(simple.vertices.size() * stride);
 		for (const auto& vertex : simple.vertices) {
