@@ -2,16 +2,14 @@
 
 #include "Settings/SettingsSchema.h"
 
-#include <array>
 #include <cstdint>
-#include <string_view>
 
 namespace cs::features::image_based_lighting
 {
 	// Upstream IBL::Settings without static IBL and the world-map toggle.
 	struct Settings
 	{
-		// Weather-only; the framework enabled state gates the feature.
+		// Scene-only; the framework enabled state gates the feature.
 		bool EnableIBL = true;
 		bool PreserveFogLuminance = false;
 		float DALCAmount = 1.0f;
@@ -25,12 +23,6 @@ namespace cs::features::image_based_lighting
 		bool EnableReflectionFallback = true;
 		float ReflectionFallbackDistance = 1024.0f;
 		bool DisableInLoadingScreen = true;
-	};
-
-	inline constexpr std::array<std::string_view, 11> kWeatherVariables{
-		"EnableIBL", "EnvIBLScale", "SkyIBLScale", "EnvIBLSaturation",
-		"SkyIBLSaturation", "DALCAmount", "DALCMode", "EnableReflectionFallback",
-		"ReflectionFallbackDistance", "FogAmount", "PreserveFogLuminance"
 	};
 
 	inline constexpr settings::Schema kSchema{
@@ -53,7 +45,7 @@ namespace cs::features::image_based_lighting
 			settings::Field{ "DisableInLoadingScreen", "Disable in loading screens", &Settings::DisableInLoadingScreen }.Help("Disables IBL during loading screens and the main menu.") }
 	};
 
-	inline constexpr settings::Schema kWeatherSchema{
+	inline constexpr settings::Schema kSceneSchema{
 		std::tuple_cat(
 			kSchema.fields,
 			std::tuple{ settings::Field{ "EnableIBL", "Enable IBL", &Settings::EnableIBL } })

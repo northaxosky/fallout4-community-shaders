@@ -1,10 +1,10 @@
 #include "World/Weather.h"
 
 #include "World/EditorIDs.h"
+#include "World/FormKey.h"
 
 #include "RE/S/Sky.h"
 #include "RE/T/TESDataHandler.h"
-#include "RE/T/TESFile.h"
 #include "RE/T/TESWeather.h"
 
 #include <algorithm>
@@ -25,21 +25,11 @@ namespace cs::engine
 		return s;
 	}
 
-	std::string WeatherKey(const RE::TESWeather* a_weather)
-	{
-		if (!a_weather)
-			return {};
-		const auto* file = a_weather->GetFile(0);
-		if (!file)
-			return {};
-		return FormatWeatherKey(a_weather->GetFormID() & (file->IsLight() ? 0xFFFu : 0xFFFFFFu), file->GetFilename());
-	}
-
 	std::string DescribeWeather(const RE::TESWeather* a_weather)
 	{
 		if (!a_weather)
 			return {};
-		auto key = WeatherKey(a_weather);
+		auto key = FormKey(a_weather);
 		if (key.empty())
 			key = std::format("{:08X}", a_weather->GetFormID());
 		const auto editorID = GetEditorID(a_weather);

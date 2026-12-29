@@ -6,7 +6,6 @@
 #include "Render/SharedFeatureData.h"
 #include "ShaderDefines.h"
 #include "Utils/CSBuffer.h"
-#include "World/WeatherVariableRegistry.h"
 
 #include <array>
 #include <atomic>
@@ -36,18 +35,16 @@ namespace cs::features
 			return "Replaces the game's ambient lighting with physically-based IBL derived from cubemap spherical harmonics.";
 		}
 
-		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void Prepass() override;
 		void DrawSettings() override;
 
 		bool DefaultEnabled() const override { return false; }
-		weather::Profiles* GetWeatherProfiles() override { return &_weather; }
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(telemetry::Sink& a_sink) const override;
 
-		// Packs b6; weather evaluation is frame-keyed as packs repeat.
+		// Packs b6; the evaluation is frame-keyed as packs repeat.
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&) override;
 
 	private:
@@ -62,7 +59,7 @@ namespace cs::features
 			std::uint32_t frame = UINT32_MAX;
 			Settings settings{};
 			bool sceneDisabled = false;
-			// Enabled and weather-enabled, outside disabled scenes.
+			// Enabled here and by the scene, outside disabled scenes.
 			bool active = false;
 		};
 		const FrameState& EvaluateFrame();
@@ -72,11 +69,8 @@ namespace cs::features
 		// Zeroes the target when the source is absent.
 		void Project(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_source, buffer::Texture2D& a_target, std::string_view a_pass);
 
-		settings::LiveSettings<image_based_lighting::kSchema> _live;
+		settings::LiveSettings<image_based_lighting::kSchema, image_based_lighting::kSceneSchema> _live;
 		const Settings& _settings = _live.Get();
-		weather::VariableRegistry<std::remove_cv_t<decltype(image_based_lighting::kWeatherSchema)>> _weather{
-			image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables
-		};
 		FrameState _frame;
 
 		// Two 4x1 R16G16B16A16_FLOAT textures: R, G and B SH, then the DALC ratio.

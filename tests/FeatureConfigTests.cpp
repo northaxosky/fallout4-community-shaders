@@ -30,7 +30,6 @@
 #include "VanillaPBRSettings.h"
 #include "WaterEffectsSettings.h"
 #include "WetnessEffectsSettings.h"
-#include "World/WeatherVariableRegistry.h"
 
 #include "Check.h"
 #include <filesystem>
@@ -98,11 +97,11 @@ namespace
 			}
 			return a_key != "ImageBasedLighting";
 		};
-		const cs::weather::VariableRegistry iblWeather{ image_based_lighting::kWeatherSchema, image_based_lighting::kWeatherVariables };
 		for (const auto& [key, schema] : features) {
 			AddFeatureSections(
 				registry, key, schema, std::string_view(key) == "ShaderFixes",
-				std::string_view(key) == "ImageBasedLighting" ? iblWeather.Entry() : SchemaView{},
+				cs::scene::EntryFields(cs::scene::Layer::kWeather, key,
+					std::string_view(key) == "ImageBasedLighting" ? MakeSchemaView(image_based_lighting::kSceneSchema) : schema),
 				enabledDefault(key));
 		}
 		return registry;
@@ -231,37 +230,67 @@ namespace
 	}
 
 	// Editor overrides round-trip through TOML into a fresh registry.
-	void TestWeatherProfiles(const Registry& a_registry, const std::filesystem::path& a_path)
+	void TestSceneOverrides(const Registry& a_registry, const std::filesystem::path& a_path)
 	{
 		namespace ibl = cs::features::image_based_lighting;
-		using Profiles = cs::weather::VariableRegistry<std::remove_cv_t<decltype(ibl::kWeatherSchema)>>;
-		// A bad value, key or entry drops alone instead of failing the feature.
-		WriteFile(a_path, "[features.ImageBasedLighting.weather]\n\"0x1~Fallout4.esm\" = { __enabled = true, SkyIBLScale = 2.0, EnvIBLScale = 'high', SkyIBLScal = 2.0 }\n\"0x2~Fallout4.esm\" = 1\n");
-		const auto loaded = InitializeAt(a_path, a_registry);
-		CHECK(loaded.error.empty() && loaded.warnings.size() == 3);
-		std::string error;
-		Profiles edited{ ibl::kWeatherSchema, ibl::kWeatherVariables };
-		CHECK(edited.Configure(LoadFile(a_path).table["features"]["ImageBasedLighting"]["weather"].node(), error));
-		CHECK(edited.IsActive("0x1~fallout4.esm"));
-
-		const auto profile = toml::parse("__enabled = true\nEnvIBLScale = 0.5\n");
-		CHECK(edited.Set("0x2A~DLCCoast.esm", &profile, error));
-		const auto invalid = toml::parse("DisableInLoadingScreen = false\n");
-		CHECK(!edited.Set("0x2a~dlccoast.esm", &invalid, error));
-		const auto disabled = toml::parse("__enabled = false\nSkyIBLScale = 3.0\n");
-		CHECK(edited.Set("0x1~fallout4.esm", &disabled, error));
-		CHECK(!edited.IsActive("0x1~fallout4.esm"));
-
-		constexpr std::array path{
-			std::string_view("features"), std::string_view("ImageBasedLighting"), std::string_view("weather")
+		using Binding = LiveSettings<ibl::kSchema, ibl::kSceneSchema>;
+		using cs::scene::Layer;
+		const auto open = [&](Binding& a_binding) {
+			CHECK(InitializeAt(a_path, a_registry).error.empty());
+			a_binding.section = { "features", "ImageBasedLighting", "settings" };
+			a_binding.overrides.Bind("ImageBasedLighting", a_binding.SceneSchema());
+			const auto root = GetRoot();
+			const auto& feature = *root["features"]["ImageBasedLighting"].as_table();
+			std::string error;
+			CHECK(a_binding.Configure(feature, error));
+			std::vector<std::string> warnings;
+			a_binding.overrides.Configure(feature, warnings);
+			return warnings.size();
 		};
-		CHECK(UpdateOwnedSettings(path, edited.Serialize()));
-		Profiles reloaded{ ibl::kWeatherSchema, ibl::kWeatherVariables };
-		CHECK(reloaded.Configure(LoadFile(a_path).table["features"]["ImageBasedLighting"]["weather"].node(), error));
-		CHECK(reloaded.Serialize() == edited.Serialize());
+		// A bad value, key or entry drops alone instead of failing the feature.
+		WriteFile(a_path, R"([features.ImageBasedLighting.weather]
+"0x1~Fallout4.esm" = { __enabled = true, SkyIBLScale = 2, EnvIBLScale = 'high', SkyIBLScal = 2.0 }
+"0x2~Fallout4.esm" = 1
+Clear = { __enabled = true, SkyIBLScale = 4.0 }
+"0x3~Fallout4.esm" = { __enabled = true, EnableIBL = false, DALCMode = 1 }
+)");
+		CHECK(InitializeAt(a_path, a_registry).warnings.size() == 3);
+		Binding binding;
+		CHECK(open(binding) == 1);
 
-		CHECK(reloaded.Set("0x2a~dlccoast.esm", nullptr, error));
-		CHECK(!reloaded.Get("0x2a~dlccoast.esm"));
+		// The scene shows in Get() alone; the player's value is what saves.
+		const auto apply = [&](const cs::scene::State& a_state) {
+			binding.ApplyScene(binding.overrides.Resolve(a_state, binding.SceneBase()));
+		};
+		cs::scene::State state{ .active = true, .weather = "0x1~fallout4.esm", .previousWeather = "0x3~fallout4.esm", .weatherPct = 0.25f };
+		apply(state);
+		CHECK(binding.Get().SkyIBLScale == 1.25f && !binding.Get().EnableIBL && binding.Get().DALCMode == 1);
+		std::string error;
+		auto prepared = binding.Prepare(toml::parse("SkyIBLScale = 3.0"), Scope::kAll, Persist::kNow, error);
+		CHECK(prepared.has_value());
+		CHECK(ApplyPreparedLiveSettings(std::span{ &*prepared, 1 }));
+		state.weatherPct = 1.0f;
+		apply(state);
+		CHECK(binding.Get().SkyIBLScale == 2.0f && binding.Get().EnableIBL);
+		CHECK(binding.Snapshot()["SkyIBLScale"].value<double>() == 3.0);
+		CHECK(binding.Save());
+		CHECK(LoadFile(a_path).table["features"]["ImageBasedLighting"]["settings"]["SkyIBLScale"].value<double>() == 3.0);
+		state.interior = true;
+		apply(state);
+		CHECK(binding.Get().SkyIBLScale == 3.0f);
+
+		const auto entry = toml::parse("__enabled = true\nEnvIBLScale = 0.5\n");
+		CHECK(binding.overrides.Set(Layer::kWeather, "0x2A~DLCCoast.esm", &entry, error));
+		const auto invalid = toml::parse("DisableInLoadingScreen = false\n");
+		CHECK(!binding.overrides.Set(Layer::kWeather, "0x2a~dlccoast.esm", &invalid, error));
+		const auto disabled = toml::parse("__enabled = false\nSkyIBLScale = 3.0\n");
+		CHECK(binding.overrides.Set(Layer::kWeather, "0x1~fallout4.esm", &disabled, error));
+		CHECK(!binding.overrides.IsEnabled(Layer::kWeather, "0x1~fallout4.esm"));
+		CHECK(binding.overrides.Save(Layer::kWeather));
+		Binding reloaded;
+		CHECK(open(reloaded) == 0);
+		for (const auto key : { "0x1~fallout4.esm", "0x3~fallout4.esm", "0x2a~dlccoast.esm" })
+			CHECK(reloaded.overrides.Get(Layer::kWeather, key) == binding.overrides.Get(Layer::kWeather, key));
 	}
 
 	void TestInvalidDocument(const Registry& a_registry, const std::filesystem::path& a_path)
@@ -452,7 +481,7 @@ int main()
 		TestInvalidDocument(registry, directory / "invalid.toml");
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
-		TestWeatherProfiles(registry, directory / "weather.toml");
+		TestSceneOverrides(registry, directory / "weather.toml");
 		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
 		RunTruePbrTests(std::filesystem::path(FO4CS_TRUEPBR_TEST_DATA));

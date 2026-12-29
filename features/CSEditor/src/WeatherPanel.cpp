@@ -6,10 +6,10 @@
 #include "Menu/SettingWidgets.h"
 #include "World/CelestialTransition.h"
 #include "World/EditorIDs.h"
+#include "World/FormKey.h"
 #include "World/GameTime.h"
 #include "World/Weather.h"
 #include "World/WeatherControl.h"
-#include "World/WeatherProfiles.h"
 
 #include "RE/B/BGSShaderParticleGeometryData.h"
 #include "RE/P/PlayerCharacter.h"
@@ -240,10 +240,10 @@ namespace cs::features::cs_editor
 
 		bool HasCustomSettings(const RE::TESWeather* a_weather)
 		{
-			const auto key = engine::WeatherKey(a_weather);
+			const auto key = engine::FormKey(a_weather);
 			return !key.empty() && std::ranges::any_of(FeatureManager::Get().GetAll(), [&](Feature* a_feature) {
-				const auto* profiles = a_feature->GetWeatherProfiles();
-				return profiles && profiles->IsActive(key);
+				const auto* live = a_feature->GetLiveSettings();
+				return live && live->overrides.IsEnabled(scene::Layer::kWeather, key);
 			});
 		}
 	}

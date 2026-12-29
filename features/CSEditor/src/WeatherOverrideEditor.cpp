@@ -4,8 +4,8 @@
 #include "Menu/Menu.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
+#include "World/FormKey.h"
 #include "World/Weather.h"
-#include "World/WeatherProfiles.h"
 
 #include <DearModdingUI/UI.h>
 #include <DearModdingUI/UI/Colors.h>
@@ -48,15 +48,6 @@ namespace cs::features::cs_editor
 			},
 				a_value);
 		}
-
-		settings::Value BaseValue(const settings::FieldView& a_field, const toml::table& a_live)
-		{
-			if (const auto* node = a_live.get(a_field.key)) {
-				if (auto value = a_field.read(*node))
-					return *value;
-			}
-			return a_field.defaultValue;
-		}
 	}
 
 	void WeatherOverrideEditor::Draw(const RE::TESWeather* a_weather)
@@ -64,7 +55,7 @@ namespace cs::features::cs_editor
 		const ui::Section section{ "cs-editor-overrides", "Weather Overrides" };
 		if (!section)
 			return;
-		const auto key = engine::WeatherKey(a_weather);
+		const auto key = engine::FormKey(a_weather);
 		if (key.empty()) {
 			dmui::ui::TextDisabled("No weather selected, or the weather has no source plugin.");
 			return;
@@ -76,11 +67,15 @@ namespace cs::features::cs_editor
 		}
 
 		for (auto* feature : FeatureManager::Get().GetAll()) {
-			auto* profiles = feature->GetWeatherProfiles();
-			if (!profiles)
+			auto* live = feature->GetLiveSettings();
+			if (!live)
 				continue;
-			const auto variables = profiles->Variables();
-			auto profile = profiles->Get(key).value_or(toml::table{ { weather::kEnabledKey, false } });
+			auto& overrides = live->overrides;
+			const auto& variables = overrides.GetVariables(scene::Layer::kWeather);
+			if (variables.empty())
+				continue;
+			const auto stored = overrides.Get(scene::Layer::kWeather, key);
+			auto profile = stored.value_or(toml::table{ { scene::kEnabledKey, false } });
 			std::size_t overridden = 0;
 			for (const auto& variable : variables)
 				overridden += profile.contains(variable.key);
@@ -91,15 +86,14 @@ namespace cs::features::cs_editor
 			if (!featureSection)
 				continue;
 			bool changed = false, completed = false;
-			bool enabled = profile[weather::kEnabledKey].value_or(false);
+			bool enabled = profile[scene::kEnabledKey].value_or(false);
 			if (ui::EditSetting({ id + "-enabled", { .label = "Enable overrides for this weather" } }, enabled, false).changed) {
-				profile.insert_or_assign(weather::kEnabledKey, enabled);
+				profile.insert_or_assign(scene::kEnabledKey, enabled);
 				changed = completed = true;
 			}
 			bool clear = false;
 			{
-				const bool exists = profiles->Get(key).has_value();
-				const dmui::DisabledScope disabled{ !exists };
+				const dmui::DisabledScope disabled{ !stored };
 				clear = ui::DrawActionField(
 					{ id + "-clear", { .label = "Clear overrides", .help = "Removes every override for this weather." } },
 					[](const char* a_label) {
@@ -109,10 +103,10 @@ namespace cs::features::cs_editor
 				            .changed;
 			}
 
-			const auto base = FeatureManager::Get().SnapshotLiveSettings(*feature).value_or(toml::table{});
+			const auto base = live->SceneBase();
 			for (const auto& variable : variables) {
 				bool active = profile.contains(variable.key);
-				auto value = BaseValue(variable, base);
+				auto value = base.at(variable.key);
 				if (active) {
 					if (auto parsed = variable.read(*profile.get(variable.key)))
 						value = *parsed;
@@ -146,7 +140,7 @@ namespace cs::features::cs_editor
 			const auto name = feature->GetName();
 			if (changed || clear) {
 				std::string error;
-				if (!profiles->Set(key, clear ? nullptr : &profile, error)) {
+				if (!overrides.Set(scene::Layer::kWeather, key, clear ? nullptr : &profile, error)) {
 					_error = std::format("{}: {}", feature->GetDisplayName(), error);
 					continue;
 				}
@@ -156,7 +150,7 @@ namespace cs::features::cs_editor
 			// A released slider completes on a later frame than its last change.
 			if (!(completed || clear) || !_unsaved.contains(name))
 				continue;
-			if (const auto saved = weather::Save(feature->GetConfigKey(), *profiles); saved)
+			if (const auto saved = overrides.Save(scene::Layer::kWeather); saved)
 				_unsaved.erase(_unsaved.find(name));
 			else
 				Menu::ShowToast(saved.error, 6.0, DMUI_STATUS_SEVERITY_ERROR, std::string(feature->GetDisplayName()));

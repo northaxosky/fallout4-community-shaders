@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Render/FrameThread.h"
+#include "Settings/SceneOverrides.h"
 #include "Settings/SettingsSchema.h"
 
 #include <algorithm>
@@ -99,6 +100,16 @@ namespace cs::settings
 		// Reads next-launch values from `[features.X]`; no write.
 		virtual void ReloadNext(const toml::table* a_stored) = 0;
 
+		// The fields a scene may override; can exceed Schema().
+		virtual SchemaView SceneSchema() const = 0;
+		// The player's value of every scene field.
+		virtual scene::Values SceneBase() const = 0;
+		// Frame boundary: replaces the values laid over the player's.
+		virtual void ApplyScene(const scene::Values& a_values) = 0;
+		// Changes with every commit.
+		virtual std::uint32_t Version() const noexcept = 0;
+
+		scene::Overrides overrides;
 		// Registry section to persist to; stamped by FeatureManager.
 		std::vector<std::string> section;
 		// Live-settable keys that an A/B comparison must not capture.
@@ -115,7 +126,8 @@ namespace cs::settings
 	};
 
 	// A feature's live settings; commits swap the whole struct.
-	template <const auto& kSchema>
+	// kSceneSchema adds fields that only a scene can set.
+	template <const auto& kSchema, const auto& kSceneSchema = kSchema>
 	class LiveSettings final : public LiveSettingsAccess
 	{
 	public:
@@ -153,12 +165,13 @@ namespace cs::settings
 			if (_hooks.normalize)
 				_hooks.normalize(candidate);
 			std::scoped_lock lock(_mutex);
-			_current = _next = _draft = std::move(candidate);
+			_current = _next = _draft = _effective = std::move(candidate);
 			_draftVersion = _version.load(std::memory_order_acquire);
 			return true;
 		}
 
-		const Settings& Get() const noexcept { return _current; }
+		// The player's values under the scene's.
+		const Settings& Get() const noexcept { return _effective; }
 		// UI thread only; widgets edit this, never Get().
 		Settings& Draft() noexcept { return _draft; }
 		Settings DefaultSettings() const { return _hooks.defaults ? _hooks.defaults() : Settings{}; }
@@ -216,10 +229,11 @@ namespace cs::settings
 			}
 
 			// After the swap the holders hold the previous values.
+			const auto previous = std::make_shared<Settings>();
 			const auto held = std::make_shared<Settings>(std::move(candidate));
 			const auto heldNext = std::make_shared<Settings>(std::move(next));
 			PreparedLiveSettings prepared;
-			prepared.swap = [this, held, heldNext] {
+			prepared.swap = [this, previous, held, heldNext] {
 				std::unique_lock<std::mutex> guard;
 				if (_hooks.swapGuard)
 					guard = std::unique_lock<std::mutex>(*_hooks.swapGuard);
@@ -227,10 +241,11 @@ namespace cs::settings
 				using std::swap;
 				swap(_current, *held);
 				swap(_next, *heldNext);
+				*previous = std::exchange(_effective, WithScene());
 				_version.fetch_add(1, std::memory_order_acq_rel);
 			};
 			if (_hooks.finalize)
-				prepared.finalize = [this, held] { _hooks.finalize(*held); };
+				prepared.finalize = [this, previous] { _hooks.finalize(*previous); };
 			if (a_persist != Persist::kNo) {
 				prepared.persist = [this, named = std::move(named), a_persist] {
 					{
@@ -326,7 +341,54 @@ namespace cs::settings
 			_version.fetch_add(1, std::memory_order_acq_rel);
 		}
 
+		SchemaView SceneSchema() const override { return MakeSchemaView(kSceneSchema); }
+
+		scene::Values SceneBase() const override
+		{
+			scene::Values values;
+			std::scoped_lock lock(_mutex);
+			std::apply([&](const auto&... a_fields) {
+				(values.emplace(a_fields.key, FieldValue(a_fields, _current)), ...);
+			},
+				kSceneSchema.fields);
+			return values;
+		}
+
+		void ApplyScene(const scene::Values& a_values) override
+		{
+			render::CheckFrameBoundary("settings::LiveSettings::ApplyScene");
+			toml::table scene;
+			for (const auto& [key, value] : a_values)
+				WriteValue(scene, key, value);
+			Settings previous;
+			{
+				std::unique_lock<std::mutex> guard;
+				if (_hooks.swapGuard)
+					guard = std::unique_lock<std::mutex>(*_hooks.swapGuard);
+				std::scoped_lock lock(_mutex);
+				_scene = std::move(scene);
+				previous = std::exchange(_effective, WithScene());
+			}
+			if (_hooks.finalize && !SerializeDelta(kSceneSchema, _effective, previous).empty())
+				_hooks.finalize(previous);
+		}
+
+		std::uint32_t Version() const noexcept override { return _version.load(std::memory_order_acquire); }
+
 	private:
+		Settings WithScene() const
+		{
+			auto settings = _current;
+			if (_scene.empty())
+				return settings;
+			// The overrides hold only readable values.
+			std::string error;
+			ParseTable(kSceneSchema, _scene, settings, error);
+			if (_hooks.normalize)
+				_hooks.normalize(settings);
+			return settings;
+		}
+
 		// Live values with the next-launch values of the restart-only fields.
 		Settings Composed() const
 		{
@@ -383,7 +445,9 @@ namespace cs::settings
 
 		Hooks _hooks;
 		mutable std::mutex _mutex;
-		Settings _current{}, _next{}, _draft{};
+		// The player's live, next-launch and edited values, then what features read.
+		Settings _current{}, _next{}, _draft{}, _effective{};
+		toml::table _scene;
 		std::set<std::string, std::less<>> _unsaved;
 		PendingCommit _pending;
 		bool _posted = false;

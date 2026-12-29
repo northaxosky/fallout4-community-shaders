@@ -27,10 +27,10 @@ namespace cs::settings
 		}
 
 		// Edits the feature's draft; widgets never touch live state.
-		template <const auto& kSchema>
-		auto Bind(LiveSettings<kSchema>& a_live) noexcept
+		template <const auto& kSchema, const auto& kSceneSchema>
+		auto Bind(LiveSettings<kSchema, kSceneSchema>& a_live) noexcept
 		{
-			using Settings = typename LiveSettings<kSchema>::Settings;
+			using Settings = typename LiveSettings<kSchema, kSceneSchema>::Settings;
 			return SchemaEdit<std::remove_cvref_t<decltype(kSchema)>, Settings>{ *this, kSchema, a_live.Draft(), a_live.DefaultSettings() };
 		}
 

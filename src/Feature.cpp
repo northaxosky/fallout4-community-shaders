@@ -42,6 +42,14 @@ namespace
 		}
 	}
 
+	void ConfigureOverrides(cs::settings::LiveSettingsAccess& a_live, const toml::table& a_feature)
+	{
+		std::vector<std::string> warnings;
+		a_live.overrides.Configure(a_feature, warnings);
+		for (const auto& warning : warnings)
+			L->warn("{}", warning);
+	}
+
 	bool PersistEnabled(cs::Feature& a_feature)
 	{
 		const auto result = cs::feature_config::UpdateFeatureEnabled(a_feature.GetConfigKey(), a_feature.IsSwitchedOn());
@@ -421,6 +429,7 @@ namespace cs
 			if (auto* live = feature->GetLiveSettings()) {
 				const auto stored = feature_config::GetFeature(feature->GetConfigKey());
 				live->ReloadNext(stored ? &*stored : nullptr);
+				ConfigureOverrides(*live, stored.value_or(toml::table{}));
 			}
 		}
 		ApplyShaderOwnership(feature_config::ParseShaderOwnership(reloaded.root).config);
@@ -523,6 +532,7 @@ namespace cs
 			if (auto* live = feature->GetLiveSettings()) {
 				live->section = { "features", key, "settings" };
 				live->log = feature->Log();
+				live->overrides.Bind(key, live->SceneSchema());
 			}
 			const auto* featureTable = features->get(key)->as_table();
 
@@ -532,6 +542,8 @@ namespace cs
 					failConfiguration(feature, std::move(error));
 					continue;
 				}
+				if (auto* live = feature->GetLiveSettings())
+					ConfigureOverrides(*live, *featureTable);
 
 				feature->_enabled.store((*featureTable)["enabled"].value_or(feature->DefaultEnabled()), std::memory_order_release);
 

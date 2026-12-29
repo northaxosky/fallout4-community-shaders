@@ -48,11 +48,6 @@ namespace cs::features
 		return &instance;
 	}
 
-	bool ImageBasedLighting::Configure(const toml::table& a_config, std::string& a_error)
-	{
-		return _live.Configure(a_config, a_error) && _weather.Configure(a_config.get("weather"), a_error);
-	}
-
 	void ImageBasedLighting::Load()
 	{
 		// FO4: Effect and DistantTree are not DC targets; require DC at load.
@@ -138,7 +133,7 @@ namespace cs::features
 		const auto frame = graphics ? graphics->frameCount : UINT32_MAX;
 		if (frame != UINT32_MAX && frame == _frame.frame)
 			return _frame;
-		_frame.settings = _weather.EvaluateCurrentWeather(_settings);
+		_frame.settings = _settings;
 		_frame.sceneDisabled = IsSceneDisabled(_frame.settings);
 		_frame.active = IsEnabled() && _frame.settings.EnableIBL && !_frame.sceneDisabled;
 		_frame.frame = frame;

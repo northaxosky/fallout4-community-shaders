@@ -349,7 +349,8 @@ target("FeatureConfigTests", function()
         "features/TruePBR/src/Format/PbrJson.cpp",
         "features/TruePBR/src/Format/PbrValidation.cpp",
         "features/TruePBR/src/MaterialRegistry.cpp",
-        "src/Settings/FeatureConfig.cpp"
+        "src/Settings/FeatureConfig.cpp",
+        "src/Settings/SceneOverrides.cpp"
     )
     add_headerfiles(
         "src/Settings/FeatureConfig.h",

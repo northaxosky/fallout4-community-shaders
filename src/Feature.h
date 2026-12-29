@@ -41,10 +41,6 @@ namespace cs
 		struct ShaderOwnershipConfig;
 	}
 
-	namespace weather
-	{
-		class Profiles;
-	}
 	namespace telemetry
 	{
 		class Sink;
@@ -140,9 +136,6 @@ namespace cs
 			auto* live = GetLiveSettings();
 			return live ? live->RestartPending() : std::vector<std::string_view>{};
 		}
-
-		// Per-weather overrides from the `weather` table; null when absent.
-		virtual weather::Profiles* GetWeatherProfiles() { return nullptr; }
 
 		virtual bool ProducesTelemetry() const { return false; }
 		// Telemetry must read only cached or atomic state.

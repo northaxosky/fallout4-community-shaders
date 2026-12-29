@@ -18,7 +18,7 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
-#include "World/WeatherProfiles.h"
+#include "World/SceneResolver.h"
 
 namespace
 {
@@ -79,10 +79,10 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::log::AttachToDefaultLogger();
 	auto registry = cs::settings::BuildCoreRegistry();
 	for (auto* feature : cs::FeatureManager::Get().GetRegisteredFeatures()) {
-		const auto* weather = feature->GetWeatherProfiles();
+		const auto* live = feature->GetLiveSettings();
 		cs::settings::AddFeatureSections(
 			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->DefaultLoaded(),
-			weather ? weather->Entry() : cs::settings::SchemaView{},
+			live ? cs::scene::EntryFields(cs::scene::Layer::kWeather, feature->GetConfigKey(), live->SceneSchema()) : cs::settings::SchemaView{},
 			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
 	}
 	const auto config = cs::feature_config::Initialize(std::move(registry));
@@ -119,6 +119,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::render::forward_draw::Install();
 	cs::render::frame_annotations::Install();
 	// Registration closes once the boundary installs.
+	cs::scene::InstallResolver();
 	cs::render::RegisterPostSwap(&cs::engine::StopShaderCompileOnQuit);
 	cs::render::InstallFrameBoundary();
 	if (!cs::render::InstallSwapChainHook()) {
