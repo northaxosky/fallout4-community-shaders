@@ -101,6 +101,8 @@ namespace cs::host
 		{
 			kOverlay,
 			kCustomShaders,
+			kUndo,
+			kRedo,
 			kMultiCapture,
 			kCapture,
 			kDump,
@@ -157,12 +159,16 @@ namespace cs::host
 		std::array<HotkeyChannel, kHotkeyCount> _hotkeys{
 			HotkeyChannel{ "Performance Overlay" },
 			HotkeyChannel{ "custom shaders" },
+			HotkeyChannel{ "undo" },
+			HotkeyChannel{ "redo" },
 			HotkeyChannel{ "RenderDoc multi-frame capture" },
 			HotkeyChannel{ "RenderDoc single-frame capture" },
 			HotkeyChannel{ "telemetry dump" }
 		};
 		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};
+		// A Community Shaders page drew since the last frame observer.
+		bool _pageDrawn{};
 		std::atomic_bool _registrationComplete{};
 		std::atomic_bool _readySeen{};
 		std::atomic_bool _unavailableLogged{};

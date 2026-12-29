@@ -223,7 +223,9 @@ namespace cs::features::cs_editor
 			// A released slider completes on a later frame than its last change.
 			if (!(completed || clear) || !_unsaved.contains(name))
 				continue;
-			if (const auto saved = overrides.Save(_layer); saved)
+			feature_config::WriteResult saved;
+			FeatureManager::Get().RecordChange(*feature, [&] { saved = overrides.Save(_layer); });
+			if (saved)
 				_unsaved.erase(_unsaved.find(name));
 			else
 				Menu::ShowToast(saved.error, 6.0, DMUI_STATUS_SEVERITY_ERROR, std::string(feature->GetDisplayName()));

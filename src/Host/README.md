@@ -20,9 +20,10 @@ descriptors before any page that references their stable IDs:
 - one settings page for every menu-visible registered feature that is in the feature list,
   including inactive features under Unloaded;
 - the managed Performance Overlay and Shader Compilation Overlay pages;
-- the Clear Shader Cache action;
+- the Undo, Redo and Clear Shader Cache actions;
 - frame and page-activity observers;
-- the custom shaders toggle and contextual Performance Overlay, RenderDoc, and log-dump hotkeys.
+- the custom shaders toggle and contextual Performance Overlay, RenderDoc, and log-dump hotkeys;
+- the undo and redo hotkeys, enabled only while a Community Shaders page is open.
 
 The host-ready state remains authoritative for render services. The final D3D11-facing swapchain
 is attached from `D3D11Bootstrap` after any upscaling proxy has replaced the native chain. A busy
@@ -85,7 +86,8 @@ while the value differs from its default, and a "Restart required" warning for s
 `Section`s of standalone fields. `SettingsEdit::Bind(_live)` draws schema members from the feature's
 draft; widgets never write live state. After the page draws, `FeatureManager::CommitEdits` posts the
 changed keys as one commit at the frame boundary (text fields commit when the edit completes), and
-leaving the page flushes the keys still unsaved;
+leaving the page flushes the keys still unsaved. Each saved commit is one step of
+`FeatureManager::History()`, whose undo puts the feature's whole stored table back;
 `ui::EditSetting`, `ui::EditChoice` and `ui::DrawField` cover values outside a schema. The page ends
 with a "Restore defaults" field, enabled while `Feature::HasModifiedSettings()` reports a
 difference from the defaults or, where an enabled preset sets a value, from the preset. Notifications carry a title (feature or preset name, else Community Shaders).

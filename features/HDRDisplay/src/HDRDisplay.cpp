@@ -140,7 +140,7 @@ namespace cs::features
 		std::string error;
 		if (!FeatureManager::Get().CommitLiveSettings(
 				*this, toml::table{ { "enableHDR", capability->hdrEnabled }, { "autoDetected", true } },
-				settings::Scope::kImmediate, settings::Persist::kNow, "HDRDisplay::SeedFromDisplay", error))
+				settings::Scope::kImmediate, settings::Persist::kNow, "HDRDisplay::SeedFromDisplay", error, false))
 			L->error("HDR display seeding failed: {}", error);
 	}
 

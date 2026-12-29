@@ -436,6 +436,25 @@ SkyIBLScale = 5.0
 			CHECK(!stored() && GetFeature("ImageBasedLighting")->at_path("settings.FogAmount").value<double>() == 0.5);
 		}
 		{
+			// An undone first edit is unset again, and the load flag stays.
+			Binding binding;
+			open(binding, { &oldPreset, &newPreset });
+			const auto before = *GetFeature("ImageBasedLighting");
+			std::string error;
+			auto prepared = binding.Prepare(toml::table{ { "SkyIBLScale", 3.0 } }, Scope::kAll, Persist::kNow, error);
+			CHECK(prepared.has_value() && ApplyPreparedLiveSettings(std::span{ &*prepared, 1 }));
+			const auto entry = toml::parse("__enabled = true\nSkyIBLScale = 4.0\n");
+			CHECK(binding.overrides.Set(Layer::kInterior, cs::scene::kInteriorKey, &entry, error));
+			CHECK(binding.overrides.Save(Layer::kInterior));
+			CHECK(stored() == 3.0 && *GetFeature("ImageBasedLighting") != before);
+			CHECK(UpdateFeatureLoad("ImageBasedLighting", true));
+			CHECK(RestoreFeature("ImageBasedLighting", before));
+			CHECK(LoadsAtStartup("ImageBasedLighting"));
+			auto after = *GetFeature("ImageBasedLighting");
+			after.erase("load");
+			CHECK(!stored() && after == before);
+		}
+		{
 			// Only what the whole stack gives anyway stops being the player's.
 			WriteFile(file, R"([features.ImageBasedLighting.settings]
 SkyIBLScale = 2.0

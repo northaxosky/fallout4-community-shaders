@@ -138,6 +138,8 @@ namespace cs::feature_config
 	WriteResult DropEdits(const toml::table& a_layer);
 	// Drops the player's values that the enabled presets give anyway.
 	WriteResult DropBaseEdits();
+	// Puts a table from GetFeature back; the load flag stays as it is.
+	WriteResult RestoreFeature(std::string_view a_key, toml::table a_stored);
 	WriteResult UpdateFeatureLoad(std::string_view a_featureKey, bool a_load);
 	WriteResult UpdateFeatureEnabled(std::string_view a_featureKey, bool a_enabled);
 	WriteResult UpdateTopLevelSection(

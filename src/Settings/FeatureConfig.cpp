@@ -744,6 +744,22 @@ namespace cs::feature_config
 		});
 	}
 
+	WriteResult RestoreFeature(std::string_view a_key, toml::table a_stored)
+	{
+		return EditDocument([&](const Store&, toml::table& a_root, std::string& a_error) {
+			auto* feature = a_root["features"][a_key].as_table();
+			if (!feature) {
+				a_error = "unregistered settings section";
+				return false;
+			}
+			a_stored.erase("load");
+			if (const auto load = (*feature)["load"].value<bool>())
+				a_stored.insert("load", *load);
+			*feature = std::move(a_stored);
+			return true;
+		});
+	}
+
 	WriteResult UpdateFeatureLoad(std::string_view a_featureKey, bool a_load)
 	{
 		const std::array path{ std::string_view("features"), a_featureKey };

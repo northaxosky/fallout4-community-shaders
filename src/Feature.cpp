@@ -49,6 +49,17 @@ namespace
 			L->warn("{}", warning);
 	}
 
+	// Restart-only values become pending, never live.
+	void ReloadStored(cs::Feature& a_feature)
+	{
+		auto* live = a_feature.GetLiveSettings();
+		if (!live)
+			return;
+		const auto stored = cs::feature_config::GetFeature(a_feature.GetConfigKey());
+		live->ReloadNext(stored ? &*stored : nullptr);
+		ConfigureOverrides(*live, stored.value_or(toml::table{}));
+	}
+
 	bool PersistEnabled(cs::Feature& a_feature)
 	{
 		const auto result = cs::feature_config::UpdateFeatureEnabled(a_feature.GetConfigKey(), a_feature.IsSwitchedOn());
@@ -286,24 +297,59 @@ namespace cs
 		}
 	}
 
-	std::optional<settings::PreparedLiveSettings> FeatureManager::PrepareLiveSettingsFromOverrides(
+	std::optional<settings::PreparedLiveSettings> FeatureManager::PrepareStored(
 		Feature& a_feature,
-		const toml::table* a_overrides,
-		const toml::node* a_enabled,
-		settings::Persist a_persist,
+		const toml::table& a_stored,
 		std::string_view a_phase,
 		std::string& a_error)
 	{
 		// The file stores only the player's changes, so absent keys mean the base.
 		auto values = settings::DefaultValues(a_feature.GetSettingsSchema());
 		values.insert_or_assign("enabled", a_feature.BaseEnabled());
-		if (a_enabled)
-			values.insert_or_assign("enabled", *a_enabled);
-		if (a_overrides) {
-			for (const auto& [key, node] : *a_overrides)
+		if (const auto* enabled = a_stored.get("enabled"))
+			values.insert_or_assign("enabled", *enabled);
+		if (const auto* overrides = a_stored.get_as<toml::table>("settings")) {
+			for (const auto& [key, node] : *overrides)
 				values.insert_or_assign(key, node);
 		}
-		return PrepareLiveSettings(a_feature, values, settings::Scope::kImmediate, a_persist, a_phase, a_error);
+		return PrepareLiveSettings(a_feature, values, settings::Scope::kImmediate, settings::Persist::kNo, a_phase, a_error);
+	}
+
+	void FeatureManager::RecordChange(Feature& a_feature, const std::function<void()>& a_change)
+	{
+		using util::UndoHistory;
+		UndoHistory::Target target{
+			.label = std::string(a_feature.GetDisplayName()),
+			.capture = [feature = &a_feature] {
+				auto stored = feature_config::GetFeature(feature->GetConfigKey()).value_or(toml::table{});
+				stored.erase("load");
+				return UndoHistory::Capture(std::move(stored)); },
+			.restore = [this, feature = &a_feature](const UndoHistory::Snapshot& a_snapshot) { return RestoreStored(*feature, UndoHistory::Get<toml::table>(a_snapshot)); }
+		};
+		_history.Change(std::move(target), a_change);
+	}
+
+	std::expected<void, std::string> FeatureManager::RestoreStored(Feature& a_feature, const toml::table& a_stored)
+	{
+		if (settings::liveComparisonActive.load(std::memory_order_acquire))
+			return std::unexpected(std::string(settings::kComparisonRefusal));
+		try {
+			std::string error;
+			auto prepared = PrepareStored(a_feature, a_stored, "RestoreStored", error);
+			if (!prepared)
+				return std::unexpected(std::move(error));
+			prepared->persist = [&] {
+				const auto written = feature_config::RestoreFeature(a_feature.GetConfigKey(), a_stored);
+				error = written.error;
+				return written.success;
+			};
+			if (!settings::ApplyPreparedLiveSettings(std::span{ &*prepared, 1 }))
+				return std::unexpected(std::move(error));
+			ReloadStored(a_feature);
+		} catch (...) {
+			return std::unexpected(util::CurrentExceptionMessage());
+		}
+		return {};
 	}
 
 	bool FeatureManager::CommitLiveSettings(
@@ -312,20 +358,28 @@ namespace cs
 		settings::Scope a_scope,
 		settings::Persist a_persist,
 		std::string_view a_phase,
-		std::string& a_error)
+		std::string& a_error,
+		bool a_undoable)
 	{
-		try {
+		bool committed = false;
+		const auto commit = [&] {
 			auto prepared = PrepareLiveSettings(a_feature, a_values, a_scope, a_persist, a_phase, a_error);
 			if (!prepared)
-				return false;
+				return;
 			std::array transaction{ std::move(*prepared) };
-			if (settings::ApplyPreparedLiveSettings(transaction))
-				return true;
-			a_error = "the changes are live but could not be saved";
+			committed = settings::ApplyPreparedLiveSettings(transaction);
+			if (!committed)
+				a_error = "the changes are live but could not be saved";
+		};
+		try {
+			if (a_undoable && a_persist == settings::Persist::kNow)
+				RecordChange(a_feature, commit);
+			else
+				commit();
 		} catch (...) {
 			a_error = util::CurrentExceptionMessage();
 		}
-		return false;
+		return committed;
 	}
 
 	bool FeatureManager::RestoreDefaults(Feature& a_feature, std::string& a_error)
@@ -412,12 +466,9 @@ namespace cs
 		for (auto* feature : features) {
 			if (!feature->SharesLiveSettings())
 				continue;
-			const auto stored = feature_config::GetFeature(feature->GetConfigKey());
-			const auto* enabled = stored ? stored->get("enabled") : nullptr;
-			const auto* overrides = stored ? stored->get_as<toml::table>("settings") : nullptr;
 			std::string error;
-			auto value = PrepareLiveSettingsFromOverrides(
-				*feature, overrides, enabled, settings::Persist::kNo, "LoadAllSettings::Finalize", error);
+			auto value = PrepareStored(
+				*feature, feature_config::GetFeature(feature->GetConfigKey()).value_or(toml::table{}), "LoadAllSettings::Finalize", error);
 			if (!value) {
 				a_error = std::format("{}: {}", feature->GetName(), error);
 				return false;
@@ -430,14 +481,9 @@ namespace cs
 			a_error = util::CurrentExceptionMessage();
 			return false;
 		}
-		// Restart-only values become pending, never live.
-		for (auto* feature : features) {
-			if (auto* live = feature->GetLiveSettings()) {
-				const auto stored = feature_config::GetFeature(feature->GetConfigKey());
-				live->ReloadNext(stored ? &*stored : nullptr);
-				ConfigureOverrides(*live, stored.value_or(toml::table{}));
-			}
-		}
+		for (auto* feature : features)
+			ReloadStored(*feature);
+		_history.Clear();
 		ApplyShaderOwnership(feature_config::ParseShaderOwnership(reloaded.root).config);
 		return true;
 	}

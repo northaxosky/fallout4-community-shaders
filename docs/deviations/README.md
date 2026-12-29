@@ -31,6 +31,8 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Divergence | Startup compile threads last until the player skips to background mode | They drop to half the performance core threads when the player skips the wait or the main menu closes | Loads are held until the batch ends, so later compiles run during play |
 | Divergence | The custom shaders hotkey changes a setting that Save Settings stores | Numpad * lasts until the game closes and is never saved | A stray key press must not turn shaders off for good |
 | Divergence | The shader file check skips missing files | A missing file is reported beside the changed ones | One package holds every feature, so a missing file means a broken install |
+| Divergence | Undo records what the drawn page or widget changed | Undo records each saved change, wherever it was made; enabling, reordering or editing presets clears the steps | Every setting change goes through one save path, and a preset change moves the values under every step |
+| Pending | Ctrl+Z inside a text field undoes the text | It also steps back the last setting change | DearModdingUI has to report whether a text field is active |
 | N/A | The integrity check also verifies the DLL's signature | | The DLL is not signed |
 | N/A | Shadow Caster Flag Fix | | FO4's shadow-map pass list already skips geometry without Cast Shadows |
 | N/A | Region Light Emittance Fix | | FO4 blends the current weather at full weight, so the missing previous weather carries none |

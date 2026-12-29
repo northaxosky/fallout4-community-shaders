@@ -7,8 +7,10 @@
 #include "Settings/LiveSettings.h"
 #include "Settings/SettingsMetadata.h"
 #include "Utils/CSUtil.h"
+#include "Utils/UndoHistory.h"
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -400,22 +402,16 @@ namespace cs
 			const settings::ComparisonKey* a_key = nullptr);
 		// Sets the enabled presets' values; LoadAllSettings makes them live.
 		void SetBase(const toml::table& a_base);
-		// Absent keys mean the base value; `enabled` composes in.
-		std::optional<settings::PreparedLiveSettings> PrepareLiveSettingsFromOverrides(
-			Feature& a_feature,
-			const toml::table* a_overrides,
-			const toml::node* a_enabled,
-			settings::Persist a_persist,
-			std::string_view a_phase,
-			std::string& a_error);
 		// Prepares and applies one feature's commit at the frame boundary.
+		// A kNow commit is one undo step unless a_undoable is false.
 		bool CommitLiveSettings(
 			Feature& a_feature,
 			const toml::table& a_values,
 			settings::Scope a_scope,
 			settings::Persist a_persist,
 			std::string_view a_phase,
-			std::string& a_error);
+			std::string& a_error,
+			bool a_undoable = true);
 		// Resets non-settings state, then commits every default and saves.
 		bool RestoreDefaults(Feature& a_feature, std::string& a_error);
 		// UI thread: posts the page's edits as one commit.
@@ -425,6 +421,11 @@ namespace cs
 		bool SaveAllSettings(std::string& a_error);
 		bool LoadAllSettings(std::string& a_error);
 		bool ResetAllSettings(std::string& a_error);
+
+		// Main thread only; a preset change or a load clears it.
+		util::UndoHistory& History() noexcept { return _history; }
+		// Runs a_change as one undo step of the feature's stored table.
+		void RecordChange(Feature& a_feature, const std::function<void()>& a_change);
 
 		// Notify each feature on first D3D11 device creation.
 		void OnD3D11ReadyAll(IDXGIAdapter* a_adapter, ID3D11Device* a_device);
@@ -456,11 +457,19 @@ namespace cs
 		FeatureManager() = default;
 		void RefreshShaderOwnership();
 		bool SaveFeature(Feature& a_feature);
+		// Values from `[features.X]`; absent keys mean the base value.
+		std::optional<settings::PreparedLiveSettings> PrepareStored(
+			Feature& a_feature,
+			const toml::table& a_stored,
+			std::string_view a_phase,
+			std::string& a_error);
+		std::expected<void, std::string> RestoreStored(Feature& a_feature, const toml::table& a_stored);
 		std::vector<Feature*> _registeredFeatures;
 		std::vector<Feature*> _loadedFeatures;
 		std::atomic<Feature*> _fullscreenDebugFeature{ nullptr };
 		bool _d3d11ReadyDone = false;
 		std::string _ownershipSummary;
+		util::UndoHistory _history;
 	};
 
 	// A static instance registers T; kAllFeatureKeys order is lifecycle order.

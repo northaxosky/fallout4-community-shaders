@@ -77,6 +77,20 @@ namespace cs::host
 			}
 		}
 
+		void StepHistory(bool a_undo)
+		{
+			render::PostToFrame([a_undo] {
+				auto& history = FeatureManager::Get().History();
+				const auto stepped = a_undo ? history.Undo() : history.Redo();
+				if (!stepped)
+					Menu::ShowToast(stepped.error(), 6.0, DMUI_STATUS_SEVERITY_ERROR);
+				else if (*stepped)
+					Menu::ShowToast(std::format("{}: {}", a_undo ? "Undid" : "Redid", **stepped), 2.5);
+				else
+					Menu::ShowToast(a_undo ? "Nothing to undo" : "Nothing to redo", 2.5);
+			});
+		}
+
 		// One collapsed Debug section: views, feature tooling, then profiling.
 		void DrawFeatureDebugSection(Feature& a_feature)
 		{
@@ -219,11 +233,7 @@ namespace cs::host
 				.categoryId = page->descriptor.categoryId.c_str(),
 				.summary = page->descriptor.summary.c_str(),
 				.sortKey = page->descriptor.sortKey,
-				.kind = page->descriptor.kind == HostPageKind::kOverlay ||
-				                page->descriptor.kind == HostPageKind::kShaderCompileOverlay ||
-				                page->descriptor.kind == HostPageKind::kFeatureStatusOverlay ?
-				            DMUI_PAGE_KIND_OVERLAY :
-				            DMUI_PAGE_KIND_SETTINGS
+				.kind = IsManagedOverlay(page->descriptor.kind) ? DMUI_PAGE_KIND_OVERLAY : DMUI_PAGE_KIND_SETTINGS
 			};
 			_pages.push_back(std::move(page));
 			auto* stored = _pages.back().get();
@@ -251,6 +261,18 @@ namespace cs::host
 	bool HostClient::RegisterActionsAndObservers()
 	{
 		bool succeeded = true;
+		const auto addStep = [&](const char* a_id, const char* a_label, const char* a_icon, const char* a_tooltip, bool a_undo, std::int32_t a_sortKey) {
+			const auto step = [this, a_undo] {
+				if (_registrationComplete.load(std::memory_order_acquire))
+					StepHistory(a_undo);
+			};
+			if (_client.AddAction(a_id, a_label, a_icon, a_tooltip, step, a_sortKey))
+				return;
+			LogFailure(std::format("register {} action", a_label));
+			succeeded = false;
+		};
+		addStep("undo", "Undo", "arrow-u-up-left", "Undo the last change to a feature's settings", true, 10);
+		addStep("redo", "Redo", "arrow-u-up-right", "Redo the change you undid", false, 20);
 		if (!_client.AddAction(
 				"clear-shader-cache",
 				"Clear Shader Cache",
@@ -320,6 +342,16 @@ namespace cs::host
 		RegisterHotkey(_hotkeys[kCustomShaders], "dearmodding.cs.shaders.toggle", "Toggle Custom Shaders", "NumpadMultiply", [this](bool pressed) {
 				if (pressed && _registrationComplete.load(std::memory_order_acquire))
 					Menu::ToggleCustomShaders(); }, [] { return !settings::liveComparisonActive.load(std::memory_order_acquire); });
+
+		const auto registerStep = [this](Hotkey a_hotkey, const char* a_id, const char* a_name, const char* a_chord, bool a_undo) {
+			RegisterHotkey(
+				_hotkeys[a_hotkey], a_id, a_name, a_chord, [this, a_undo](bool pressed) {
+					if (pressed && _registrationComplete.load(std::memory_order_acquire))
+						StepHistory(a_undo); },
+				[this] { return _pageDrawn; }, DMUI_HOTKEY_CONTEXT_ALWAYS);
+		};
+		registerStep(kUndo, "dearmodding.cs.settings.undo", "Undo Setting Change", "Ctrl+Z", true);
+		registerStep(kRedo, "dearmodding.cs.settings.redo", "Redo Setting Change", "Ctrl+Y", false);
 
 		auto* renderDoc = features::RenderDoc::GetSingleton();
 		// Multi-frame capture wins conflicting defaults by registering first.
@@ -393,6 +425,7 @@ namespace cs::host
 
 	void HostClient::DrawPage(Page& a_page)
 	{
+		_pageDrawn |= !IsManagedOverlay(a_page.descriptor.kind);
 		switch (a_page.descriptor.kind) {
 		case HostPageKind::kHome:
 			Menu::Get().DrawHome(_client);
@@ -657,6 +690,7 @@ namespace cs::host
 			});
 			for (auto& channel : _hotkeys)
 				SetHotkeyEnabled(channel);
+			_pageDrawn = false;
 			// Bindings change only through host UI and are only logged.
 			if (_bindingPollCountdown == 0) {
 				_bindingPollCountdown = kBindingPollFrames;

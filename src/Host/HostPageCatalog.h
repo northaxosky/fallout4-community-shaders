@@ -22,6 +22,11 @@ namespace cs::host
 		kFeatureStatusOverlay
 	};
 
+	constexpr bool IsManagedOverlay(HostPageKind a_kind) noexcept
+	{
+		return a_kind == HostPageKind::kOverlay || a_kind == HostPageKind::kShaderCompileOverlay || a_kind == HostPageKind::kFeatureStatusOverlay;
+	}
+
 	struct FeaturePageInput
 	{
 		std::string name;
