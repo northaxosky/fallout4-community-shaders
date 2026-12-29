@@ -6,6 +6,7 @@
 
 #ifdef FO4_LOCAL_CONTACT
 #	include "FO4/ForwardPosition.hlsli"
+#	include "FO4/GBufferViews.hlsli"
 #	include "FO4/LightLimitFixConsumer.hlsli"
 #	include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
 
@@ -51,9 +52,8 @@ namespace FO4LocalContact
 		uint width, height;
 		ScreenSpaceShadows::LocalContactShadowTexture.GetDimensions(width, height);
 		// FO4: first person casts but never receives; class 1 is alpha-tested hair.
-		const bool isHair = abs(materialClass * 255.0 - 1.0) < 0.25;
 		receiver.active = width > 0 && FO4SharedData::EnabledLightLimitFix != 0 && IsFlagged(lightFlags) &&
-		                  !FO4Depth::IsFirstPerson(rawDepth) && !isHair;
+		                  !FO4Depth::IsFirstPerson(rawDepth) && !FO4GBufferViews::IsHair(materialClass);
 		[branch] if (receiver.active)
 		{
 			const int2 pixel = int2(pixelPosition);

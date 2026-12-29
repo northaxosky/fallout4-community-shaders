@@ -7,11 +7,6 @@
 #	include "FO4/HairSpecular/Prepass.hlsli"
 #	include "FO4/LightPassTerms.hlsli"
 
-#	ifdef SPECULAR
-#		define FO4_HAIR_SPECULAR true
-#	else
-#		define FO4_HAIR_SPECULAR false
-#	endif
 #	ifdef DIRECTIONAL
 #		define FO4_HAIR_DISK LightDisk::DirectionalSource()
 #	else
@@ -20,6 +15,8 @@
 
 #	define FO4_HAIR_DECODE(hair, pixelPosition, material) \
 		FO4Hair::Surface hair = FO4Hair::Decode(pixelPosition, material)
+// Marschner light replaces the native lobes.
+#	define FO4_HAIR_NATIVE_LOBES(hair) (!hair.active)
 // A local light's lobes, before its native attenuation and cookie.
 #	define FO4_HAIR_LIGHT(hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular) \
 		[branch] if (hair.active)                                                                                         \
@@ -76,6 +73,7 @@
 #	define FO4_HAIR_ORIENT_STRAND(direction, normal, uv, sampler)
 #	define FO4_HAIR_UNMASKED_STRAND(mask)
 #	define FO4_HAIR_DECODE(hair, pixelPosition, material)
+#	define FO4_HAIR_NATIVE_LOBES(hair) true
 #	define FO4_HAIR_LIGHT(hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)
 #	define FO4_HAIR_OUTPUT(hair, output, scale, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)
 #endif

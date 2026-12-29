@@ -14,6 +14,7 @@
 #include "Render/FrameState.h"
 #include "Render/GBufferViews.h"
 #include "Render/HookRegistry.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 #include "World/LoadedCells.h"
@@ -92,10 +93,17 @@ namespace cs::features
 	void WetnessEffects::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [](cs::engine::ShaderReplacementRegistration& a_registration) {
-				// The light passes scale rain transition by the prepass MRT2 alpha.
-				if (a_registration.targetId == cs::engine::ShaderInjectionTarget::kBsdfLight)
+				using Target = cs::engine::ShaderInjectionTarget;
+				// MRT2 alpha holds the rain scale, or the film of hair.
+				if (a_registration.targetId == Target::kBsdfLight || a_registration.targetId == Target::kDfTiledLighting)
 					a_registration.bind = &cs::engine::BindGBufferEnvironmentView;
-			}))
+				else if (a_registration.targetId == Target::kBsdfComposite)
+					a_registration.bind = [](ID3D11DeviceContext* a_context) {
+						cs::engine::BindGBufferViews(a_context);
+						cs::engine::BindGBufferEnvironmentView(a_context);
+					};
+			}) ||
+			!cs::engine::RegisterPrepassHairFilm())
 			FailLoad("Wetness Effects shader contribution registration failed.");
 		static bool ripplesInstalled = false;
 		if (!cs::engine::EnsureDetourInstalled<TESWaterSystem_UpdateWaterSystem>(ripplesInstalled, RE::ID::TESWaterSystem::UpdateWaterSystem, "TESWaterSystem::UpdateWaterSystem"))

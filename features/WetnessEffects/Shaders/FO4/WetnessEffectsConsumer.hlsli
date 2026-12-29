@@ -75,6 +75,8 @@ namespace FO4Wetness
 	static const float BeadRelief = 0.15;
 	// Cloth soaks rain up, so a full film turns it to latex.
 	static const float ClothWetness = 0.5;
+	// One normal covers many strands; a puddle's lobe sparkles and blooms there.
+	static const float HairFilmRoughness = 0.35;
 	// Held items sit so close that world-sized beads look like pebbles.
 	static const float HeldBeadDensity = 2.0;
 
@@ -154,10 +156,12 @@ namespace FO4Wetness
 	}
 #endif
 
-	float RainTransition(float rain, float2 uv)
+	// Hair keeps its film in MRT2.w, which replaces the native rain response.
+	float RainTransition(float rain, float2 uv, float materialClass)
 	{
 #ifdef WETNESS_EFFECTS
 		[branch] if (!Enabled()) return rain;
+		[branch] if (FO4GBufferViews::IsHair(materialClass)) return 0.0;
 		return rain * saturate(FO4GBufferViews::Environment.Load(int3(FO4GBufferViews::Texel(uv), 0)).w);
 #else
 		return rain;
@@ -165,10 +169,10 @@ namespace FO4Wetness
 	}
 
 	// Composite families already hold their MRT2 sample.
-	float RainTransition(float rain, float4 environment)
+	float RainTransition(float rain, float4 environment, float materialClass)
 	{
 #ifdef WETNESS_EFFECTS
-		return Enabled() ? rain * saturate(environment.w) : rain;
+		return Enabled() ? rain * (FO4GBufferViews::IsHair(materialClass) ? 0.0 : saturate(environment.w)) : rain;
 #else
 		return rain;
 #endif
@@ -277,6 +281,7 @@ namespace FO4Wetness
 		float3 vertexNormal;
 		float viewDepth;
 		bool skin;
+		bool hair;         // opaque hair, whose film the light passes shade
 		bool firstPerson;  // gun, hands and Pip-Boy take beads without a film
 		bool puddles;
 		bool rainFlow;
@@ -334,12 +339,14 @@ namespace FO4Wetness
 		WetnessEffects::SurfaceWetnessState state = WetnessEffects::GetSurfaceWetnessState(input.worldPosition, ripplePosition, puddlePosition,
 			input.shadingNormal, input.vertexNormal, waterHeight, occlusion, nearFactor, rainWetnessOverride, SkinWetnessAdd(),
 			input.puddles, input.rainFlow, rainFlow, input.surfaceHeight);
+		state.roughness = input.hair ? max(state.roughness, HairFilmRoughness) : state.roughness;
 		float reach = Shelter(occlusion) * smoothstep(-0.35, 0.0, input.vertexNormal.z);
 		// FO4: the film replaces the native wet shine; past its range LOD still has it.
 		surface.specular = input.wetness * (1.0 - nearFactor);
 		float soaked = saturate(state.glossinessAlbedo);
-		surface.darkening = input.skin ? 0.0 : soaked;
-		surface.albedo = lerp(input.wetness, soaked, nearFactor);
+		// Hair takes upstream's wet albedo in place of the native fade.
+		surface.darkening = input.skin && !input.hair ? 0.0 : soaked;
+		surface.albedo = lerp(input.wetness, input.hair ? 0.0 : soaked, nearFactor);
 		// FO4: one normal serves ground and film, so level ripples act on facing only.
 		bool level = input.puddles && input.vertexNormal.z > SharedData::wetnessEffectsSettings.PuddleMaxAngle;
 		float relief = level ? 0.0 : (input.attachToModel ? BeadRelief : 1.0);

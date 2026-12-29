@@ -4,11 +4,8 @@
 #include "FO4/ForwardPosition.hlsli"
 #include "FO4/GBuffer.hlsli"
 #include "FO4/TruePBR/Lighting.hlsli"
-#ifdef SSGI
-#	include "FO4/ScreenSpaceGIConsumer.hlsli"
-#endif
 #ifdef DYNAMIC_CUBEMAPS
-#	include "FO4/DynamicCubemaps/Composite.hlsli"
+#	include "FO4/EnvironmentReflection.hlsli"
 #endif
 
 namespace FO4TruePBR
@@ -34,22 +31,17 @@ namespace FO4TruePBR
 			environmentSurface.normalView = ViewerNormal(surface, normalView, viewDirection);
 			float gloss = 1.0 - surface.material.Roughness;
 			// Lighting.hlsl:4013-4017: one reflection serves the smoother surface.
-			[flatten] if (surface.filmGloss > gloss)
+			[flatten] if (surface.film.gloss > gloss)
 			{
-				environmentSurface.normalView = surface.filmNormal;
-				gloss = surface.filmGloss;
+				environmentSurface.normalView = surface.film.normal;
+				gloss = surface.film.gloss;
 			}
 #	ifdef SKYLIGHTING
 			// The cached sample is the lit normal's, which can face away.
 			[branch] if (surface.thinNormals)
 				Skylighting::ProbesSampled = false;
 #	endif
-			const DynamicCubemaps::Environment environment = DynamicCubemaps::SampleEnvironment(environmentSurface, 1.0 - gloss, a_sampler);
-			radiance = environment.environment + environment.sky;
-#	ifdef SSGI
-			radiance = ScreenSpaceGI::ComposeSpecular(a_pixelPosition, (float3x3)FrameBuffer::CameraViewInverse, viewDirection, radiance,
-				gloss, FO4GBufferViews::Emissive.Load(texel).w);
-#	endif
+			radiance = FO4Reflection::Radiance(a_pixelPosition, environmentSurface, gloss, a_sampler);
 			radiance = weight * lerp(radiance, ScreenReflection.xyz, ScreenReflection.w);
 		}
 		return radiance;

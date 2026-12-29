@@ -7,6 +7,12 @@
 #else
 #	define FO4_PASS_AMBIENT 0.0
 #endif
+// The engine picks which local lights cast a highlight.
+#ifdef SPECULAR
+#	define FO4_PASS_SPECULAR true
+#else
+#	define FO4_PASS_SPECULAR false
+#endif
 // Lights flagged for contact shadows are point lights, raster or tiled.
 #if defined(SCREEN_SPACE_SHADOWS) && defined(LIGHT_LIMIT_FIX) && (defined(POINTOMNI) || defined(DFTILEDLIGHTING_VARIANT))
 #	define FO4_LOCAL_CONTACT

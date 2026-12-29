@@ -56,9 +56,11 @@ namespace cs::engine
 		constexpr std::uint8_t kColorMask = kRedMask | kGreenMask | kBlueMask;
 		// RT3 holds roughness and class; material channels follow it.
 		constexpr std::size_t kMaterialHolderSlot = 3;
+		// MRT2 alpha is the water film on opaque hair.
+		constexpr std::size_t kHairFilmSlot = 2;
 		// MRT4 alpha is 1 - vertexAO, which hair cannot carry.
 		constexpr std::size_t kVertexAOSlot = 4;
-		// Policy bit beside the phase: mask MRT4 alpha for a hair blend.
+		// Policy bit beside the phase: mask the kept alphas for a hair blend.
 		constexpr std::uint32_t kHairPolicy = 1u << 8;
 		// Policy bit beside the phase: MRT3 alpha takes the claimed class.
 		constexpr std::uint32_t kClassPolicy = 1u << 9;
@@ -73,7 +75,8 @@ namespace cs::engine
 
 		std::array<AuxClaim, static_cast<std::size_t>(PrepassAuxChannel::kCount)> g_auxClaims;
 		std::optional<PrepassExtraTargetId> g_auxTarget;
-		bool g_vertexAO = false;
+		// Bit per G-buffer slot whose alpha a hair blend leaves alone.
+		std::uint32_t g_hairKeptAlpha = 0;
 
 		// Render thread only.
 		PrepassExtraWritePhase g_phase = PrepassExtraWritePhase::kNative;
@@ -280,10 +283,12 @@ namespace cs::engine
 					a_desc.RenderTarget[entry.target.rtvSlot] = wanted;
 					changed = true;
 				}
-				// Stock blends coverage into MRT4 alpha; hair keeps the value beneath.
-				if (a_hair && (effective(kVertexAOSlot).RenderTargetWriteMask & D3D11_COLOR_WRITE_ENABLE_ALPHA)) {
+				// Stock blends its factor into these alphas; hair keeps the value beneath.
+				for (const auto slot : { kHairFilmSlot, kVertexAOSlot }) {
+					if (!a_hair || !(g_hairKeptAlpha & (1u << slot)) || !(effective(slot).RenderTargetWriteMask & kAlphaMask))
+						continue;
 					expand();
-					a_desc.RenderTarget[kVertexAOSlot].RenderTargetWriteMask &= static_cast<std::uint8_t>(~D3D11_COLOR_WRITE_ENABLE_ALPHA);
+					a_desc.RenderTarget[slot].RenderTargetWriteMask &= static_cast<std::uint8_t>(~kAlphaMask);
 					changed = true;
 				}
 				// Shader alpha is 0 or 1, so the class lands whole or not at all.
@@ -355,10 +360,10 @@ namespace cs::engine
 		}
 
 		// The define is compile-time, so a disabled feature still needs the mask.
-		bool HairKeepsVertexAO() noexcept
+		bool HairKeepsAlpha() noexcept
 		{
 			constexpr auto kTarget = ShaderInjectionTarget::kDeferredPrepass;
-			return g_vertexAO && g_phase == PrepassExtraWritePhase::kNative &&
+			return g_hairKeptAlpha && g_phase == PrepassExtraWritePhase::kNative &&
 			       ActiveShaderInjectionVariantHasDefine(kTarget, "BLEND") &&
 			       ActiveShaderInjectionVariantHasDefine(kTarget, "HAIR");
 		}
@@ -368,7 +373,7 @@ namespace cs::engine
 		{
 			// Local map draws bind targets of another size.
 			const bool targets = PrepassTargetsOpen() && ReadyRenderTargetCount() != 0;
-			const bool hair = HairKeepsVertexAO();
+			const bool hair = HairKeepsAlpha();
 			if (!targets && !hair)
 				return;
 			if (targets)
@@ -465,6 +470,14 @@ namespace cs::engine
 			return g_hooked;
 		}
 
+		bool KeepAlphaUnderHair(std::size_t a_slot)
+		{
+			if (!EnsureHooked())
+				return false;
+			g_hairKeptAlpha |= 1u << a_slot;
+			return true;
+		}
+
 		std::optional<PrepassExtraTargetId> AddEntry(Feature* a_owner, PrepassExtraTarget a_target)
 		{
 			if (a_target.rtvSlot >= kMaxRenderTargets || !a_target.active ||
@@ -530,10 +543,12 @@ namespace cs::engine
 
 	bool RegisterPrepassVertexAO()
 	{
-		if (!EnsureHooked())
-			return false;
-		g_vertexAO = true;
-		return true;
+		return KeepAlphaUnderHair(kVertexAOSlot);
+	}
+
+	bool RegisterPrepassHairFilm()
+	{
+		return KeepAlphaUnderHair(kHairFilmSlot);
 	}
 
 	ID3D11ShaderResourceView* GetPrepassAuxSRV(PrepassAuxChannel a_channel) noexcept

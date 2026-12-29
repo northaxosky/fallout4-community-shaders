@@ -6,7 +6,7 @@
 #include "FO4/TruePBR/Adapter.hlsli"
 #include "FO4/TruePBR/FeatureBytes.hlsli"
 #include "FO4/TruePBR/Record.h"
-#include "WetnessEffects/WetnessEffects.hlsli"
+#include "FO4/WaterFilm.hlsli"
 
 namespace FO4TruePBR
 {
@@ -24,8 +24,7 @@ namespace FO4TruePBR
 		float3 faceNormal;
 		float foliageOpacity;  // 1 leaves sun and sky occlusion alone
 		float3x3 glintFrame;
-		float3 filmNormal;
-		float filmGloss;  // 0 holds no water
+		FO4WaterFilm::Film film;
 		float3 baseView;  // what the layer under a coat sees
 		PBR::ThinSurface sheet;
 		IndirectLobeWeights lobes;
@@ -111,13 +110,14 @@ namespace FO4TruePBR
 			surface.material.AO = aux.z;
 			const uint record = TruePBRRecord::UnpackId(f0.w);
 			const TruePBRFeatureBytes::Samples samples = TruePBRFeatureBytes::Unpack(albedo, FO4GBufferViews::Environment.Load(texel), a_material, aux);
-			[branch] if (record == TruePBRRecord::FilmId)
+			[branch] if (record == TruePBRRecord::FilmId || record == TruePBRRecord::HairFilmId)
 			{
+				PBRFlags = record == TruePBRRecord::HairFilmId ? TruePBRRecord::HairMarschner : 0;
 				[branch] if (!TruePBRRecord::IsBlendedClassTag(a_material.w))
 				{
 					float3 normalWS;
-					TruePBRFeatureBytes::DecodeFilm(samples, normalWS, surface.filmGloss);
-					surface.filmNormal = normalize(FrameBuffer::WorldToView(normalWS, false));
+					TruePBRFeatureBytes::DecodeFilm(samples, normalWS, surface.film.gloss);
+					surface.film.normal = normalize(FrameBuffer::WorldToView(normalWS, false));
 				}
 			}
 			else if (record != 0)
@@ -125,7 +125,7 @@ namespace FO4TruePBR
 				const uint flags = TruePBRRecord::Records[record].flags;
 				PBRFlags = (surface.grass ? TruePBRRecord::GrassFlags(flags) : flags) & TruePBRRecord::ShadedLobes;
 			}
-			[branch] if (PBRFlags != 0)
+			[branch] if (PBRFlags != 0 && record != TruePBRRecord::HairFilmId)
 			{
 				ApplyRecord(surface, TruePBRRecord::Records[record], TruePBRRecord::UnpackBackFace(f0.w), samples);
 				[branch] if ((PBRFlags & PBR::Flags::Glint) != 0)
@@ -147,11 +147,6 @@ namespace FO4TruePBR
 		return a_surface.thinNormals ? PBR::GetThinSurfaceNormal(a_normal, a_viewDirection) : a_normal;
 	}
 
-	WetnessEffects::SurfaceWetnessState Film(Surface a_surface)
-	{
-		return WetnessEffects::InitSurfaceWetnessState(a_surface.filmNormal, 1.0 - a_surface.filmGloss);
-	}
-
 	IndirectLobeWeights IndirectLobes(Surface a_surface, float3 a_normal, float3 a_viewDirection)
 	{
 		IndirectContext context = (IndirectContext)0;
@@ -162,12 +157,7 @@ namespace FO4TruePBR
 		a_surface.material.Fuzz = PBR::CreateFuzzLayer(a_surface.material, FuzzNdotV(dot(a_normal, a_viewDirection)));
 		IndirectLobeWeights weights;
 		PBR::GetIndirectLobeWeights(weights, context, a_surface.material);
-		// Lighting.hlsl:3573-3575,4012: water reflects over what passes it.
-		[branch] if (a_surface.filmGloss > 0.0)
-		{
-			const float3 water = WetnessEffects::ApplySurfaceWetnessIndirectLobeWeights(weights.diffuse, weights.specular, Film(a_surface), a_viewDirection);
-			weights.specular += water;
-		}
+		FO4WaterFilm::ApplyIndirect(a_surface.film, a_viewDirection, weights.diffuse, weights.specular);
 		return weights;
 	}
 
@@ -236,13 +226,7 @@ namespace FO4TruePBR
 		[branch] if (a_surface.grass)
 			PBR::GetDirectLightInputThinSurface(lighting, context, material, a_surface.sheet, true, GrassWrap);
 		else PBR::GetDirectLightInput(lighting, context, material, a_surface.glintFrame, 0.0);
-		// LightingEval.hlsli:213-236.
-		[branch] if (a_surface.filmGloss > 0.0)
-		{
-			float3 water = 0.0;
-			WetnessEffects::ApplySurfaceWetnessDirectLighting(Film(a_surface), a_viewDirection, a_lightDirection, context.coatLightColor, 1.0, lighting.diffuse, lighting.specular, water);
-			lighting.specular += water;
-		}
+		FO4WaterFilm::ApplyDirect(a_surface.film, a_viewDirection, a_lightDirection, context.coatLightColor, lighting.diffuse, lighting.specular);
 		// Lighting.hlsl:3593-3611: only the base diffuse takes the base color.
 		a_diffuse = lighting.diffuse * material.BaseColor;
 		[branch] if ((PBRFlags & PBR::Flags::ColoredCoat) != 0)

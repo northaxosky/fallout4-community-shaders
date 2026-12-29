@@ -1725,7 +1725,13 @@ struct PS_OUTPUT
 		wetInputs.modelPosition = wetInputs.worldPosition;
 		wetInputs.attachToModel = false;
 #		endif
-		wetInputs.skin = FO4_WETNESS_SKIN;
+#		if defined(FO4_TRUE_PBR_BRANCH)
+		const bool pbrHair = pbrPixel && (pbrRow.flags & TruePBRRecord::HairMarschner) != 0;
+		wetInputs.hair = pbrHair && !BLEND;
+#		else
+		wetInputs.hair = HAIR && !BLEND;
+#		endif
+		wetInputs.skin = FO4_WETNESS_SKIN || wetInputs.hair;
 		wetInputs.puddles = FO4_WETNESS_PUDDLES && !wetInputs.firstPerson;
 		wetInputs.rainFlow = FO4_WETNESS_RAIN_FLOW;
 #		if defined(EMAT)
@@ -1830,11 +1836,8 @@ struct PS_OUTPUT
 		const float3 pbrNormalDy = ddy(nWorldFromTBN);
 #		endif
 #	endif
-#	if defined(FO4_WETNESS) && (!HAIR || BLEND)
-#		if defined(FO4_TRUE_PBR_BRANCH)
-		// PBR hair stores its strand direction here, which takes no ripples.
-		const bool pbrHair = (pbrRow.flags & TruePBRRecord::HairMarschner) != 0;
-#		elif defined(FO4_TRUE_PBR_LANDSCAPE)
+#	if defined(FO4_WETNESS)
+#		if defined(FO4_TRUE_PBR_LANDSCAPE)
 		const bool pbrHair = false;
 #		endif
 #		if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
@@ -1844,8 +1847,9 @@ struct PS_OUTPUT
 		const bool pbrFilm = pbrPixel && wet.filmGloss > 0.0 && !pbrLandGlints;
 #			else
 		// Pixels without lobes have the bytes for upstream's own water lobe.
-		const bool pbrFilm = pbrPixel && wet.filmGloss > 0.0 && (pbrRow.flags & TruePBRRecord::ShadedLobes) == 0;
+		const bool pbrFilm = pbrPixel && wet.filmGloss > 0.0 && (pbrHair || (pbrRow.flags & TruePBRRecord::ShadedLobes) == 0);
 #			endif
+		// PBR hair stores its strand direction here, which takes no ripples.
 		[branch] if (pbrPixel)
 			nWorldFromTBN = wet.water && !pbrHair && !pbrFilm ? FO4Wetness::FilmNormal(wet, worldToWet) : nWorldFromTBN;
 		else
@@ -1922,8 +1926,12 @@ struct PS_OUTPUT
 	output.material.w = saturate(cb2_material_id_and_smoothness.x);
 #	endif
 #	if defined(WETNESS_EFFECTS) && !BLEND
-		// FO4: MRT2.w has no reader; blends keep it as their blend factor.
+	// FO4: MRT2.w has no native reader; blends keep it as their blend factor.
+#		if HAIR
+		output.material.w = wet.filmGloss;
+#		else
 		output.material.w = wet.lightScale;
+#		endif
 #	endif
 
 #	if HAIR && !BLEND
@@ -2132,12 +2140,14 @@ struct PS_OUTPUT
 #		endif
 		output.albedo.xyz *= (WetnessControl_Spec.w == -1.0) ? 1.0 : (1.0 - fadeScale);
 #	endif
-#	if defined(FO4_WETNESS) && (!HAIR || BLEND)
+#	if defined(FO4_WETNESS)
 		FO4_VANILLA_FILM
 		{
 			[branch] if (wet.water) output.albedo.xyz = FO4Wetness::WetAlbedo(output.albedo.xyz, wet.darkening, 1.0);
+#		if !HAIR || BLEND
 			// Without an envmap slot the composite adds no cube lobe back.
 			output.albedo.xyz *= output.material.y > 0.5 / 255.0 ? 1.0 - wet.filmReflection : 1.0;
+#		endif
 		}
 #	endif
 
@@ -2364,11 +2374,12 @@ struct PS_OUTPUT
 			[branch] if (pbrFilm)
 			{
 				TruePBRFeatureBytes::Pack(TruePBRFeatureBytes::EncodeFilm(wet.waterNormal, wet.filmGloss), output.albedo, output.material, output.auxA, output.aux);
-				output.f0.w = TruePBRRecord::PackId(TruePBRRecord::FilmId, true);
+				output.f0.w = TruePBRRecord::PackId(pbrHair ? TruePBRRecord::HairFilmId : TruePBRRecord::FilmId, true);
 			}
 #		endif
 #		if defined(FO4_TRUE_PBR_BRANCH) && !BLEND
-			[branch] if (lobeFlags != 0)
+			// Marschner hair has no feature samples; its bytes hold the film.
+			[branch] if ((lobeFlags & ~TruePBRRecord::HairMarschner) != 0)
 			{
 				// Lighting.hlsl:2563-2566: this coat map ignores the march.
 				const float2 featureUv = (lobeFlags & TruePBRRecord::InterlayerParallax) != 0 ? geometricUv : uv;

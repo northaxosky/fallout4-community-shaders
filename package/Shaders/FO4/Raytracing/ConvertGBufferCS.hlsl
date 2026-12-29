@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Converts the game's G-buffer into the material inputs CERT's global illumination reads.
 #include "FO4/GBuffer.hlsli"
+#include "FO4/GBufferViews.hlsli"
 
 Texture2D<float4> Albedo : register(t0);    // MRT0: linear albedo
 Texture2D<float2> Normal : register(t1);    // MRT1: sphere-mapped view normal
@@ -30,7 +31,7 @@ static const float HairRoughness = 0.2;
 
 	const float4 material = Material[pixel];
 	// Opaque hair (class 1) stores its strand direction where other materials store glossiness.
-	const bool hair = abs(material.w * 255.0 - 1.0) < 0.25;
+	const bool hair = FO4GBufferViews::IsHair(material.w);
 
 	AlbedoOut[pixel] = Albedo[pixel].rgb;
 	// The same roughness CERT's Fallout 4 materials derive from the spec map.

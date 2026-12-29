@@ -2,6 +2,7 @@
 #define FO4_SHADER_FIXES_HLSLI
 // SHADER_FIXES implies the substrate, which declares GuardedPow.
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/GBufferViews.hlsli"
 
 namespace ShaderFixes
 {
@@ -66,8 +67,7 @@ namespace ShaderFixes
 	float4 VanillaMaterial(float4 material)
 	{
 #ifdef FO4CS_SUBSTRATE
-		bool hair = abs(material.w * 255.0 - 1.0) < 0.25;
-		if (hair && HairDirectionEncoded())
+		if (FO4GBufferViews::IsHair(material.w) && HairDirectionEncoded())
 			material.xyz = saturate(material.xyz * 2.0 - 1.0);
 #endif
 		return material;

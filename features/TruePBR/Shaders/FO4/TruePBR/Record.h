@@ -55,6 +55,8 @@ namespace TruePBRRecord
 	static const uint LandscapeGlintId = IdMask;
 	// A pixel without lobes, whose feature bytes hold its water film.
 	static const uint FilmId = IdMask - 1;
+	// The same for Marschner hair, which reads nothing else from its record.
+	static const uint HairFilmId = IdMask - 2;
 
 	struct Row
 	{

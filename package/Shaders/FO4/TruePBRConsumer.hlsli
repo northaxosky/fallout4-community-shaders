@@ -6,12 +6,6 @@
 #	include "FO4/LightPassTerms.hlsli"
 #	include "FO4/TruePBR/Lighting.hlsli"
 
-#	ifdef SPECULAR
-#		define FO4_TRUE_PBR_SPECULAR true
-#	else
-#		define FO4_TRUE_PBR_SPECULAR false
-#	endif
-
 #	define FO4_TRUE_PBR_DECODE(surface, pixelPosition, material, normalView, viewPosition) \
 		FO4TruePBR::Surface surface = FO4TruePBR::DecodeLit(pixelPosition, material, normalView, normalize(-(viewPosition)))
 // Lighting.hlsl:3608-3638: the lobe's ambient and what passes the sheet.
@@ -99,7 +93,6 @@
 #	define FO4_TRUE_PBR_NO_NATIVE_REFLECTION(materialClass, reflectionScale) \
 		[branch] if (FO4TruePBR::IsPixel(materialClass)) reflectionScale = 0.0
 #else
-#	define FO4_TRUE_PBR_SPECULAR false
 #	define FO4_TRUE_PBR_PIXEL(materialClass) false
 #	define FO4_TRUE_PBR_DECODE(surface, pixelPosition, material, normalView, viewPosition)
 #	define FO4_TRUE_PBR_AMBIENT(surface, ambient, pixelPosition, normalView, viewPosition)

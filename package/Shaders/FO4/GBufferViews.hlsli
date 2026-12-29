@@ -8,12 +8,17 @@ namespace FO4GBufferViews
 	Texture2D<float4> Normal : register(t70);
 	Texture2D<float4> Material : register(t71);
 	Texture2D<float4> Emissive : register(t72);
-	// Prepass MRT2: .x reflection mask, .y envmap slot id, .w wetness light scale.
+	// Prepass MRT2: x reflection mask, y envmap slot, w rain scale or hair film.
 	Texture2D<float4> Environment : register(t43);
 
 	// Prepass aux: R parallax shadow, B material AO.
 	Texture2D<float4> Aux : register(t66);
 	Texture2D<float4> F0 : register(t67);
+
+	bool IsHair(float materialClass)
+	{
+		return abs(materialClass * 255.0 - 1.0) < 0.25;
+	}
 
 	// FO4: native masks are zero or one, so the half value marks level water.
 	static const float StandingWaterMask = 0.5;

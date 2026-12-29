@@ -87,7 +87,7 @@ namespace cs::features::true_pbr
 		};
 	}
 
-	static_assert(TruePBRRecord::IdMask == PrepassLandscapeLane::IdMask && MaterialRegistry::kCapacity == TruePBRRecord::FilmId);
+	static_assert(TruePBRRecord::IdMask == PrepassLandscapeLane::IdMask && MaterialRegistry::kCapacity == TruePBRRecord::HairFilmId);
 
 	RecordTable::RecordTable() = default;
 	RecordTable::~RecordTable() = default;

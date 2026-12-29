@@ -22,7 +22,7 @@ namespace FO4Hair
 
 	bool IsPixel(float a_class)
 	{
-		return SharedData::hairSpecularSettings.Enabled != 0 && abs(a_class * 255.0 - 1.0) < 0.25;
+		return SharedData::hairSpecularSettings.Enabled != 0 && FO4GBufferViews::IsHair(a_class);
 	}
 
 	// a_material is MRT3 as stored: xyz the strand, w the class.

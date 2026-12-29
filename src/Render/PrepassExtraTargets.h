@@ -99,4 +99,6 @@ namespace cs::engine
 	[[nodiscard]] ID3D11ShaderResourceView* GetPrepassAuxSRV(PrepassAuxChannel a_channel) noexcept;
 	// Load/OnPostPostLoad only; MRT4 alpha carries 1 - vertexAO, kept under hair.
 	[[nodiscard]] bool RegisterPrepassVertexAO();
+	// Load/OnPostPostLoad only; MRT2 alpha carries the water film of opaque hair.
+	[[nodiscard]] bool RegisterPrepassHairFilm();
 }

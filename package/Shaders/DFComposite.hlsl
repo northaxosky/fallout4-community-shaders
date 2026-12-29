@@ -14,6 +14,7 @@
 #	include "FO4/VanillaPBR.hlsli"
 #endif
 #include "FO4/Fog.hlsli"
+#include "FO4/HairFilmConsumer.hlsli"
 #include "FO4/HairSpecularConsumer.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 
@@ -27,6 +28,10 @@
 #	if defined(BSDFCOMPOSITE_PS_SSS_MRT_RECORD_NORMAL) || defined(BSDFCOMPOSITE_PS_SSS_MRT_SURFACE_CONTACT)
 #		include "FO4/TruePBR/Decal.hlsli"
 #	endif
+#endif
+
+#ifdef WETNESS_EFFECTS
+#	include "FO4/HairFilmComposite.hlsli"
 #endif
 
 #ifdef SUBSURFACE_SCATTERING
@@ -444,7 +449,7 @@ PS_OUTPUT main(PS_INPUT input)
 		mipLevel = pos.z * 0.001953125 + mipLevel;
 		float arraySlice = floor(matSliceFloat * 255.0 - 1.0);
 		iblColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, shadingData.z, g_tIBLProbeCube, g_sIBLProbeCube,
-			reflWorld, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, matRaw), pos.xyz, normalView, shadingData.x);
+			reflWorld, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, matRaw, shadingData.z), pos.xyz, normalView, shadingData.x);
 	} else {
 		iblColor = float3(0, 0, 0);
 	}
@@ -515,6 +520,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	else
 	ambientAccum = blurSourceCenter;
 #	endif
+	FO4_HAIR_FILM_REFLECTION(shadingData.z, ambientAccum, input.position.xy, g_sIBLProbeCube);
 	float3 spec = iblLitBlend;
 	spec *= glossFactor;
 	spec *= glossSquaredScaled;
@@ -785,7 +791,7 @@ PS_OUTPUT main(PS_INPUT input)
 		mipLevel = positionView.z * 0.001953125 + mipLevel;
 		float arraySlice = floor(material.y * 255.0 - 1.0);
 		iblColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, shadingData.z, g_tIblProbeCube, g_sIblProbeCube,
-			reflectionWorld, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, material), positionView, normalView,
+			reflectionWorld, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, material, shadingData.z), positionView, normalView,
 			shadingData.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, output.color = environmentDebug; return output);
@@ -894,6 +900,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float litAlpha = min(litScene.w * SSLRParams1.z, 1.0);
 		float3 iblLitBlend = lerp(
 			iblColor, litScene.xyz * SSLRParams0.x, litAlpha);
+		FO4_HAIR_FILM_REFLECTION(shadingData.z, ambientAccum, input.position.xy, g_sIblProbeCube);
 #	if defined(OG)
 		// OG keeps the leading factors in one register, preserving operand order.
 		float3 modulated =
@@ -1088,6 +1095,7 @@ float3 composeAmbient(float2 coordinate, float3 directLighting, float glossFacto
 {
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(materialClass, gloss);
 	FO4_HAIR_NO_REFLECTION(materialClass, gloss);
+	FO4_HAIR_FILM_REFLECTION(materialClass, centerColor, pixelPosition, environmentSampler);
 	float3 color = environment * glossFactor;
 	color *= gloss;
 	color = color * directLighting + centerColor;
@@ -1217,7 +1225,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		mipLevel = viewPosition.z * 0.001953125 + mipLevel;
 		float arraySlice = floor(material.x * 255.0 - 1.0);
 		environment = SAMPLE_MATERIAL_ENVIRONMENT(position.xy, surface.z, environmentTexture, environmentSampler,
-			environmentCoordinate, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample), viewPosition, normal,
+			environmentCoordinate, mipLevel, arraySlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample, surface.z), viewPosition, normal,
 			surface.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
@@ -1458,7 +1466,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 		float idx = floor(prm.x * 255.0 - 1.0);
 
 		cube = SAMPLE_MATERIAL_ENVIRONMENT(svpos.xy, surf.z, TexCube, SampCube, rw, lod, idx,
-			FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, paramSample), pos.xyz, nn.xyz, surf.x);
+			FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, paramSample, surf.z), pos.xyz, nn.xyz, surf.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
 
@@ -1494,6 +1502,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 			col = ((cube * k) * g2) * b3 + col;
 
 		FO4_TRUE_PBR_REFLECTION(surf.z, col, svpos.xy, SampCube);
+		FO4_HAIR_FILM_REFLECTION(surf.z, col, svpos.xy, SampCube);
 #	if OUTPUTMASK
 #		if !defined(OG)
 		float mask = TexMask.Sample(SampMask, min(uv, SunColor_row3.xy)).x;
@@ -2452,7 +2461,7 @@ float4 main(PSInput input) : SV_Target0
 			worldPosition.z * 0.001953125);
 		float probeSlice = floor(material.x * 255.0 - 1.0);
 		probeColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, typeData.z, probeTexture, probeSampler,
-			probeDirection, probeLod, probeSlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample), worldPosition, normal, typeData.x);
+			probeDirection, probeLod, probeSlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample, typeData.z), worldPosition, normal, typeData.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
 #	else
@@ -2577,7 +2586,7 @@ float4 main(PSInput input) : SV_Target0
 			worldPosition.z * 0.001953125);
 		float probeSlice = floor(material.x * 255.0 - 1.0);
 		probeColor = SAMPLE_MATERIAL_ENVIRONMENT(input.position.xy, typeData.z, probeTexture, probeSampler,
-			probeDirection, probeLod, probeSlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample), worldPosition, normal, typeData.x);
+			probeDirection, probeLod, probeSlice, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, materialSample, typeData.z), worldPosition, normal, typeData.x);
 	}
 	VANILLA_PBR_IF_ENVIRONMENT_DEBUG(environmentDebug, return environmentDebug);
 #	endif
@@ -2600,6 +2609,7 @@ float4 main(PSInput input) : SV_Target0
 			color = mad(reflectionColor * gloss * specularScale, diffuse, color);
 
 		FO4_TRUE_PBR_REFLECTION(typeData.z, color, input.position.xy, probeSampler);
+		FO4_HAIR_FILM_REFLECTION(typeData.z, color, input.position.xy, probeSampler);
 #	if COMPOSITE_MODULATION
 #		if !defined(OG)
 		float2 modulationUV = min(uv, screenData[5].xy);
