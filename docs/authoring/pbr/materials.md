@@ -52,7 +52,7 @@ Set an `emissive` map and turn glow on:
 
 ## Ground
 
-Vanilla ground has no material file, so you create one.
+Most vanilla ground has no material file, so you create one.
 
 1. Open the plugin in FO4Edit and find the texture set (TXST) of the ground texture.
 2. Note its editor ID, for example `LandscapeDirtGravel01`.
