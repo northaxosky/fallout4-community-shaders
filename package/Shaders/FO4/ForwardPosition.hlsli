@@ -37,8 +37,7 @@ namespace FO4Forward
 	// Own position in both partitions; first person shares the view space.
 	float3 ViewPosition(float3 screenPosition, row_major float4x4 firstPersonInverse)
 	{
-		[branch] if (!FO4Depth::IsFirstPerson(screenPosition.z))
-			return ViewPosition(screenPosition);
+		[branch] if (!FO4Depth::IsFirstPerson(screenPosition.z)) return ViewPosition(screenPosition);
 		return Unproject(firstPersonInverse, ScreenUV(screenPosition),
 			FO4Depth::ProjectionDepth(screenPosition.z, true));
 	}
