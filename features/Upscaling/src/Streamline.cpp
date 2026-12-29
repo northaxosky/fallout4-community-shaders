@@ -1714,11 +1714,8 @@ namespace cs::features
 		return true;
 	}
 
-	void Streamline::ObserveDLSSGPresent(
-		std::uint32_t a_syncInterval) noexcept
+	void Streamline::ObserveDLSSGPresent() noexcept
 	{
-		_dlssGVsyncEnabled.store(
-			a_syncInterval != 0, std::memory_order_relaxed);
 		const auto capabilities = GetDLSSGCapabilities();
 		if (featureDLSSG && slDLSSGGetState &&
 			(_dlssGGenerationEnabled.load(
@@ -1844,9 +1841,6 @@ namespace cs::features
 					std::memory_order_relaxed),
 			.vsyncSupportAvailable =
 				_dlssGVsyncSupportAvailable.load(
-					std::memory_order_relaxed),
-			.vsyncEnabled =
-				_dlssGVsyncEnabled.load(
 					std::memory_order_relaxed),
 			.hardwareSchedulingRequired =
 				_dlssGHardwareSchedulingRequired.load(

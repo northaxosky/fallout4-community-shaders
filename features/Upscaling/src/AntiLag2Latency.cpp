@@ -5,8 +5,6 @@
 #include "AntiLag2-SDK/ffx_antilag2_dx12.h"
 #pragma warning(pop)
 
-#include <cmath>
-
 #include "Log.h"
 #include "LogThrottle.h"
 
@@ -150,7 +148,7 @@ namespace cs::features
 		}
 		// Anti-Lag 2 has no boost tier, so it treats boost as on.
 		_enabled = a_options.mode != LatencyMode::kOff;
-		_maxFps = a_options.frameLimitUs ? static_cast<std::uint32_t>(std::lround(1'000'000.0 / a_options.frameLimitUs)) : 0;
+		_maxFps = a_options.frameLimitUs ? 1'000'000 / a_options.frameLimitUs : 0;
 		return ProviderResult::Ok();
 	}
 
@@ -213,7 +211,7 @@ namespace cs::features
 		diagnostics.lowLatencyAvailable = usable;
 		diagnostics.frameTypeTagging = _taggedEnabled;
 		diagnostics.effective.mode = usable && _enabled ? LatencyMode::kLowLatency : LatencyMode::kOff;
-		diagnostics.effective.frameLimitUs = usable && _enabled && _maxFps ? static_cast<std::uint32_t>(std::lround(1'000'000.0 / _maxFps)) : 0;
+		diagnostics.effective.frameLimitUs = usable && _enabled && _maxFps ? 1'000'000 / _maxFps : 0;
 		diagnostics.initializeResult = static_cast<std::int32_t>(_initializeResult);
 		const HRESULT lastUpdate = _lastUpdateResult.load(std::memory_order_relaxed);
 		diagnostics.lastCallResult = static_cast<std::int32_t>(lastUpdate);

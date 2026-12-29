@@ -461,6 +461,7 @@ namespace cs::render
 			}
 			return result;
 		}
+		pipeline.RecordSyncInterval(a_syncInterval);
 		const REX::TScopeExit framed{ [this]() noexcept {
 			// A D3D11 presenter's own chain is already the boundary RenderDoc follows.
 			if (_captureBound && _callbacks.gameFramePresented) {

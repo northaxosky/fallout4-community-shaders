@@ -85,6 +85,9 @@ namespace cs::render
 		temporal::LatencyPhase latencyPhase = temporal::LatencyPhase::kIdle;
 		// The display's rate at launch; zero when Windows did not report one.
 		double refreshRate = 0.0;
+		// The limit on real frames; zero when none applies.
+		std::uint32_t frameLimitUs = 0;
+		bool frameLimitedByTimer = false;
 		temporal::FramePhase framePhase = temporal::FramePhase::kIdle;
 		std::uint64_t realFrame = 0;
 		std::uint64_t engineFrame = 0;
@@ -175,6 +178,7 @@ namespace cs::render
 		void BeginMainLoopFrame() noexcept;
 		void BeginSimulation() noexcept;
 		void EndSimulationAndBeginRenderSubmit() noexcept;
+		void RecordSyncInterval(UINT a_syncInterval) noexcept;
 		void BeginPresentAttempt(UINT a_flags) noexcept;
 		void EndPresentAttempt(UINT a_flags, HRESULT a_result) noexcept;
 		[[nodiscard]] std::uint64_t CurrentRealFrame() const noexcept;

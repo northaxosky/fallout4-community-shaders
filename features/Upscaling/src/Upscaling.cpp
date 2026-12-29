@@ -311,7 +311,7 @@ namespace cs::features
 			field.Choice(&Settings::latencyReduction, reductions, { .label = "Latency Reduction" });
 			field(&Settings::latencyFpsLimitEnabled, { .label = "Frame Rate Limit" });
 			dmui::ui::BeginDisabled(!_live.Draft().latencyFpsLimitEnabled);
-			field(&Settings::latencyFpsLimit, { .label = "Limit", .help = "Frame rate cap in FPS.", .format = "%.0f" });
+			field(&Settings::latencyFpsLimit, { .label = "Limit", .help = "Real frames per second, before frame generation.", .format = "%.0f" });
 			dmui::ui::EndDisabled();
 			dmui::ui::BeginDisabled(!status.latency.markersAvailable);
 			field(&Settings::latencyUseMarkers, { .label = "Use Markers To Optimize" });
@@ -399,7 +399,9 @@ namespace cs::features
 			.Field("reflex_report_frame", latency.reportFrame)
 			.Field("reflex_simulation_to_present_us", latency.simulationToPresentUs)
 			.Field("reflex_gpu_frame_time_us", latency.gpuFrameTimeUs)
-			.Field("latency_pauses", status.latency.pauses);
+			.Field("latency_pauses", status.latency.pauses)
+			.Field("frame_limit_us", status.frameLimitUs)
+			.Field("frame_limited_by_timer", status.frameLimitedByTimer);
 		capabilities.fsr4SuperResolution.CollectTelemetry(a_sink, "fsr4_", false);
 	}
 	std::span<const FeatureDebugView> Upscaling::GetDebugViews() const noexcept

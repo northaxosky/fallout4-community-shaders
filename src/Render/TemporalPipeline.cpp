@@ -20,6 +20,7 @@
 #include "Render/EngineCallSite.h"
 #include "Render/FrameBoundary.h"
 #include "Render/FrameBuffer.h"
+#include "Render/FrameLimiter.h"
 #include "Render/InteropBridge.h"
 #include "Render/PresentationHost.h"
 #include "Render/RendererContext.h"
@@ -164,8 +165,37 @@ namespace cs::render
 			};
 		}
 
+		// Real frames per second that fill the display; zero applies no cap.
+		double AutomaticFrameLimit(
+			const temporal::EffectiveConfiguration& a_effective, double a_refreshRate) noexcept
+		{
+			constexpr double kMinimumFps = 60.0;
+			constexpr std::uint32_t kFsrMultiplier = 2;
+			const auto& configuration = a_effective.frameGenerationConfiguration;
+			const bool dlssg = a_effective.frameGeneration == temporal::FrameGenerationMethod::kDLSSG;
+			// Dynamic generation follows its own target.
+			if (a_refreshRate <= 0.0 || (dlssg && configuration.mode == temporal::FrameGenerationMode::kDynamic)) {
+				return 0.0;
+			}
+			const auto multiplier = dlssg ? configuration.fixedMultiplier : kFsrMultiplier;
+			return std::max(a_refreshRate / multiplier, kMinimumFps);
+		}
+
+		// The lower of the player's limit and the automatic cap; zero is unlimited.
+		std::uint32_t FrameLimitUs(
+			const temporal::UpscalingSettings& a_settings, double a_automaticFps) noexcept
+		{
+			double fps = a_automaticFps;
+			if (a_settings.latencyFpsLimitEnabled) {
+				const auto range = temporal::kSchema.EditRange(&temporal::UpscalingSettings::latencyFpsLimit);
+				const double manual = std::isfinite(a_settings.latencyFpsLimit) ? std::clamp(a_settings.latencyFpsLimit, range.min, range.max) : range.min;
+				fps = fps > 0.0 ? std::min(fps, manual) : manual;
+			}
+			return fps > 0.0 ? static_cast<std::uint32_t>(1'000'000.0 / fps) : 0;
+		}
+
 		temporal::LatencyOptions ToLatencyOptions(
-			const temporal::UpscalingSettings& a_settings) noexcept
+			const temporal::UpscalingSettings& a_settings, std::uint32_t a_frameLimitUs) noexcept
 		{
 			temporal::LatencyOptions options;
 			switch (a_settings.latencyReduction) {
@@ -178,11 +208,7 @@ namespace cs::render
 			default:
 				break;
 			}
-			if (a_settings.latencyFpsLimitEnabled) {
-				const auto range = temporal::kSchema.EditRange(&temporal::UpscalingSettings::latencyFpsLimit);
-				const auto fps = std::isfinite(a_settings.latencyFpsLimit) ? std::clamp(a_settings.latencyFpsLimit, range.min, range.max) : range.min;
-				options.frameLimitUs = static_cast<std::uint32_t>(std::lround(1'000'000.0 / fps));
-			}
+			options.frameLimitUs = a_frameLimitUs;
 			options.useMarkers = a_settings.latencyUseMarkers;
 			return options;
 		}
@@ -226,7 +252,12 @@ namespace cs::render
 		std::atomic_bool frameGenerationEnabled{ false };
 		std::atomic_bool allowFrameGenerationInMenus{ false };
 		std::atomic_bool interpolateFrameGenerationUi{ false };
+		std::atomic_bool automaticFrameLimit{ false };
+		std::atomic_bool vsync{ true };
 		std::atomic<double> refreshRate{ 0.0 };
+		std::atomic_uint32_t frameLimitUs{ 0 };
+		std::atomic_bool frameLimitedByTimer{ false };
+		FrameLimiter frameLimiter;
 		std::atomic_uint64_t configurationRevision{ 1 };
 		temporal::LatencyTimeline latency;
 		temporal::WorldFrameClaim worldFrameClaim;
@@ -320,6 +351,17 @@ namespace cs::render
 				return provider;
 			}
 			return nullptr;
+		}
+
+		// Caller holds the mutex. The presenter states interruptions every present.
+		[[nodiscard]] bool FrameGenerationRunning() const noexcept
+		{
+			const auto& effective = topology.Effective();
+			return effective.frameGeneration != temporal::FrameGenerationMethod::kOff &&
+			       effective.frameGenerationEnabled &&
+			       frameGenerationEnabled.load(std::memory_order_acquire) &&
+			       host.IsFrameGenerationReady() &&
+			       !resetEpochs.FrameGenerationInterrupted();
 		}
 
 		// Latency hooks can be absent; the engine frame then identifies the frame.
@@ -471,6 +513,9 @@ namespace cs::render
 		_impl->interpolateFrameGenerationUi.store(
 			frameGeneration && frameGeneration->settings.frameGenerationInterpolateUi,
 			std::memory_order_release);
+		_impl->automaticFrameLimit.store(
+			frameGeneration && frameGeneration->settings.frameLimitMode,
+			std::memory_order_release);
 		_impl->requestFrozen.store(true, std::memory_order_release);
 		_impl->creationState.store(TemporalCreationState::kFrozen,
 			std::memory_order_release);
@@ -524,6 +569,9 @@ namespace cs::render
 			std::memory_order_release);
 		_impl->interpolateFrameGenerationUi.store(
 			frameGeneration->settings.frameGenerationInterpolateUi,
+			std::memory_order_release);
+		_impl->automaticFrameLimit.store(
+			frameGeneration->settings.frameLimitMode,
 			std::memory_order_release);
 	}
 
@@ -726,6 +774,7 @@ namespace cs::render
 		std::uint64_t frame = 0;
 		temporal::UpscalingSettings renderSettings;
 		bool eligible = false;
+		double automaticFps = 0.0;
 		{
 			std::scoped_lock lock(_impl->mutex);
 			frame = _impl->latency.BeginFrame();
@@ -738,11 +787,17 @@ namespace cs::render
 			renderSettings.enabled = effective.superResolutionEnabled;
 			_impl->effectiveRenderSettings = renderSettings;
 			eligible = _impl->rendererEligible;
+			if (_impl->automaticFrameLimit.load(std::memory_order_acquire) &&
+				!_impl->vsync.load(std::memory_order_acquire) && _impl->FrameGenerationRunning()) {
+				automaticFps = AutomaticFrameLimit(effective, _impl->refreshRate.load(std::memory_order_acquire));
+			}
 		}
 		_impl->renderer.ApplyConfiguration(renderSettings, eligible);
+		const auto frameLimitUs = FrameLimitUs(renderSettings, automaticFps);
+		bool backendLimits = false;
 		if (_impl->latencyHooksInstalled.load(std::memory_order_acquire)) {
 			// Configure also lets a backend initialize before it can report availability.
-			ReportLatencyResult(_impl->latencyRouter.Configure(ToLatencyOptions(renderSettings)));
+			ReportLatencyResult(_impl->latencyRouter.Configure(ToLatencyOptions(renderSettings, frameLimitUs)));
 			if (_impl->latencyRouter.IsAvailable()) {
 				const auto result = [&] {
 					auto timing = MeasureFrameGenerationCpuPhase(
@@ -751,8 +806,13 @@ namespace cs::render
 						static_cast<std::uint32_t>(frame));
 				}();
 				ReportLatencyResult(result);
+				// FSR frame generation forces Reflex off, and its limit with it.
+				backendLimits = result.Succeeded() && _impl->latencyRouter.GetLatencyDiagnostics().effective.frameLimitUs != 0;
 			}
 		}
+		_impl->frameLimitUs.store(frameLimitUs, std::memory_order_relaxed);
+		_impl->frameLimitedByTimer.store(frameLimitUs && !backendLimits, std::memory_order_relaxed);
+		_impl->frameLimiter.Wait(backendLimits ? 0 : frameLimitUs);
 		cs::render::annotation::SetMarker("Temporal/Latency/Sleep");
 	}
 
@@ -790,6 +850,11 @@ namespace cs::render
 			frame);
 		cs::render::annotation::SetMarker("Temporal/Latency/SimulationEnd");
 		cs::render::annotation::SetMarker("Temporal/Latency/RenderSubmitStart");
+	}
+
+	void TemporalPipeline::RecordSyncInterval(UINT a_syncInterval) noexcept
+	{
+		_impl->vsync.store(a_syncInterval != 0, std::memory_order_release);
 	}
 
 	void TemporalPipeline::BeginPresentAttempt(UINT a_flags) noexcept
@@ -1652,6 +1717,8 @@ namespace cs::render
 		status.latencyBackends = _impl->latencyRouter.BackendStatus();
 		status.latencyPhase = _impl->latency.Phase();
 		status.refreshRate = _impl->refreshRate.load(std::memory_order_acquire);
+		status.frameLimitUs = _impl->frameLimitUs.load(std::memory_order_relaxed);
+		status.frameLimitedByTimer = _impl->frameLimitedByTimer.load(std::memory_order_relaxed);
 		const auto& frame = _impl->frames[_impl->currentFrameSlot];
 		status.framePhase = frame.Phase();
 		status.realFrame = _impl->latency.Frame();
@@ -1745,16 +1812,8 @@ namespace cs::render
 		bool active = false;
 		{
 			std::scoped_lock lock(_impl->mutex);
-			const auto& configuration = _impl->topology.Effective();
-			const bool configured =
-				configuration.frameGeneration != temporal::FrameGenerationMethod::kOff;
-			const bool effective =
-				configuration.frameGenerationEnabled &&
-				_impl->frameGenerationEnabled.load(std::memory_order_acquire);
 			ready = _impl->host.IsFrameGenerationReady();
-			// The presenter states it every present, so any sampling point agrees.
-			active = configured && effective && ready &&
-			         !_impl->resetEpochs.FrameGenerationInterrupted();
+			active = _impl->FrameGenerationRunning();
 		}
 		return {
 			.ready = ready,
@@ -1778,8 +1837,7 @@ namespace cs::render
 			.providerPresentedFrameCountAvailable =
 				_impl->providerPresentedFrameCountAvailable.load(
 					std::memory_order_relaxed),
-			.capabilities =
-				_impl->streamline.GetDLSSGCapabilities(),
+			.capabilities = GetFrameGenerationCapabilities(),
 			.failures =
 				_impl->frameGenerationFailures.load(std::memory_order_relaxed),
 			.cameraValid = camera.has_value() && fov > 0.0f,
@@ -1800,7 +1858,9 @@ namespace cs::render
 	temporal::FrameGenerationCapabilities
 	TemporalPipeline::GetFrameGenerationCapabilities() const noexcept
 	{
-		return _impl->streamline.GetDLSSGCapabilities();
+		auto capabilities = _impl->streamline.GetDLSSGCapabilities();
+		capabilities.vsyncEnabled = _impl->vsync.load(std::memory_order_acquire);
+		return capabilities;
 	}
 
 	TemporalPipeline::FrameGenerationCaptureResources

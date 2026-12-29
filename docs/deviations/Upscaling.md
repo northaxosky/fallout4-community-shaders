@@ -16,6 +16,7 @@
 | Divergence | FSR quality ratio for all providers | SDK render-size queries, quality 0-4, provider-specific sizing | DLSS/FSR optimal extents |
 | Divergence | Provider selection and `upscaleMethodNoDLSS` | FSR4 is a method value; one SR preference is persisted | |
 | Divergence | D3D11 RCAS | D3D12 RCAS, DLSS only, on the pre-tonemap provider output | In-house backend |
+| Divergence | The manual frame limit needs Reflex | Reflex or Anti-Lag 2 applies it, and a timer does when neither can | FSR frame generation turns Reflex off, and other GPUs have no backend |
 | Divergence | Low latency mode defaults to off | Reflex or Anti-Lag 2 defaults to on | It cuts input delay at no picture cost |
 | Divergence | Preset defaults to 0, which picks J/M/L by GPU series and quality mode | Preset defaults to K; 0 leaves NVIDIA's per-mode choice | K costs less at Performance and Ultra Performance |
 | Forced | Reactive from the engine TAA mask; transparency from water normal.z | FSR 3 reactive from the color difference across the alpha phase; transparency from the water stencil class; DLSS and FSR 4 reactive zero | FO4 has no TAA mask target or water normal.z; current DLSS models ignore the bias mask and FSR 4 does not need one |

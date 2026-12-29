@@ -174,7 +174,7 @@ namespace cs::features
 		void NotifyDLSSGDisplayChange(
 			std::uint32_t a_width,
 			std::uint32_t a_height) noexcept;
-		void ObserveDLSSGPresent(std::uint32_t a_syncInterval) noexcept;
+		void ObserveDLSSGPresent() noexcept;
 		[[nodiscard]] render::temporal::ProviderResult
 		ValidateDLSSGConfiguration(
 			const render::temporal::FrameGenerationConfiguration&
@@ -281,7 +281,6 @@ namespace cs::features
 		std::atomic_uint32_t _dlssGMaxGeneratedFrames{ 0 };
 		std::atomic_bool _dlssGDynamicSupported{ false };
 		std::atomic_bool _dlssGVsyncSupportAvailable{ false };
-		std::atomic_bool _dlssGVsyncEnabled{ false };
 		std::atomic_bool _dlssGGenerationEnabled{ false };
 		std::atomic_bool _dlssGHardwareSchedulingRequired{ false };
 		std::atomic_uint32_t _dlssGDetectedDriverMajor{ 0 };

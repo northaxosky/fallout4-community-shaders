@@ -575,6 +575,7 @@ namespace cs::features
 
 			field(&Settings::frameGenerationAllowInMenus, { .label = "Allow in menus" });
 			field(&Settings::frameGenerationInterpolateUi, { .label = "Interpolate UI" });
+			field(&Settings::frameLimitMode, { .label = "Match refresh rate" });
 
 			if (status.pending.required) {
 				dmui::ui::TextWrapped("%s", status.pending.reason.c_str());

@@ -732,7 +732,7 @@ namespace cs::render::temporal
 		[[nodiscard]] virtual ProviderResult Pause() = 0;
 		// Called for every present; collects only while generating.
 		[[nodiscard]] virtual PresentStatus
-		CollectPresentStatus(UINT a_syncInterval, UINT a_presentFlags,
+		CollectPresentStatus(UINT a_presentFlags,
 			HRESULT a_presentResult) = 0;
 		[[nodiscard]] virtual ProviderResult DestroyAfterDrain() noexcept = 0;
 		[[nodiscard]] virtual ProviderResult ValidateConfiguration(

@@ -209,14 +209,14 @@ namespace cs::features
 	}
 
 	render::temporal::PresentStatus StreamlinePresentation::CollectPresentStatus(
-		UINT a_syncInterval, UINT a_presentFlags, HRESULT a_presentResult)
+		UINT a_presentFlags, HRESULT a_presentResult)
 	{
 		if (!render::temporal::ShouldObservePresentStatus(a_presentFlags,
 				a_presentResult)) {
 			return {};
 		}
 		if (_method == FrameGenerationMethod::kDLSSG) {
-			_runtime.ObserveDLSSGPresent(a_syncInterval);
+			_runtime.ObserveDLSSGPresent();
 		}
 		if (!_enabled) {
 			return {};

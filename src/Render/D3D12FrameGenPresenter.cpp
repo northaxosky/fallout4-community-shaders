@@ -700,7 +700,7 @@ namespace cs::render
 		auto status = [&] {
 			auto timing = pipeline.MeasureFrameGenerationCpuPhase(
 				render::FrameGenerationCpuPhase::kCollectPresentStatus);
-			return _provider.CollectPresentStatus(a_args.syncInterval, a_args.flags, presentResult);
+			return _provider.CollectPresentStatus(a_args.flags, presentResult);
 		}();
 		if (status.generatedFrames || status.presentedFrames) {
 			pipeline.RecordGeneratedFrames(status.generatedFrames);

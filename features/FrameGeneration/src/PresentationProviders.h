@@ -27,7 +27,7 @@ namespace cs::features
 			const render::temporal::FrameGenerationRequest& a_request) override;
 		[[nodiscard]] render::temporal::ProviderResult Pause() override;
 		[[nodiscard]] render::temporal::PresentStatus
-		CollectPresentStatus(UINT a_syncInterval, UINT a_presentFlags,
+		CollectPresentStatus(UINT a_presentFlags,
 			HRESULT a_presentResult) override;
 		[[nodiscard]] render::temporal::ProviderResult
 		DestroyAfterDrain() noexcept override;

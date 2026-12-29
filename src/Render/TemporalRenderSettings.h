@@ -84,8 +84,8 @@ namespace cs::render::temporal
 			settings::Field{ "sharpness_enabled_dlss", "Enable DLSS sharpening.", &UpscalingSettings::sharpnessEnabledDLSS },
 			settings::Field{ "sharpness_dlss", "DLSS sharpening strength.", &UpscalingSettings::sharpnessDLSS, settings::Range{ 0.0f, 1.0f } },
 			settings::Field{ "latency_reduction", "Latency reduction: 0 Off, 1 On, 2 On + Boost; Boost is NVIDIA Reflex only.", &UpscalingSettings::latencyReduction, settings::Range{ 0u, kMaxLatencyReductionValue } }.Help("Reduces input latency by pacing CPU work against the GPU. Boost keeps GPU clocks high and is NVIDIA Reflex only."),
-			settings::Field{ "latency_fps_limit_enabled", "Enable the latency backend's frame rate limit.", &UpscalingSettings::latencyFpsLimitEnabled }.Help("Caps the frame rate through the active latency backend for steadier frame times."),
-			settings::Field{ "latency_fps_limit", "Latency backend frame rate limit in FPS.", &UpscalingSettings::latencyFpsLimit, settings::Range{ 20.0f, 240.0f } },
+			settings::Field{ "latency_fps_limit_enabled", "Limit the real frame rate.", &UpscalingSettings::latencyFpsLimitEnabled }.Help("Caps the frame rate for steadier frame times. Frame generation adds its frames on top."),
+			settings::Field{ "latency_fps_limit", "Real frame rate limit in FPS.", &UpscalingSettings::latencyFpsLimit, settings::Range{ 20.0f, 240.0f } },
 			settings::Field{ "latency_use_markers", "Let NVIDIA Reflex optimize pacing from PCL markers.", &UpscalingSettings::latencyUseMarkers }.Help("Lets NVIDIA Reflex tune pacing from frame markers; only helps in specific cases.") }
 	};
 }
