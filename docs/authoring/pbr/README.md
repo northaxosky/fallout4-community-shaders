@@ -25,8 +25,7 @@ A PBR mod for an object is one material file plus its textures. The mesh and plu
 
 ## What you need
 
-- Fallout 4 Community Shaders with TruePBR. Version 0.6.0 does not have it; use a newer release or the
-  development build from [Releases](https://github.com/northaxosky/fallout4-community-shaders/releases).
+- Fallout 4 Community Shaders with True PBR.
 - [DearModdingUI](https://github.com/Dear-Modding-FO4/DearModdingUI) for the in-game menu.
 - [Material Editor](https://www.nexusmods.com/fallout4/mods/3635) by ousnius.
 - A BA2 extractor, such as Archive2 from the Creation Kit.
