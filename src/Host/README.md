@@ -88,7 +88,7 @@ changed keys as one commit at the frame boundary (text fields commit when the ed
 leaving the page flushes the keys still unsaved;
 `ui::EditSetting`, `ui::EditChoice` and `ui::DrawField` cover values outside a schema. The page ends
 with a "Restore defaults" field, enabled while `Feature::HasModifiedSettings()` reports a
-difference from the schema defaults. Notifications carry a title (feature or preset name, else Community Shaders).
+difference from the defaults or, where an enabled preset sets a value, from the preset. Notifications carry a title (feature or preset name, else Community Shaders).
 The Performance Overlay frame graphs are host annotated plots with 30/60/120 FPS reference lines
 in theme colors.
 
@@ -108,7 +108,7 @@ drain and RenderDoc capture progression, so Remote Control and capture work with
 work runs on the thread that edits feature settings.
 
 `dmui::DialogSession` owns confirmation and text-entry dialogs and polls from the render-thread
-frame observer. Preset identity, name, path, and capture directory are captured when opening
+frame observer. Preset identity and name and the capture directory are captured when opening
 the relevant dialog. Rejected submissions retain the text and show validation or filesystem
 errors in the host dialog. Notifications post directly to the any-thread host service;
 without a connected host, they are logged instead.

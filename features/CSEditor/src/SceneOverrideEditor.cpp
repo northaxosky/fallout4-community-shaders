@@ -166,9 +166,9 @@ namespace cs::features::cs_editor
 			}
 			bool clear = false;
 			{
-				const dmui::DisabledScope disabled{ !stored };
+				const dmui::DisabledScope disabled{ !overrides.IsOwn(_layer, key) };
 				clear = ui::DrawActionField(
-					{ id + "-clear", { .label = "Clear overrides", .help = "Removes every override of this feature here." } },
+					{ id + "-clear", { .label = "Clear overrides", .help = "Removes your overrides of this feature here. Overrides from an enabled preset come back." } },
 					[](const char* a_label) {
 						const bool pressed = dmui::ui::Button(std::format("Clear{}", a_label).c_str());
 						return ui::EditResult{ pressed, pressed };

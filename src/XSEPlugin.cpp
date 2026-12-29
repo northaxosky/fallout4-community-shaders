@@ -16,6 +16,7 @@
 #include "Render/SwapChainHook.h"
 #include "Render/TemporalPipeline.h"
 #include "Settings/FeatureConfig.h"
+#include "Settings/PresetManager.h"
 #include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
 #include "World/SceneResolver.h"
@@ -107,6 +108,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::render::TemporalPipeline::Get().RegisterCreationRouter();
 
 	auto& featureManager = cs::FeatureManager::Get();
+	cs::PresetManager::Get().LoadAtBoot();
 	featureManager.PrepareAll();
 	featureManager.ActivateAll();
 	cs::Menu::Get().Load();

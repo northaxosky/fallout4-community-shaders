@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Presets: several presets can be on at once, in an order you pick, and your own changes always win over them. Enable replaces Load, Use Preset Values drops your changes to what a preset sets, and the page shows conflicts, missing features and version warnings. Older preset files keep working; a preset with Auto-load on boot becomes an enabled preset.
+- Presets: Export saves the features you pick, with their scene overrides, an author, a version and a description.
 - Subsurface Scattering: with Screen Space GI on, the skin blur no longer blurs its bounce light and shading, as in Skyrim CS.
 - Wetness Effects: raindrops draw rings on rivers, lakes and the sea. With Skylighting on, the rings fade out under cover. They replace the game's ripple meshes; Enable Vanilla Ripples brings those back.
 - CS Editor: Scene Overrides change feature settings by time of day, in interiors and by place (worldspace, location type, region, location or cell), next to the weather overrides. Your own settings return when you leave.

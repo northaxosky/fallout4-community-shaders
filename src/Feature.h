@@ -74,6 +74,8 @@ namespace cs
 		// Framework-owned live switch; opt-outs are always switched on.
 		virtual bool SupportsEnableToggle() const { return true; }
 		virtual bool DefaultEnabled() const { return true; }
+		// The enabled presets' switch, else the default.
+		bool BaseEnabled() const { return _baseEnabled.value_or(DefaultEnabled()); }
 		// The `load` value when the TOML has none; existing users get it too.
 		virtual bool DefaultLoaded() const { return false; }
 		// Effective state: the switch, unless shader ownership suspends the feature.
@@ -160,7 +162,7 @@ namespace cs
 		bool HasModifiedSettings() const
 		{
 			auto* live = GetLiveSettings();
-			return (live && live->Modified()) || (SupportsEnableToggle() && IsSwitchedOn() != DefaultEnabled());
+			return (live && live->Modified()) || (SupportsEnableToggle() && IsSwitchedOn() != BaseEnabled());
 		}
 
 		// Overlays render even while settings are closed.
@@ -246,6 +248,7 @@ namespace cs
 		bool _loadFailed = false;
 		bool _loaded = false;
 		std::atomic_bool _enabled{ true };
+		std::optional<bool> _baseEnabled;
 		std::atomic_bool _suspended{ false };
 		std::atomic_uint32_t _debugView{ 0 };
 		std::string _loadFailureReason;
@@ -395,9 +398,9 @@ namespace cs
 			std::string_view a_phase,
 			std::string& a_error,
 			const settings::ComparisonKey* a_key = nullptr);
-		// Drops override values the feature cannot read; one warning each.
-		static void SanitizeOverrides(const Feature& a_feature, toml::table& a_overrides, std::vector<std::string>& a_warnings);
-		// Absent keys mean the default; `enabled` composes in.
+		// Sets the enabled presets' values; LoadAllSettings makes them live.
+		void SetBase(const toml::table& a_base);
+		// Absent keys mean the base value; `enabled` composes in.
 		std::optional<settings::PreparedLiveSettings> PrepareLiveSettingsFromOverrides(
 			Feature& a_feature,
 			const toml::table* a_overrides,

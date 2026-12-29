@@ -21,6 +21,7 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/FeatureKeys.h"
 #include "Settings/LiveSettings.h"
+#include "Settings/PresetFile.h"
 #include "Settings/SettingsRegistry.h"
 #include "SkySyncSettings.h"
 #include "SkylightingSettings.h"
@@ -338,16 +339,124 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 		CHECK(InitializeAt(a_path, a_registry).error.empty());
 		WriteFile(a_path, "[features.ScreenSpaceShadows]\nload = true\n[logging]\nlevel = 'debug'\n");
 		constexpr std::array path{ std::string_view("preset") };
-		CHECK(UpdateOwnedSettings(path, toml::parse("active = 'user'\n")));
+		CHECK(UpdateOwnedSettings(path, toml::parse("enabled = ['u:user']\n")));
 		const auto merged = LoadFile(a_path).table;
 		CHECK(merged["features"]["ScreenSpaceShadows"]["load"].value<bool>() == true);
 		CHECK(merged["logging"]["level"].value<std::string>() == "debug");
-		CHECK(merged["preset"]["active"].value<std::string>() == "user");
+		CHECK(merged["preset"]["enabled"][0].value<std::string>() == "u:user");
 
 		const std::string broken = "[preset\nactive = 'x'\n";
 		WriteFile(a_path, broken);
-		CHECK(!UpdateOwnedSettings(path, toml::parse("active = 'other'\n")));
+		CHECK(!UpdateOwnedSettings(path, toml::parse("enabled = ['u:other']\n")));
 		CHECK(ReadFile(a_path) == broken);
+	}
+
+	// Two preset files under the player's values, through a save and a restart.
+	void TestPresetStack(const Registry& a_registry, const std::filesystem::path& a_directory)
+	{
+		namespace ibl = cs::features::image_based_lighting;
+		using Binding = LiveSettings<ibl::kSchema, ibl::kSceneSchema>;
+		using cs::scene::Layer;
+		std::filesystem::create_directories(a_directory);
+		const auto file = a_directory / "settings.toml";
+		// An older file: every value flat, one bad, one feature gone.
+		WriteFile(a_directory / "Old.toml", R"([meta]
+name = "Old"
+schema_version = 1
+created_by = "FO4CommunityShaders"
+[features.ImageBasedLighting]
+enabled = true
+SkyIBLScale = 2.0
+EnvIBLScale = 'high'
+FogAmount = 0.25
+[features.RetiredFeature]
+enabled = true
+)");
+		WriteFile(a_directory / "New.toml", R"([meta]
+schema_version = 1
+version = "2.1.0"
+tags = ["bright"]
+[features.ImageBasedLighting]
+SkyIBLScale = 5.0
+[features.ImageBasedLighting.weather]
+"0x1~Fallout4.esm" = { __enabled = true, SkyIBLScale = 6.0 }
+"0x2~Fallout4.esm" = { __enabled = true, SkyIBLScale = 7.0 }
+)");
+		WriteFile(file, "[features.ImageBasedLighting.settings]\nFogAmount = 0.5\n");
+		CHECK(InitializeAt(file, a_registry).error.empty());
+		const auto oldPreset = cs::ReadPreset(a_directory / "Old.toml", false);
+		const auto newPreset = cs::ReadPreset(a_directory / "New.toml", false);
+		CHECK(oldPreset.error.empty() && oldPreset.warnings.size() == 2 && oldPreset.identity == "u:old");
+		CHECK(newPreset.error.empty() && newPreset.manifest.version == "2.1.0" && newPreset.manifest.tags.size() == 1);
+		CHECK(Compare(oldPreset.layer, newPreset.layer).settings == 1);
+		CHECK(CompareEdits(oldPreset.layer).settings == 1);
+
+		const auto open = [&](Binding& a_binding, const std::vector<const cs::Preset*>& a_stack) {
+			CHECK(InitializeAt(file, a_registry).error.empty());
+			SetBase(cs::StackPresets(a_stack));
+			const auto base = GetBaseFeature("ImageBasedLighting").value_or(toml::table{});
+			const auto feature = *GetFeature("ImageBasedLighting");
+			a_binding.section = { "features", "ImageBasedLighting", "settings" };
+			a_binding.overrides.Bind("ImageBasedLighting", a_binding.SceneSchema());
+			a_binding.SetBase(base);
+			std::string error;
+			CHECK(a_binding.Configure(feature, error));
+			std::vector<std::string> warnings;
+			a_binding.overrides.Configure(feature, warnings, base);
+			CHECK(warnings.empty());
+		};
+		const auto stored = [&] { return LoadFile(file).table["features"]["ImageBasedLighting"]["settings"]["SkyIBLScale"].value<double>(); };
+		{
+			Binding binding;
+			open(binding, { &newPreset, &oldPreset });
+			CHECK(binding.Get().SkyIBLScale == 2.0f);
+		}
+		{
+			Binding binding;
+			open(binding, { &oldPreset, &newPreset });
+			CHECK(binding.Get().SkyIBLScale == 5.0f && binding.Get().FogAmount == 0.5f);
+			CHECK(binding.Save());
+			CHECK(!stored());
+			// Back to the feature's default is a change over a preset.
+			std::string error;
+			auto prepared = binding.Prepare(toml::table{ { "SkyIBLScale", ibl::Settings{}.SkyIBLScale } }, Scope::kAll, Persist::kNow, error);
+			CHECK(prepared.has_value() && ApplyPreparedLiveSettings(std::span{ &*prepared, 1 }));
+			CHECK(stored() == ibl::Settings{}.SkyIBLScale);
+			const auto entry = toml::parse("__enabled = false\n");
+			CHECK(binding.overrides.Set(Layer::kWeather, "0x1~fallout4.esm", &entry, error));
+			CHECK(binding.overrides.Save(Layer::kWeather));
+		}
+		{
+			Binding binding;
+			open(binding, { &oldPreset, &newPreset });
+			CHECK(binding.Get().SkyIBLScale == ibl::Settings{}.SkyIBLScale && binding.Modified());
+			CHECK(!binding.overrides.IsEnabled(Layer::kWeather, "0x1~fallout4.esm") && binding.overrides.IsEnabled(Layer::kWeather, "0x2~fallout4.esm"));
+			CHECK(!LoadFile(file).table["features"]["ImageBasedLighting"]["weather"].as_table()->contains("0x2~fallout4.esm"));
+			CHECK(DropEdits(newPreset.layer));
+			CHECK(!stored() && GetFeature("ImageBasedLighting")->at_path("settings.FogAmount").value<double>() == 0.5);
+		}
+		{
+			// Only what the whole stack gives anyway stops being the player's.
+			WriteFile(file, R"([features.ImageBasedLighting.settings]
+SkyIBLScale = 2.0
+FogAmount = 0.25
+[features.ImageBasedLighting.weather]
+"0x1~FALLOUT4.esm" = { __enabled = true, SkyIBLScale = 6.0 }
+"0x2~FALLOUT4.esm" = { __enabled = true, SkyIBLScale = 3.0 }
+)");
+			Binding binding;
+			open(binding, { &oldPreset, &newPreset });
+			CHECK(CompareEdits(newPreset.layer).settings == 2);
+			CHECK(DropBaseEdits());
+			const auto feature = *GetFeature("ImageBasedLighting");
+			CHECK(stored() == 2.0 && !feature["settings"]["FogAmount"]);
+			CHECK(!feature["weather"]["0x1~fallout4.esm"] && feature["weather"]["0x2~fallout4.esm"]);
+		}
+		// An export reads back as what the stack gave.
+		const auto stack = cs::StackPresets({ &oldPreset, &newPreset });
+		WriteFile(a_directory / "Copy.toml", cs::WritePreset("Copy", newPreset.manifest, stack));
+		const auto copy = cs::ReadPreset(a_directory / "Copy.toml", false);
+		CHECK(copy.error.empty() && copy.warnings.empty() && copy.layer == stack && copy.manifest.version == "2.1.0");
 	}
 
 	// Commits go through the binding onto a real store file.
@@ -488,6 +597,7 @@ int main()
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestSceneOverrides(registry, directory / "weather.toml");
+		TestPresetStack(registry, directory / "Presets");
 		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
 		RunTruePbrTests(std::filesystem::path(FO4CS_TRUEPBR_TEST_DATA));

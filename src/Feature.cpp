@@ -9,7 +9,6 @@
 #include "Render/SharedData.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/FeatureKeys.h"
-#include "Settings/PresetManager.h"
 #include "Settings/SettingsRegistry.h"
 
 #include <toml++/toml.hpp>
@@ -45,7 +44,7 @@ namespace
 	void ConfigureOverrides(cs::settings::LiveSettingsAccess& a_live, const toml::table& a_feature)
 	{
 		std::vector<std::string> warnings;
-		a_live.overrides.Configure(a_feature, warnings);
+		a_live.overrides.Configure(a_feature, warnings, cs::feature_config::GetBaseFeature(a_live.section[1]).value_or(toml::table{}));
 		for (const auto& warning : warnings)
 			L->warn("{}", warning);
 	}
@@ -276,12 +275,15 @@ namespace cs
 		return value;
 	}
 
-	void FeatureManager::SanitizeOverrides(const Feature& a_feature, toml::table& a_overrides, std::vector<std::string>& a_warnings)
+	void FeatureManager::SetBase(const toml::table& a_base)
 	{
-		auto schema = a_feature.GetSettingsSchema();
-		if (a_feature.SupportsEnableToggle())
-			schema.push_back(settings::EnabledField(a_feature.DefaultEnabled()));
-		feature_config::Sanitize(schema, a_overrides, "features." + a_feature.GetConfigKey(), a_warnings);
+		feature_config::SetBase(a_base);
+		for (auto* feature : _registeredFeatures) {
+			const auto base = feature_config::GetBaseFeature(feature->GetConfigKey()).value_or(toml::table{});
+			feature->_baseEnabled = base["enabled"].value<bool>();
+			if (auto* live = feature->GetLiveSettings())
+				live->SetBase(base);
+		}
 	}
 
 	std::optional<settings::PreparedLiveSettings> FeatureManager::PrepareLiveSettingsFromOverrides(
@@ -292,9 +294,9 @@ namespace cs
 		std::string_view a_phase,
 		std::string& a_error)
 	{
-		// The file stores only non-default values, so absent keys mean the default.
+		// The file stores only the player's changes, so absent keys mean the base.
 		auto values = settings::DefaultValues(a_feature.GetSettingsSchema());
-		values.insert_or_assign("enabled", a_feature.DefaultEnabled());
+		values.insert_or_assign("enabled", a_feature.BaseEnabled());
 		if (a_enabled)
 			values.insert_or_assign("enabled", *a_enabled);
 		if (a_overrides) {
@@ -333,7 +335,7 @@ namespace cs
 		if (auto* live = a_feature.GetLiveSettings())
 			values = live->Defaults();
 		if (a_feature.SupportsEnableToggle())
-			values.insert_or_assign("enabled", a_feature.DefaultEnabled());
+			values.insert_or_assign("enabled", a_feature.BaseEnabled());
 		return CommitLiveSettings(a_feature, values, settings::Scope::kAll, settings::Persist::kNow, "RestoreDefaults", a_error);
 	}
 
@@ -402,8 +404,12 @@ namespace cs
 		}
 		for (const auto& warning : reloaded.warnings)
 			L->warn("{}", warning);
+		// Unloaded features too, so a later save does not write their old values.
+		std::vector<Feature*> features;
+		std::ranges::copy_if(_registeredFeatures, std::back_inserter(features),
+			[&](Feature* a_feature) { return PrepareMenuCallback(*a_feature, "LoadAllSettings"); });
 		std::vector<settings::PreparedLiveSettings> prepared;
-		for (auto* feature : GetAll()) {
+		for (auto* feature : features) {
 			if (!feature->SharesLiveSettings())
 				continue;
 			const auto stored = feature_config::GetFeature(feature->GetConfigKey());
@@ -425,7 +431,7 @@ namespace cs
 			return false;
 		}
 		// Restart-only values become pending, never live.
-		for (auto* feature : GetAll()) {
+		for (auto* feature : features) {
 			if (auto* live = feature->GetLiveSettings()) {
 				const auto stored = feature_config::GetFeature(feature->GetConfigKey());
 				live->ReloadNext(stored ? &*stored : nullptr);
@@ -545,7 +551,7 @@ namespace cs
 				if (auto* live = feature->GetLiveSettings())
 					ConfigureOverrides(*live, *featureTable);
 
-				feature->_enabled.store((*featureTable)["enabled"].value_or(feature->DefaultEnabled()), std::memory_order_release);
+				feature->_enabled.store((*featureTable)["enabled"].value_or(feature->BaseEnabled()), std::memory_order_release);
 
 				const auto* deactivation = compat::Find(*feature);
 				const bool desiredActive = feature_config::ParseActivation(key, *featureTable) && !deactivation;
@@ -669,7 +675,6 @@ namespace cs
 		DispatchRuntimeCallbacks(*this, "OnPostPostLoad", [](Feature& a_feature) {
 			a_feature.OnPostPostLoad();
 		});
-		PresetManager::Get().ResolveAndApplyBootPreset();
 	}
 
 	void FeatureManager::OnD3D11ReadyAll(IDXGIAdapter* a_adapter, ID3D11Device* a_device)

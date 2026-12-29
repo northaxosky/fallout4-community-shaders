@@ -51,4 +51,5 @@ namespace cs::engine
 	std::string FormKey(const RE::TESForm* a_form);
 	// Null when the plugin or the form is not loaded.
 	RE::TESForm* LookupFormKey(std::string_view a_key);
+	bool IsPluginLoaded(std::string_view a_plugin);
 }

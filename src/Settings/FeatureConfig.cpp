@@ -97,6 +97,7 @@ namespace cs::feature_config
 			settings::Registry registry;
 			std::filesystem::path path;
 			toml::table root;
+			toml::table base;
 			std::size_t resetValues{};
 		};
 
@@ -192,6 +193,52 @@ namespace cs::feature_config
 			return found == a_registry.end() ? nullptr : &*found;
 		}
 
+		// The value a setting has without the player's: the base's or the default.
+		settings::Value BaseValue(const toml::table& a_base, const settings::Section& a_section, const settings::FieldView& a_field)
+		{
+			const auto* table = FindTable(a_base, std::span{ a_section.path });
+			const auto* node = table ? table->get(a_field.key) : nullptr;
+			const auto value = node ? a_field.read(*node) : std::unexpected(std::string{});
+			return value ? *value : a_field.defaultValue;
+		}
+
+		bool IsSame(const toml::node& a_first, const toml::node& a_second)
+		{
+			return a_first.visit([&](const auto& a_held) {
+				const auto* other = a_second.as<std::remove_cvref_t<decltype(a_held)>>();
+				return other && *other == a_held;
+			});
+		}
+
+		// a_visit(feature, table in a_first, key, equal); a scene entry is one key.
+		template <class Table, class Visit>
+		void ForEachShared(Table& a_first, const toml::table& a_second, Visit&& a_visit)
+		{
+			auto* first = a_first["features"].as_table();
+			const auto* second = a_second["features"].as_table();
+			if (!first || !second)
+				return;
+			for (const auto& [feature, node] : *second) {
+				const auto* theirs = node.as_table();
+				auto* own = first->template get_as<toml::table>(feature);
+				if (!theirs || !own)
+					continue;
+				const auto visit = [&](Table& a_own, std::string_view a_key, const toml::node& a_value) {
+					if (const auto* value = a_own.get(a_key))
+						a_visit(feature.str(), a_own, a_key, IsSame(*value, a_value));
+				};
+				for (const auto& [key, value] : *theirs) {
+					const auto* section = value.as_table();
+					if (!section) {
+						visit(*own, key.str(), value);
+					} else if (auto* ownSection = own->template get_as<toml::table>(key)) {
+						for (const auto& [name, held] : *section)
+							visit(*ownSection, name.str(), held);
+					}
+				}
+			}
+		}
+
 		WriteResult WriteError(const std::filesystem::path& a_path, std::string_view a_detail)
 		{
 			return { false, "Failed to write configuration file '" + util::PathToUtf8(a_path) + "': " + std::string(a_detail) };
@@ -235,7 +282,7 @@ namespace cs::feature_config
 		}
 
 		bool MutateSection(
-			toml::table& a_root, const settings::Registry& a_registry,
+			toml::table& a_root, const settings::Registry& a_registry, const toml::table& a_base,
 			const settings::Section& a_section, const toml::table& a_value, SectionWrite a_mode, std::string& a_error)
 		{
 			auto* table = EnsureTablePath(a_root, std::span{ a_section.path }, a_error);
@@ -255,7 +302,7 @@ namespace cs::feature_config
 						a_error = typed.error();
 						return false;
 					}
-					if (*typed != field.defaultValue)
+					if (*typed != BaseValue(a_base, a_section, field))
 						table->insert(field.key, *value);
 				}
 			}
@@ -264,7 +311,7 @@ namespace cs::feature_config
 					!std::equal(a_section.path.begin(), a_section.path.end(), child.path.begin()))
 					continue;
 				if (const auto* value = a_value[child.path.back()].as_table()) {
-					if (!MutateSection(a_root, a_registry, child, *value, a_mode, a_error))
+					if (!MutateSection(a_root, a_registry, a_base, child, *value, a_mode, a_error))
 						return false;
 				}
 			}
@@ -287,6 +334,8 @@ namespace cs::feature_config
 				}
 			}
 			for (const auto& field : section.fields) {
+				if (field.retired && !(table && table->contains(field.key)))
+					continue;
 				if (!field.description.empty()) {
 					output += "# " + field.description;
 					if (field.timing != settings::ApplyTiming::kImmediate)
@@ -406,6 +455,18 @@ namespace cs::feature_config
 			std::size_t resetValues{};
 		};
 
+		// Layers match scene entries by name, so each needs a single spelling.
+		void RenameEntries(const settings::Section& a_section, toml::table& a_table)
+		{
+			toml::table renamed;
+			for (const auto& [name, entry] : a_table) {
+				auto canonical = a_section.entryName(name.str());
+				const bool taken = canonical != name.str() && (a_table.contains(canonical) || renamed.contains(canonical));
+				renamed.insert(canonical.empty() || taken ? std::string(name.str()) : canonical, entry);
+			}
+			a_table = std::move(renamed);
+		}
+
 		// The canonical document: registered keys only, each value readable.
 		Normalized Normalize(const settings::Registry& a_registry, toml::table a_loaded)
 		{
@@ -420,6 +481,8 @@ namespace cs::feature_config
 				result.resetValues += Sanitize(section.fields, *table, sectionPath, result.warnings);
 				if (section.entry.empty())
 					continue;
+				if (section.entryName)
+					RenameEntries(section, *table);
 				for (auto it = table->begin(); it != table->end();) {
 					const auto entryPath = sectionPath + "." + FormatKey(it->first.str());
 					if (auto* entry = it->second.as_table()) {
@@ -454,6 +517,8 @@ namespace cs::feature_config
 				return { store.root, loaded.status, loaded.error, {} };
 			store.registry = std::move(a_registry);
 			store.path = a_path;
+			if (!a_keepOnFailure)
+				store.base.clear();
 			auto normalized = Normalize(store.registry, loaded.table);
 			store.root = std::move(normalized.root);
 			store.resetValues = normalized.resetValues;
@@ -501,6 +566,106 @@ namespace cs::feature_config
 		return std::nullopt;
 	}
 
+	void SetBase(toml::table a_base)
+	{
+		auto& store = Config();
+		std::scoped_lock lock(store.mutex);
+		store.base = std::move(a_base);
+	}
+
+	std::optional<toml::table> GetBaseFeature(std::string_view a_key)
+	{
+		auto& store = Config();
+		std::scoped_lock lock(store.mutex);
+		if (const auto* feature = store.base["features"][a_key].as_table())
+			return *feature;
+		return std::nullopt;
+	}
+
+	toml::table ReadLayer(toml::table a_document, std::vector<std::string>& a_warnings)
+	{
+		settings::Registry registry;
+		{
+			auto& store = Config();
+			std::scoped_lock lock(store.mutex);
+			registry = store.registry;
+		}
+		for (const auto& section : registry) {
+			auto* table = FindTable(a_document, std::span{ section.path });
+			if (!table)
+				continue;
+			for (const auto& field : section.fields) {
+				if (field.timing != settings::ApplyTiming::kImmediate && table->erase(field.key))
+					a_warnings.push_back(FormatPath(section.path) + "." + field.key + ": applies only at a restart; ignoring");
+			}
+		}
+		auto normalized = Normalize(registry, std::move(a_document));
+		a_warnings.insert(a_warnings.end(), normalized.warnings.begin(), normalized.warnings.end());
+		// The document renders every section, set or not.
+		const auto dropEmpty = [](toml::table& a_table) {
+			for (auto it = a_table.begin(); it != a_table.end();) {
+				const auto* child = it->second.as_table();
+				it = child && child->empty() ? a_table.erase(it) : std::next(it);
+			}
+		};
+		toml::table layer;
+		if (auto* features = normalized.root["features"].as_table()) {
+			for (auto&& [key, node] : *features) {
+				if (auto* feature = node.as_table())
+					dropEmpty(*feature);
+			}
+			dropEmpty(*features);
+			layer.insert("features", std::move(*features));
+		}
+		return layer;
+	}
+
+	void MergeLayer(toml::table& a_layer, const toml::table& a_over)
+	{
+		const auto* over = a_over["features"].as_table();
+		if (!over)
+			return;
+		const auto child = [](toml::table& a_table, std::string_view a_key) -> toml::table& {
+			return *a_table.emplace<toml::table>(a_key).first->second.as_table();
+		};
+		auto& features = child(a_layer, "features");
+		for (const auto& [name, node] : *over) {
+			const auto* values = node.as_table();
+			if (!values)
+				continue;
+			auto& feature = child(features, name.str());
+			for (const auto& [key, value] : *values) {
+				if (const auto* section = value.as_table()) {
+					auto& target = child(feature, key.str());
+					for (const auto& [entry, held] : *section)
+						target.insert_or_assign(entry, held);
+				} else {
+					feature.insert_or_assign(key, value);
+				}
+			}
+		}
+	}
+
+	Overlap Compare(const toml::table& a_first, const toml::table& a_second)
+	{
+		Overlap result;
+		ForEachShared(a_first, a_second, [&](std::string_view a_feature, const toml::table&, std::string_view, bool a_same) {
+			if (a_same)
+				return;
+			++result.settings;
+			if (result.features.empty() || result.features.back() != a_feature)
+				result.features.emplace_back(a_feature);
+		});
+		return result;
+	}
+
+	Overlap CompareEdits(const toml::table& a_layer)
+	{
+		auto& store = Config();
+		std::scoped_lock lock(store.mutex);
+		return Compare(store.root, a_layer);
+	}
+
 	bool LoadsAtStartup(std::string_view a_key)
 	{
 		const auto feature = GetFeature(a_key);
@@ -514,37 +679,69 @@ namespace cs::feature_config
 		return store.resetValues;
 	}
 
+	namespace
+	{
+		// a_edit changes the document as it is on disk, so later hand edits survive.
+		template <class Edit>
+		WriteResult EditDocument(Edit&& a_edit)
+		{
+			auto& store = Config();
+			std::scoped_lock lock(store.mutex);
+			if (store.path.empty())
+				return WriteError(store.path, "settings store has not been initialized");
+			const auto loaded = LoadFile(store.path);
+			if (loaded.status == FileLoadStatus::kParseError || loaded.status == FileLoadStatus::kIoError)
+				return WriteError(store.path, "refusing to overwrite an unreadable file: " + loaded.error);
+			auto candidate = store.root;
+			if (loaded.status == FileLoadStatus::kParsed) {
+				auto normalized = Normalize(store.registry, loaded.table);
+				// Hand edits since the last load surface here, not at the next boot.
+				for (const auto& warning : normalized.warnings)
+					spdlog::default_logger_raw()->warn("{}", warning);
+				candidate = std::move(normalized.root);
+			}
+			std::string error;
+			if (!a_edit(store, candidate, error))
+				return WriteError(store.path, error);
+			const auto document = RenderDocument(store.registry, candidate);
+			const auto written = WriteIfChanged(store.path, document);
+			if (written)
+				store.root = toml::parse(document);
+			return written;
+		}
+	}
+
 	WriteResult UpdateOwnedSettings(
 		std::span<const std::string_view> a_path, const toml::table& a_value, SectionWrite a_mode)
 	{
-		auto& store = Config();
-		std::scoped_lock lock(store.mutex);
-		if (store.path.empty())
-			return WriteError(store.path, "settings store has not been initialized");
-		const std::vector<std::string> path(a_path.begin(), a_path.end());
-		const auto* section = FindSection(store.registry, path);
-		if (!section)
-			return WriteError(store.path, "unregistered settings section");
-		// Merge onto the file so later hand edits survive.
-		const auto loaded = LoadFile(store.path);
-		if (loaded.status == FileLoadStatus::kParseError || loaded.status == FileLoadStatus::kIoError)
-			return WriteError(store.path, "refusing to overwrite an unreadable file: " + loaded.error);
-		auto candidate = store.root;
-		if (loaded.status == FileLoadStatus::kParsed) {
-			auto normalized = Normalize(store.registry, loaded.table);
-			// Hand edits since the last load surface here, not at the next boot.
-			for (const auto& warning : normalized.warnings)
-				spdlog::default_logger_raw()->warn("{}", warning);
-			candidate = std::move(normalized.root);
-		}
-		std::string error;
-		if (!MutateSection(candidate, store.registry, *section, a_value, a_mode, error))
-			return WriteError(store.path, error);
-		const auto document = RenderDocument(store.registry, candidate);
-		const auto written = WriteIfChanged(store.path, document);
-		if (written)
-			store.root = toml::parse(document);
-		return written;
+		return EditDocument([&](const Store& a_store, toml::table& a_root, std::string& a_error) {
+			const std::vector<std::string> path(a_path.begin(), a_path.end());
+			const auto* section = FindSection(a_store.registry, path);
+			if (!section) {
+				a_error = "unregistered settings section";
+				return false;
+			}
+			return MutateSection(a_root, a_store.registry, a_store.base, *section, a_value, a_mode, a_error);
+		});
+	}
+
+	WriteResult DropEdits(const toml::table& a_layer)
+	{
+		return EditDocument([&](const Store&, toml::table& a_root, std::string&) {
+			ForEachShared(a_root, a_layer, [](std::string_view, toml::table& a_table, std::string_view a_key, bool) { a_table.erase(a_key); });
+			return true;
+		});
+	}
+
+	WriteResult DropBaseEdits()
+	{
+		return EditDocument([](const Store& a_store, toml::table& a_root, std::string&) {
+			ForEachShared(a_root, a_store.base, [](std::string_view, toml::table& a_table, std::string_view a_key, bool a_same) {
+				if (a_same)
+					a_table.erase(a_key);
+			});
+			return true;
+		});
 	}
 
 	WriteResult UpdateFeatureLoad(std::string_view a_featureKey, bool a_load)

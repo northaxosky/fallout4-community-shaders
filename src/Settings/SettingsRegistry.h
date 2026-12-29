@@ -79,14 +79,16 @@ namespace cs::settings
 
 		struct Preset
 		{
+			StringList enabled;
 			std::string active;
 			bool autoLoadOnBoot = false;
 		};
 
 		inline constexpr Schema kPreset{
 			std::tuple{
-				Field{ "active", "Identity of the selected preset.", &Preset::active },
-				Field{ "auto_load_on_boot", "Apply the selected preset when the game starts.", &Preset::autoLoadOnBoot, {}, ApplyTiming::kNextLaunch } }
+				StringListField{ "enabled", "Enabled presets under your own changes; a later one wins over an earlier one.", &Preset::enabled },
+				Field{ "active", "Replaced by enabled.", &Preset::active },
+				Field{ "auto_load_on_boot", "Replaced by enabled.", &Preset::autoLoadOnBoot, {}, ApplyTiming::kNextLaunch } }
 		};
 
 		struct Activation
@@ -137,6 +139,8 @@ namespace cs::settings
 			{ { "menu", "debug_view_previews" }, {}, true },
 			{ { "preset" }, MakeSchemaView(core::kPreset) }
 		};
+		for (auto& field : registry.back().fields)
+			field.retired = field.key != "enabled";
 		for (const auto& target : engine::GetShaderInjectionTargets()) {
 			auto fields = MakeSchemaView(core::ShaderTargetSchema(target.name));
 			registry[3].fields.push_back(std::move(fields.front()));
@@ -168,7 +172,7 @@ namespace cs::settings
 			a_registry.push_back({ { "features", std::string(a_key), "settings" }, std::move(a_schema) });
 		for (const auto section : scene::kSections) {
 			if (auto entry = scene::EntryFields(section, a_key, a_sceneSchema); !entry.empty())
-				a_registry.push_back({ .path = { "features", std::string(a_key), std::string(section) }, .openMap = true, .entry = std::move(entry) });
+				a_registry.push_back({ .path = { "features", std::string(a_key), std::string(section) }, .openMap = true, .entry = std::move(entry), .entryName = [section](std::string_view a_name) { return scene::CanonicalEntry(section, a_name); } });
 		}
 	}
 }

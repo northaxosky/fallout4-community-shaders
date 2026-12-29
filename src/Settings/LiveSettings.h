@@ -73,6 +73,8 @@ namespace cs::settings
 	public:
 		virtual ~LiveSettingsAccess() = default;
 
+		// The values under the player's, from the enabled presets' `[features.X]`.
+		virtual void SetBase(const toml::table& a_featureTable) = 0;
 		// Boot seed: live, next-launch and draft start stored.
 		virtual bool Configure(const toml::table& a_featureTable, std::string& a_error) = 0;
 		virtual SchemaView Schema() const = 0;
@@ -157,9 +159,15 @@ namespace cs::settings
 			shared = _hooks.shared;
 		}
 
+		void SetBase(const toml::table& a_featureTable) override
+		{
+			std::scoped_lock lock(_mutex);
+			_base = a_featureTable;
+		}
+
 		bool Configure(const toml::table& a_featureTable, std::string& a_error) override
 		{
-			Settings candidate{};
+			auto candidate = OverBase({});
 			if (!Parse(kSchema, a_featureTable, candidate, a_error))
 				return false;
 			if (_hooks.normalize)
@@ -174,9 +182,10 @@ namespace cs::settings
 		const Settings& Get() const noexcept { return _effective; }
 		// UI thread only; widgets edit this, never Get().
 		Settings& Draft() noexcept { return _draft; }
-		Settings DefaultSettings() const { return _hooks.defaults ? _hooks.defaults() : Settings{}; }
+		// What Reset restores: the defaults with the enabled presets' values.
+		Settings DefaultSettings() const { return OverBase(_hooks.defaults ? _hooks.defaults() : Settings{}); }
 
-		SchemaView Schema() const override { return MakeSchemaView(kSchema); }
+		SchemaView Schema() const override { return MakeSchemaView(kSchema, OverBase({})); }
 
 		toml::table Snapshot() const override
 		{
@@ -311,8 +320,9 @@ namespace cs::settings
 
 		bool Modified() const override
 		{
+			const auto defaults = DefaultSettings();
 			std::scoped_lock lock(_mutex);
-			return !SerializeDelta(kSchema, Composed(), DefaultSettings()).empty();
+			return !SerializeDelta(kSchema, Composed(), defaults).empty();
 		}
 
 		std::vector<std::string_view> RestartPending() const override
@@ -376,6 +386,15 @@ namespace cs::settings
 		std::uint32_t Version() const noexcept override { return _version.load(std::memory_order_acquire); }
 
 	private:
+		Settings OverBase(Settings a_settings) const
+		{
+			// The presets hold only readable values.
+			std::string error;
+			std::scoped_lock lock(_mutex);
+			Parse(kSchema, _base, a_settings, error);
+			return a_settings;
+		}
+
 		Settings WithScene() const
 		{
 			auto settings = _current;
@@ -447,7 +466,7 @@ namespace cs::settings
 		mutable std::mutex _mutex;
 		// The player's live, next-launch and edited values, then what features read.
 		Settings _current{}, _next{}, _draft{}, _effective{};
-		toml::table _scene;
+		toml::table _base, _scene;
 		std::set<std::string, std::less<>> _unsaved;
 		PendingCommit _pending;
 		bool _posted = false;

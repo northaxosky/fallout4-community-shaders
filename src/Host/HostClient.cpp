@@ -66,7 +66,7 @@ namespace cs::host
 			if (!a_feature.SupportsEnableToggle())
 				return;
 			bool enabled = a_feature.IsSwitchedOn();
-			if (ui::EditSetting({ "enabled", { .label = "Enabled" } }, enabled, a_feature.DefaultEnabled()).changed) {
+			if (ui::EditSetting({ "enabled", { .label = "Enabled" } }, enabled, a_feature.BaseEnabled()).changed) {
 				render::PostToFrame([&a_feature, enabled] {
 					std::string error;
 					if (!FeatureManager::Get().CommitLiveSettings(
@@ -568,7 +568,7 @@ namespace cs::host
 		const auto comparing = isComparing();
 		const dmui::DisabledScope disabled{ comparing || !resetState.modified };
 		const auto restore = ui::DrawActionField(
-			{ "feature-reset", { .label = "Restore defaults", .help = "Resets every setting on this page to its default." } },
+			{ "feature-reset", { .label = "Restore defaults", .help = "Resets every setting on this page to its default, or to the value of an enabled preset." } },
 			[](const char* a_label) {
 				const bool pressed = dmui::ui::Button(std::format("Restore{}", a_label).c_str());
 				return ui::EditResult{ pressed, pressed };

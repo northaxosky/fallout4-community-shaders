@@ -11,4 +11,8 @@
 | Divergence | Lightning color uses a color editor | Three 0-255 sliders | The forwarding UI has no color editor |
 | Divergence | Wind panel shows wind relative to the player using a 30.5 degree offset | Player heading only | The offset is Skyrim-calibrated |
 | Divergence | Transition length and easing always run | They run while CS Editor is loaded | Upstream's editor is core code; FO4 loads each feature from the TOML |
+| Divergence | Preset packs are folders with a JSON manifest: Baseline packs hold settings, CS packs hold scene layers | One TOML file per preset holds settings and scene overrides, with the details in `[meta]` | One stack; files saved by earlier versions stay valid |
+| Divergence | New Baseline packs enable themselves; a startup message names the ones that conflict | Only the player enables a preset; the page lists every conflict | A file the player exported must not change the game by itself |
+| Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
+| Pending | Preset logo, cover and screenshots, search and tag filter | Not ported | |
 | Pending | Weather detail overlay, editor window shell, form widgets, light editor, palette, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |

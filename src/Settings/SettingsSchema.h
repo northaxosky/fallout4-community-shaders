@@ -402,7 +402,9 @@ namespace cs::settings
 	}
 
 	template <class... Fields>
-	SchemaView MakeSchemaView(const Schema<Fields...>& a_schema)
+	SchemaView MakeSchemaView(
+		const Schema<Fields...>& a_schema,
+		const typename Schema<Fields...>::SettingsType& a_defaults = {})
 	{
 		SchemaView result;
 		std::apply([&](const auto&... a_fields) {
@@ -412,7 +414,7 @@ namespace cs::settings
 					.key = std::string(field.key),
 					.description = std::string(field.description),
 					.help = std::string(field.help),
-					.defaultValue = FieldValue(field, typename F::SettingsType{}),
+					.defaultValue = FieldValue(field, a_defaults),
 					.timing = field.timing,
 					.read = [field](const toml::node& node) -> std::expected<Value, std::string> {
 						toml::table table;

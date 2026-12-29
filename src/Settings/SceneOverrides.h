@@ -52,6 +52,9 @@ namespace cs::scene
 	// The fields one entry of a TOML section may hold; empty for none.
 	settings::SchemaView EntryFields(std::string_view a_section, std::string_view a_feature, const settings::SchemaView& a_schema);
 
+	// The canonical spelling of an entry's name; empty when it names nothing.
+	std::string CanonicalEntry(std::string_view a_section, std::string_view a_name);
+
 	// What the player is in now, as the entry keys that name it.
 	struct State
 	{
@@ -80,8 +83,8 @@ namespace cs::scene
 	{
 	public:
 		void Bind(std::string_view a_feature, const settings::SchemaView& a_schema);
-		// Reads the layers of `[features.X]`; drops malformed entries.
-		void Configure(const toml::table& a_feature, std::vector<std::string>& a_warnings);
+		// Drops malformed entries; the player's replace those of a_base.
+		void Configure(const toml::table& a_feature, std::vector<std::string>& a_warnings, const toml::table& a_base = {});
 
 		const settings::SchemaView& GetVariables(Layer a_layer) const { return _layers[static_cast<std::size_t>(a_layer)].variables; }
 		// Every key that holds an entry.
@@ -90,7 +93,11 @@ namespace cs::scene
 		std::optional<toml::table> Get(Layer a_layer, std::string_view a_key) const;
 		// All day or in any period.
 		bool IsEnabled(Layer a_layer, std::string_view a_target) const;
-		// Applies live; a null entry removes it.
+		// False for a preset's entry.
+		bool IsOwn(Layer a_layer, std::string_view a_key) const;
+		// Every entry, as the sections of `[features.X]`.
+		toml::table Snapshot() const;
+		// Applies live; a null entry removes the player's.
 		bool Set(Layer a_layer, std::string_view a_key, const toml::table* a_entry, std::string& a_error);
 		// Writes the section that holds the layer.
 		feature_config::WriteResult Save(Layer a_layer) const;
@@ -111,6 +118,10 @@ namespace cs::scene
 		{
 			settings::SchemaView variables;
 			std::map<std::string, Entry, std::less<>> entries;
+			std::map<std::string, Entry, std::less<>> base;
+
+			// The player's entry, else the presets'.
+			const Entry* At(std::string_view a_key) const;
 		};
 
 		static toml::table Serialize(const Entry& a_entry);

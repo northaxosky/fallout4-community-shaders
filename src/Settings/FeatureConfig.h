@@ -53,6 +53,24 @@ namespace cs::feature_config
 	RefreshResult Reload();
 	toml::table GetRoot();
 	std::optional<toml::table> GetFeature(std::string_view a_key);
+
+	// The enabled presets; the file keeps only what differs from them.
+	void SetBase(toml::table a_base);
+	std::optional<toml::table> GetBaseFeature(std::string_view a_key);
+	// Keeps the registered settings that apply live; warns for the rest.
+	toml::table ReadLayer(toml::table a_document, std::vector<std::string>& a_warnings);
+	// Lays a_over on a_layer; a scene entry replaces the one with its key.
+	void MergeLayer(toml::table& a_layer, const toml::table& a_over);
+
+	// Settings that two layers hold different values for.
+	struct Overlap
+	{
+		std::vector<std::string> features;
+		std::size_t settings{};
+	};
+	Overlap Compare(const toml::table& a_first, const toml::table& a_second);
+	// The player's own values against a layer.
+	Overlap CompareEdits(const toml::table& a_layer);
 	// The TOML load flag, which may differ from what this session loaded.
 	bool LoadsAtStartup(std::string_view a_key);
 	// Values the last Initialize or Reload reset to their defaults.
@@ -116,6 +134,10 @@ namespace cs::feature_config
 		std::span<const std::string_view> a_path,
 		const toml::table& a_value,
 		SectionWrite a_mode = SectionWrite::kReplace);
+	// Drops the player's values for everything a_layer sets.
+	WriteResult DropEdits(const toml::table& a_layer);
+	// Drops the player's values that the enabled presets give anyway.
+	WriteResult DropBaseEdits();
 	WriteResult UpdateFeatureLoad(std::string_view a_featureKey, bool a_load);
 	WriteResult UpdateFeatureEnabled(std::string_view a_featureKey, bool a_enabled);
 	WriteResult UpdateTopLevelSection(

@@ -20,4 +20,11 @@ namespace cs::engine
 		auto* dataHandler = RE::TESDataHandler::GetSingleton();
 		return parsed && dataHandler ? dataHandler->LookupForm(parsed->first, parsed->second) : nullptr;
 	}
+
+	bool IsPluginLoaded(std::string_view a_plugin)
+	{
+		auto* dataHandler = RE::TESDataHandler::GetSingleton();
+		const auto* file = dataHandler ? dataHandler->LookupModByName(a_plugin) : nullptr;
+		return file && file->compileIndex != 0xFF;
+	}
 }

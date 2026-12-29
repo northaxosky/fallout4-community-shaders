@@ -4,6 +4,7 @@
 #include "Menu/DebugViewSelection.h"
 #include "Menu/SettingsLayout.h"
 #include "Menu/Wumbo.h"
+#include "Settings/PresetManager.h"
 
 #include <DearModdingUI/Client.h>
 
@@ -106,6 +107,11 @@ namespace cs
 		void DrawFaq(dmui::Client& a_client);
 		void DrawBulletList(dmui::Client& a_client, const std::vector<std::string>& a_items);
 		void DrawShaderSettings(dmui::Client& a_client);
+		void DrawPresetStack();
+		void DrawPresetDetails(dmui::Client& a_client);
+		void DrawPresetExport(dmui::Client& a_client);
+		static void RunPresetChange(std::string a_done, std::function<bool(PresetManager&, std::string&)> a_run);
+		static void EnablePreset(const std::string& a_identity);
 		void DrawDebugTexture(dmui::Client& a_client, const Feature& a_feature);
 		void StartDialog(
 			dmui::Client& a_client,
@@ -131,6 +137,10 @@ namespace cs
 		std::unordered_map<std::string, DebugImage> _debugImages;
 		std::unordered_map<std::string, log::ChangeLatch<DMUI_Result>> _hostCallFailures;
 		dmui::DialogSession _dialog;
+		std::string _selectedPreset;
+		// Just enabled; the page asks whether its values replace the player's.
+		std::string _presetToResolve;
+		std::optional<PresetExport> _presetExport;
 		std::atomic<ClearRequest> _clearRequested{ ClearRequest::kNone };
 		std::uint64_t _hostFrameSerial{};
 		std::uint64_t _debugImageGeneration{};

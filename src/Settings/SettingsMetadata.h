@@ -39,6 +39,8 @@ namespace cs::settings
 		std::optional<Value> editMinimum;
 		std::optional<Value> editMaximum;
 		ApplyTiming timing = ApplyTiming::kImmediate;
+		// Read from older files; written only while it holds a value.
+		bool retired = false;
 		std::function<std::expected<Value, std::string>(const toml::node&)> read;
 	};
 
@@ -53,6 +55,8 @@ namespace cs::settings
 		std::string description;
 		// Open map whose values are tables of these fields; empty for none.
 		SchemaView entry;
+		// The canonical spelling of an entry's name; empty for a foreign name.
+		std::function<std::string(std::string_view)> entryName;
 	};
 
 	using Registry = std::vector<Section>;

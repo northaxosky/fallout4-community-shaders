@@ -53,6 +53,11 @@ namespace cs::scene
 			                                                Layer::kLocation;
 		}
 
+		Layer LayerOf(std::string_view a_section, std::string_view a_name)
+		{
+			return a_section == SectionOf(Layer::kWeather) ? Layer::kWeather : SceneLayer(a_name);
+		}
+
 		std::string_view PeriodOf(std::string_view a_key)
 		{
 			const auto separator = a_key.rfind('@');
@@ -104,6 +109,11 @@ namespace cs::scene
 		if (!key.empty() && !a_period.empty())
 			key += '@';
 		return key.append(a_period);
+	}
+
+	std::string CanonicalEntry(std::string_view a_section, std::string_view a_name)
+	{
+		return NormalizeKey(LayerOf(a_section, a_name), a_name);
 	}
 
 	bool CanBlend(const settings::Value& a_value)
@@ -201,35 +211,48 @@ namespace cs::scene
 		return result;
 	}
 
-	void Overrides::Configure(const toml::table& a_feature, std::vector<std::string>& a_warnings)
+	const Overrides::Entry* Overrides::LayerEntries::At(std::string_view a_key) const
+	{
+		if (const auto own = entries.find(a_key); own != entries.end())
+			return &own->second;
+		const auto preset = base.find(a_key);
+		return preset != base.end() ? &preset->second : nullptr;
+	}
+
+	void Overrides::Configure(const toml::table& a_feature, std::vector<std::string>& a_warnings, const toml::table& a_base)
 	{
 		const std::scoped_lock lock(_mutex);
-		for (auto& layer : _layers)
-			layer.entries.clear();
-		for (const auto section : kSections) {
-			const auto* table = a_feature[section].as_table();
-			if (!table)
-				continue;
-			for (const auto& [name, node] : *table) {
-				const auto layer = section == SectionOf(Layer::kWeather) ? Layer::kWeather : SceneLayer(name.str());
-				auto& entries = _layers[static_cast<std::size_t>(layer)].entries;
-				const auto key = NormalizeKey(layer, name.str());
-				std::string error = "expected a unique '0xLocalFormID~Plugin.ext' and a table";
-				const auto* values = node.as_table();
-				auto entry = !key.empty() && values && !entries.contains(key) ? Parse(layer, key, *values, error) : std::nullopt;
-				if (entry)
-					entries.emplace(key, std::move(*entry));
-				else
-					a_warnings.push_back("features." + _feature + "." + std::string(section) + "." + std::string(name.str()) + ": " + error + "; ignoring");
+		const auto read = [&](const toml::table& a_source, auto LayerEntries::* a_target) {
+			for (auto& layer : _layers)
+				(layer.*a_target).clear();
+			for (const auto section : kSections) {
+				const auto* table = a_source[section].as_table();
+				if (!table)
+					continue;
+				for (const auto& [name, node] : *table) {
+					const auto layer = LayerOf(section, name.str());
+					auto& entries = _layers[static_cast<std::size_t>(layer)].*a_target;
+					const auto key = NormalizeKey(layer, name.str());
+					std::string error = "expected a unique '0xLocalFormID~Plugin.ext' and a table";
+					const auto* values = node.as_table();
+					auto entry = !key.empty() && values && !entries.contains(key) ? Parse(layer, key, *values, error) : std::nullopt;
+					if (entry)
+						entries.emplace(key, std::move(*entry));
+					else
+						a_warnings.push_back("features." + _feature + "." + std::string(section) + "." + std::string(name.str()) + ": " + error + "; ignoring");
+				}
 			}
-		}
+		};
+		read(a_base, &LayerEntries::base);
+		read(a_feature, &LayerEntries::entries);
 		OnEdited();
 	}
 
 	void Overrides::OnEdited()
 	{
 		_hasEnabled.store(std::ranges::any_of(_layers, [](const LayerEntries& a_layer) {
-			return std::ranges::any_of(a_layer.entries, [](const auto& a_entry) { return a_entry.second.enabled; });
+			const auto enabled = [](const auto& a_entry) { return a_entry.second.enabled; };
+			return std::ranges::any_of(a_layer.entries, enabled) || std::ranges::any_of(a_layer.base, enabled);
 		}),
 			std::memory_order_release);
 		_revision.fetch_add(1, std::memory_order_acq_rel);
@@ -238,20 +261,39 @@ namespace cs::scene
 	std::vector<std::string> Overrides::Keys(Layer a_layer) const
 	{
 		const std::scoped_lock lock(_mutex);
-		std::vector<std::string> keys;
-		for (const auto& [key, entry] : _layers[static_cast<std::size_t>(a_layer)].entries)
-			keys.push_back(key);
-		return keys;
+		const auto& layer = _layers[static_cast<std::size_t>(a_layer)];
+		std::set<std::string> keys;
+		for (const auto* entries : { &layer.base, &layer.entries }) {
+			for (const auto& [key, entry] : *entries)
+				keys.insert(key);
+		}
+		return { keys.begin(), keys.end() };
 	}
 
 	std::optional<toml::table> Overrides::Get(Layer a_layer, std::string_view a_key) const
 	{
 		const std::scoped_lock lock(_mutex);
-		const auto& entries = _layers[static_cast<std::size_t>(a_layer)].entries;
-		const auto found = entries.find(a_key);
-		if (found == entries.end())
-			return std::nullopt;
-		return Serialize(found->second);
+		const auto* entry = _layers[static_cast<std::size_t>(a_layer)].At(a_key);
+		return entry ? std::optional{ Serialize(*entry) } : std::nullopt;
+	}
+
+	bool Overrides::IsOwn(Layer a_layer, std::string_view a_key) const
+	{
+		const std::scoped_lock lock(_mutex);
+		return _layers[static_cast<std::size_t>(a_layer)].entries.contains(a_key);
+	}
+
+	toml::table Overrides::Snapshot() const
+	{
+		toml::table sections;
+		for (std::size_t i = 0; i < _layers.size(); ++i) {
+			const auto layer = static_cast<Layer>(i);
+			for (const auto& key : Keys(layer)) {
+				auto& section = *sections.emplace<toml::table>(SectionOf(layer)).first->second.as_table();
+				section.insert(key, *Get(layer, key));
+			}
+		}
+		return sections;
 	}
 
 	bool Overrides::IsEnabled(Layer a_layer, std::string_view a_target) const
@@ -299,9 +341,8 @@ namespace cs::scene
 
 	const Values* Overrides::Find(Layer a_layer, std::string_view a_key) const
 	{
-		const auto& entries = _layers[static_cast<std::size_t>(a_layer)].entries;
-		const auto found = entries.find(a_key);
-		return found != entries.end() && found->second.enabled ? &found->second.values : nullptr;
+		const auto* entry = _layers[static_cast<std::size_t>(a_layer)].At(a_key);
+		return entry && entry->enabled ? &entry->values : nullptr;
 	}
 
 	Overrides::Source Overrides::FindSource(Layer a_layer, std::string_view a_target, const State& a_state) const

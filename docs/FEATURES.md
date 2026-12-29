@@ -62,7 +62,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Procedural Sun | Superseded | — | Superseded: Physical Sky's procedural sun disc | — | L | — | High |
 | Real Rain | Port | Refractive drops with sized fall speed* and instanced copies on Effect `ENVCUBE_RAIN`, eight-light drop lighting, rain shells, gusts, storm curtains; Dynamic Cubemaps reflections when that feature runs | N/A: Effects11 `[RAIN]` preset control, Rain Refraction settings migration | NS | M | L | Med |
 | [Remote Control](deviations/RemoteControl.md) | Port | DevBench C-ABI bridge; feature, settings, inspection, shader-cache and RenderDoc and screenshot capture and NvPerf and dev-flag tools and events | — | Pt | H | M | High |
-| [Scene Manager](deviations/CSEditor.md) | Port | Folded into CS Editor: time-of-day, interior and location scopes; preset export pending | — | Pt | M | M/L | Med |
+| [Scene Manager](deviations/CSEditor.md) | Port | Folded into CS Editor: time-of-day, interior and location scopes; presets hold them | — | Pt | M | M/L | Med |
 | [Screen Space GI](deviations/ScreenSpaceGI.md) | Port | AO, GI, temporal, specular GI, vertex AO (relocated), provider wiring; non-cube specular adapters held until upstream PR #2573 (diffuse-only SSGI, specular in a new SSR feature) merges or closes | — | Pt | H | M | High |
 | [Screen-Space Shadows](deviations/ScreenSpaceShadows.md) | Port | Bend raymarch, contact shadows for local lights, direct/back visibility, tree/alpha/secondary receivers, preview/telemetry | — | Pt | H | M | High |
 | [Screenshot](deviations/Screenshot.md) | Port | SDR PNG, aspect crops, async save, clipboard, scene-only capture, HDR PNG through HDR Display; HDR AVIF pending | N/A: crop editor and preview, SDR BMP | Pt | M | S | High |
@@ -116,7 +116,6 @@ covers it and no upstream feature supersedes it; for an upgrade of a vanilla eff
 features' pending slices are in rows and deviation records.
 
 **Later**
-- Scene Manager preset export (M): with preset packs.
 - Skin delta (M): upstream beta.
 - Physical Sky with the shared Atmosphere and Fog volume and Exponential Height Fog's layers (L): upstream beta.
 - Real Rain (L): refractive drops first, then shells, gusts and curtains.
