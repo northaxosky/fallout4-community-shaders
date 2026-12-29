@@ -30,6 +30,8 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Forced | Startup shader compilation blocks the main thread at `kDataLoaded` | The main menu holds Continue, Load and New Game behind a spinner until compilation ends or the player presses Esc; loads that bypass the menu are not held | FO4 presents on the main thread, so blocking it freezes the window |
 | Divergence | Startup compile threads last until the player skips to background mode | They drop to half the performance core threads when the player skips the wait or the main menu closes | Loads are held until the batch ends, so later compiles run during play |
 | Divergence | The custom shaders hotkey changes a setting that Save Settings stores | Numpad * lasts until the game closes and is never saved | A stray key press must not turn shaders off for good |
+| Divergence | The shader file check skips missing files | A missing file is reported beside the changed ones | One package holds every feature, so a missing file means a broken install |
+| N/A | The integrity check also verifies the DLL's signature | | The DLL is not signed |
 | N/A | Shadow Caster Flag Fix | | FO4's shadow-map pass list already skips geometry without Cast Shadows |
 | N/A | Region Light Emittance Fix | | FO4 blends the current weather at full weight, so the missing previous weather carries none |
 | Divergence | `D3D11CreateDeviceAndSwapChain` requests `{ 11_1 }` only | Native creation requests `{ 11_1, 11_0 }`; host-owned presentation still requires `11_1` | Feature-level 11.0 GPUs crashed at startup |

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Menu: the Home page and the log list shader files that are missing or differ from this release, for example after another mod overwrote them.
 - Presets: several presets can be on at once, in an order you pick, and your own changes always win over them. Enable replaces Load, Use Preset Values drops your changes to what a preset sets, and the page shows conflicts, missing features and version warnings. Older preset files keep working; a preset with Auto-load on boot becomes an enabled preset.
 - Presets: Export saves the features you pick, with their scene overrides, an author, a version and a description.
 - Frame Generation: the menu shows the display's refresh rate and warns below 120 Hz, where VSync halves the real frame rate.

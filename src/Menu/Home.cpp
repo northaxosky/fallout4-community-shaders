@@ -2,12 +2,14 @@
 
 #include "Compat/Compat.h"
 #include "Feature.h"
+#include "Integrity.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsLayout.h"
 
 #include <array>
 #include <format>
 #include <ranges>
+#include <span>
 #include <string>
 
 namespace
@@ -46,6 +48,7 @@ namespace cs
 		if (ui::Wumbo("Wumbo", _wumbo, _wumboState))
 			(void)Save();
 
+		DrawShaderFiles(a_client);
 		DrawWhatsNew(a_client);
 		DrawCompatibility(a_client);
 		DrawFeatureOverview(a_client);
@@ -98,6 +101,40 @@ namespace cs
 			a_client,
 			a_client.DrawFaq("community-shaders-faq", faq),
 			"draw FAQ");
+	}
+
+	void Menu::DrawShaderFiles(dmui::Client& a_client)
+	{
+		const auto* report = integrity::GetReport();
+		const auto count = report ? report->changed.size() + report->missing.size() : 0;
+		if (!count)
+			return;
+		constexpr std::size_t kMaxRows = 20;
+		const auto title = std::format("{} shader file{} from this version", count, count == 1 ? " differs" : "s differ");
+		(void)DrawSectionTable(a_client, { "home-shader-files", title.c_str(), "home-shader-files-table", "draw shader files table", "Another mod overwrites these Community Shaders files, they were edited, or an update is incomplete. Reinstall Community Shaders, or remove the mod that overwrites them." }, [&] {
+			std::size_t shown = 0;
+			const auto drawRows = [&](std::span<const std::string_view> a_paths, const char* a_state) {
+				for (const auto path : a_paths | std::views::take(kMaxRows - shown)) {
+					const auto id = std::format("shader-file-{}", shown++);
+					if (!ui::DrawRow(a_client, id.c_str(), std::string(path).c_str(), "", [&](auto&) {
+							return CheckHostResult(
+								a_client,
+								dmui::DrawStyledText(a_client, a_state, { .tone = dmui::TextTone::kStatusError }),
+								"draw shader file state");
+						}))
+						return false;
+				}
+				return true;
+			};
+			if (!drawRows(report->changed, "Changed") || !drawRows(report->missing, "Missing"))
+				return false;
+			return count == shown || ui::DrawRow(a_client, "shader-file-more", std::format("and {} more", count - shown).c_str(), "", [&](auto&) {
+				return CheckHostResult(
+					a_client,
+					dmui::DrawStyledText(a_client, "The log lists every file.", {}),
+					"draw shader file count");
+			});
+		});
 	}
 
 	void Menu::DrawCompatibility(dmui::Client& a_client)

@@ -2,6 +2,7 @@
 #include "Compat/Compat.h"
 #include "Feature.h"
 #include "Host/HostClient.h"
+#include "Integrity.h"
 #include "Log.h"
 #include "Menu/Menu.h"
 #include "Render/CameraCutWatch.h"
@@ -98,6 +99,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 		REX::FModule::IsRuntimeNG() ? cs::engine::GameRuntime::kNG :
 									  cs::engine::GameRuntime::kAE);
 	cs::compat::Detect();
+	cs::integrity::Start();
 
 	L->info("FO4CommunityShaders v{}.{}.{} loaded (build {}, commit {})",
 		Plugin::VERSION[0], Plugin::VERSION[1], Plugin::VERSION[2],
