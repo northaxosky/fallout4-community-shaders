@@ -227,6 +227,9 @@
 #			include "FO4/TruePBR/Glint.hlsli"
 #		endif
 #	endif
+#	if defined(GRASS_LIGHTING) && GRASS
+#		include "GrassLighting/GrassLighting.hlsli"
+#	endif
 #	include "FO4/WetnessEffectsConsumer.hlsli"
 #	if defined(VANILLA_PBR)
 #		include "Common/Random.hlsli"
@@ -675,6 +678,11 @@ struct PS_INPUT
 #		endif
 #		if defined(FO4_ENCODED_VERTEX_COLOR)
 	float3 encodedColor: COLOR3;
+#		endif
+#		if defined(GRASS_LIGHTING) && GRASS
+	// xyz is the blade's place in its patch in view space, w its model height.
+	float4 canopyPosition: TEXCOORD5;
+	float3 canopyUp: TEXCOORD6;
 #		endif
 #		if PIPBOY_SCREEN
 	float3 pipboyView: TEXCOORD6;
@@ -1621,6 +1629,16 @@ struct PS_OUTPUT
 			axisZ = dot(WetnessControl_Spec3_row0.xyz, cutNts);
 		}
 #	endif
+#	if defined(GRASS_LIGHTING) && GRASS
+		// FO4: the height comes per draw; Skyrim's grass constants carry it.
+		const float canopyHeight = asfloat(PrepassFeatureLane.z);
+		const float canopyVisibility = GrassLighting::GetCanopyVisibility(canopyHeight > 0.0 ? saturate(input.canopyPosition.w / canopyHeight) : 1.0);
+		const float3 clumpNormal = normalize(input.canopyPosition.xyz + input.canopyUp * max(0.5 * abs(canopyHeight), 0.5));
+		const float3 clumpAxes = GrassLighting::GetClumpBlendedNormal(normalize(float3(axisX, axisY, axisZ)), clumpNormal);
+		axisX = clumpAxes.x;
+		axisY = clumpAxes.y;
+		axisZ = clumpAxes.z;
+#	endif
 #	if defined(FO4_WETNESS)
 	// FO4: tessellated rows hold the view-projection basis, others the view's.
 #		if TESSELLATE_DISP_HEIGHT
@@ -2070,6 +2088,11 @@ struct PS_OUTPUT
 		}
 #	endif
 
+#	if defined(GRASS_LIGHTING) && GRASS
+		// FO4: every light multiplies these colors, so they carry the visibility.
+		output.albedo.xyz *= canopyVisibility;
+		output.auxA.y *= canopyVisibility;
+#	endif
 #	if !BLEND
 #		if PIPBOY_SCREEN
 		output.auxA.w = 0.0156864;
@@ -2213,6 +2236,10 @@ struct PS_OUTPUT
 			surface.f0 = lerp(surface.f0, 0.0, input.lodBlend.z);
 #		endif
 
+#		if defined(GRASS_LIGHTING) && GRASS
+			surface.baseColor *= canopyVisibility;
+			surface.f0 *= canopyVisibility;
+#		endif
 #		if BLEND
 			const TruePBRPrepass::Blended blended = TruePBRPrepass::Blend(surface, output.albedo.w, screenNoise);
 			output.albedo = blended.albedo;
@@ -2299,6 +2326,9 @@ struct PS_OUTPUT
 				const float3 featureVertexColor = vertexColorWeight;
 #			endif
 				TruePBRFeatureBytes::Samples features = TruePBRFeatures::Sample(pbrRow, PrepassFeatureLane.w, featureUv, pbrCoatSample, featureVertexColor, dryBaseColor, surface.roughness);
+#			if defined(GRASS_LIGHTING) && GRASS
+				features.features0.xyz *= TransferFunctions::LinearToGamma22(canopyVisibility.xxx);
+#			endif
 				[branch] if (TruePBRDebug::IsFeatureView())
 					TruePBRDebug::ApplyFeatures(features.features0.xyz, features.features1.xyz, output.albedo.xyz, output.specTint.xyz);
 #			if defined(FO4_WETNESS) && !GRASS
@@ -2861,6 +2891,10 @@ struct VertexOutput
 #		endif
 #		if defined(FO4_ENCODED_VERTEX_COLOR)
 	float3 encodedColor: COLOR3;
+#		endif
+#		if defined(GRASS_LIGHTING) && GRASS
+	float4 canopyPosition: TEXCOORD5;
+	float3 canopyUp: TEXCOORD6;
 #		endif
 #		if BONE_TINTING
 	float4 boneTint: COLOR1;
@@ -3615,6 +3649,17 @@ VertexOutput main(VertexInput input)
 	output.tangentRow0 = ProjectBasis(viewRow0, tangent, binormal, normal);
 	output.tangentRow1 = ProjectBasis(viewRow1, tangent, binormal, normal);
 	output.tangentRow2 = ProjectBasis(viewRow2, tangent, binormal, normal);
+#		endif
+#		if defined(GRASS_LIGHTING) && GRASS
+	const float3 canopyPosition = ProjectRows(input.grass_row0.xyz, input.grass_row1.xyz, grassRow2, input.position.xyz);
+	const float3 canopyUp = float3(input.grass_row0.z, input.grass_row1.z, grassRow2.z);
+#			if SKINNED
+	output.canopyPosition = float4(mul((float3x3)float3x4(WorldToView_row0, WorldToView_row1, WorldToView_row2), SkinDirection(canopyPosition, skin)), input.position.z);
+	output.canopyUp = mul((float3x3)float3x4(WorldToView_row0, WorldToView_row1, WorldToView_row2), SkinDirection(canopyUp, skin));
+#			else
+	output.canopyPosition = float4(ProjectRows(viewRow0, viewRow1, viewRow2, canopyPosition), input.position.z);
+	output.canopyUp = ProjectRows(viewRow0, viewRow1, viewRow2, canopyUp);
+#			endif
 #		endif
 #		if STRUCTURED_TERRAIN
 	float2 texcoord = gridTexcoord;

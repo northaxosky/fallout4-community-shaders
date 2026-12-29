@@ -49,6 +49,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Terrain Blending](TerrainBlending.md)
 - [Grass Collision](GrassCollision.md)
 - [Better Grass](GrassOptimizations.md)
+- [Grass Lighting](GrassLighting.md)
 - [Extended Materials](ExtendedMaterials.md)
 - [Dynamic Cubemaps](DynamicCubemaps.md)
 - [Image Based Lighting](IBL.md)

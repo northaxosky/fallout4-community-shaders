@@ -67,7 +67,7 @@ namespace cs::features::true_pbr
 			engine::BindShaderVariant(&kForwardDraw);
 			auto& lane = t_draw.constants.lane;
 			lane.recordId = object.id;
-			lane.emissiveScaleBits = std::bit_cast<std::uint32_t>(property->emitColorScale);
+			lane.scalarBits = std::bit_cast<std::uint32_t>(property->emitColorScale);
 			for (std::size_t index = 0; index < t_draw.textures.size(); ++index) {
 				const auto* texture = object.textures[index];
 				const auto* renderer = texture ? texture->rendererTexture : nullptr;

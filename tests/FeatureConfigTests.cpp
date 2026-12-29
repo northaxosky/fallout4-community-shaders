@@ -4,6 +4,7 @@
 #include "DynamicCubemapsSettings.h"
 #include "ExtendedMaterialsSettings.h"
 #include "FrameGenerationSettings.h"
+#include "GrassLightingSettings.h"
 #include "GrassOptimizationsSettings.h"
 #include "HDRDisplaySettings.h"
 #include "HairSpecularSettings.h"
@@ -72,6 +73,7 @@ namespace
 			std::pair{ "TerrainVariation", MakeSchemaView(terrain_variation::kSchema) },
 			std::pair{ "TerrainBlending", SchemaView{} },
 			std::pair{ "GrassCollision", SchemaView{} },
+			std::pair{ "GrassLighting", MakeSchemaView(grass_lighting::kSchema) },
 			std::pair{ "GrassOptimizations", MakeSchemaView(grass_optimizations::kSchema) },
 			std::pair{ "ExtendedMaterials", MakeSchemaView(extended_materials::kSchema) },
 			std::pair{ "TruePBR", MakeSchemaView(true_pbr::kSchema) },

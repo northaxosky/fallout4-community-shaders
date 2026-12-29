@@ -64,6 +64,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Terrain Blending** | Terrain blends into objects that sink into it, removing the hard seam. |
 | **Better Grass** | Grass past the loaded cells, no grass inside objects, and GPU culling and thinning of grass. |
 | **Grass Collision** | Grass bends under the player and nearby actors. |
+| **Grass Lighting** | Grass darkens toward its roots, and each patch takes light as a rounded clump. |
 | **Extended Materials** | Parallax on objects and terrain, with sun parallax shadows; object parallax needs a height map in the specular texture's alpha. |
 | **LOD Blending** | LOD terrain and object brightness and gamma matching, optional terrain vertex-color removal. |
 | **Screen Space GI** | Ambient occlusion and indirect lighting. |

@@ -5,7 +5,7 @@
 #	include <cstdint>
 #endif
 
-// cb2 pad lane: .x flags, .y record id, .z emissive bits, .w textures.
+// cb2 pad lane: .x flags, .y record id, .z emissive or canopy, .w textures.
 namespace PrepassLaneTexture
 {
 #ifdef __cplusplus

@@ -50,8 +50,8 @@ namespace cs::engine
 	{
 		std::uint32_t flags = 0;
 		std::uint32_t recordId = 0;
-		// Float bits of the live emissive multiplier; set with a record id.
-		std::uint32_t emissiveScaleBits = 0;
+		// Float bits: grass canopy height, or a record's live emissive multiplier.
+		std::uint32_t scalarBits = 0;
 		// PrepassLaneTexture bits of the record textures bound for this draw.
 		std::uint32_t texturesBound = 0;
 	};
@@ -118,6 +118,8 @@ namespace cs::engine
 
 	using PrepassDrawClassifier = bool (*)(PrepassDrawContext& a_draw) noexcept;
 	using PrepassRecordClassifier = PrepassRecord (*)(PrepassDrawContext& a_draw) noexcept;
+	// Returns the mesh's canopy height for the pixel shader.
+	using PrepassGrassClassifier = float (*)(PrepassDrawContext& a_draw) noexcept;
 
 	struct PrepassLaneStats
 	{
@@ -138,6 +140,8 @@ namespace cs::engine
 	[[nodiscard]] bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassDrawFlag a_flag, PrepassDrawClassifier a_classifier);
 	// Always runs; a record draw binds a_variant while the owner is enabled.
 	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, const ScopedShaderDefine& a_variant);
+	// Render thread only: grass never bakes. Skipped while the owner is disabled.
+	[[nodiscard]] bool RegisterPrepassGrassClassifier(Feature& a_owner, PrepassGrassClassifier a_classifier);
 	// What the current immediate draw bound; empty for a baked or vanilla draw.
 	struct PrepassDrawRecord
 	{

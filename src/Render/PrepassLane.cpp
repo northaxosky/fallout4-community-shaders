@@ -68,6 +68,7 @@ namespace cs::engine
 		// Written only during Load, before rendering, so reads need no lock.
 		std::array<Registered<PrepassDrawClassifier>, kPrepassFlagSlots> g_flagClassifiers{};
 		Registered<PrepassRecordClassifier> g_recordClassifier;
+		Registered<PrepassGrassClassifier> g_grassClassifier;
 		const ScopedShaderDefine* g_recordVariant = nullptr;
 		std::uint32_t g_activeFlags = 0;
 		bool g_prepassLaneActive = false;
@@ -294,6 +295,9 @@ namespace cs::engine
 				if (flagged)
 					request.payload.flags |= 1u << slot;
 			}
+			const bool grass = (request.descriptor & prepass_technique::kGrass) != 0;
+			if (grass && a_path == PrepassBakePath::kImmediate && g_grassClassifier.classify && g_grassClassifier.owner->IsEnabled())
+				request.payload.scalarBits = std::bit_cast<std::uint32_t>(g_grassClassifier.classify(draw));
 			// A record describes the material, so it is reported even while disabled.
 			if (g_recordClassifier.classify) {
 				const auto record = g_recordClassifier.classify(draw);
@@ -306,8 +310,8 @@ namespace cs::engine
 					request.blendedClass = record.blendedClass;
 					request.payload.flags |= PrepassLaneFlag::BlendedClass;
 				}
-				if (const auto* property = draw.LightingProperty())
-					request.payload.emissiveScaleBits = std::bit_cast<std::uint32_t>(property->emitColorScale);
+				if (const auto* property = grass ? nullptr : draw.LightingProperty())
+					request.payload.scalarBits = std::bit_cast<std::uint32_t>(property->emitColorScale);
 			}
 			return request;
 		}
@@ -486,6 +490,15 @@ namespace cs::engine
 		g_recordClassifier = { a_classifier, &a_owner };
 		g_recordVariant = &a_variant;
 		ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { nullptr, &EndRecordDraw });
+		g_prepassLaneActive = true;
+		return true;
+	}
+
+	bool RegisterPrepassGrassClassifier(Feature& a_owner, PrepassGrassClassifier a_classifier)
+	{
+		if (!InstallLaneHooks() || !a_classifier || g_grassClassifier.classify)
+			return false;
+		g_grassClassifier = { a_classifier, &a_owner };
 		g_prepassLaneActive = true;
 		return true;
 	}
