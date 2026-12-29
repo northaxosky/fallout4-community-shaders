@@ -570,6 +570,13 @@ namespace cs::host
 			return true; });
 				}
 
+				if (const std::string name{ a_feature.GetName() }; ProfilingRenderer::HasFeatureCost(name)) {
+					return ui::DrawRow(_client, "feature-cost", "Frame cost", "Average time this feature's own passes take each frame. Code it adds to the game's shaders is not counted. The Debug section has the breakdown.", [&](auto&) {
+						ProfilingRenderer::RenderFeatureCost(name);
+						return true;
+					});
+				}
+
 				return true;
 			}))
 			LogFailure("draw feature settings table");

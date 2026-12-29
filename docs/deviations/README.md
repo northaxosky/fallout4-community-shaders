@@ -33,6 +33,8 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Divergence | The shader file check skips missing files | A missing file is reported beside the changed ones | One package holds every feature, so a missing file means a broken install |
 | Divergence | Undo records what the drawn page or widget changed | Undo records each saved change, wherever it was made; enabling, reordering or editing presets clears the steps | Every setting change goes through one save path, and a preset change moves the values under every step |
 | Pending | Ctrl+Z inside a text field undoes the text | It also steps back the last setting change | DearModdingUI has to report whether a text field is active |
+| Divergence | The feature list shows each feature's frame cost | A row on the feature's page shows it, and the Debug section has the breakdown | The menu host draws the feature list and takes no text beside a name |
+| Pending | The feature list has pinned and recent features and a Modified filter | Not available | The feature list belongs to DearModdingUI, which has to offer them |
 | N/A | The integrity check also verifies the DLL's signature | | The DLL is not signed |
 | N/A | Shadow Caster Flag Fix | | FO4's shadow-map pass list already skips geometry without Cast Shadows |
 | N/A | Region Light Emittance Fix | | FO4 blends the current weather at full weight, so the missing previous weather carries none |

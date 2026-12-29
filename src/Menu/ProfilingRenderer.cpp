@@ -59,6 +59,8 @@ namespace cs
 		constexpr float kTimingTableMetricColumnWidth = 55.0f;
 		constexpr float kTimingTablePercentColumnWidth = 45.0f;
 		constexpr double kStatsRefreshSeconds = 1.0;
+		constexpr float kFeatureCostGoodMs = 1.0f;
+		constexpr float kFeatureCostWarningMs = 3.0f;
 
 		Vec4 DefaultTextColor()
 		{
@@ -441,39 +443,11 @@ namespace cs
 		}
 	}
 
-	void ProfilingRenderer::RenderFeatureTimers(const std::string& featurePrefix)
+	ProfilingRenderer::FeatureTimings ProfilingRenderer::CollectFeatureTimings(const std::string& featurePrefix)
 	{
 		render::profiling::KeepActive();
 		auto& profiler = render::profiling::GetProfiler();
-		const auto& results = profiler.GetResults();
-
-		RenderTimingModeToggle();
-
-		bool cpuMode = (timingMode == TimingMode::CPU);
-
-		struct Entry
-		{
-			std::string label;
-			float timeMs;
-			float avgMs;
-			float p95Ms;
-			float p99Ms;
-			bool external;
-		};
-
-		std::vector<Entry> entries;
-		float totalAvg = 0.0f;
-		float totalP95 = 0.0f;
-		float totalP99 = 0.0f;
-		float maxAvg = 0.0f;
-		float maxP95 = 0.0f;
-		float maxP99 = 0.0f;
-
-		if (!HasFeatureTimers(featurePrefix)) {
-			dmui::ui::TextDisabled("%s", "No timing data");
-			return;
-		}
-
+		const bool cpuMode = (timingMode == TimingMode::CPU);
 		const auto prefix = GetFeatureTimerPrefix(featurePrefix);
 		auto& state = featureGraphs[featurePrefix];
 		const double currentTime = Util::GetNowSecs();
@@ -483,33 +457,58 @@ namespace cs
 				state.statistics.insert_or_assign(result.name, PassStatistics{ result.avgMs, result.p95Ms, result.p99Ms, result.cpuAvgMs, result.cpuP95Ms, result.cpuP99Ms });
 			state.lastStatisticsUpdate = currentTime;
 		}
-		for (const auto& r : results) {
+		FeatureTimings timings;
+		for (const auto& r : profiler.GetResults()) {
 			if (!IsFeatureTimerResult(r, prefix))
 				continue;
-			std::string label = r.name.substr(prefix.size());
-			float timeMs = cpuMode ? r.cpuTimeMs : r.gpuTimeMs;
-			const auto cached = state.statistics.find(r.name);
+			const float timeMs = cpuMode ? r.cpuTimeMs : r.gpuTimeMs;
 			// Show a new pass's current sample until the next statistics refresh.
 			float avg = timeMs;
 			float p95 = timeMs;
 			float p99 = timeMs;
-			if (cached != state.statistics.end()) {
+			if (const auto cached = state.statistics.find(r.name); cached != state.statistics.end()) {
 				const auto& statistics = cached->second;
 				avg = cpuMode ? statistics.cpuAvgMs : statistics.avgMs;
 				p95 = cpuMode ? statistics.cpuP95Ms : statistics.p95Ms;
 				p99 = cpuMode ? statistics.cpuP99Ms : statistics.p99Ms;
 			}
-			entries.push_back({ label, timeMs, avg, p95, p99, r.external });
+			timings.entries.push_back({ r.name.substr(prefix.size()), timeMs, avg, p95, p99, r.external });
 			if (!r.external) {
-				totalAvg += avg;
-				totalP95 += p95;
-				totalP99 += p99;
+				timings.totalAvgMs += avg;
+				timings.totalP95Ms += p95;
+				timings.totalP99Ms += p99;
 			}
-			maxAvg = std::max(maxAvg, avg);
-			maxP95 = std::max(maxP95, p95);
-			maxP99 = std::max(maxP99, p99);
+			timings.max.Include(avg, p95, p99);
 		}
+		return timings;
+	}
 
+	bool ProfilingRenderer::HasFeatureCost(const std::string& featurePrefix)
+	{
+		return std::ranges::any_of(CollectFeatureTimings(featurePrefix).entries, [](const auto& a_entry) { return !a_entry.external; });
+	}
+
+	void ProfilingRenderer::RenderFeatureCost(const std::string& featurePrefix)
+	{
+		const auto timings = CollectFeatureTimings(featurePrefix);
+		const auto& theme = dmui::ui::GetThemeColors();
+		const float cost = timings.totalAvgMs;
+		const auto color = cost < kFeatureCostGoodMs ? theme.success : cost < kFeatureCostWarningMs ? theme.warning :
+		                                                                                              theme.error;
+		dmui::ui::TextColored(color, "%s", std::format("{} {:.{}f} ms", timingMode == TimingMode::CPU ? "CPU" : "GPU", cost, cost < 0.1f ? 3 : 2).c_str());
+		if (!dmui::ui::BeginItemTooltip())
+			return;
+		for (const auto& e : timings.entries)
+			dmui::ui::Text("%.3f ms  %s", e.avgMs, e.label.c_str());
+		dmui::ui::EndTooltip();
+	}
+
+	void ProfilingRenderer::RenderFeatureTimers(const std::string& featurePrefix)
+	{
+		RenderTimingModeToggle();
+
+		const auto timings = CollectFeatureTimings(featurePrefix);
+		const auto& entries = timings.entries;
 		if (entries.empty()) {
 			dmui::ui::TextDisabled("%s", "No timing data");
 			return;
@@ -529,32 +528,32 @@ namespace cs
 			accumulated += e.timeMs;
 		}
 
-		state.Render(tasks, kFeatureGraphLegendWidth, kFeatureGraphHeight, kFeatureGraphMinFrameTimeSec);
+		featureGraphs[featurePrefix].Render(tasks, kFeatureGraphLegendWidth, kFeatureGraphHeight, kFeatureGraphMinFrameTimeSec);
 
 		if (dmui::ui::BeginTable("##FeatureTimers", 4, dmui::ui::TableFlags::kBordersInnerV | dmui::ui::TableFlags::kSizingStretchProp | dmui::ui::TableFlags::kPadOuterX | dmui::ui::TableFlags::kSortable | dmui::ui::TableFlags::kSortTristate)) {
 			SetupTimingTableColumns(false);
 			dmui::ui::TableHeadersRow();
 
 			// The Total row stays last whatever the order.
-			std::vector<const Entry*> rows;
+			std::vector<const FeatureTimerEntry*> rows;
 			rows.reserve(entries.size());
 			for (const auto& e : entries)
 				rows.push_back(&e);
 			Util::SortTableRows(rows, Util::ReadTableSortSpec(),
-				TimingRowSorts<Entry>([](const Entry& a_entry) -> const std::string& { return a_entry.label; },
-					[](const Entry& a_entry) { return std::array{ a_entry.avgMs, a_entry.p95Ms, a_entry.p99Ms }; }));
+				TimingRowSorts<FeatureTimerEntry>([](const FeatureTimerEntry& a_entry) -> const std::string& { return a_entry.label; },
+					[](const FeatureTimerEntry& a_entry) { return std::array{ a_entry.avgMs, a_entry.p95Ms, a_entry.p99Ms }; }));
 
-			for (const Entry* row : rows) {
+			for (const FeatureTimerEntry* row : rows) {
 				const auto& e = *row;
 				dmui::ui::TableNextRow();
 				(void)dmui::ui::TableNextColumn();
 				dmui::ui::TextUnformatted(e.label.c_str());
 				(void)dmui::ui::TableNextColumn();
-				TextHeat("%.3f", e.avgMs, maxAvg);
+				TextHeat("%.3f", e.avgMs, timings.max.avgMs);
 				(void)dmui::ui::TableNextColumn();
-				TextHeat("%.3f", e.p95Ms, maxP95);
+				TextHeat("%.3f", e.p95Ms, timings.max.p95Ms);
 				(void)dmui::ui::TableNextColumn();
-				TextHeat("%.3f", e.p99Ms, maxP99);
+				TextHeat("%.3f", e.p99Ms, timings.max.p99Ms);
 			}
 
 			dmui::ui::TableNextRow();
@@ -562,11 +561,11 @@ namespace cs
 			const auto totalColor = dmui::ui::GetThemeColors().info;
 			dmui::ui::TextColored(totalColor, "%s", "Total");
 			(void)dmui::ui::TableNextColumn();
-			dmui::ui::TextColored(totalColor, "%.3f", totalAvg);
+			dmui::ui::TextColored(totalColor, "%.3f", timings.totalAvgMs);
 			(void)dmui::ui::TableNextColumn();
-			dmui::ui::TextColored(totalColor, "%.3f", totalP95);
+			dmui::ui::TextColored(totalColor, "%.3f", timings.totalP95Ms);
 			(void)dmui::ui::TableNextColumn();
-			dmui::ui::TextColored(totalColor, "%.3f", totalP99);
+			dmui::ui::TextColored(totalColor, "%.3f", timings.totalP99Ms);
 
 			dmui::ui::EndTable();
 		}

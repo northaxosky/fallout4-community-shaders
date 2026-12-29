@@ -74,6 +74,11 @@ namespace cs
 		 */
 		static bool HasFeatureTimers(const std::string& featurePrefix);
 
+		// False when every pass runs on another GPU timeline.
+		static bool HasFeatureCost(const std::string& featurePrefix);
+		// One line: the average cost of the feature's own passes, colored by size.
+		static void RenderFeatureCost(const std::string& featurePrefix);
+
 	private:
 		static inline TimingMode timingMode = TimingMode::GPU;
 		static inline double timeSinceLastUpdate = 0.0;
@@ -144,6 +149,25 @@ namespace cs
 			/** @brief Records this frame's tasks (if the gate allows) and renders the graph. */
 			void Render(const std::vector<legit::ProfilerTask>& tasks, float baseLegendWidth, float baseHeight, float minFrameTimeSec);
 		};
+		struct FeatureTimerEntry
+		{
+			std::string label;
+			float timeMs;
+			float avgMs;
+			float p95Ms;
+			float p99Ms;
+			bool external;
+		};
+		struct FeatureTimings
+		{
+			std::vector<FeatureTimerEntry> entries;
+			// Without the external passes.
+			float totalAvgMs = 0.0f;
+			float totalP95Ms = 0.0f;
+			float totalP99Ms = 0.0f;
+			TimingMax max;
+		};
+		static FeatureTimings CollectFeatureTimings(const std::string& featurePrefix);
 		static inline GraphState gpuGraph;
 		static inline GraphState overlayGraph;
 		static inline std::unordered_map<std::string, GraphState> featureGraphs;
