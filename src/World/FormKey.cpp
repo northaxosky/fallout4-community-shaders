@@ -1,5 +1,6 @@
 #include "World/FormKey.h"
 
+#include "RE/T/TESDataHandler.h"
 #include "RE/T/TESFile.h"
 #include "RE/T/TESForm.h"
 
@@ -11,5 +12,12 @@ namespace cs::engine
 		if (!file)
 			return {};
 		return FormatFormKey(a_form->GetFormID() & (file->IsLight() ? 0xFFFu : 0xFFFFFFu), file->GetFilename());
+	}
+
+	RE::TESForm* LookupFormKey(std::string_view a_key)
+	{
+		const auto parsed = ParseFormKey(a_key);
+		auto* dataHandler = RE::TESDataHandler::GetSingleton();
+		return parsed && dataHandler ? dataHandler->LookupForm(parsed->first, parsed->second) : nullptr;
 	}
 }

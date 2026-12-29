@@ -1,6 +1,7 @@
 #include "World/EditorIDs.h"
 
 #include "RE/B/BGSTextureSet.h"
+#include "RE/T/TESRegion.h"
 #include "RE/T/TESWeather.h"
 
 #include <mutex>
@@ -46,6 +47,7 @@ namespace cs::engine
 		static std::once_flag installed;
 		std::call_once(installed, [] {
 			stl::write_vfunc<RE::TESWeather, SetFormEditorID<RE::TESWeather>>();
+			stl::write_vfunc<RE::TESRegion, SetFormEditorID<RE::TESRegion>>();
 			stl::write_vfunc<RE::BGSTextureSet, SetFormEditorID<RE::BGSTextureSet>>();
 		});
 	}

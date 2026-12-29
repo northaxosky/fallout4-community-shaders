@@ -3,8 +3,10 @@
 #include <charconv>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace RE
 {
@@ -23,8 +25,8 @@ namespace cs::engine
 		return key;
 	}
 
-	// The canonical spelling of a typed key; empty when malformed.
-	inline std::string NormalizeFormKey(std::string_view a_text)
+	// Local form ID and plugin; null when malformed.
+	inline std::optional<std::pair<std::uint32_t, std::string_view>> ParseFormKey(std::string_view a_text)
 	{
 		std::uint32_t id = 0;
 		const auto separator = a_text.find('~');
@@ -34,10 +36,19 @@ namespace cs::engine
 			text.remove_prefix(2);
 		const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), id, 16);
 		if (ec != std::errc{} || end != text.data() + text.size() || id == 0 || id > 0xFFFFFF || plugin.empty())
-			return {};
-		return FormatFormKey(id, plugin);
+			return std::nullopt;
+		return std::pair{ id, plugin };
+	}
+
+	// The canonical spelling of a typed key; empty when malformed.
+	inline std::string NormalizeFormKey(std::string_view a_text)
+	{
+		const auto parsed = ParseFormKey(a_text);
+		return parsed ? FormatFormKey(parsed->first, parsed->second) : std::string{};
 	}
 
 	// Empty for null and for forms created at runtime.
 	std::string FormKey(const RE::TESForm* a_form);
+	// Null when the plugin or the form is not loaded.
+	RE::TESForm* LookupFormKey(std::string_view a_key);
 }

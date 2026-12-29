@@ -1,13 +1,12 @@
 #include "WeatherTransition.h"
 
 #include "Log.h"
+#include "World/SceneResolver.h"
 
 #include "RE/S/Setting.h"
 #include "RE/S/Sky.h"
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 
 namespace cs::features::cs_editor::weather_transition
 {
@@ -58,13 +57,6 @@ namespace cs::features::cs_editor::weather_transition
 				if (setting)
 					setting->SetFloat(baseline * a_scale);
 		}
-
-		float Ease(float a_linear, float a_ease)
-		{
-			const float progress = std::clamp(a_linear, 0.0f, 1.0f);
-			const float smoother = progress * progress * progress * (progress * (progress * 6.0f - 15.0f) + 10.0f);
-			return std::lerp(progress, smoother, a_ease);
-		}
 	}
 
 	void BeforeUpdate(RE::Sky& a_sky, const Settings& a_settings)
@@ -85,7 +77,7 @@ namespace cs::features::cs_editor::weather_transition
 	void AfterUpdate(RE::Sky& a_sky, const Settings& a_settings)
 	{
 		g_lastRawPct = a_sky.currentWeatherPct;
-		g_lastEasedPct = Ease(g_lastRawPct, a_settings.transitionEase);
+		g_lastEasedPct = scene::Ease(g_lastRawPct, a_settings.transitionEase);
 		a_sky.currentWeatherPct = g_lastEasedPct;
 	}
 }

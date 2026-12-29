@@ -6,6 +6,7 @@
 #include "WeatherTransition.h"
 #include "World/EditorIDs.h"
 #include "World/GameTime.h"
+#include "World/SceneResolver.h"
 #include "World/Weather.h"
 #include "World/WeatherControl.h"
 
@@ -37,8 +38,15 @@ namespace cs::features
 		return &instance;
 	}
 
+	void CSEditor::ApplyTransitions()
+	{
+		const auto& settings = GetSingleton()->GetSettings();
+		scene::SetTransitions({ settings.periodTransitionHours, settings.locationTransitionSeconds, settings.transitionEase });
+	}
+
 	void CSEditor::Load()
 	{
+		ApplyTransitions();
 		// Editor IDs are recorded as forms load, so the cache must precede game data.
 		engine::InstallEditorIDCache();
 		engine::InstallWeatherLockHooks();
@@ -70,16 +78,15 @@ namespace cs::features
 			settings::SettingsEdit edit{ *this };
 			const auto field = edit.Bind(_live);
 			field(&cs_editor::Settings::weatherTransitionScale, { .format = "%.2fx", .flags = dmui::ui::SliderFlags::kLogarithmic });
+			field(&cs_editor::Settings::periodTransitionHours, { .format = "%.2f h" });
+			field(&cs_editor::Settings::locationTransitionSeconds, { .format = "%.1f s" });
 			field(&cs_editor::Settings::transitionEase, { .format = "%.2f" });
 		}
 
 		auto* sky = RE::Sky::GetSingleton();
-		if (!sky) {
-			showError("Sky not available");
-			return;
-		}
-		if (sky->mode.get() != RE::Sky::Mode::kFull) {
-			showError("Sky not in full mode");
+		if (!sky || sky->mode.get() != RE::Sky::Mode::kFull) {
+			showError(sky ? "Sky not in full mode" : "Sky not available");
+			_overrides.Draw(nullptr);
 			return;
 		}
 		if (engine::GetAllWeathers().empty())

@@ -1,15 +1,19 @@
-#include "WeatherOverrideEditor.h"
+#include "SceneOverrideEditor.h"
 
 #include "Feature.h"
 #include "Menu/Menu.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "World/FormKey.h"
+#include "World/Location.h"
 #include "World/Weather.h"
 
 #include <DearModdingUI/UI.h>
 #include <DearModdingUI/UI/Colors.h>
 
+#include "RE/T/TESForm.h"
+
+#include <algorithm>
 #include <format>
 #include <variant>
 
@@ -50,18 +54,85 @@ namespace cs::features::cs_editor
 		}
 	}
 
-	void WeatherOverrideEditor::Draw(const RE::TESWeather* a_weather)
+	std::string SceneOverrideEditor::DrawLocationPicker()
 	{
-		const ui::Section section{ "cs-editor-overrides", "Weather Overrides" };
+		std::vector<dmui::ChoiceOption<std::string>> options;
+		const auto add = [&](std::string a_key, const RE::TESForm* a_form) {
+			if (!a_key.empty() && !std::ranges::contains(options, a_key, &dmui::ChoiceOption<std::string>::value))
+				options.push_back({ a_key, a_form ? engine::DescribeLocationTarget(*a_form) : a_key, a_key, true });
+		};
+		const auto here = engine::GetLocationTargets(engine::GetWhereabouts());
+		for (const auto* form : here)
+			add(engine::FormKey(form), form);
+		if (_location.empty() && !options.empty())
+			_location = options.back().value;
+		add(_location, engine::LookupFormKey(_location));
+		for (auto* feature : FeatureManager::Get().GetAll()) {
+			const auto* live = feature->GetLiveSettings();
+			if (!live)
+				continue;
+			for (const auto& key : live->overrides.Keys(scene::Layer::kLocation)) {
+				const auto target = key.substr(0, key.find('@'));
+				add(target, engine::LookupFormKey(target));
+			}
+		}
+		if (const auto pick = ui::PickChoice<std::string>({ "cs-editor-overrides-place", { .label = "Place", .help = "Where you are now, from the widest place to the cell, then every other place that has overrides. A narrower place wins." } }, _location, options))
+			_location = *pick;
+		return _location;
+	}
+
+	std::string SceneOverrideEditor::DrawTarget(const RE::TESWeather* a_weather)
+	{
+		using scene::Layer;
+		static const std::array layers{
+			dmui::ChoiceOption<Layer>{ Layer::kTimeOfDay, "Time of Day", "time-of-day" },
+			dmui::ChoiceOption<Layer>{ Layer::kWeather, "Weather", "weather" },
+			dmui::ChoiceOption<Layer>{ Layer::kInterior, "Interior", "interior" },
+			dmui::ChoiceOption<Layer>{ Layer::kLocation, "Location", "location" }
+		};
+		if (const auto pick = ui::PickChoice<Layer>({ "cs-editor-overrides-layer", { .label = "Applies to", .help = "Outdoors, weather overrides win over time of day. Indoors, neither applies and the interior overrides do. Location overrides win over all of them." } }, _layer, layers))
+			_layer = *pick;
+		if (_layer == Layer::kInterior)
+			return std::string(scene::kInteriorKey);
+
+		std::string target;
+		if (_layer == Layer::kWeather) {
+			target = engine::FormKey(a_weather);
+			if (target.empty()) {
+				dmui::ui::TextDisabled("No weather selected, or the weather has no source plugin.");
+				return {};
+			}
+			dmui::ui::Text("Editing: %s", engine::DescribeWeather(a_weather).c_str());
+		} else if (_layer == Layer::kLocation) {
+			target = DrawLocationPicker();
+			if (target.empty()) {
+				dmui::ui::TextDisabled("Load a game to pick a place.");
+				return {};
+			}
+		}
+
+		const bool periodOnly = _layer == Layer::kTimeOfDay;
+		static const std::vector<dmui::ChoiceOption<std::string>> periods{
+			{ "", "All Day", "all-day", true }, { "dawn", "Dawn", "dawn", true }, { "sunrise", "Sunrise", "sunrise", true },
+			{ "day", "Day", "day", true }, { "sunset", "Sunset", "sunset", true }, { "dusk", "Dusk", "dusk", true }, { "night", "Night", "night", true }
+		};
+		if (periodOnly && _period.empty())
+			_period = "day";
+		if (const auto pick = ui::PickChoice<std::string>({ "cs-editor-overrides-period", { .label = "Period", .help = "A period's value replaces the all-day value and blends into the next period." } }, _period,
+				std::span{ periods }.subspan(periodOnly ? 1 : 0)))
+			_period = *pick;
+		return scene::EntryKey(target, _period);
+	}
+
+	void SceneOverrideEditor::Draw(const RE::TESWeather* a_weather)
+	{
+		const ui::Section section{ "cs-editor-overrides", "Scene Overrides" };
 		if (!section)
 			return;
-		const auto key = engine::FormKey(a_weather);
-		if (key.empty()) {
-			dmui::ui::TextDisabled("No weather selected, or the weather has no source plugin.");
+		const auto key = DrawTarget(a_weather);
+		if (key.empty())
 			return;
-		}
-		dmui::ui::Text("Editing: %s", engine::DescribeWeather(a_weather).c_str());
-		dmui::ui::TextDisabled("Overrides apply live and blend with the weather transition.");
+		const bool periodic = _layer != scene::Layer::kInterior && !_period.empty();
 		if (!_error.empty()) {
 			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", _error.c_str());
 		}
@@ -71,10 +142,12 @@ namespace cs::features::cs_editor
 			if (!live)
 				continue;
 			auto& overrides = live->overrides;
-			const auto& variables = overrides.GetVariables(scene::Layer::kWeather);
+			auto variables = overrides.GetVariables(_layer);
+			if (periodic)
+				std::erase_if(variables, [](const settings::FieldView& a_field) { return !scene::CanBlend(a_field.defaultValue); });
 			if (variables.empty())
 				continue;
-			const auto stored = overrides.Get(scene::Layer::kWeather, key);
+			const auto stored = overrides.Get(_layer, key);
 			auto profile = stored.value_or(toml::table{ { scene::kEnabledKey, false } });
 			std::size_t overridden = 0;
 			for (const auto& variable : variables)
@@ -87,7 +160,7 @@ namespace cs::features::cs_editor
 				continue;
 			bool changed = false, completed = false;
 			bool enabled = profile[scene::kEnabledKey].value_or(false);
-			if (ui::EditSetting({ id + "-enabled", { .label = "Enable overrides for this weather" } }, enabled, false).changed) {
+			if (ui::EditSetting({ id + "-enabled", { .label = "Enable these overrides" } }, enabled, false).changed) {
 				profile.insert_or_assign(scene::kEnabledKey, enabled);
 				changed = completed = true;
 			}
@@ -95,7 +168,7 @@ namespace cs::features::cs_editor
 			{
 				const dmui::DisabledScope disabled{ !stored };
 				clear = ui::DrawActionField(
-					{ id + "-clear", { .label = "Clear overrides", .help = "Removes every override for this weather." } },
+					{ id + "-clear", { .label = "Clear overrides", .help = "Removes every override of this feature here." } },
 					[](const char* a_label) {
 						const bool pressed = dmui::ui::Button(std::format("Clear{}", a_label).c_str());
 						return ui::EditResult{ pressed, pressed };
@@ -118,7 +191,7 @@ namespace cs::features::cs_editor
 					active,
 					[&](const char*) {
 						toggled = dmui::ui::Checkbox(("##override-" + variable.key).c_str(), &active);
-						ui::Tooltip("Override %s for this weather", variable.key.c_str());
+						ui::Tooltip("Override %s here", variable.key.c_str());
 						dmui::ui::SameLine();
 						const dmui::DisabledScope disabled{ !active };
 						return EditValue(variable, value);
@@ -140,7 +213,7 @@ namespace cs::features::cs_editor
 			const auto name = feature->GetName();
 			if (changed || clear) {
 				std::string error;
-				if (!overrides.Set(scene::Layer::kWeather, key, clear ? nullptr : &profile, error)) {
+				if (!overrides.Set(_layer, key, clear ? nullptr : &profile, error)) {
 					_error = std::format("{}: {}", feature->GetDisplayName(), error);
 					continue;
 				}
@@ -150,7 +223,7 @@ namespace cs::features::cs_editor
 			// A released slider completes on a later frame than its last change.
 			if (!(completed || clear) || !_unsaved.contains(name))
 				continue;
-			if (const auto saved = overrides.Save(scene::Layer::kWeather); saved)
+			if (const auto saved = overrides.Save(_layer); saved)
 				_unsaved.erase(_unsaved.find(name));
 			else
 				Menu::ShowToast(saved.error, 6.0, DMUI_STATUS_SEVERITY_ERROR, std::string(feature->GetDisplayName()));

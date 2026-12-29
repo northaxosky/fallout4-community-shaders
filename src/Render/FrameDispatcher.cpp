@@ -25,7 +25,6 @@ namespace cs::render
 				const std::scoped_lock lock{ _mutex };
 				batch.swap(_queue);
 			}
-			inFrameDrain = true;
 			for (auto& task : batch) {
 				try {
 					task();
@@ -35,9 +34,7 @@ namespace cs::render
 					failures.emplace_back("non-standard exception");
 				}
 			}
-			inFrameDrain = false;
 		} catch (...) {
-			inFrameDrain = false;
 			failures.emplace_back("frame dispatcher drain failed");
 		}
 		return failures;

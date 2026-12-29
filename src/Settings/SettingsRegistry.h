@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Settings/SceneOverrides.h"
 #include "Settings/SettingsSchema.h"
 
 namespace cs::settings
@@ -155,7 +156,7 @@ namespace cs::settings
 		std::string_view a_key,
 		SchemaView a_schema,
 		bool a_loadDefault,
-		SchemaView a_weatherEntry = {},
+		const SchemaView& a_sceneSchema = {},
 		std::optional<bool> a_enabledDefault = std::nullopt)
 	{
 		auto activation = MakeSchemaView(core::kActivation);
@@ -165,7 +166,9 @@ namespace cs::settings
 		a_registry.push_back({ { "features", std::string(a_key) }, std::move(activation) });
 		if (!a_schema.empty())
 			a_registry.push_back({ { "features", std::string(a_key), "settings" }, std::move(a_schema) });
-		if (!a_weatherEntry.empty())
-			a_registry.push_back({ .path = { "features", std::string(a_key), "weather" }, .openMap = true, .entry = std::move(a_weatherEntry) });
+		for (const auto section : scene::kSections) {
+			if (auto entry = scene::EntryFields(section, a_key, a_sceneSchema); !entry.empty())
+				a_registry.push_back({ .path = { "features", std::string(a_key), std::string(section) }, .openMap = true, .entry = std::move(entry) });
+		}
 	}
 }

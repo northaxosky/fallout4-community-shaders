@@ -100,8 +100,7 @@ namespace
 		for (const auto& [key, schema] : features) {
 			AddFeatureSections(
 				registry, key, schema, std::string_view(key) == "ShaderFixes",
-				cs::scene::EntryFields(cs::scene::Layer::kWeather, key,
-					std::string_view(key) == "ImageBasedLighting" ? MakeSchemaView(image_based_lighting::kSceneSchema) : schema),
+				std::string_view(key) == "ImageBasedLighting" ? MakeSchemaView(image_based_lighting::kSceneSchema) : schema,
 				enabledDefault(key));
 		}
 		return registry;
@@ -253,16 +252,22 @@ namespace
 "0x2~Fallout4.esm" = 1
 Clear = { __enabled = true, SkyIBLScale = 4.0 }
 "0x3~Fallout4.esm" = { __enabled = true, EnableIBL = false, DALCMode = 1 }
+[features.ImageBasedLighting.scene]
+night = { __enabled = true, FogAmount = 1.0, DALCAmount = 0.0 }
+interior = { __enabled = true, SkyIBLScale = 5.0 }
+"0x4~Fallout4.esm" = { __enabled = true, FogAmount = 0.5 }
+"0x4~Fallout4.esm@night" = { __enabled = true, FogAmount = 0.75 }
+"0x5~Fallout4.esm@night" = { __enabled = true, DALCMode = 1 }
 )");
 		CHECK(InitializeAt(a_path, a_registry).warnings.size() == 3);
 		Binding binding;
-		CHECK(open(binding) == 1);
+		CHECK(open(binding) == 2);
 
 		// The scene shows in Get() alone; the player's value is what saves.
 		const auto apply = [&](const cs::scene::State& a_state) {
-			binding.ApplyScene(binding.overrides.Resolve(a_state, binding.SceneBase()));
+			binding.ApplyScene(binding.overrides.Resolve(a_state, binding.SceneBase()).values);
 		};
-		cs::scene::State state{ .active = true, .weather = "0x1~fallout4.esm", .previousWeather = "0x3~fallout4.esm", .weatherPct = 0.25f };
+		cs::scene::State state{ .active = true, .weather = "0x1~fallout4.esm", .previousWeather = "0x3~fallout4.esm", .weatherPct = 0.25f, .periods = { 0, 0, 1 } };
 		apply(state);
 		CHECK(binding.Get().SkyIBLScale == 1.25f && !binding.Get().EnableIBL && binding.Get().DALCMode == 1);
 		std::string error;
@@ -275,9 +280,6 @@ Clear = { __enabled = true, SkyIBLScale = 4.0 }
 		CHECK(binding.Snapshot()["SkyIBLScale"].value<double>() == 3.0);
 		CHECK(binding.Save());
 		CHECK(LoadFile(a_path).table["features"]["ImageBasedLighting"]["settings"]["SkyIBLScale"].value<double>() == 3.0);
-		state.interior = true;
-		apply(state);
-		CHECK(binding.Get().SkyIBLScale == 3.0f);
 
 		const auto entry = toml::parse("__enabled = true\nEnvIBLScale = 0.5\n");
 		CHECK(binding.overrides.Set(Layer::kWeather, "0x2A~DLCCoast.esm", &entry, error));
@@ -287,10 +289,14 @@ Clear = { __enabled = true, SkyIBLScale = 4.0 }
 		CHECK(binding.overrides.Set(Layer::kWeather, "0x1~fallout4.esm", &disabled, error));
 		CHECK(!binding.overrides.IsEnabled(Layer::kWeather, "0x1~fallout4.esm"));
 		CHECK(binding.overrides.Save(Layer::kWeather));
+		CHECK(binding.overrides.Set(Layer::kInterior, "interior", nullptr, error));
+		CHECK(binding.overrides.Save(Layer::kInterior));
 		Binding reloaded;
 		CHECK(open(reloaded) == 0);
 		for (const auto key : { "0x1~fallout4.esm", "0x3~fallout4.esm", "0x2a~dlccoast.esm" })
 			CHECK(reloaded.overrides.Get(Layer::kWeather, key) == binding.overrides.Get(Layer::kWeather, key));
+		CHECK(reloaded.overrides.Keys(Layer::kLocation) == binding.overrides.Keys(Layer::kLocation) && reloaded.overrides.Keys(Layer::kLocation).size() == 2);
+		CHECK(reloaded.overrides.IsEnabled(Layer::kTimeOfDay, "night") && reloaded.overrides.Keys(Layer::kInterior).empty());
 	}
 
 	void TestInvalidDocument(const Registry& a_registry, const std::filesystem::path& a_path)

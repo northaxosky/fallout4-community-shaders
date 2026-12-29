@@ -78,6 +78,6 @@ namespace cs::render
 
 	FrameDispatcher& GetFrameDispatcher() noexcept;
 
-	// Structural mutations go here; inline in a drain or with no boundary.
+	// Structural mutations go here; inline at the boundary or without one.
 	void PostToFrame(std::function<void()> a_task);
 }

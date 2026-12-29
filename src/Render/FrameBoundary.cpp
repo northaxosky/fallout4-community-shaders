@@ -59,10 +59,12 @@ namespace cs::render
 				frameStarted.store(true, std::memory_order_release);
 				RunAll(preSwap, "pre-swap");
 				func(a_main);
+				atFrameBoundary = true;
 				// UI page callbacks run mid-pass and post their mutations here.
 				for (const auto& failure : GetFrameDispatcher().Drain())
 					L->error("Frame task failed: {}", failure);
 				RunAll(postSwap, "post-swap");
+				atFrameBoundary = false;
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

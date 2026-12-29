@@ -107,6 +107,8 @@ feature.
   state leaves unused may wait for first use. Free it after a long time unused.
 - A feature loads only when its TOML says `load = true`. `DefaultLoaded()` returns false, and only
   ShaderFixes overrides it.
+- Scene overrides reach a feature through the lists at the top of `src\Settings\SceneOverrides.cpp`.
+  Add it there when upstream's Scene Manager allows it, and exclude settings that recompile shaders.
 - A feature that adds defines to stock shaders declares them in
   `features\<Name>\src\ShaderDefines.h`. The build collects those headers for the shader tests.
 

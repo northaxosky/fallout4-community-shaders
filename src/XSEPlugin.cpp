@@ -82,7 +82,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 		const auto* live = feature->GetLiveSettings();
 		cs::settings::AddFeatureSections(
 			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->DefaultLoaded(),
-			live ? cs::scene::EntryFields(cs::scene::Layer::kWeather, feature->GetConfigKey(), live->SceneSchema()) : cs::settings::SchemaView{},
+			live ? live->SceneSchema() : cs::settings::SchemaView{},
 			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
 	}
 	const auto config = cs::feature_config::Initialize(std::move(registry));

@@ -85,7 +85,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **HDR Display** | HDR10 output with configurable paper white and peak brightness; needs borderless windowed mode and Windows HDR on at launch. |
 | **Screenshot** | PNG and HDR PNG captures with optional aspect-ratio crops, interface-free capture and copy to clipboard. |
 | **Performance Overlay** | FPS, frame-time, and latency graphs, plus per-feature GPU timings. |
-| **CS Editor** | Weather picker, weather lock, time controls, and per-weather feature overrides. |
+| **CS Editor** | Weather picker, weather lock, time controls, and feature overrides by weather, time of day and place. |
 | **RenderDoc** | In-game frame capture for debugging. |
 | **Remote Control** | Drives Community Shaders from AI assistants and scripts through the [DevBench](https://github.com/northaxosky/bethesda-devbench) plugin. |
 
