@@ -1,6 +1,7 @@
 #include "ShaderFixes.h"
 
 #include "../../../package/Shaders/FO4/ShaderFixesFlags.h"
+#include "DistantLandBorders.h"
 #include "LandscapeSeams.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -53,6 +54,7 @@ namespace cs::features
 		}
 		stl::detour_thunk<SetWetnessEnvMap_Hook>(RE::ID::Sky::SetWetnessEnvMap);
 		shader_fixes::InstallLandscapeSeams();
+		shader_fixes::InstallDistantLandBorders();
 	}
 
 	void ShaderFixes::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)

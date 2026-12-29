@@ -8,3 +8,4 @@
 | Forced | Borrowed layers bring specular power | They bring the `_s` map and wetness values | FO4 land materials hold those instead |
 | Divergence | Landscape seams need TruePBR loaded | They work without it | Most FO4 ground is not PBR |
 | Pending | Seams blend against unloaded cells | Only against cells loaded in the session | Unloaded cells need their LAND records read off the render thread |
+| Divergence | No counterpart | Distant land triangles are split at cell borders on load | FO4 lowers distant vertices inside the loaded area, which pulled crossing triangles down outside it |
