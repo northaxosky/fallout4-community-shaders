@@ -1,10 +1,12 @@
 #include "Upscaling.h"
+#include "Streamline.h"
 #include "Render/RayReconstruction.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
 #include <string>
+#include <vector>
 
 #include <DearModdingUI/Client.h>
 
@@ -20,6 +22,9 @@
 #include "Render/TemporalRenderer.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
+#include "Utils/DirectoryScan.h"
+#include "Utils/FileVersion.h"
+#include "Utils/PathUtf8.h"
 
 namespace cs::features
 {
@@ -33,6 +38,43 @@ namespace cs::features
 				static_cast<render::temporal::SuperResolutionMethod>(a_method));
 		}
 
+		struct InstalledDll
+		{
+			std::string name;
+			std::string version;
+			bool fidelityFx = false;
+		};
+
+		const std::vector<InstalledDll>& InstalledDlls()
+		{
+			// Loaded at startup, so one scan serves the session.
+			static const auto dlls = [] {
+				std::vector<InstalledDll> found;
+				std::error_code error;
+				util::ForEachDirectoryEntry(Streamline::PluginDir, error, [&](const auto& a_entry) {
+					if (a_entry.path().extension() != L".dll")
+						return;
+					const auto version = util::ReadFileVersion(a_entry.path());
+					auto name = util::PathToUtf8(a_entry.path().filename());
+					const bool fidelityFx = name.contains("fidelityfx");
+					found.push_back({ std::move(name), version ? version->ToString() : "unknown", fidelityFx });
+				});
+				if (error)
+					L->warn("Could not list the DLSS and FSR DLLs: {}", error.message());
+				std::ranges::sort(found, {}, &InstalledDll::name);
+				return found;
+			}();
+			return dlls;
+		}
+
+		void DrawInstalledDlls(const char* a_title, bool a_fidelityFx)
+		{
+			dmui::ui::Text("%s", a_title);
+			for (const auto& dll : InstalledDlls()) {
+				if (dll.fidelityFx == a_fidelityFx)
+					dmui::ui::TextDisabled("%s  %s", dll.name.c_str(), dll.version.c_str());
+			}
+		}
 	}
 
 	Upscaling* Upscaling::GetSingleton()
@@ -320,6 +362,8 @@ namespace cs::features
 			dmui::ui::TextDisabled(
 				"%s",
 				currentStatus.failure.c_str());
+		DrawInstalledDlls("DLSS (Streamline) DLLs", false);
+		DrawInstalledDlls("FSR (FidelityFX) DLLs", true);
 		DrawDebugSnapshotRefresh(pipeline.Renderer().SuperResolutionSnapshot());
 	}
 
