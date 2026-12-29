@@ -16,11 +16,6 @@
 #include "FO4/Fog.hlsli"
 #include "FO4/HairSpecularConsumer.hlsli"
 #include "FO4/ShaderFixes.hlsli"
-#ifdef SUBSURFACE_SCATTERING
-#	include "FO4/SubsurfaceScattering/Consumer.hlsli"
-#else
-#	define FO4_SSS_IF_SCATTERED(rawDepth, statement)
-#endif
 
 #ifdef DYNAMIC_CUBEMAPS
 #	include "FO4/DynamicCubemaps/Composite.hlsli"
@@ -32,6 +27,13 @@
 #	if defined(BSDFCOMPOSITE_PS_SSS_MRT_RECORD_NORMAL) || defined(BSDFCOMPOSITE_PS_SSS_MRT_SURFACE_CONTACT)
 #		include "FO4/TruePBR/Decal.hlsli"
 #	endif
+#endif
+
+#ifdef SUBSURFACE_SCATTERING
+#	include "FO4/SubsurfaceScattering/Consumer.hlsli"
+#else
+#	define FO4_SSS_IF_SCATTERED(rawDepth, statement)
+#	define FO4_SSS_COMPOSE_SSGI(rawDepth, pixelPosition, color)
 #endif
 
 float3 AuthoredEnvironment(TextureCubeArray<float4> probe, SamplerState probeSampler, float3 direction, float lod,
@@ -499,6 +501,7 @@ PS_OUTPUT main(PS_INPUT input)
 			blurAccum += tapBlended * SSSS_RING_WEIGHTS[i];
 		}
 		FO4_SSS_IF_SCATTERED(depth, blurAccum = blurSourceCenter);
+		FO4_SSS_COMPOSE_SSGI(depth, input.position.xy, blurAccum);
 		float3 probeA = g_tAmbientProbeA.SampleLevel(g_sAmbientProbeA, uv, 0).xyz;
 #		if AMBIENT_DIFFUSE_SET_B
 		float3 probeB = g_tAmbientProbeB.SampleLevel(g_sAmbientProbeB, uv, 0).xyz;
@@ -842,6 +845,7 @@ PS_OUTPUT main(PS_INPUT input)
 			blurAccum += tapColor * SSSS_RING_WEIGHTS[i];
 		}
 		FO4_SSS_IF_SCATTERED(depth, blurAccum = blurSourceCenter);
+		FO4_SSS_COMPOSE_SSGI(depth, input.position.xy, blurAccum);
 
 		float3 probeA =
 			g_tAmbientProbeA.SampleLevel(g_sAmbientProbeA, uv, 0).xyz;
@@ -1263,6 +1267,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 #	endif
 		skinBase += skinAux;
 		FO4_SSS_IF_SCATTERED(deviceDepth, blurred = centerColor);
+		FO4_SSS_COMPOSE_SSGI(deviceDepth, position.xy, blurred);
 		centerColor = blurred + skinBase;
 	}
 

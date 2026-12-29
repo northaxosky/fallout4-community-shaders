@@ -1,5 +1,6 @@
 #include "FO4/Depth.hlsli"
 #include "FO4/GBuffer.hlsli"
+#include "FO4/ScreenSpaceGI/Contracts.hlsli"
 #include "SubsurfaceScattering/SSSCommon.hlsli"
 
 Texture2D<float2> Normal : register(t0);
@@ -7,10 +8,13 @@ Texture2D<float4> Material : register(t1);
 Texture2D<float4> Albedo : register(t2);
 Texture2D<float> SceneDepth : register(t3);
 Texture2D<float4> Auxiliary : register(t4);
+Texture2D<float3> Diffuse : register(t5);
+Texture2D<float3> DiffuseTiled : register(t6);
 
 RWTexture2D<float2> Mask : register(u0);
 RWTexture2D<float2> ViewNormal : register(u1);
 RWTexture2D<float4> AlbedoOut : register(u2);
+RWTexture2D<float4> MainColor : register(u3);
 
 [numthreads(8, 8, 1)] void main(uint2 pixel : SV_DispatchThreadID) {
 	pixel += DispatchOrigin;
@@ -25,5 +29,14 @@ RWTexture2D<float4> AlbedoOut : register(u2);
 	// FO4: spherical native normals become upstream's negated octahedral one.
 	ViewNormal[pixel] = GBuffer::EncodeNormal(FO4GBuffer::DecodeViewNormal(Normal[pixel]));
 	// FO4: native alpha is a material scalar; upstream's is opaque alpha.
-	AlbedoOut[pixel] = float4(Albedo[pixel].rgb, 1.0);
+	const float4 albedo = Albedo[pixel];
+	AlbedoOut[pixel] = float4(albedo.rgb, 1.0);
+	// FO4: the first composite added SSGI; the second one adds it after the blur.
+	[branch] if (ScreenSpaceGI::Enabled)
+	{
+		float3 diffuse = Diffuse[pixel];
+		if (ScreenSpaceGI::Tiled)
+			diffuse += DiffuseTiled[pixel];
+		MainColor[pixel] = float4(3.0 * albedo.rgb * diffuse, albedo.w);
+	}
 }

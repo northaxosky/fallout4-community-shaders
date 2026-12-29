@@ -15,6 +15,7 @@
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBindings.h"
 #include "Render/FrameProfiler.h"
+#include "Render/GBufferViews.h"
 #include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassLane.h"
 #include "Render/PrepassTechnique.h"
@@ -57,7 +58,10 @@ namespace cs::features
 
 	void SubsurfaceScattering::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
+		if (!cs::engine::RegisterFeatureShaderBindings(*this, [](cs::engine::ShaderReplacementRegistration& a_registration) {
+				if (a_registration.targetId == cs::engine::ShaderInjectionTarget::kBsdfComposite)
+					a_registration.bind = &cs::engine::BindGBufferViews;
+			})) {
 			FailLoad("Subsurface Scattering shader contribution registration failed.");
 			return;
 		}
@@ -317,10 +321,12 @@ namespace cs::features
 		auto* material = cs::engine::GetRenderTargetSRV(RT::kGBufferAmbient);
 		auto* albedo = cs::engine::GetRenderTargetSRV(RT::kGBufferAlbedoSpecular);
 		auto* profile = cs::engine::GetPrepassAuxSRV(cs::engine::PrepassAuxChannel::kHumanSkin);
+		auto* diffuse = cs::engine::GetRenderTargetSRV(RT::kDiffuseLight);
+		auto* diffuseTiled = cs::engine::GetRenderTargetSRV(RT::kDiffuseLightTiled);
 		auto* color = cs::engine::GetRenderTargetSRV(RT::kMainCopy);
 		auto* colorUAV = cs::engine::GetRenderTargetUAV(RT::kMainCopy);
 		auto* colorTexture = cs::engine::GetRenderTargetTexture(RT::kMainCopy);
-		if (!camera || !depth || !rawDepth || !normals || !material || !albedo || !profile || !color || !colorUAV || !colorTexture ||
+		if (!camera || !depth || !rawDepth || !normals || !material || !albedo || !profile || !diffuse || !color || !colorUAV || !colorTexture ||
 			!cs::render::IsSharedDataReady() || !EnsureResources(colorTexture))
 			return;
 		auto& t = _textures;
@@ -335,7 +341,10 @@ namespace cs::features
 			context->CSSetSamplers(0, 1, &sampler);
 			auto* constants = _constants->CB();
 			context->CSSetConstantBuffers(cs::render::kSssConstantsSlot.first, 1, &constants);
-			ComputePasses pass(context);
+			// Null without SSGI, which reads as disabled.
+			winrt::com_ptr<ID3D11Buffer> ssgi;
+			cs::engine::GetStageBindings(context, cs::engine::ShaderStage::kPixel, cs::render::kSsgiConsumerSlot.first, 1, ssgi.put());
+			ComputePasses pass(context, cs::render::kSsgiConsumerSlot.first, ssgi.get());
 			cs::render::annotation::ScopedEvent dispatch("SubsurfaceScattering::Dispatch", false);
 			const bool separable = _settings.ssMode == sss::kSeparable;
 			// Separable reads albedo off skin; Prepare writes it only under the mask.
@@ -351,8 +360,8 @@ namespace cs::features
 			// Keeps the preview free of stale texels beyond the rect.
 			if (SelectedPreview() == Preview::kDiffuse)
 				context->ClearUnorderedAccessViewFloat(t.diffuseNoAlbedo->uav.get(), kClear);
-			pass.Run(_prepare.get(), { normals, material, albedo, rawDepth, profile },
-				{ t.mask->uav.get(), t.normal->uav.get(), t.albedo->uav.get() }, width, height, 8, "SubsurfaceScattering::Prepare");
+			pass.Run(_prepare.get(), { normals, material, albedo, rawDepth, profile, diffuse, diffuseTiled },
+				{ t.mask->uav.get(), t.normal->uav.get(), t.albedo->uav.get(), colorUAV }, width, height, 8, "SubsurfaceScattering::Prepare");
 			pass.Run(separable ? _extract.get() : _extractBurley.get(), { color, nullptr, separable ? nullptr : t.mask->srv.get(), scatterAlbedo },
 				{ t.diffuseNoAlbedo->uav.get() }, width, height, 8, "SubsurfaceScattering::DiffuseExtraction");
 			if (separable) {
