@@ -1,6 +1,7 @@
 #include "ShaderFixes.h"
 
 #include "../../../package/Shaders/FO4/ShaderFixesFlags.h"
+#include "LandscapeSeams.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/SharedDataLayout.h"
@@ -46,10 +47,12 @@ namespace cs::features
 
 	void ShaderFixes::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this))
+		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
 			FailLoad("Shader Fixes shader contribution registration failed.");
-		else
-			stl::detour_thunk<SetWetnessEnvMap_Hook>(RE::ID::Sky::SetWetnessEnvMap);
+			return;
+		}
+		stl::detour_thunk<SetWetnessEnvMap_Hook>(RE::ID::Sky::SetWetnessEnvMap);
+		shader_fixes::InstallLandscapeSeams();
 	}
 
 	void ShaderFixes::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)

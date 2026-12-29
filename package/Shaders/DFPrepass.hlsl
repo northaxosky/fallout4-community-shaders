@@ -205,8 +205,16 @@
 #		define FO4_VANILLA_FILM
 #	endif
 
+// FO4: OG blends carry no world position; instanced terrain is never drawn.
+#	if defined(SHADER_FIXES) && LANDSCAPE && !INSTANCED && !(defined(OG) && BLEND)
+#		define FO4_LANDSCAPE_SEAMS
+#	endif
+
 #	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/ShaderFixes.hlsli"
+#	if LANDSCAPE
+#		include "FO4/LandscapeSeams.hlsli"
+#	endif
 #	include "FO4/HairSpecularConsumer.hlsli"
 #	include "FO4/PrepassLane.h"
 #	if defined(FO4_TRUE_PBR)
@@ -1059,6 +1067,9 @@ struct PS_OUTPUT
 #		if defined(FO4_TRUE_PBR_LANDSCAPE)
 		const float2 geometricUv = uv;
 #		endif
+#		if defined(FO4_LANDSCAPE_SEAMS)
+		LandscapeSeams::Load(input.curr_pos_u.xy + FrameBuffer::CameraPosAdjust.xy, input.layerWeights);
+#		endif
 #		if INSTANCED
 		int landSlices[12] = g_bLandInstances[input.instanceIndex].layerSlices;
 #		endif
@@ -1072,7 +1083,7 @@ struct PS_OUTPUT
 #		endif
 #		if defined(EMAT_LANDSCAPE)
 		// FO4: four layers, normalised as upstream does before the march.
-		float landWeightSum = dot(input.layerWeights, 1.0);
+		float landWeightSum = dot(input.layerWeights, 1.0) + dot(LandscapeSeams::ExtraWeights, 1.0);
 		EMLandscapeInput landInput;
 		landInput.LandBlendWeights1 = landWeightSum > 0.0 ? input.layerWeights / landWeightSum : input.layerWeights;
 		landInput.LandBlendWeights2 = 0.0;
@@ -1142,8 +1153,15 @@ struct PS_OUTPUT
 				ExtendedMaterials::GetTerrainHeight(screenNoise, landInput, uv, mipLevels, displacementParams, sqrt(saturate(1.0 - nearBlendToFar)), landInput.LandBlendWeights1, landInput.LandBlendWeights2.xy, sharedOffset, weights);
 			}
 
-			if (SharedData::extendedMaterialSettings.EnableHeightBlending)
+			if (SharedData::extendedMaterialSettings.EnableHeightBlending) {
 				input.layerWeights = float4(weights[0], weights[1], weights[2], weights[3]);
+#			if defined(FO4_LANDSCAPE_SEAMS)
+				// Height blending covers the engine's layers; keep the borrowed share.
+				const float engineWeight = dot(input.layerWeights, 1.0);
+				[flatten] if (LandscapeSeams::Data.Valid != 0 && engineWeight > 0.0)
+					input.layerWeights *= saturate(1.0 - dot(LandscapeSeams::ExtraWeights, 1.0)) / engineWeight;
+#			endif
+			}
 		}
 #		endif
 #		if defined(TERRAIN_VARIATION) && !INSTANCED
@@ -1158,7 +1176,7 @@ struct PS_OUTPUT
 		// LightingLandscape.hlsli:35: normalized weights, faint tiles skipped.
 		[branch] if (pbrPixel)
 		{
-			const float pbrWeightSum = dot(input.layerWeights, 1.0);
+			const float pbrWeightSum = dot(input.layerWeights, 1.0) + dot(LandscapeSeams::ExtraWeights, 1.0);
 			input.layerWeights = pbrWeightSum > 0.0 ? input.layerWeights / pbrWeightSum : input.layerWeights;
 			input.layerWeights = input.layerWeights > 0.01 ? input.layerWeights : 0.0;
 		}
@@ -1208,6 +1226,38 @@ struct PS_OUTPUT
 #		endif
 			}
 		}
+#		if defined(FO4_LANDSCAPE_SEAMS)
+		// Borrowed layers; parallax height stays on the engine's four.
+		[unroll] for (uint seamLayer = 0; seamLayer < LandscapeSeams::ExtraLayers; ++seamLayer)
+		{
+			const float seamWeight = LandscapeSeams::ExtraWeights[seamLayer];
+			[branch] if (seamWeight > 0.01)
+			{
+				landAlbedo += seamWeight * SampleTerrain(LandscapeSeams::Extras[seamLayer * 4], g_sLandAlbedo[0], uv, sharedOffset).xyz;
+				const float2 seamNormalXY = SampleTerrain(LandscapeSeams::Extras[seamLayer * 4 + 1], g_sLandAlbedo[0], uv, sharedOffset).xy * 2.0 - 1.0;
+				landNormal += seamWeight * float3(seamNormalXY, sqrt(1.0 - min(dot(seamNormalXY, seamNormalXY), 1.0)));
+				float4 seamMaterial = SampleTerrain(LandscapeSeams::Extras[seamLayer * 4 + 2], g_sLandAlbedo[0], uv, sharedOffset);
+				landMaterial += seamWeight * seamMaterial.xy;
+#			if defined(FO4_TRUE_PBR_LANDSCAPE)
+				[branch] if (pbrPixel)
+				{
+					const uint seamRecord = LandscapeSeams::Record(seamLayer);
+					TruePBRRecord::Row seamRow = (TruePBRRecord::Row)0;
+					[branch] if (seamRecord != 0)
+					{
+						seamRow = TruePBRRecord::Records[seamRecord];
+						seamMaterial = SampleTerrain(LandscapeSeams::Extras[seamLayer * 4 + 3], g_sLandAlbedo[0], uv, sharedOffset);
+					}
+					pbrLandRmaos += seamWeight * TruePBRPrepass::LandscapeLayerRmaos(seamMaterial, seamRow);
+					if ((seamRow.flags & TruePBRRecord::Glint) != 0) {
+						pbrLandGlint += seamWeight * seamRow.glint;
+						pbrLandHasGlint = true;
+					}
+				}
+#			endif
+			}
+		}
+#		endif
 #		undef SampleTerrain
 #		if defined(FO4_TRUE_PBR_LANDSCAPE)
 		const bool pbrLandGlints = pbrLandHasGlint && TruePBRGlint::LogDensity(pbrLandGlint) > 1.1;
@@ -1693,6 +1743,9 @@ struct PS_OUTPUT
 		float4 landFlags = max(WetnessControl_Spec, 0.0) * input.layerWeights.x + max(WetnessControl_Spec1, 0.0) * input.layerWeights.y;
 		landFlags += max(WetnessControl_Spec2, 0.0) * input.layerWeights.z;
 		landFlags += max(WetnessControl_Spec3, 0.0) * input.layerWeights.w;
+#		if defined(FO4_LANDSCAPE_SEAMS)
+		landFlags += LandscapeSeams::Wetness();
+#		endif
 		float fadeScale = wet.albedo * landFlags.w;
 #	elif !(EYE && COMBINED)
 	float fadeScale = WetnessControl_Spec.w * wet.albedo;

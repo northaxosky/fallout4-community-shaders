@@ -69,21 +69,15 @@ namespace cs::features::true_pbr
 				func(a_property, a_layer, a_set, a_data);
 				if (!a_property || !a_property->material || a_layer >= engine::kPrepassRecordLayers)
 					return;
-				const auto* record = a_set ? FindTextureSetRecord(*static_cast<RE::BGSTextureSet*>(a_set)) : nullptr;
+				RecordTextureSet textures;
+				auto& rmaos = textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kRmaos)];
+				const auto* record = a_set ? FindLandscapeRecord(*static_cast<RE::BGSTextureSet*>(a_set), rmaos) : nullptr;
 				if (!record && Tags().Count() == 0)
 					return;
-				// A layer whose RMAOS fails to load stays vanilla.
-				RecordTextureSet textures;
-				RecordId id = 0;
-				if (record) {
-					if (auto rmaos = RequestRecordTexture(*record, PbrTexture::kRmaos, false)) {
-						// Upstream landscape reads no feature maps.
-						textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kDisplacement)] = RequestRecordTexture(*record, PbrTexture::kDisplacement, false);
-						textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kRmaos)] = std::move(rmaos);
-						id = record->id;
-					}
-				}
-				Tags().AssignLayer(a_property->material, a_layer, id, std::move(textures));
+				// Upstream landscape reads no feature maps.
+				if (record)
+					textures[static_cast<std::size_t>(engine::PrepassRecordTexture::kDisplacement)] = RequestRecordTexture(*record, PbrTexture::kDisplacement, false);
+				Tags().AssignLayer(a_property->material, a_layer, record ? record->id : RecordId{ 0 }, std::move(textures));
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};

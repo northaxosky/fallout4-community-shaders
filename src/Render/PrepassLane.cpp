@@ -69,6 +69,7 @@ namespace cs::engine
 		std::array<Registered<PrepassDrawClassifier>, kPrepassFlagSlots> g_flagClassifiers{};
 		Registered<PrepassRecordClassifier> g_recordClassifier;
 		Registered<PrepassGrassClassifier> g_grassClassifier;
+		PrepassLandClassifier g_landClassifier = nullptr;
 		const ScopedShaderDefine* g_recordVariant = nullptr;
 		std::uint32_t g_activeFlags = 0;
 		bool g_prepassLaneActive = false;
@@ -483,11 +484,12 @@ namespace cs::engine
 		return path == PrepassBakePath::kCommandBuffer || PrepassTargetsOpen();
 	}
 
-	bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, const ScopedShaderDefine& a_variant)
+	bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, PrepassLandClassifier a_landClassifier, const ScopedShaderDefine& a_variant)
 	{
 		if (!InstallLaneHooks() || !a_classifier || g_recordClassifier.classify)
 			return false;
 		g_recordClassifier = { a_classifier, &a_owner };
+		g_landClassifier = a_landClassifier;
 		g_recordVariant = &a_variant;
 		ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { nullptr, &EndRecordDraw });
 		g_prepassLaneActive = true;
@@ -501,6 +503,11 @@ namespace cs::engine
 		g_grassClassifier = { a_classifier, &a_owner };
 		g_prepassLaneActive = true;
 		return true;
+	}
+
+	std::uint16_t ClassifyPrepassLand(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos)
+	{
+		return g_landClassifier ? g_landClassifier(a_set, a_rmaos) : std::uint16_t{};
 	}
 
 	PrepassDrawRecord GetPrepassDrawRecord() noexcept

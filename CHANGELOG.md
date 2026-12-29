@@ -10,6 +10,7 @@
 - Menu: Esc on the main menu unlocks Continue, Load and New Game while shaders still compile, for that launch only.
 - Upscaling: the Debug section lists the versions of the installed DLSS and FSR files.
 - Subsurface Scattering: with Screen Space GI on, the skin blur no longer blurs its bounce light and shading, as in Skyrim CS.
+- Shader Fixes: ground textures blend across land borders instead of ending in a straight line, as in Skyrim CS.
 - Wetness Effects: raindrops draw rings on rivers, lakes and the sea. With Skylighting on, the rings fade out under cover. They replace the game's ripple meshes; Enable Vanilla Ripples brings those back.
 - CS Editor: Scene Overrides change feature settings by time of day, in interiors and by place (worldspace, location type, region, location or cell), next to the weather overrides. Your own settings return when you leave.
 - CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering and Wetness Effects. IBL's saved weather profiles keep working.

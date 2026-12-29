@@ -3,6 +3,7 @@
 #include "LoadNotices.h"
 #include "Log.h"
 #include "Render/Engine.h"
+#include "TextureSetHooks.h"
 
 #include "RE/B/BSShaderManager.h"
 
@@ -61,5 +62,13 @@ namespace cs::features::true_pbr
 			textures[static_cast<std::size_t>(spec.target)] = RequestRecordTexture(a_record, spec.source, spec.srgb);
 		}
 		return textures;
+	}
+
+	const MaterialRecord* FindLandscapeRecord(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos)
+	{
+		const auto* record = FindTextureSetRecord(a_set);
+		if (record)
+			a_rmaos = RequestRecordTexture(*record, PbrTexture::kRmaos, false);
+		return a_rmaos ? record : nullptr;
 	}
 }

@@ -13,9 +13,12 @@ struct ID3D11ShaderResourceView;
 
 namespace RE
 {
+	class BGSTextureSet;
 	class BSLightingShaderProperty;
 	class BSRenderPass;
 	class NiTexture;
+	template <class>
+	class NiPointer;
 }
 
 namespace cs
@@ -121,6 +124,9 @@ namespace cs::engine
 	// Returns the mesh's canopy height for the pixel shader.
 	using PrepassGrassClassifier = float (*)(PrepassDrawContext& a_draw) noexcept;
 
+	// The record ID of a land texture set, 0 for none, and its RMAOS texture.
+	using PrepassLandClassifier = std::uint16_t (*)(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos);
+
 	struct PrepassLaneStats
 	{
 		std::uint64_t baked = 0;          // draws whose lane was written
@@ -139,7 +145,9 @@ namespace cs::engine
 	// Baked records ignore enablement; immediate draws skip disabled owners.
 	[[nodiscard]] bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassDrawFlag a_flag, PrepassDrawClassifier a_classifier);
 	// Always runs; a record draw binds a_variant while the owner is enabled.
-	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, const ScopedShaderDefine& a_variant);
+	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, PrepassLandClassifier a_landClassifier, const ScopedShaderDefine& a_variant);
+	// 0 without a record owner.
+	[[nodiscard]] std::uint16_t ClassifyPrepassLand(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos);
 	// Render thread only: grass never bakes. Skipped while the owner is disabled.
 	[[nodiscard]] bool RegisterPrepassGrassClassifier(Feature& a_owner, PrepassGrassClassifier a_classifier);
 	// What the current immediate draw bound; empty for a baked or vanilla draw.

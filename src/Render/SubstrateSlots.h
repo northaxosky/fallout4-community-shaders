@@ -27,7 +27,7 @@ namespace cs::render
 	// Consecutive slots of one owner; exclusive runs reject unlisted names.
 	struct SlotBlock
 	{
-		static constexpr std::size_t kMaxCount = 4;
+		static constexpr std::size_t kMaxCount = 10;
 
 		SlotKind kind;
 		std::uint8_t stages;
@@ -120,6 +120,9 @@ namespace cs::render
 	// Per landscape draw, one slot per layer.
 	inline constexpr SlotBlock kLandscapeDisplacementSlot{ SlotKind::kTexture, kSlotPixel, true, 78,
 		{ "g_tLandDisplacement[0]", "g_tLandDisplacement[1]", "g_tLandDisplacement[2]", "g_tLandDisplacement[3]" } };
+	// Per landscape draw: the blend, then color, normal, _s, RMAOS per layer.
+	inline constexpr SlotBlock kLandscapeSeamsSlot{ SlotKind::kTexture, kSlotPixel, true, 104,
+		{ "Weights", "Quad", "Extras[0]", "Extras[1]", "Extras[2]", "Extras[3]", "Extras[4]", "Extras[5]", "Extras[6]", "Extras[7]" } };
 	// Per decal group; disjoint from the prepass's b8 replay buffer.
 	inline constexpr SlotBlock kTruePBRDecalDrawSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TruePBRDecalDraw" } };
@@ -184,7 +187,8 @@ namespace cs::render
 		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,
-		&kLandscapeDisplacementSlot, &kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
+		&kLandscapeDisplacementSlot, &kLandscapeSeamsSlot,
+		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kTruePBRF0Slot,
 		&kTruePBRRecordTableSlot, &kTruePBRGlintNoiseSlot, &kTruePBRDecalDrawSlot, &kTruePBRForwardDrawSlot,
