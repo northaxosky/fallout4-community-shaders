@@ -226,6 +226,7 @@ namespace cs::render
 		std::atomic_bool frameGenerationEnabled{ false };
 		std::atomic_bool allowFrameGenerationInMenus{ false };
 		std::atomic_bool interpolateFrameGenerationUi{ false };
+		std::atomic<double> refreshRate{ 0.0 };
 		std::atomic_uint64_t configurationRevision{ 1 };
 		temporal::LatencyTimeline latency;
 		temporal::WorldFrameClaim worldFrameClaim;
@@ -856,8 +857,11 @@ namespace cs::render
 		}
 	}
 
-	void TemporalPipeline::OnPreCreateDeviceAndSwapChain(DXGI_SWAP_CHAIN_DESC*)
+	void TemporalPipeline::OnPreCreateDeviceAndSwapChain(DXGI_SWAP_CHAIN_DESC* a_desc)
 	{
+		if (a_desc) {
+			_impl->refreshRate.store(GetRefreshRate(a_desc->OutputWindow), std::memory_order_release);
+		}
 		if (!_impl->requestFrozen.load(std::memory_order_acquire)) {
 			_impl->creationState.store(TemporalCreationState::kNative,
 				std::memory_order_release);
@@ -931,8 +935,6 @@ namespace cs::render
 				"presentation.");
 			return std::nullopt;
 		}
-		const double refreshRate =
-			GetRefreshRate(a_context.swapChainDesc->OutputWindow);
 		_impl->creationState.store(TemporalCreationState::kCreating,
 			std::memory_order_release);
 		ID3D11Device* device = nullptr;
@@ -1126,7 +1128,8 @@ namespace cs::render
 		_impl->creationState.store(TemporalCreationState::kProxy,
 			std::memory_order_release);
 		L->info("Temporal pipeline published the D3D11-facing facade on the {} presenter at {:.2f} Hz",
-			_impl->activePresentation ? "D3D12 frame-generation" : "D3D11 flip", refreshRate);
+			_impl->activePresentation ? "D3D12 frame-generation" : "D3D11 flip",
+			_impl->refreshRate.load(std::memory_order_acquire));
 		return S_OK;
 	}
 
@@ -1648,6 +1651,7 @@ namespace cs::render
 		status.latencyBackend = _impl->latencyRouter.Selected();
 		status.latencyBackends = _impl->latencyRouter.BackendStatus();
 		status.latencyPhase = _impl->latency.Phase();
+		status.refreshRate = _impl->refreshRate.load(std::memory_order_acquire);
 		const auto& frame = _impl->frames[_impl->currentFrameSlot];
 		status.framePhase = frame.Phase();
 		status.realFrame = _impl->latency.Frame();

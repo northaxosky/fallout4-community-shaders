@@ -6,5 +6,6 @@
 | Pending | Premultiplied UI-redirection producer/consumer | Not ported | |
 | Divergence | Geometry-derived motion/depth on transparent first-person pixels | Color-difference heuristic blends motion toward zero and depth toward `min(depth, 0.1)` | Prepass motion has BLEND coverage gaps |
 | Divergence | Upstream frame-limit policy; Reflex off while FG is active | Fixed/dynamic generated-frame controls; Reflex forced on under DLSS-G, off under FSR-G | DLSS-G requires Reflex |
+| Divergence | FG stays off below 120 Hz unless Force Enable is set | The menu shows the refresh rate and warns below 120 Hz | FG is opt-in here |
 | Divergence | FG reset only on HDR parameter change; SR reset never tied to FG | FG reset is requested once per interruption and stays pending until a prepared FG Present consumes it; SR reset follows it only while FG is on | DLSS-G shares `slConstants.reset` with SR, and the FG proxy swapchain unprepares Presents upstream never skips |
 | Pending | World-projection SDK depth | See [Upscaling](Upscaling.md) | |

@@ -305,6 +305,7 @@ namespace cs::features
 			.Field("antilag2_update_failures", antiLag2.sleepFailures)
 			.Field("antilag2_last_update_result", antiLag2.lastCallResult)
 			.Field("antilag2_end_of_frame_marks", antiLag2.markersDelivered)
+			.Field("refresh_rate", status.refreshRate)
 			.Field("frame_slot", status.frameSlot)
 			.Field("present_attempts", status.presentAttempts)
 			.Field("reset_epoch_requested", status.frameGenerationResetRequested)
@@ -415,6 +416,15 @@ namespace cs::features
 		};
 		if (const ui::Section section{ "frame-generation-method", "Frame Generation" }; section) {
 			dmui::ui::TextDisabled("Requires windowed or borderless mode; exclusive fullscreen turns it off.");
+			if (status.refreshRate > 0.0) {
+				// Windows reports 119.88 Hz modes as 119.
+				constexpr double kLowRefreshRate = 119.0;
+				dmui::ui::TextDisabled("Detected refresh rate: %.0f Hz", status.refreshRate);
+				if (status.refreshRate < kLowRefreshRate) {
+					dmui::ui::TextColored(dmui::ui::GetThemeColors().warning,
+						"Below 120 Hz, VSync halves the real frame rate. Turn VSync off to avoid this.");
+				}
+			}
 			field.Choice(&Settings::frameGenerationMethod, methods, { .label = "Method" });
 
 			if (_live.Draft().frameGenerationMethod ==

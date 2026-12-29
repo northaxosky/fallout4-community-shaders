@@ -83,6 +83,8 @@ namespace cs::render
 		temporal::LatencyBackend latencyBackend = temporal::LatencyBackend::kNone;
 		std::vector<temporal::LatencyBackendStatus> latencyBackends;
 		temporal::LatencyPhase latencyPhase = temporal::LatencyPhase::kIdle;
+		// The display's rate at launch; zero when Windows did not report one.
+		double refreshRate = 0.0;
 		temporal::FramePhase framePhase = temporal::FramePhase::kIdle;
 		std::uint64_t realFrame = 0;
 		std::uint64_t engineFrame = 0;
