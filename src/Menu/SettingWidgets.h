@@ -81,6 +81,8 @@ namespace cs::ui
 			auto& entry = pending[id];
 			char buffer[128]{};
 			entry.copy(buffer, sizeof(buffer) - 1);
+			// The frame height covers the Add button's padding and the gap.
+			dmui::ui::SetNextItemWidth(dmui::ui::GetContentRegionAvail().x - dmui::ui::CalcTextSize("Add").x - dmui::ui::GetFrameHeight());
 			if (dmui::ui::InputText(("##add" + id).c_str(), buffer, sizeof(buffer)))
 				entry = buffer;
 			dmui::ui::SameLine();
