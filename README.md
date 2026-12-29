@@ -110,7 +110,7 @@ The menu writes only changed values. Reset restores each setting's commented def
 
 Shaders compile at startup when they are not already cached, such as on first launch or after an update that changes them. When compilation takes over a second, Continue, Load, and New Game wait behind the main menu's loading spinner until it finishes, and DearModdingUI shows a progress window.
 
-Turn on Advanced > Shader Cache > Play while shaders compile to play during compilation instead. It applies at the next launch, and shaders not yet compiled render as stock. Loads that bypass the main menu, such as the console `load` command or autoload mods, are never held and render stock shaders until compilation finishes.
+Press Esc on the main menu to play during compilation instead, for that launch only. Shaders not yet compiled render as stock, and compilation slows down to leave the game CPU time. To never wait, turn on Advanced > Shader Cache > Play while shaders compile, which applies at the next launch. Loads that bypass the main menu, such as the console `load` command or autoload mods, are never held and render stock shaders until compilation finishes.
 
 ---
 

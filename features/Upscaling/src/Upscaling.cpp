@@ -1,6 +1,6 @@
 #include "Upscaling.h"
-#include "Streamline.h"
 #include "Render/RayReconstruction.h"
+#include "Streamline.h"
 
 #include <algorithm>
 #include <array>

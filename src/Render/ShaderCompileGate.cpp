@@ -8,9 +8,13 @@
 #include "Settings/SettingsRegistry.h"
 #include "Utils/WinApi.h"
 
+#include <RE/B/BSInputEventUser.h>
+#include <RE/B/ButtonEvent.h>
 #include <RE/M/Main.h>
+#include <RE/M/MenuControls.h>
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 
 namespace cs::engine
@@ -21,6 +25,8 @@ namespace cs::engine
 
 		// Smaller batches are incremental discoveries, not the startup compile.
 		constexpr std::uint32_t kStartupBatchMinimum = 100;
+
+		std::atomic_bool g_waitSkipped{ false };
 
 		void LogSummary(const ShaderCompileBatch& a_batch)
 		{
@@ -41,6 +47,39 @@ namespace cs::engine
 
 	namespace
 	{
+		void SkipShaderCompileWait()
+		{
+			g_waitSkipped.store(true, std::memory_order_release);
+			SetNativeShaderCompileConcurrency(ShaderCompileConcurrency(false));
+			L->info("Player skipped the shader wait; compiling in the background until the game closes");
+		}
+
+		// DearModdingUI reserves Escape, so the engine's own menu input delivers it.
+		class SkipWaitHandler final : public RE::BSInputEventUser
+		{
+		public:
+			bool ShouldHandleEvent(const RE::InputEvent* a_event) override
+			{
+				const auto* button = a_event ? a_event->As<RE::ButtonEvent>() : nullptr;
+				return button && button->device == RE::INPUT_DEVICE::kKeyboard &&
+				       button->GetBSButtonCode() == RE::BS_BUTTON_CODE::kEscape &&
+				       button->QJustPressed() && ShaderCompileHoldsMainMenu();
+			}
+			void OnButtonEvent(const RE::ButtonEvent*) override { SkipShaderCompileWait(); }
+		};
+
+		void ListenForSkip(bool a_listen)
+		{
+			static SkipWaitHandler handler;
+			auto* controls = RE::MenuControls::GetSingleton();
+			if (!controls)
+				return;
+			if (a_listen)
+				controls->RegisterHandler(&handler);
+			else
+				controls->UnregisterHandler(&handler);
+		}
+
 		// MainMenu keeps Continue/Load/New queued behind its spinner while false.
 		struct GetCanLoad_Hook
 		{
@@ -51,11 +90,13 @@ namespace cs::engine
 				if (ShaderCompileHoldsLoads()) {
 					if (!heldSince) {
 						heldSince = std::chrono::steady_clock::now();
+						ListenForSkip(true);
 						L->info("Deferring menu loads until shader compilation finishes");
 					}
 					return false;
 				}
 				if (heldSince) {
+					ListenForSkip(false);
 					L->info(
 						"Releasing menu loads after {:.1f} s",
 						std::chrono::duration<double>(std::chrono::steady_clock::now() - *heldSince).count());
@@ -101,7 +142,7 @@ namespace cs::engine
 
 	std::size_t ShaderCompileConcurrency(bool a_inGame)
 	{
-		if (a_inGame || !ShaderCompileBlocksPlay())
+		if (a_inGame || !ShaderCompileBlocksPlay() || g_waitSkipped.load(std::memory_order_acquire))
 			return std::max<std::size_t>(Util::GetPerformanceCoreCount() / 2, 1);
 		// As upstream: leave the game two threads, or one on small CPUs.
 		const std::size_t threads = std::thread::hardware_concurrency();
@@ -113,9 +154,14 @@ namespace cs::engine
 	{
 		// Quitting or a stopped batch fails open so the game never hangs.
 		const auto* main = RE::Main::GetSingleton();
-		if (!ShaderCompileBlocksPlay() || (main && main->quitGame))
+		if (!ShaderCompileBlocksPlay() || g_waitSkipped.load(std::memory_order_acquire) || (main && main->quitGame))
 			return false;
 		return BatchHoldsLoads(GetShaderCompileBatch());
+	}
+
+	bool ShaderCompileHoldsMainMenu()
+	{
+		return render::IsAnyMenuOpen({ render::TrackedMenu::kMain }) && ShaderCompileHoldsLoads();
 	}
 
 	void StopShaderCompileOnQuit() noexcept

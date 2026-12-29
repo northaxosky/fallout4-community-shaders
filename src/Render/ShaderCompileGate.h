@@ -30,6 +30,9 @@ namespace cs::engine
 	// True while MainMenu loads are deferred; fails open when quitting.
 	[[nodiscard]] bool ShaderCompileHoldsLoads();
 
+	// True while the main menu waits; Escape then unlocks loading for the session.
+	[[nodiscard]] bool ShaderCompileHoldsMainMenu();
+
 	// Frame thread; cancels pending compiles once the game is quitting.
 	void StopShaderCompileOnQuit() noexcept;
 }

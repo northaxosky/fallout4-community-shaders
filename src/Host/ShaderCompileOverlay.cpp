@@ -70,6 +70,8 @@ namespace cs::host
 		dmui::ui::PushStyleColor(dmui::ui::Color::kPlotHistogram, theme.success);
 		dmui::ui::ProgressBar(fraction, { -FLT_MIN, 0.0f }, label.c_str());
 		dmui::ui::PopStyleColor();
+		if (engine::ShaderCompileHoldsMainMenu())
+			dmui::ui::TextDisabled("Press Esc to play now. Unfinished shaders show the game's own look until they are ready.");
 	}
 
 	DMUI_ManagedOverlayOptions ShaderCompileOverlay::ManagedOverlayOptions() noexcept

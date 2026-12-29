@@ -93,9 +93,10 @@ The Performance Overlay frame graphs are host annotated plots with 30/60/120 FPS
 in theme colors.
 
 The Shader Compilation Overlay shows once a batch has compiled for over a second, then a brief
-"Shaders ready" summary, so a warm cache never flashes it. It is informational. While
+"Shaders ready" summary, so a warm cache never flashes it. While
 `shader_cache.background_compilation` is off, the engine-native `Main::GetCanLoad` hook keeps the
-main menu's Continue, Load, and New Game queued behind its own spinner; loads that bypass the menu
+main menu's Continue, Load, and New Game queued behind its own spinner. Escape, read through
+`MenuControls` only during that wait, releases them for the session; loads that bypass the menu
 (console `load`, autoload mods) proceed with stock shaders. Quitting stops pending compiles. The
 window is centered with the ABI 2.2 `SCREEN_POSITION` anchor; older hosts do not show it.
 
