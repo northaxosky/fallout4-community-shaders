@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Utils/CSSha256.h"
+#include "Utils/FileVersion.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -15,14 +16,6 @@ namespace cs::shader_cache
 		kContentHash
 	};
 
-	struct CompilerFileVersion
-	{
-		std::uint16_t major = 0;
-		std::uint16_t minor = 0;
-		std::uint16_t build = 0;
-		std::uint16_t revision = 0;
-	};
-
 	struct CompilerIdentity
 	{
 		bool established = false;
@@ -31,7 +24,7 @@ namespace cs::shader_cache
 		sha256::Sha256Result moduleDigest{};
 		CompilerIdentityMechanism mechanism =
 			CompilerIdentityMechanism::kUnavailable;
-		CompilerFileVersion fileVersion;
+		util::FileVersion fileVersion;
 	};
 
 	const char* DescribeCompilerIdentityMechanism(
@@ -43,7 +36,7 @@ namespace cs::shader_cache
 	CompilerIdentity MakeVersionCompilerIdentity(
 		std::filesystem::path a_modulePath,
 		std::uint64_t a_moduleLength,
-		CompilerFileVersion a_version);
+		util::FileVersion a_version);
 	CompilerIdentity ResolveCompilerIdentity(
 		const std::filesystem::path& a_modulePath) noexcept;
 	const CompilerIdentity& GetD3DCompilerIdentity() noexcept;

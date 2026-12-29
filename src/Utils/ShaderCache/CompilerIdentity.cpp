@@ -5,11 +5,9 @@
 #endif
 #include <Windows.h>
 
-#include <cstdio>
 #include <string>
 #include <system_error>
 #include <utility>
-#include <vector>
 
 #include "Utils/ModuleInfo.h"
 #include "Utils/PathUtf8.h"
@@ -19,76 +17,6 @@ extern "C" void* __imp_D3DCompile;
 
 namespace cs::shader_cache
 {
-	namespace
-	{
-		bool ReadFileVersion(
-			const std::filesystem::path& a_path,
-			CompilerFileVersion& a_version)
-		{
-			DWORD ignored = 0;
-			const DWORD size =
-				GetFileVersionInfoSizeW(a_path.c_str(), &ignored);
-			if (size == 0)
-				return false;
-
-			std::vector<std::uint8_t> bytes(size);
-			if (!GetFileVersionInfoW(
-					a_path.c_str(),
-					0,
-					size,
-					bytes.data())) {
-				return false;
-			}
-
-			void* value = nullptr;
-			UINT valueSize = 0;
-			if (!VerQueryValueW(
-					bytes.data(),
-					L"\\",
-					&value,
-					&valueSize) ||
-				!value || valueSize < sizeof(VS_FIXEDFILEINFO)) {
-				return false;
-			}
-
-			const auto& fixed = *static_cast<const VS_FIXEDFILEINFO*>(value);
-			if (fixed.dwSignature != 0xFEEF04BD)
-				return false;
-
-			DWORD versionMs = fixed.dwFileVersionMS;
-			DWORD versionLs = fixed.dwFileVersionLS;
-			const bool manifestShimmed =
-				HIWORD(versionMs) == 6 && LOWORD(versionMs) <= 3 && HIWORD(fixed.dwProductVersionMS) >= 10 && versionLs == fixed.dwProductVersionLS;
-			// System DLL file versions may be manifest-shimmed.
-			if (manifestShimmed) {
-				versionMs = fixed.dwProductVersionMS;
-				versionLs = fixed.dwProductVersionLS;
-			}
-
-			a_version = {
-				static_cast<std::uint16_t>(HIWORD(versionMs)),
-				static_cast<std::uint16_t>(LOWORD(versionMs)),
-				static_cast<std::uint16_t>(HIWORD(versionLs)),
-				static_cast<std::uint16_t>(LOWORD(versionLs))
-			};
-			return true;
-		}
-
-		std::string FormatVersion(CompilerFileVersion a_version)
-		{
-			char buffer[64]{};
-			std::snprintf(
-				buffer,
-				std::size(buffer),
-				"%u.%u.%u.%u",
-				static_cast<unsigned>(a_version.major),
-				static_cast<unsigned>(a_version.minor),
-				static_cast<unsigned>(a_version.build),
-				static_cast<unsigned>(a_version.revision));
-			return buffer;
-		}
-	}
-
 	const char* DescribeCompilerIdentityMechanism(
 		CompilerIdentityMechanism a_mechanism) noexcept
 	{
@@ -109,7 +37,7 @@ namespace cs::shader_cache
 		if (!a_identity.established)
 			return "unavailable";
 		if (a_identity.mechanism == CompilerIdentityMechanism::kVersionInfo)
-			return FormatVersion(a_identity.fileVersion);
+			return a_identity.fileVersion.ToString();
 		if (a_identity.mechanism == CompilerIdentityMechanism::kContentHash)
 			return "sha256:" + sha256::Sha256ToHex(a_identity.moduleDigest);
 		return "unavailable";
@@ -125,13 +53,13 @@ namespace cs::shader_cache
 	CompilerIdentity MakeVersionCompilerIdentity(
 		std::filesystem::path a_modulePath,
 		std::uint64_t a_moduleLength,
-		CompilerFileVersion a_version)
+		util::FileVersion a_version)
 	{
 		CompilerIdentity identity;
 		if (a_modulePath.empty() || a_moduleLength == 0)
 			return identity;
 
-		const auto version = FormatVersion(a_version);
+		const auto version = a_version.ToString();
 		const auto material =
 			std::string("FO4CS.compiler-version.v1|") + version;
 		const auto digest =
@@ -160,12 +88,11 @@ namespace cs::shader_cache
 
 			const auto length = std::filesystem::file_size(canonical, error);
 			if (!error) {
-				CompilerFileVersion version;
-				if (ReadFileVersion(canonical, version)) {
+				if (const auto version = util::ReadFileVersion(canonical)) {
 					return MakeVersionCompilerIdentity(
 						std::move(canonical),
 						length,
-						version);
+						*version);
 				}
 			}
 

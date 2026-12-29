@@ -317,17 +317,15 @@ namespace cs::render
 			actualAdapter.get(), _runtime->D3D12SdkDirectory(),
 			_deviceFactory, _device12.put(), &agilityDiagnostics));
 		if (agilityDiagnostics.UsedSdkFactory()) {
-			const auto& version = agilityDiagnostics.loadedVersion;
 			L->info(
 				"Created the private D3D12 device through SDK factory {} "
 				"at {}; the factory selected {} core {} version "
-				"{}.{}.{}.{}",
+				"{}",
 				features::kPrivateD3D12SdkVersion,
 				util::PathToUtf8(agilityDiagnostics.sdkDirectory),
 				agilityDiagnostics.LoadedPackagedCore() ? "packaged" : "system/other",
 				util::PathToUtf8(agilityDiagnostics.loadedD3D12Core),
-				version.major, version.minor, version.patch,
-				version.revision);
+				agilityDiagnostics.loadedVersion.ToString());
 		} else {
 			const auto level = agilityDiagnostics.status ==
 			                           features::AgilityBootstrapStatus::kRuntimeMissing ?

@@ -8,6 +8,8 @@
 #include <dxgi.h>
 #include <winrt/base.h>
 
+#include "Utils/FileVersion.h"
+
 namespace cs::features
 {
 	inline constexpr UINT kPrivateD3D12SdkVersion = 620;
@@ -25,14 +27,6 @@ namespace cs::features
 		kFactoryDeviceCreationFailed
 	};
 
-	struct D3D12CoreVersion
-	{
-		std::uint32_t major = 0;
-		std::uint32_t minor = 0;
-		std::uint32_t patch = 0;
-		std::uint32_t revision = 0;
-	};
-
 	struct AgilityBootstrapDiagnostics
 	{
 		AgilityBootstrapStatus status =
@@ -41,8 +35,8 @@ namespace cs::features
 		HRESULT finalResult = E_FAIL;
 		std::filesystem::path sdkDirectory;
 		std::filesystem::path loadedD3D12Core;
-		D3D12CoreVersion packagedVersion;
-		D3D12CoreVersion loadedVersion;
+		util::FileVersion packagedVersion;
+		util::FileVersion loadedVersion;
 
 		[[nodiscard]] bool UsedSdkFactory() const noexcept
 		{

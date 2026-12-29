@@ -2,11 +2,9 @@
 
 #include <optional>
 #include <string>
-#include <vector>
 
 #include <tlhelp32.h>
 #include <windows.h>
-#include <winver.h>
 
 namespace cs::features
 {
@@ -81,39 +79,6 @@ namespace cs::features
 			}
 			CloseHandle(snapshot);
 			return fallback;
-		}
-
-		D3D12CoreVersion ReadFileVersion(
-			const std::filesystem::path& a_path)
-		{
-			D3D12CoreVersion result;
-			if (a_path.empty()) {
-				return result;
-			}
-			DWORD ignored = 0;
-			const auto size =
-				GetFileVersionInfoSizeW(a_path.c_str(), &ignored);
-			if (!size) {
-				return result;
-			}
-			std::vector<std::byte> storage(size);
-			if (!GetFileVersionInfoW(
-					a_path.c_str(), 0, size, storage.data())) {
-				return result;
-			}
-			VS_FIXEDFILEINFO* info = nullptr;
-			UINT infoSize = 0;
-			if (!VerQueryValueW(
-					storage.data(), L"\\",
-					reinterpret_cast<void**>(&info), &infoSize) ||
-				!info || infoSize < sizeof(VS_FIXEDFILEINFO)) {
-				return result;
-			}
-			result.major = HIWORD(info->dwFileVersionMS);
-			result.minor = LOWORD(info->dwFileVersionMS);
-			result.patch = HIWORD(info->dwFileVersionLS);
-			result.revision = LOWORD(info->dwFileVersionLS);
-			return result;
 		}
 
 		void PublishDiagnostics(
@@ -197,8 +162,9 @@ namespace cs::features
 				AgilityBootstrapStatus::kRuntimeMissing;
 			diagnostics.activationResult = pathError ? HRESULT_FROM_WIN32(pathError.value()) : HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 		} else {
-			diagnostics.packagedVersion = ReadFileVersion(
-				diagnostics.sdkDirectory / L"D3D12Core.dll");
+			diagnostics.packagedVersion = util::ReadFileVersion(
+				diagnostics.sdkDirectory / L"D3D12Core.dll")
+			                                  .value_or(util::FileVersion{});
 			const auto sdkPath =
 				Utf8Directory(diagnostics.sdkDirectory);
 			if (!sdkPath) {
@@ -288,9 +254,10 @@ namespace cs::features
 											diagnostics
 												.sdkDirectory);
 									diagnostics.loadedVersion =
-										ReadFileVersion(
+										util::ReadFileVersion(
 											diagnostics
-												.loadedD3D12Core);
+												.loadedD3D12Core)
+											.value_or(util::FileVersion{});
 									PublishDiagnostics(
 										a_diagnostics,
 										diagnostics);

@@ -380,7 +380,7 @@ target("AgilityBootstrapTests", function()
         "features/Upscaling/src/AgilityBootstrap.cpp"
     )
     add_headerfiles("features/Upscaling/src/AgilityBootstrap.h")
-    add_includedirs("features/Upscaling/src")
+    add_includedirs("src", "features/Upscaling/src")
     add_packages("vcpkg::directx-headers")
     add_syslinks("d3d12", "dxgi", "ole32", "version")
     add_tests("AgilityBootstrap", {
