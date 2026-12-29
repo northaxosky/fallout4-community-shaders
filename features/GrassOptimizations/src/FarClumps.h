@@ -1,6 +1,5 @@
 #pragma once
 
-#include "ClumpSimplifier.h"
 #include "RE/B/BSGraphics.h"
 #include "Utils/WorkerQueue.h"
 

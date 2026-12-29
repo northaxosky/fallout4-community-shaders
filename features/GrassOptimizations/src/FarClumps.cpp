@@ -1,5 +1,6 @@
 #include "FarClumps.h"
 
+#include "Features/GrassOptimizations/GrassClump.h"
 #include "Log.h"
 #include "Render/Annotation.h"
 
@@ -101,7 +102,7 @@ namespace cs::features::grass_optimizations
 			return out;
 		}
 
-		[[nodiscard]] ClumpTexture Decode(const DirectX::ScratchImage& a_source, float a_alphaRef)
+		[[nodiscard]] GrassClump::Texture Decode(const DirectX::ScratchImage& a_source, float a_alphaRef)
 		{
 			const auto& image = *a_source.GetImage(0, 0, 0);
 			// The stored bytes, so sRGB formats decode without a conversion.
@@ -117,7 +118,7 @@ namespace cs::features::grass_optimizations
 					return {};
 				decoded = converted.GetImage(0, 0, 0);
 			}
-			ClumpTexture out{ .width = static_cast<std::uint32_t>(decoded->width), .height = static_cast<std::uint32_t>(decoded->height), .texels = {}, .alphaRef = a_alphaRef };
+			GrassClump::Texture out{ .width = static_cast<std::uint32_t>(decoded->width), .height = static_cast<std::uint32_t>(decoded->height), .texels = {}, .alphaRef = a_alphaRef };
 			for (std::size_t y = 0; y < decoded->height; ++y) {
 				const auto* row = decoded->pixels + y * decoded->rowPitch;
 				out.texels.insert(out.texels.end(), row, row + decoded->width * 4);
@@ -251,7 +252,7 @@ namespace cs::features::grass_optimizations
 		if (std::ranges::any_of(a_job.indices, [&](std::uint16_t a_index) { return a_index >= count; }))
 			return out;
 
-		ClumpMesh clump{ .vertices = {}, .indices = a_job.indices };
+		GrassClump::Mesh clump{ .vertices = {}, .indices = a_job.indices };
 		clump.vertices.reserve(count);
 		for (std::uint32_t i = 0; i < count; ++i) {
 			const auto position = Load<Half3>(a_job.vertices, i * stride);
@@ -260,7 +261,7 @@ namespace cs::features::grass_optimizations
 				.uv = { XMConvertHalfToFloat(uv[0]), XMConvertHalfToFloat(uv[1]) },
 				.source = i });
 		}
-		const auto simple = SimplifyClump(clump, Decode(a_job.texture, a_job.alphaRef));
+		const auto simple = GrassClump::Simplify(clump, Decode(a_job.texture, a_job.alphaRef));
 
 		out.vertices.reserve(simple.vertices.size() * stride);
 		for (const auto& vertex : simple.vertices) {

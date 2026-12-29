@@ -85,6 +85,8 @@ function main(target)
             "src/Profiler.h",
             "src/Profiler.cpp",
             "src/Features/CloudCaptureWindow.h",
+            "src/Features/GrassOptimizations/GrassClump.h",
+            "src/Features/GrassOptimizations/GrassClump.cpp",
             "src/Features/PerformanceOverlay/DrawCallRow.h",
             "src/Features/PerformanceOverlay/CircularBuffer.h",
             "src/Features/PerformanceOverlay/ABTesting/ABTestAggregator.h",
