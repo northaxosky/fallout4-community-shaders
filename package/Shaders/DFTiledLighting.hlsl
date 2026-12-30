@@ -268,7 +268,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 #	endif
 		float albedoAlpha = GBufferAlbedo.Load(uint3(pixel, 0)).w;
 #	if defined(VANILLA_PBR)
-		float3 metalHue = VanillaPBR::MetalHue(pixel);
+		VanillaPBR::Reflection reflection = VanillaPBR::LoadReflection(pixel);
 #	endif
 		float specularExponent = exp2(material.x * 10.0 + 1.0);
 		lightCount = min(lightCount, 127u);
@@ -443,7 +443,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 #	if defined(VANILLA_PBR)
 						[branch] if (VanillaPBR::UseGGX(float2(pixel))) {
 						specular = light.Color * VanillaPBR::Evaluate(normalView, viewDirection, lightDirection,
-													 material.x, material.y, false, 0.0, material.w, metalHue);
+													 material.x, material.y, false, 0.0, material.w, reflection);
 						} else {
 #	endif
 						float3 halfway =

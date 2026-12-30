@@ -64,7 +64,7 @@ namespace FO4Wetness
 #endif
 
 #ifdef WETNESS_EFFECTS
-	static const float FilmF0 = 0.02;
+	static const float FilmF0 = FO4GBufferViews::WaterF0;
 	// Vanilla intensity is 5 x reflectance; VanillaPBR undoes it with 0.2.
 	static const float NativeIntensity = 5.0;
 	// FO4: cube brightness varies by mod; 2.5 suits vanilla and bright sets.

@@ -15,6 +15,8 @@ namespace FO4GBufferViews
 	Texture2D<float4> Aux : register(t66);
 	Texture2D<float4> F0 : register(t67);
 
+	static const float WaterF0 = 0.02;
+
 	bool IsHair(float materialClass)
 	{
 		return abs(materialClass * 255.0 - 1.0) < 0.25;

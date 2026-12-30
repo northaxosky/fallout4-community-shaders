@@ -111,7 +111,7 @@ namespace cs::render
 		DirectX::XMFLOAT4 SunGlareColor{};
 		std::uint32_t VanillaPBREnable = 0, VanillaPBREnableGGX = 0;
 		float VanillaPBRRoughnessMultiplier = 1.0f, VanillaPBRSpecularRoughnessBlend = 0.0f;
-		float VanillaPBRBaseF0Multiplier = 0.2f, VanillaPBRMinF0 = 0.02f;
+		float VanillaPBRBaseF0Multiplier = 0.2f, VanillaPBRMinF0 = 0.0f;
 		std::uint32_t VanillaPBRSplitScreen = 0;
 		float VanillaPBRSplitPosition = 0.5f;
 		std::uint32_t VanillaPBREnableEyeSpecialHandling = 0;

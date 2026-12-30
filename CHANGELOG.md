@@ -123,6 +123,7 @@
 - Screen Space GI: with experimental HQ specular on, diffuse indirect lighting is no longer lost.
 - Screen Space GI: experimental HQ specular brightness changed; it no longer applies the surface's reflectance twice.
 - Grass Lighting: new feature ported from Skyrim CS. Grass darkens toward its roots (Canopy Occlusion), and each patch takes light as a rounded clump, darker on the side facing away from the sun or a lamp (Clump Shading). Brightness darkens vanilla grass that looks too bright.
+- Vanilla PBR: dry grass, roads and other matte surfaces no longer turn white near lamps or against a low sun. Min F0 now defaults to 0; a saved value stays.
 
 ## 0.6.0
 

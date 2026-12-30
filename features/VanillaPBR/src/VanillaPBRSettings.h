@@ -22,7 +22,7 @@ namespace cs::features::vanilla_pbr
 		float RoughnessMultiplier = 1.0f;
 		float SpecularRoughnessBlend = 0.0f;
 		float BaseF0Multiplier = 0.2f;
-		float MinF0 = 0.02f;
+		float MinF0 = 0.0f;
 		float metalTint = 1.0f;
 		bool LiveEnvironment = true;
 		bool SplitScreen = false;
