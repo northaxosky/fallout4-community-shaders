@@ -151,6 +151,20 @@ float3 DisplayMap(float3 color)
 }
 #		endif
 
+#		if defined(FO4_EFFECTS11) && BLEND == 4
+Texture2D<float4> EffectOutput : register(t88);
+
+#			ifdef HDR_OUTPUT
+float3 ExpandCinematic(float3 color)
+{
+	if (!FO4HDR::IsActive())
+		return color;
+	float4 display = SharedData::HDRData;
+	return DisplayMapping::PumboAutoHDR(max(color, 0.0), display.z, max(display.y, 1.0), 2.75, 1.0);
+}
+#			endif
+#		endif
+
 float4 main(PS_INPUT input) : SV_Target0
 {
 	float3 scene = SceneTexture.Sample(SceneSampler, input.TexCoord).xyz;
@@ -158,6 +172,29 @@ float4 main(PS_INPUT input) : SV_Target0
 	if (abs(materialClass * 255.0 - PipboyClass) < 0.25) {
 		return float4(scene, 1.0);
 	}
+
+#		if defined(FO4_EFFECTS11) && BLEND == 4
+	// A null view leaves this draw on the game curve.
+	uint width, height;
+	EffectOutput.GetDimensions(width, height);
+	if (width && height) {
+		// FO4 fades in linear space before the game's gamma pass.
+		float3 encoded = EffectOutput.SampleLevel(SceneSampler, input.TexCoord, 0).rgb;
+		float4 result = float4(pow(max(encoded, 0.0), 2.2), 1.0);
+#			ifdef HDR_OUTPUT
+		result.rgb = ExpandCinematic(result.rgb);
+#			endif
+#			ifdef FADE
+		float4 fadeColor = Fade;
+#				ifdef HDR_OUTPUT
+		if (FO4HDR::IsActive())
+			fadeColor.rgb = DisplayMap(fadeColor.rgb);
+#				endif
+		result = lerp(result, fadeColor, Fade.w);
+#			endif
+		return result;
+	}
+#		endif
 
 	float3 bloom = BloomTexture.Sample(
 								   BloomSampler, input.TexCoord * BloomUvScale)

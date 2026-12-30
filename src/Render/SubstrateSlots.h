@@ -92,6 +92,7 @@ namespace cs::render
 	inline constexpr SlotBlock kSkyDepthSlot{ SlotKind::kTexture, kSlotPixel, true, 17, { "TexDepthSampler" } };
 
 	// Pixel, by owner.
+	inline constexpr SlotBlock kEffectOutputSlot{ SlotKind::kTexture, kSlotPixel, true, 88, { "EffectOutput" } };
 	inline constexpr SlotBlock kCloudShadowsSlot{ SlotKind::kTexture, kSlotPixel, true, 25, { "CloudShadowsTexture" } };
 	inline constexpr SlotBlock kCloudLayerCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 26, { "CloudLayerTexture" } };
 	inline constexpr SlotBlock kHairTangentShiftSlot{ SlotKind::kTexture, kSlotPixel, true, 73, { "TexTangentShift" } };
@@ -200,7 +201,7 @@ namespace cs::render
 		&kTruePBRRecordTableSlot, &kTruePBRGlintNoiseSlot, &kTruePBRDecalDrawSlot, &kTruePBRForwardDrawSlot,
 		&kTruePBRForwardTexturesSlot, &kGBufferViewSlot, &kGBufferEnvironmentSlot, &kIblSHSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot,
-		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot, &kGrassWindSlot
+		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot, &kGrassWindSlot, &kEffectOutputSlot
 	};
 
 	// Position in kSlotTable; kSlotTable.size() for an unlisted block.

@@ -106,6 +106,7 @@ add_requires("vcpkg::directx-headers")
 add_requires("vcpkg::directxmath")
 add_requires("vcpkg::directxtex")
 add_requires("vcpkg::directxtk")
+add_requires("vcpkg::effects11")
 add_requires("vcpkg::magic-enum")
 add_requires("vcpkg::nlohmann-json")
 add_requires("vcpkg::tomlplusplus")
@@ -285,6 +286,7 @@ target(plugin_name, function()
         "vcpkg::directxmath",
         "vcpkg::directxtex",
         "vcpkg::directxtk",
+        "vcpkg::effects11",
         "vcpkg::magic-enum",
         "vcpkg::nlohmann-json",
         "vcpkg::tomlplusplus"
@@ -371,6 +373,17 @@ target("FeatureConfigTests", function()
     end
     add_packages("spdlog", "vcpkg::nlohmann-json", "vcpkg::tomlplusplus")
     add_tests("FeatureConfig")
+end)
+
+target("Effects11Tests", function()
+    set_kind("binary")
+    set_default(false)
+    set_group("unit")
+    add_files("tests/Effects11Tests.cpp", "features/Effects11/src/Effect.cpp")
+    add_includedirs("features/Effects11/src")
+    add_packages("vcpkg::effects11", "vcpkg::directxtex")
+    add_syslinks("d3d11", "d3dcompiler", "dxguid", "ole32")
+    add_tests("Effects11")
 end)
 
 target("AgilityBootstrapTests", function()
