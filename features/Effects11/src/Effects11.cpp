@@ -53,6 +53,7 @@ namespace cs::features
 
 		void Prepass() override
 		{
+			_unfilteredOutput = nullptr;
 			if (!IsEnabled())
 				_manager.ReleaseOutput();
 			if (_reload.exchange(false) || _postRequested != _live.Get().EnablePostPassShader)
@@ -70,6 +71,7 @@ namespace cs::features
 			if (const ui::Section section{ "effects11-file", "Cinematic effect" }; section) {
 				field(&effects11::Settings::UseOriginalPostProcessing);
 				field(&effects11::Settings::EnablePostPassShader);
+				field(&effects11::Settings::UseOriginalColorFilter);
 				dmui::ui::TextWrapped(_status.load());
 				if (dmui::ui::Button("Reload effects"))
 					_reload = true;
@@ -126,20 +128,62 @@ namespace cs::features
 			// Clear the persistent binding on every path, including a disabled feature.
 			ID3D11ShaderResourceView* output = nullptr;
 			engine::BindInjectionShaderResources(a_context, slot.first, 1, &output);
+			if (a_context != engine::GetImmediateContext())
+				return;
+
+			const bool isLut = engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kImageSpace, "LUT");
+			if (!isLut)
+				_unfilteredOutput = nullptr;
 			const auto frame = render::GetFrameState();
-			if (!IsEnabled() || !IsInjectionOperational() || !_loaded || frame.mainOrLoading || a_context != engine::GetImmediateContext())
+			if (!IsEnabled() || !IsInjectionOperational() || !_loaded || frame.mainOrLoading)
 				return;
 			if (render::TemporalPipeline::Get().IsHdrContainerActive() && !render::IsSharedDataReady())
 				return;
-			output = _manager.ExecuteEffects(a_context, REX::FModule::IsRuntimeOG(), render::GetRenderResolution().Scaled(), _live.Get(), frame.engineFrame);
-			if (output)
+
+			// Refraction writes the cinematic result back to kMain before gamma reads it.
+			// Check both ends of that route. A state flush can bind the same draw twice.
+			const auto& settings = _live.Get();
+			const auto skipFilter = [&](UINT a_sceneSlot) {
+				if (settings.UseOriginalColorFilter || render::IsAnyMenuOpen({ render::TrackedMenu::kPipboy }))
+					return false;
+				winrt::com_ptr<ID3D11ShaderResourceView> source;
+				winrt::com_ptr<ID3D11RenderTargetView> target;
+				a_context->PSGetShaderResources(a_sceneSlot, 1, source.put());
+				a_context->OMGetRenderTargets(1, target.put(), nullptr);
+				if (!source || !target)
+					return false;
+				winrt::com_ptr<ID3D11Resource> input, destination;
+				source->GetResource(input.put());
+				target->GetResource(destination.put());
+				using RT = RE::BSGraphics::RenderTargetID;
+				return input.get() == engine::GetRenderTargetTexture(RT::kMain) &&
+				       destination.get() == engine::GetRenderTargetTexture(RT::kMainCopy);
+			};
+
+			if (isLut) {
+				if (_unfilteredOutput && _unfilteredFrame == frame.engineFrame && skipFilter(0)) {
+					output = _unfilteredOutput.get();
+					engine::BindInjectionShaderResources(a_context, slot.first, 1, &output);
+				}
+				return;
+			}
+
+			output = _manager.ExecuteEffects(a_context, REX::FModule::IsRuntimeOG(), render::GetRenderResolution().Scaled(), settings, frame.engineFrame);
+			if (output) {
 				engine::BindInjectionShaderResources(a_context, slot.first, 1, &output);
+				if (skipFilter(REX::FModule::IsRuntimeOG() ? 1 : 0)) {
+					_unfilteredOutput.copy_from(output);
+					_unfilteredFrame = frame.engineFrame;
+				}
+			}
 		}
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
 		settings::LiveSettings<effects11::kSchema> _live;
 		effects11::EffectManager _manager;
+		winrt::com_ptr<ID3D11ShaderResourceView> _unfilteredOutput;
+		std::uint32_t _unfilteredFrame = 0;
 		std::atomic<const char*> _status{ "No effect loaded." };
 		std::atomic<bool> _reload{};
 		bool _loaded = false;

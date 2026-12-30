@@ -103,7 +103,7 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
   Volumetric Lighting off. Open: turn the GFSDK sun godrays off or dim them while Physical Sky runs.
 - **Shadow receivers.** Water has no refraction sun term and takes shadows on its sun specular only; particles
   draw through Effect PARTICLES, so upstream's particle shadow consumer needs an FO4 sun term (extension).
-- **Effects11.** The [effect host](authoring/Effects11.md) reads the cinematic blend inputs and supports one SDR post-pass. Manual color correction runs before the selected technique. If the requested original technique is absent, the game draws the frame.
+- **Effects11.** The [effect host](authoring/Effects11.md) reads the cinematic blend inputs and supports one SDR post-pass. Manual color correction runs before the selected technique. If the requested original technique is absent, the game draws the frame. The game's color filter stays on by default.
 
 ## Port order
 

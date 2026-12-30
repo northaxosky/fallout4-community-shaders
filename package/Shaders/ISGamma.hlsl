@@ -41,6 +41,18 @@ static const float LUTScale = 15.0 / 16.0;
 static const float LUTBias = 0.5 / 16.0;
 
 #	ifdef LUT
+#		if defined(FO4_EFFECTS11) && !defined(LINEARIZE)
+Texture2D<float4> EffectOutput : register(t88);
+
+// The effect has already run. Its view only marks this draw for unfiltered gamma.
+bool SkipColorFilter()
+{
+	uint width, height;
+	EffectOutput.GetDimensions(width, height);
+	return width && height;
+}
+#		endif
+
 float3 SampleLUTs(float3 encoded)
 {
 	float3 lutCoord = encoded * LUTScale + LUTBias;
@@ -59,6 +71,10 @@ float4 main(PS_INPUT input) : SV_Target0
 		// Values above 1 pass through; the LUT only grades what it can represent.
 		float3 hdrEncoded = sign(image.rgb) * pow(abs(image.rgb), GammaExponent);
 #		ifdef LUT
+#			ifdef FO4_EFFECTS11
+		if (SkipColorFilter())
+			return float4(hdrEncoded, image.a);
+#			endif
 		float3 positive = max(hdrEncoded, 0.0);
 		float radius = max(1.0, max(positive.x, max(positive.y, positive.z)));
 		return float4(SampleLUTs(positive / radius) * radius, image.a);
@@ -69,6 +85,10 @@ float4 main(PS_INPUT input) : SV_Target0
 #	endif
 	float3 encoded = pow(image.rgb, GammaExponent);
 #	ifdef LUT
+#		if defined(FO4_EFFECTS11) && !defined(LINEARIZE)
+	if (SkipColorFilter())
+		return float4(encoded, image.a);
+#		endif
 	return float4(SampleLUTs(encoded), image.a);
 #	else
 	return float4(encoded, image.a);

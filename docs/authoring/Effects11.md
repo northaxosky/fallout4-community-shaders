@@ -47,7 +47,14 @@ files together. An invalid edit keeps the previous pair.
 
 Use a single technique with one pixel pass. `TextureColor` and `TextureOriginal` both refer to
 the first pass's display-encoded RGB10A2 output. Read either or both. Return display-encoded RGB
-in [0, 1]. Leave gamma and the colour filter to the game.
+in [0, 1]. Leave gamma to the game.
+
+## Game color filter
+
+Leave `UseOriginalColorFilter` on to apply the game's color lookup table. Turn it off if your
+effect already grades the image. The effect and the game's gamma pass must both read `kMain`
+and write `kMainCopy` in the same frame. Gamma and alpha stay intact. Other targets, a fallback
+to the game curve or an open Pip-Boy keep the game filter.
 
 ## Color correction
 
