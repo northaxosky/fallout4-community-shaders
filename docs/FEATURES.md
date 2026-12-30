@@ -71,7 +71,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [Skylighting](deviations/Skylighting.md) | Port | Probe capture/update, visibility consumers, shadow-visibility lobes | N/A: map-menu b6 zeroing | Pt | H | S | High |
 | [Sky Sync](deviations/SkySync.md) | Port | Alternate sun path, moon casting*, dawn/dusk + godray dimming, celestial transitions, sky north override | N/A: Skyrim compat checks | Pt | M | M | Med |
 | [Subsurface Scattering](deviations/SubsurfaceScattering.md) | Mixed | Separable and Burley on native class-5 skin, per-draw Human/Base profile, character light | — | Pt | H | M | Med |
-| [Terrain Blending](deviations/TerrainBlending.md) | Port | Deferred landscape replay, depth-ramp alpha blend into the G-buffer, offset Z-prepass for near terrain | Pending: no-blend mesh flag | Pt | H | L | Med |
+| [Terrain Blending](deviations/TerrainBlending.md) | Port | Deferred landscape replay, depth-ramp alpha blend into the G-buffer, offset Z-prepass for near terrain | — | Pt | H | L | Med |
 | Terrain Helper | N/A | — | N/A: Extended Materials terrain POM reads `_s` alpha height | — | L | — | High |
 | [Terrain Shadows](deviations/TerrainShadows.md) | Port | Height-field producer, world receivers, time/transition events, secondary/remaining receivers, diagnostics | — | Pt | H | L | High |
 | [Terrain Variation](deviations/TerrainVariation.md) | Port | Landscape stochastic sampling, landscape-textured meshes, height/PBR coherence | — | Pt | H | M | High |
