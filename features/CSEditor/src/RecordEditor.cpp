@@ -6,6 +6,7 @@
 #include "World/EditorIDs.h"
 #include "World/Forms/FormEdits.h"
 #include "World/Location.h"
+#include "World/Sky.h"
 
 #include "RE/B/BGSLightingTemplate.h"
 #include "RE/S/Sky.h"
@@ -59,8 +60,8 @@ namespace cs::features::cs_editor
 			Target{ "current-weather", "Current Weather", &forms::Weathers, &CurrentWeather },
 			Target{ "weather", "Any Weather", &forms::Weathers },
 			Target{ "current-cell", "Current Cell", &forms::Cells, &CurrentCell },
-			Target{ "cell-template", "Lighting Template of the Current Cell", &forms::LightingTemplates, &CurrentCellTemplate },
-			Target{ "room-template", "Lighting Template of the Current Room", &forms::LightingTemplates, &CurrentRoomTemplate },
+			Target{ "cell-template", "Current Cell Template", &forms::LightingTemplates, &CurrentCellTemplate },
+			Target{ "room-template", "Current Room Template", &forms::LightingTemplates, &CurrentRoomTemplate },
 			Target{ "template", "Any Lighting Template", &forms::LightingTemplates },
 			Target{ "effect", "Visual Effect", &forms::VisualEffects },
 			Target{ "precipitation", "Precipitation", &forms::Precipitation }
@@ -146,9 +147,14 @@ namespace cs::features::cs_editor
 			auto* form = target.current();
 			if (form)
 				dmui::ui::Text("Editing: %s", engine::DescribeForm(form).c_str());
-			// FO4: a room's own template replaces the lighting of its cell.
-			if (const auto* room = CurrentRoomTemplate(); room && form && form != room && target.type != &forms::Weathers)
-				dmui::ui::TextDisabled("This room has its own lighting template, so edits here show only in other rooms.");
+			if (form && target.type != &forms::Weathers) {
+				// FO4: some interiors take their lighting from the weather.
+				if (engine::IsFullSky())
+					dmui::ui::TextDisabled("The weather lights this cell, so edits here do not show. Edit the current weather.");
+				// FO4: a room's own template replaces the lighting of its cell.
+				else if (const auto* room = CurrentRoomTemplate(); room && form != room)
+					dmui::ui::TextDisabled("This room has its own template, so edits here show only in other rooms.");
+			}
 			return form;
 		}
 		auto& picked = _picked[_target];
@@ -252,6 +258,6 @@ namespace cs::features::cs_editor
 		if (record)
 			DrawRecord(type, *record, *form, a_edits);
 		else
-			dmui::ui::TextDisabled("Nothing to edit here. Weathers are outdoors, cells and their templates indoors.");
+			dmui::ui::TextDisabled("The game uses no such record here.");
 	}
 }

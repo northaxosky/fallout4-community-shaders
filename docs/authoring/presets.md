@@ -27,7 +27,7 @@ ambient_z_neg = "#2B2F33"
   sunset, late sunset.
 - A link to another record is a key such as `precipitation = "0x1f2a3~fallout4.esm"`. `""` means none.
 - An interior room can have its own lighting template, which replaces the lighting of its cell. Edit it as
-  "Lighting Template of the Current Room".
+  "Current Room Template". An interior with sky lighting takes its lighting from the weather.
 - Rows that the file leaves out keep the value of a lower preset or of the record. `__enabled = false`
   keeps an entry without applying it.
 - The player's own edit of a row wins over the preset.

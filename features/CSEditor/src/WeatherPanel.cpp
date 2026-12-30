@@ -458,6 +458,11 @@ namespace cs::features::cs_editor
 		dmui::ui::EndTable();
 	}
 
+	void WeatherPanel::DrawCurrentInformation(const RE::Sky& a_sky)
+	{
+		DisplayWeatherInfo(a_sky.currentWeather, a_sky.currentWeatherPct, a_sky);
+	}
+
 	RE::TESWeather* WeatherPanel::GetTargetWeather(const RE::Sky& a_sky) const
 	{
 		return _selected ? _selected : a_sky.currentWeather;

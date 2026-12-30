@@ -19,7 +19,7 @@
 | Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
 | Divergence | Weather, cell, lighting template and visual effect widgets in their own windows, one JSON file per record | One Records page in the CS Editor; only the edited rows are saved, in `[features.CSEditor.<type>."0xID~Plugin"]` | Presets, undo and Reset work on them like on every setting |
 | Forced | Ambient color, ambient specular color and fresnel power | Not offered; the six ambient directions are | No FO4 shader reads them |
-| Extension | Cell and lighting template widgets | Also the lighting template of the current room | FO4 rooms can replace the lighting of their cell |
+| Divergence | Cell and lighting template widgets | Also the lighting template of the current room | FO4 rooms can replace the lighting of their cell. Interiors with sky lighting take the weather instead, and the page says so |
 | Forced | Weather values for 4 times of day | 8 times of day | FO4 weathers store 8 |
 | Pending | Weather parents with inherit flags | Copy from takes the values of another record once | |
 | Pending | Preset logo, cover and screenshots, search and tag filter | Not ported | |

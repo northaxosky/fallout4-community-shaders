@@ -168,7 +168,7 @@ namespace cs::features
 	{
 		if (auto* sky = DrawFullSky()) {
 			_weather.DrawStatus(*sky);
-			_weather.DrawInformation(*sky);
+			_weather.DrawCurrentInformation(*sky);
 		}
 	}
 
