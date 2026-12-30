@@ -12,8 +12,9 @@ void ENBEffectPostPass::Execute()
 	auto textureSDRTemp2 = textureManager.GetCommonTexture("TextureSDRTemp2");
 	auto scratchIt = effectTextureCache.find("TextureScratch");
 
-	if (!textureSDRTemp || !textureSDRTemp2 || scratchIt == effectTextureCache.end() || !scratchIt->second.texture) {
-		return;
+	if (!textureSDRTemp || !textureSDRTemp2 || scratchIt == effectTextureCache.end() ||
+		!scratchIt->second.texture || !scratchIt->second.rtv || !scratchIt->second.srv) {
+		return RejectPass();
 	}
 
 	auto& textureScratch = scratchIt->second;

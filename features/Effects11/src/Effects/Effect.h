@@ -44,6 +44,7 @@ public:
 
 	virtual void Execute() = 0;
 	bool ExecuteChecked();
+	bool ChangesRenderState() const { return changesRenderState; }
 	virtual void UpdateEffectVariables() {}
 
 	// Virtual texture creation function for derived classes to override
@@ -320,7 +321,6 @@ public:
 	bool SetVectorVariable(const std::string& variableName, const void* data, uint32_t size);
 
 	void UpdateExternBindings();
-	bool RenderPasses(ID3DX11EffectTechnique* technique, const TextureManager::Texture& output, uint32_t passOffset = 0, const TechniqueInfo* info = nullptr);
 
 	// UI annotation helpers (public for ENBExtender access)
 	std::string GetUIAnnotation(ID3DX11EffectVariable* variable, const std::string& annotationName);
@@ -333,7 +333,13 @@ public:
 
 	virtual bool IsTechniqueEnabled(TechniqueInfo&) { return true; }
 
+protected:
+	// An unavailable required target must leave the entire frame to the game.
+	void RejectPass() noexcept { passFailed = true; }
+
 private:
+	struct PassSequence;
+	bool RenderPasses(PassSequence& a_sequence, ID3DX11EffectTechnique* technique, const TextureManager::Texture& output, uint32_t passOffset = 0, const TechniqueInfo* info = nullptr);
 	bool LoadFXFile();
 	/** @brief Builds variable, texture, technique and UI state from the created effect. */
 	void ReflectCompiledEffect();
@@ -349,7 +355,10 @@ private:
 		bool needsPrevious;
 	};
 	std::unordered_map<ID3DX11EffectTechnique*, PassCheck> passChecks;
+	std::unordered_set<ID3DX11EffectPass*> secondColor;
 	bool usesBlendState = false;
+	bool changesRenderState = false;
+	bool usesInheritance = false;
 	bool passFailed = false;
 
 	void EnumerateAllVariables();

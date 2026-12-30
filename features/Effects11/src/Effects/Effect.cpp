@@ -30,16 +30,29 @@ namespace
 {
 	auto* L = cs::log::Get("cs.feature.effects11");
 
-	// Missing assignments inherit the previous pass. Explicit nulls clear the stage.
-	const char* CheckPassOutput(ID3DX11EffectPass* a_pass, bool& a_inherits, bool& a_usesBlendState)
+	// An FX pass can explicitly clear an unused stage on the fullscreen context.
+	template <class T>
+	bool ClearsStage(ID3DX11EffectPass* a_pass, auto a_describe, auto a_get)
 	{
-		D3DX11_STATE_BLOCK_MASK mask{};
+		D3DX11_PASS_SHADER_DESC desc{};
+		winrt::com_ptr<T> shader;
+		return SUCCEEDED((a_pass->*a_describe)(&desc)) && desc.pShaderVariable &&
+		       SUCCEEDED((desc.pShaderVariable->*a_get)(desc.ShaderIndex, shader.put())) && !shader;
+	}
+
+	// Missing assignments inherit the previous pass. Explicit nulls clear the stage.
+	const char* CheckPassOutput(ID3DX11EffectPass* a_pass, bool& a_inherits, bool& a_secondColor, D3DX11_STATE_BLOCK_MASK& mask)
+	{
 		if (!a_pass || !a_pass->IsValid() || FAILED(a_pass->ComputeStateBlockMask(&mask)))
 			return "Cannot reflect the pass.";
-		if (mask.GS || mask.HS || mask.DS || mask.CS)
-			return "Only vertex and pixel shader assignments are supported.";
+		using Pass = ID3DX11EffectPass;
+		using Shader = ID3DX11EffectShaderVariable;
+		if ((mask.GS && !ClearsStage<ID3D11GeometryShader>(a_pass, &Pass::GetGeometryShaderDesc, &Shader::GetGeometryShader)) ||
+			(mask.HS && !ClearsStage<ID3D11HullShader>(a_pass, &Pass::GetHullShaderDesc, &Shader::GetHullShader)) ||
+			(mask.DS && !ClearsStage<ID3D11DomainShader>(a_pass, &Pass::GetDomainShaderDesc, &Shader::GetDomainShader)) ||
+			(mask.CS && !ClearsStage<ID3D11ComputeShader>(a_pass, &Pass::GetComputeShaderDesc, &Shader::GetComputeShader)))
+			return "Fullscreen passes support vertex and pixel shaders only.";
 		if (mask.OMBlendState) {
-			a_usesBlendState = true;
 			D3DX11_PASS_DESC desc{};
 			if (FAILED(a_pass->GetDesc(&desc)) || !(desc.SampleMask & 1))
 				return "The sample mask blocks the single-sample output.";
@@ -61,13 +74,29 @@ namespace
 			FAILED(pixel.pShaderVariable->GetShaderDesc(pixel.ShaderIndex, &shader)) || !shader.pBytecode)
 			return "Missing pixel shader.";
 
+		bool writesColor = false;
 		for (UINT index = 0; index < shader.NumOutputSignatureEntries; ++index) {
 			D3D11_SIGNATURE_PARAMETER_DESC output{};
-			if (SUCCEEDED(pixel.pShaderVariable->GetOutputSignatureElementDesc(pixel.ShaderIndex, index, &output)) &&
-				output.SystemValueType == D3D_NAME_TARGET && output.SemanticIndex == 0 && output.Mask)
-				return nullptr;
+			if (FAILED(pixel.pShaderVariable->GetOutputSignatureElementDesc(pixel.ShaderIndex, index, &output)))
+				return "Cannot reflect the pixel shader output.";
+			if (output.SystemValueType != D3D_NAME_TARGET || !output.Mask)
+				continue;
+			if (output.SemanticIndex > 1)
+				return "The pass requires another render target.";
+			writesColor |= output.SemanticIndex == 0;
+			a_secondColor |= output.SemanticIndex == 1;
 		}
-		return "The pixel shader does not write SV_Target0.";
+		return writesColor ? nullptr : "The pixel shader does not write SV_Target0.";
+	}
+
+	bool UsesSecondColor(const D3D11_RENDER_TARGET_BLEND_DESC& a_desc)
+	{
+		const auto second = [](D3D11_BLEND factor) {
+			return factor == D3D11_BLEND_SRC1_COLOR || factor == D3D11_BLEND_INV_SRC1_COLOR ||
+			       factor == D3D11_BLEND_SRC1_ALPHA || factor == D3D11_BLEND_INV_SRC1_ALPHA;
+		};
+		return a_desc.BlendEnable && (second(a_desc.SrcBlend) || second(a_desc.DestBlend) ||
+										 second(a_desc.SrcBlendAlpha) || second(a_desc.DestBlendAlpha));
 	}
 
 	// A malformed selection keeps the shader default. Win32 profile reads
@@ -780,6 +809,55 @@ bool Effect::ExecuteChecked()
 	return !passFailed;
 }
 
+// FX11 updates resources and constants only for stages assigned by Apply.
+// When a pass inherits a shader, refresh its bindings with the new inputs.
+// Keep the last writer of each state in draw order so an older blend or
+// rasterizer setting cannot overwrite a newer one. No draws are repeated.
+struct Effect::PassSequence
+{
+	struct Assignment
+	{
+		ID3DX11EffectPass* pass;
+		unsigned states;
+	};
+	Assignment active[5]{};
+	size_t count = 0;
+	ID3D11InputLayout* layout = nullptr;
+	ID3DX11EffectPass* pixel = nullptr;
+
+	bool Apply(ID3D11DeviceContext* a_context, ID3DX11EffectPass* a_pass, ID3D11InputLayout* a_layout, bool a_track)
+	{
+		if (a_track) {
+			D3DX11_STATE_BLOCK_MASK mask{};
+			if (FAILED(a_pass->ComputeStateBlockMask(&mask)))
+				return false;
+			const unsigned writes = (mask.VS ? 1u : 0u) | (mask.PS ? 2u : 0u) | (mask.OMBlendState ? 4u : 0u) |
+			                        (mask.OMDepthStencilState ? 8u : 0u) | (mask.RSRasterizerState ? 16u : 0u);
+			size_t kept = 0;
+			for (size_t i = 0; i < count; ++i) {
+				const auto states = active[i].states & ~writes;
+				if (!states)
+					continue;
+				auto* previous = active[i].pass;
+				if ((!mask.VS || !mask.PS) && FAILED(previous->Apply(0, a_context)))
+					return false;
+				active[kept++] = { previous, states };
+			}
+			if (writes)
+				active[kept++] = { a_pass, writes };
+			count = kept;
+			if (mask.VS)
+				layout = a_layout;
+			if (mask.PS)
+				pixel = a_pass;
+		} else {
+			layout = a_layout;
+			pixel = a_pass;
+		}
+		return SUCCEEDED(a_pass->Apply(0, a_context));
+	}
+};
+
 Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::string& a_baseTechniqueName, ID3D11ShaderResourceView* a_input, TextureManager::Texture& a_output, TextureManager::Texture& a_temp)
 {
 	if (!IsCompiled() || !effect)
@@ -799,6 +877,7 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 	auto* cachedVar = HasCustomTexture("TextureColor") ? nullptr : GetCachedVariable("TextureColor");
 	auto sourceTexture = cachedVar ? cachedVar->AsShaderResource() : nullptr;
 
+	PassSequence bindings;
 	uint32_t passOffset = 0;
 	bool wroteChain = false;
 	bool targetInOutput = false;
@@ -825,7 +904,7 @@ Effect::TechniqueSequenceResult Effect::ExecuteTechniqueSequence(const std::stri
 			sourceTexture->SetResource(source);
 		}
 
-		const bool rendered = RenderPasses(techniqueInfo.technique.get(), *target, passOffset, &techniqueInfo);
+		const bool rendered = RenderPasses(bindings, techniqueInfo.technique.get(), *target, passOffset, &techniqueInfo);
 		passOffset += techniqueInfo.passCount;
 		if (!rendered) {
 			passFailed = true;
@@ -864,7 +943,8 @@ bool Effect::ExecuteTechnique(const std::string& techniqueName, TextureManager::
 	auto* technique = GetEnabledHelper(techniqueName);
 	if (!technique)
 		return false;
-	if (RenderPasses(technique, output))
+	PassSequence bindings;
+	if (RenderPasses(bindings, technique, output))
 		return true;
 	passFailed = true;
 	return false;
@@ -1035,15 +1115,7 @@ void Effect::LoadTechniques()
 				info.renderTargetName.clear();
 			}
 			info.passCount = techDesc.Passes;
-			if (!info.renderTargetName.empty() && variables.contains(info.renderTargetName)) {
-				for (UINT p = 0; p < info.passCount; ++p) {
-					if (!PassReadsResource(technique->GetPassByIndex(p), info.renderTargetName.c_str()))
-						continue;
-					if (info.readsTarget.empty())
-						info.readsTarget.resize(info.passCount);
-					info.readsTarget[p] = true;
-				}
-			}
+			const bool namedInput = !info.renderTargetName.empty() && variables.contains(info.renderTargetName);
 
 			for (int bi = 0; bi < 16; ++bi) {
 				std::string bindVal = GetTechniqueAnnotation(technique, "UIBinding" + std::to_string(bi));
@@ -1056,14 +1128,27 @@ void Effect::LoadTechniques()
 
 			// Cache failures at reflection time. Only active techniques need to draw.
 			for (UINT p = 0; p < info.passCount; ++p) {
-				bool inherits = false;
-				const auto reason = CheckPassOutput(technique->GetPassByIndex(p), inherits, usesBlendState);
-				const bool first = inherits && p == 0;
+				bool inherits = false, dual = false;
+				D3DX11_STATE_BLOCK_MASK mask{};
+				auto* pass = technique->GetPassByIndex(p);
+				const auto reason = CheckPassOutput(pass, inherits, dual, mask);
+				if (dual)
+					secondColor.insert(pass);
+				usesBlendState |= mask.OMBlendState != 0 || dual;
+				changesRenderState |= mask.OMBlendState || mask.OMDepthStencilState || mask.RSRasterizerState;
+				usesInheritance |= inherits;
+				// A binding can skip the preceding technique, changing the inherited shader.
+				if (namedInput && (inherits || PassReadsResource(technique->GetPassByIndex(p), info.renderTargetName.c_str()))) {
+					if (info.readsTarget.empty())
+						info.readsTarget.resize(info.passCount);
+					info.readsTarget[p] = true;
+				}
+				const bool first = (inherits || (dual && !mask.OMBlendState)) && p == 0;
 				if (!reason && !first)
 					continue;
 				const bool needsPrevious = !reason;
 				auto message = std::format("{} technique {} pass {}. {}", GetName(), techDesc.Name ? techDesc.Name : key, p,
-					reason ? reason : "No earlier pass supplied the inherited shader.");
+					reason ? reason : "No earlier pass supplied the inherited shader or blend state.");
 				passChecks.insert_or_assign(technique, PassCheck{ std::move(message), needsPrevious });
 				if (reason)
 					break;
@@ -1512,7 +1597,10 @@ void Effect::ClearVariableCache()
 	rtvDimensionCache.clear();
 	positionLayoutCache.clear();
 	passChecks.clear();
+	secondColor.clear();
 	usesBlendState = false;
+	changesRenderState = false;
+	usesInheritance = false;
 }
 
 bool Effect::SetShaderResourceVariable(const std::string& variableName, ID3D11ShaderResourceView* resource)
@@ -1636,7 +1724,7 @@ const char* Effect::PassError(ID3DX11EffectTechnique* a_technique, bool a_hasPre
 	return nullptr;
 }
 
-bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManager::Texture& output, uint32_t passOffset, const TechniqueInfo* info)
+bool Effect::RenderPasses(PassSequence& a_sequence, ID3DX11EffectTechnique* technique, const TextureManager::Texture& output, uint32_t passOffset, const TechniqueInfo* info)
 {
 	auto* outputRTV = output.rtv.get();
 	if (!technique || !outputRTV || !effect)
@@ -1692,6 +1780,12 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 	viewport.Height = static_cast<float>(outputHeight);
 	viewport.MaxDepth = 1.0f;
 	context->RSSetViewports(1, &viewport);
+	// The isolated context starts with an empty scissor. A preset rasterizer
+	// can enable it, including on a differently sized follow-up target.
+	if (changesRenderState) {
+		const D3D11_RECT rect{ 0, 0, static_cast<LONG>(outputWidth), static_cast<LONG>(outputHeight) };
+		context->RSSetScissorRects(1, &rect);
+	}
 
 	// FO4: stock REACTOR's quad vertex shaders take SV_POSITION as their input, which the shared POSITION layout cannot feed. Such a
 	// pass gets the same quad under that semantic, and the shared layout is put back afterwards.
@@ -1725,7 +1819,7 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 		layouts = positionLayoutCache.emplace(technique, std::move(pending)).first;
 	}
 	const auto& positionLayouts = layouts->second;
-	const bool swapLayout = std::any_of(positionLayouts.begin(), positionLayouts.end(), [](const auto& a_layout) { return a_layout != nullptr; });
+	const bool swapLayout = a_sequence.layout || std::any_of(positionLayouts.begin(), positionLayouts.end(), [](const auto& a_layout) { return a_layout != nullptr; });
 	winrt::com_ptr<ID3D11InputLayout> sharedLayout;
 	if (swapLayout)
 		context->IAGetInputLayout(sharedLayout.put());
@@ -1767,7 +1861,7 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 			if (snapshot)
 				alias->SetResource(original.get());
 		} };
-		if (FAILED(pass->Apply(0, context)))
+		if (!a_sequence.Apply(context, pass, positionLayouts[p].get(), usesInheritance))
 			return false;
 		// FX11 exposes the sample mask in the pass desc, but only the applied
 		// blend state tells us whether RTV 0 accepts any colour writes.
@@ -1777,15 +1871,19 @@ bool Effect::RenderPasses(ID3DX11EffectTechnique* technique, const TextureManage
 			context->OMGetBlendState(blend.put(), nullptr, &samples);
 			if (!(samples & 1))
 				return false;
+			// SV_Target1 is legal on a single RTV only as a second blend source.
+			const bool dual = !secondColor.empty() && secondColor.contains(a_sequence.pixel);
 			if (blend) {
 				D3D11_BLEND_DESC desc{};
 				blend->GetDesc(&desc);
-				if (!desc.RenderTarget[0].RenderTargetWriteMask)
+				if (!desc.RenderTarget[0].RenderTargetWriteMask || dual != UsesSecondColor(desc.RenderTarget[0]))
 					return false;
+			} else if (dual) {
+				return false;
 			}
 		}
 		if (swapLayout)
-			context->IASetInputLayout(positionLayouts[p] ? positionLayouts[p].get() : sharedLayout.get());
+			context->IASetInputLayout(a_sequence.layout ? a_sequence.layout : sharedLayout.get());
 		context->Draw(4, 0);
 	}
 	return true;
