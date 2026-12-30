@@ -914,12 +914,7 @@ namespace cs::render
 
 	void TemporalPipeline::OnDataLoaded()
 	{
-		std::scoped_lock lock(_impl->mutex);
-		const auto& request = _impl->topology.Request();
-		if (request &&
-			(request->upscalingEligible || request->frameGenerationEligible)) {
-			_impl->renderer.InitializeTemporalState();
-		}
+		_impl->renderer.DisableEngineTAA();
 	}
 
 	void TemporalPipeline::OnPreCreateDeviceAndSwapChain(DXGI_SWAP_CHAIN_DESC* a_desc)

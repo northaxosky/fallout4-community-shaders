@@ -94,9 +94,12 @@ namespace cs::render
 		L->info("Installed hooks");
 	}
 
-	void TemporalRenderer::InitializeTemporalState()
+	void TemporalRenderer::DisableEngineTAA()
 	{
-		SetTemporalEnabled(false);
+		// With only Frame Generation loaded, the engine owns its TAA flag.
+		if (_superResolutionEligible) {
+			SetTemporalEnabled(false);
+		}
 	}
 
 	void TemporalRenderer::BSShaderRenderTargets_Create::thunk(void* a_this)
@@ -189,6 +192,7 @@ namespace cs::render
 
 		GuardedThunkBody("Upscaling ConfigureUpscaling", [&] {
 			if (!upscaling->IsDrivingFrameState()) {
+				upscaling->AdoptEngineJitter(*a_state);
 				return;
 			}
 			upscaling->ConfigureUpscaling();
@@ -264,8 +268,8 @@ namespace cs::render
 			}
 		});
 
-		GuardedThunkBody("Upscaling Render_UI temporal cleanup", [] {
-			SetTemporalEnabled(false);
+		GuardedThunkBody("Upscaling Render_UI temporal cleanup", [&] {
+			DisableEngineTAA();
 		});
 
 		// Main_UpdateDynamicResolution republishes the scale on the next world frame.

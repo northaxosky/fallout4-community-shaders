@@ -102,7 +102,7 @@ namespace cs::render
 		// Captures the selected view when it is one of a_stage's resources.
 		void CaptureFrameGenerationDebugSnapshot(std::initializer_list<FrameGenerationDebugResource> a_stage);
 		void InstallTemporalHooks();
-		void InitializeTemporalState();
+		void DisableEngineTAA();
 		void ClearFrameGenerationCaptureState() noexcept;
 		void QuarantineAfterException(const char* a_where) noexcept;
 		// One record per world frame decides frame generation.
@@ -194,6 +194,7 @@ namespace cs::render
 
 		void ConfigureTAA();
 		void ConfigureUpscaling();
+		void AdoptEngineJitter(const RE::BSGraphics::State& a_state);
 
 		cs::buffer::Texture2D* reactiveMaskTexture = nullptr;
 		cs::buffer::Texture2D* transparencyCompositionMaskTexture = nullptr;

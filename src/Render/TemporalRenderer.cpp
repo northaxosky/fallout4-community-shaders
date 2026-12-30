@@ -145,6 +145,12 @@ namespace cs::render
 		return result.result;
 	}
 
+	void TemporalRenderer::AdoptEngineJitter(const RE::BSGraphics::State& a_state)
+	{
+		jitter.x = -a_state.offsetX * static_cast<float>(a_state.screenWidth) / 2.0f;
+		jitter.y = a_state.offsetY * static_cast<float>(a_state.screenHeight) / 2.0f;
+	}
+
 	void TemporalRenderer::ConfigureUpscaling()
 	{
 		auto* state = cs::engine::GetGraphicsState();
@@ -173,8 +179,7 @@ namespace cs::render
 				static_cast<std::int32_t>(state->frameCount),
 				phaseCount);
 		} else {
-			jitter.x = -state->offsetX * screenSize.x / 2.0f;
-			jitter.y = state->offsetY * screenSize.y / 2.0f;
+			AdoptEngineJitter(*state);
 		}
 
 		// Ratios, jitter, and proxies are published after the native dynamic-resolution update.
