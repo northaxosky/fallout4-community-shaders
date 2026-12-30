@@ -9,6 +9,7 @@
 #include <DearModdingUI/Client.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -44,6 +45,8 @@ namespace cs
 		void ReleaseDebugImages() noexcept;
 
 		static void ToggleCustomShaders();
+		// Opens a path in the shell; a failure shows a toast.
+		static void OpenPath(const std::filesystem::path& a_path, DMUI_ExternalTargetKind a_kind);
 		static void ShowToast(
 			std::string a_text,
 			double a_durationSec = 3.0,

@@ -13,7 +13,6 @@
 #include <memory>
 #include <system_error>
 
-#include "Host/HostClient.h"
 #include "Log.h"
 #include "Menu/Menu.h"
 #include "Menu/Section.h"
@@ -77,19 +76,6 @@ namespace cs::features
 			case RenderDoc::CaptureTarget::kEngineD3D11:
 			default:
 				return "Engine D3D11";
-			}
-		}
-
-		// FO4: the host owns native external opening, including failure reporting.
-		void OpenCaptureLocation(const std::filesystem::path& a_path, DMUI_ExternalTargetKind a_kind)
-		{
-			const auto utf8 = util::PathToUtf8(std::filesystem::absolute(a_path));
-			auto& client = host::HostClient::Get().Client();
-			std::uint32_t nativeError{};
-			if (!client.OpenExternal({ .targetKind = a_kind, .target = utf8.c_str() }, &nativeError)) {
-				L->warn("Failed to open '{}': {} (native error {})",
-					utf8, DMUI_ResultToString(client.LastResult()), nativeError);
-				cs::Menu::ShowToast("Could not open the capture location; see log.", 4.0, DMUI_STATUS_SEVERITY_ERROR, "RenderDoc");
 			}
 		}
 
@@ -694,7 +680,7 @@ namespace cs::features
 		if (const ui::Section section{ "renderdoc-captures", "Captures" }; section) {
 			try {
 				if (dmui::ui::Button("Open Capture Directory"))
-					OpenCaptureLocation(_resolvedCaptureFolder, DMUI_EXTERNAL_TARGET_DIRECTORY);
+					Menu::OpenPath(_resolvedCaptureFolder, DMUI_EXTERNAL_TARGET_DIRECTORY);
 				dmui::ui::SameLine();
 				if (dmui::ui::Button("Copy Directory Path"))
 					dmui::ui::SetClipboardText(_resolvedCaptureFolderUtf8.c_str());
@@ -753,7 +739,7 @@ namespace cs::features
 			dmui::ui::TableNextRow();
 			(void)dmui::ui::TableSetColumnIndex(0);
 			if (dmui::ui::Button(filename.c_str()))
-				OpenCaptureLocation(file.path, DMUI_EXTERNAL_TARGET_VIRTUAL_FILE);
+				Menu::OpenPath(file.path, DMUI_EXTERNAL_TARGET_VIRTUAL_FILE);
 			ui::Tooltip(path.c_str());
 			if (!file.deletionError.empty())
 				dmui::ui::TextWrapped("Deletion failed: %s", file.deletionError.c_str());

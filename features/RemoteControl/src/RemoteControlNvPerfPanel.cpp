@@ -4,15 +4,19 @@
 #include "Features/RemoteControl/NvPerf.h"
 #include "Host/HostClient.h"
 #include "Log.h"
+#include "Menu/Menu.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "Utils/PathUtf8.h"
+#include "Utils/UI.h"
 
 #include <DearModdingUI/Client.h>
 #include <DearModdingUI/UI.h>
 
 #include <array>
 #include <cmath>
+#include <deque>
+#include <memory>
 #include <sstream>
 
 namespace cs::features::remote_control
@@ -20,6 +24,14 @@ namespace cs::features::remote_control
 	namespace
 	{
 		auto* L = cs::log::Get("cs.feature.remotecontrol");
+
+		constexpr std::size_t kMaxRecentCaptures = 8;
+
+		struct RecentCapture
+		{
+			std::shared_ptr<const NvPerf::CaptureResult> result;
+			std::chrono::steady_clock::time_point time;
+		};
 
 		// UI state only: nothing here is saved.
 		struct Panel
@@ -31,6 +43,8 @@ namespace cs::features::remote_control
 			int delayFrames = 0;
 			int nestingLevels = 1;
 			std::string requestError;
+			std::deque<RecentCapture> recent;  // newest first
+			std::uint64_t viewed = 0;
 		};
 
 		Panel g_panel;
@@ -157,6 +171,35 @@ namespace cs::features::remote_control
 			dmui::ui::TextDisabled("Every range of every sample: %s", csv.c_str());
 			if (dmui::ui::Button("Copy path"))
 				dmui::ui::SetClipboardText(csv.c_str());
+			dmui::ui::SameLine();
+			if (dmui::ui::Button("Open CSV"))
+				Menu::OpenPath(a_result.csvPath, DMUI_EXTERNAL_TARGET_VIRTUAL_FILE);
+			dmui::ui::SameLine();
+			if (dmui::ui::Button("Show in folder"))
+				Menu::OpenPath(a_result.csvPath, DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT);
+		}
+
+		// Lists the captures seen while the panel was open; returns the picked one.
+		const NvPerf::CaptureResult* DrawRecentCaptures()
+		{
+			auto& recent = g_panel.recent;
+			auto& viewed = g_panel.viewed;
+			if (auto latest = NvPerf::LatestResult(); latest && (recent.empty() || recent.front().result->id != latest->id)) {
+				viewed = latest->id;
+				recent.push_front({ std::move(latest), std::chrono::steady_clock::now() });
+				if (recent.size() > kMaxRecentCaptures)
+					recent.pop_back();
+			}
+			const NvPerf::CaptureResult* picked = nullptr;
+			for (const auto& [result, time] : recent) {
+				const auto label = std::format("Capture {}, {}: {}", result->id, Util::TimeAgoString(time),
+					result->success ? std::format("{} ranges, {} samples", result->summary.size(), result->samples) : result->error);
+				if (dmui::ui::Selectable(std::format("{}###nvperf-{}", label, result->id).c_str(), result->id == viewed))
+					viewed = result->id;
+				if (result->id == viewed)
+					picked = result.get();
+			}
+			return picked;
 		}
 	}
 
@@ -226,7 +269,7 @@ namespace cs::features::remote_control
 			Draw(panel.requestError, dmui::TextTone::kError);
 		DrawStatus(status);
 
-		if (const auto result = NvPerf::LatestResult())
+		if (const auto* result = DrawRecentCaptures())
 			DrawResult(*result);
 	}
 }

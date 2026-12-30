@@ -219,6 +219,20 @@ namespace cs
 		_debugImages.clear();
 	}
 
+	void Menu::OpenPath(const std::filesystem::path& a_path, DMUI_ExternalTargetKind a_kind)
+	{
+		std::error_code error;
+		const auto absolute = std::filesystem::absolute(a_path, error);
+		const auto target = util::PathToUtf8(error ? a_path : absolute);
+		auto& client = host::HostClient::Get().Client();
+		std::uint32_t nativeError{};
+		if (client.OpenExternal({ .targetKind = a_kind, .target = target.c_str() }, &nativeError))
+			return;
+		const auto result = DMUI_ResultToString(client.LastResult());
+		L->warn("Cannot open '{}' or its folder: {} (native error {})", target, result, nativeError);
+		ShowToast(std::format("Could not open the location: {}. See log.", result), 4.0, DMUI_STATUS_SEVERITY_ERROR);
+	}
+
 	void Menu::ShowToast(
 		std::string a_text,
 		double a_durationSec,

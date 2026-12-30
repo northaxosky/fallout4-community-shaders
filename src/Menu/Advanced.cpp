@@ -63,38 +63,6 @@ namespace
 		}
 		return options;
 	}();
-
-	void OpenFileLocation(dmui::Client& a_client, const std::filesystem::path& a_file)
-	{
-		std::error_code error;
-		const auto absolute = std::filesystem::absolute(a_file, error);
-		if (error) {
-			L->warn(
-				"Cannot make the folder action's file path absolute: {}",
-				error.message());
-			cs::Menu::ShowToast(
-				"Could not prepare the file location; see log.",
-				4.0,
-				DMUI_STATUS_SEVERITY_ERROR);
-			return;
-		}
-
-		const auto target = cs::util::PathToUtf8(absolute);
-
-		std::uint32_t nativeError{};
-		if (!a_client.OpenExternal({ .targetKind = DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT,
-									   .target = target.c_str() },
-				&nativeError)) {
-			const auto result = a_client.LastResult();
-			L->warn(
-				"Cannot open the containing folder of '{}': {} (native error {})",
-				target, DMUI_ResultToString(result), nativeError);
-			cs::Menu::ShowToast(
-				std::format("Could not open the folder: {}. See log.", DMUI_ResultToString(result)),
-				4.0,
-				DMUI_STATUS_SEVERITY_ERROR);
-		}
-	}
 }
 
 namespace cs
@@ -187,7 +155,7 @@ namespace cs
 						if (!std::filesystem::exists(identity, error) && !error) {
 							ShowToast("The shader cache is not initialized. Restart to initialize it.", 4.0);
 						} else {
-							OpenFileLocation(a_client, identity);
+							OpenPath(identity, DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT);
 						}
 					}
 					return true;
@@ -200,7 +168,7 @@ namespace cs
 		if (!DrawSectionTable(a_client, { "section-configuration", "Configuration", "advanced-configuration", "draw configuration table" }, [&] {
 				return ui::DrawRow(a_client, "open-configuration-folder", "Configuration file location", "", [&](auto&) {
 					if (dmui::ui::Button("Open")) {
-						OpenFileLocation(a_client, feature_config::kConfigPath);
+						OpenPath(feature_config::kConfigPath, DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT);
 					}
 					return true;
 				});
@@ -265,7 +233,7 @@ namespace cs
 						return true;
 					}) && ui::DrawRow(a_client, "open-log-folder", "Log file location", "", [&](auto&) {
 						if (dmui::ui::Button("Open"))
-							OpenFileLocation(a_client, util::F4SEUserDirectory() / std::format("{}.log", Plugin::NAME));
+							OpenPath(util::F4SEUserDirectory() / std::format("{}.log", Plugin::NAME), DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT);
 						return true;
 					});
 				}),

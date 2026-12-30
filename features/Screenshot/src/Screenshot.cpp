@@ -5,6 +5,7 @@
 #include "HDRDisplay.h"
 #include "Host/HostClient.h"
 #include "Log.h"
+#include "Menu/Menu.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "RE/M/Main.h"
@@ -381,11 +382,7 @@ namespace cs::features
 				const auto folder = screenshot_file::ResolveFolder(_live.Draft().screenshotPath);
 				std::error_code ec;
 				std::filesystem::create_directories(folder, ec);
-				const auto utf8 = util::PathToUtf8(folder);
-				auto& client = host::HostClient::Get().Client();
-				std::uint32_t nativeError{};
-				if (!client.OpenExternal({ .targetKind = DMUI_EXTERNAL_TARGET_DIRECTORY, .target = utf8.c_str() }, &nativeError))
-					L->warn("Failed to open '{}' (native error {})", utf8, nativeError);
+				Menu::OpenPath(folder, DMUI_EXTERNAL_TARGET_DIRECTORY);
 			}
 			field(&Settings::copyToClipboard);
 			if (HDRDisplay::GetSingleton()->IsHdrActive()) {
