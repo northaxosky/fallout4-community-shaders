@@ -80,6 +80,8 @@ namespace cs::features
 		static bool updateInstalled = false;
 		if (!engine::EnsureDetourInstalled<Sky_UpdateWeather>(updateInstalled, RE::ID::Sky::UpdateWeather, "Sky::UpdateWeather"))
 			FailLoad("CS Editor weather transition hook failed to install.");
+		if (!_window.Install())
+			FailLoad("CS Editor window failed to register its frame callback.");
 	}
 
 	void CSEditor::OnDataLoaded()
@@ -113,6 +115,7 @@ namespace cs::features
 	{
 		// The next frame still counts, until the page draws again.
 		openUntil.store(render::GetFrameState().engineFrame + 2, std::memory_order_relaxed);
+		_window.DrawButtons();
 		if (auto* editor = PickEditor()) {
 			host::HostClient::Get().DrawFeatureEditor(*editor);
 			return;
@@ -150,6 +153,12 @@ namespace cs::features
 		if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
 			_weather.DrawInformation(*sky, true);
 		_overrides.Draw(_weather.GetTargetWeather(*sky));
+	}
+
+	const host::FeatureWindow* CSEditor::GetWindow()
+	{
+		static const auto window = _window.Describe([this] { DrawSettings(); });
+		return &window;
 	}
 
 	bool CSEditor::IsOverlayActive() const

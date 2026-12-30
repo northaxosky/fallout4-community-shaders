@@ -1,4 +1,5 @@
 #include "BuildIdentity.h"
+#include "CSEditor.h"
 #include "Compat/Compat.h"
 #include "Feature.h"
 #include "Host/HostClient.h"
@@ -67,6 +68,10 @@ static void OnMessage(F4SE::MessagingInterface::Message* a_msg)
 		cs::FeatureManager::Get().OnDataLoadedAll();
 		cs::render::frame_annotations::OnDataLoaded();
 		cs::render::TemporalPipeline::Get().OnDataLoaded();
+		break;
+	case F4SE::MessagingInterface::kPreSaveGame:
+	case F4SE::MessagingInterface::kPreLoadGame:
+		cs::features::CSEditor::GetSingleton()->OnBeforeSaveOrLoad();
 		break;
 	default:
 		break;

@@ -20,7 +20,7 @@ descriptors before any page that references their stable IDs:
 - one settings page for every menu-visible registered feature that is in the feature list,
   including inactive features under Unloaded;
 - the managed Shader Compilation Overlay and feature status pages, and one page with a hotkey for each
-  `Feature::GetWindow()` (`FeatureWindow.h`), such as the Performance Overlay;
+  `Feature::GetWindow()` (`FeatureWindow.h`): the Performance Overlay and the CS Editor window;
 - the Undo, Redo and Clear Shader Cache actions;
 - frame and page-activity observers;
 - the custom shaders toggle and contextual Performance Overlay, Weather Window,
@@ -97,7 +97,9 @@ feature saves held edits of its own stores. Each saved commit is one step of
 with a "Restore defaults" field, enabled while `Feature::HasModifiedSettings()` reports a
 difference from the defaults or, where an enabled preset sets a value, from the preset. A feature with a `GetEditorTitle()` also gets a page inside the CS Editor page, picked from a
 dropdown. `DrawFeatureEditor` runs its `DrawEditor()` with that feature's own draft, A/B lock and
-quarantine, so a failure there leaves the CS Editor running. Notifications carry a title (feature or preset name, else Community Shaders).
+quarantine, so a failure there leaves the CS Editor running. The CS Editor window draws the same
+page as a focused overlay. A window with `FeatureWindow::wantsInput` gets the mouse and keyboard
+while that returns true, hides while the menu is open, and closes on Escape. Notifications carry a title (feature or preset name, else Community Shaders).
 The Performance Overlay frame graphs are host annotated plots with 30/60/120 FPS reference lines
 in theme colors.
 
@@ -124,7 +126,7 @@ the relevant dialog. Rejected submissions retain the text and show validation or
 errors in the host dialog. Notifications post directly to the any-thread host service;
 without a connected host, they are logged instead.
 
-Performance Overlay and Weather Window hotkeys are registered disabled unless their
+Performance Overlay, CS Editor window and Weather Window hotkeys are registered disabled unless their
 owning feature is healthy and enabled.
 RenderDoc capture hotkeys additionally require a loaded capture API. IDs use the
 `dearmodding.cs.*` namespace, and host overrides remain authoritative after registration.

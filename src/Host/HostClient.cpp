@@ -69,6 +69,18 @@ namespace cs::host
 			return settings::liveComparisonActive && a_feature.SharesLiveSettings();
 		}
 
+		// Controls outside the feature's own settings page.
+		template <class Draw>
+		void DrawHostedControls(Feature& a_feature, Draw&& a_draw)
+		{
+			const auto restartSettings = a_feature.RestartPending();
+			const ui::FieldPage page{ restartSettings };
+			DrawEditing(a_feature, [&] {
+				const dmui::DisabledScope disabled{ IsComparing(a_feature) };
+				a_draw();
+			});
+		}
+
 		void DrawEnabledToggle(Feature& a_feature)
 		{
 			if (!a_feature.SupportsEnableToggle())
@@ -367,7 +379,9 @@ namespace cs::host
 
 	void HostClient::RegisterHotkeys()
 	{
-		for (const auto& [feature, window, overlay] : _windows) {
+		for (const auto& channel : _windows) {
+			auto* feature = channel.feature;
+			const auto* window = channel.window;
 			const auto& hotkey = window->hotkey;
 			RegisterHotkey(window->name, hotkey.id, hotkey.displayName, hotkey.chord.c_str(), [this, feature, window](bool pressed) {
 					if (pressed && _registrationComplete.load(std::memory_order_acquire) && feature->IsHealthy())
@@ -671,18 +685,20 @@ namespace cs::host
 		if (auto* previous = std::exchange(_editorFeature, &a_feature); previous && previous != &a_feature)
 			ClosePage(*previous);
 		FeatureManager::Get().RunRuntimeCallback(a_feature, "DearModdingUI::DrawEditor", [&] {
-			const auto restartSettings = a_feature.RestartPending();
-			const ui::FieldPage page{ restartSettings };
-			DrawEditing(a_feature, [&] {
-				const dmui::DisabledScope disabled{ IsComparing(a_feature) };
-				a_feature.DrawEditor();
-			});
+			DrawHostedControls(a_feature, [&] { a_feature.DrawEditor(); });
 		});
 	}
 
 	void HostClient::DrawWindow(const WindowChannel& a_channel)
 	{
-		DrawFeatureOverlay(*a_channel.feature, a_channel.window->draw);
+		auto& feature = *a_channel.feature;
+		const auto& window = *a_channel.window;
+		if (!window.wantsInput) {
+			DrawFeatureOverlay(feature, window.draw);
+			return;
+		}
+		_pageDrawn |= a_channel.focused;
+		DrawFeatureOverlay(feature, [&] { DrawHostedControls(feature, window.draw); });
 	}
 
 	void HostClient::DrawShaderCompileOverlayPage()
@@ -822,8 +838,43 @@ namespace cs::host
 
 	void HostClient::SyncWindows() noexcept
 	{
-		for (auto& [feature, window, overlay] : _windows)
-			SyncOverlay(overlay, window->name, feature->IsHealthy() && window->shown(), window->options());
+		const bool menuOpen = _client.IsMenuVisible().value_or(false);
+		for (auto& channel : _windows) {
+			const auto& window = *channel.window;
+			const bool shown = channel.feature->IsHealthy() && window.shown() && !(window.wantsInput && menuOpen);
+			SyncOverlay(channel.overlay, window.name, shown, window.options());
+			if (!window.wantsInput || !channel.overlay.page)
+				continue;
+			if (std::exchange(channel.shown, shown) && !shown)
+				ClosePages(channel.feature);
+			SyncWindowInput(channel);
+		}
+	}
+
+	void HostClient::SyncWindowInput(WindowChannel& a_channel) noexcept
+	{
+		const auto page = a_channel.overlay.page->handle;
+		const auto& window = *a_channel.window;
+		const auto focus = _client.QueryOverlayFocus(page);
+		const bool focused = focus && focus->focused;
+		// The menu only borrows the input; the window returns after it.
+		if (std::exchange(a_channel.focused, focused) && !focused && focus &&
+			focus->endReason != DMUI_OVERLAY_FOCUS_END_RELEASED && focus->endReason != DMUI_OVERLAY_FOCUS_END_SHELL_OPENED) {
+			window.close();
+			return;
+		}
+		const bool wanted = a_channel.shown && window.wantsInput();
+		if (wanted == focused)
+			return;
+		if (wanted ? _client.RequestOverlayFocus(page) : _client.ReleaseOverlayFocus(page)) {
+			a_channel.focusFailure.Reset();
+			return;
+		}
+		// Busy: another window holds the input, so ask again next frame.
+		if (!wanted || _client.LastResult() == DMUI_RESULT_BUSY)
+			return;
+		LogFailureOnce(std::format("{} input request", window.name), a_channel.focusFailure);
+		window.close();
 	}
 
 	void HostClient::SyncShaderCompileOverlay() noexcept
@@ -1062,9 +1113,9 @@ namespace cs::host
 
 	void HostClient::ResetWindow(const Feature& a_feature) noexcept
 	{
-		for (const auto& [feature, window, overlay] : _windows) {
-			if (feature == &a_feature && overlay.page && !_client.ResetOverlay(overlay.page->handle))
-				LogFailure(std::format("reset {} layout", window->name));
+		for (const auto& channel : _windows) {
+			if (channel.feature == &a_feature && channel.overlay.page && !_client.ResetOverlay(channel.overlay.page->handle))
+				LogFailure(std::format("reset {} layout", channel.window->name));
 		}
 	}
 

@@ -98,6 +98,9 @@ namespace cs::host
 			Feature* feature;
 			const FeatureWindow* window;
 			OverlayChannel overlay{};
+			bool shown{};
+			bool focused{};
+			log::ChangeLatch<DMUI_Result> focusFailure{};
 		};
 
 		struct HotkeyChannel
@@ -138,6 +141,7 @@ namespace cs::host
 		void ClosePages(Feature* a_owner) noexcept;
 		void ObservePageActivity(const dmui::PageActivity& a_activity) noexcept;
 		void SyncWindows() noexcept;
+		void SyncWindowInput(WindowChannel& a_channel) noexcept;
 		void SyncShaderCompileOverlay() noexcept;
 		void SyncFeatureStatusOverlay() noexcept;
 		void SyncOverlay(
@@ -167,7 +171,7 @@ namespace cs::host
 		ShaderCompileOverlay _shaderCompile;
 		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};
-		// A Community Shaders page drew since the last frame observer.
+		// A page or window that takes input drew since the last frame observer.
 		bool _pageDrawn{};
 		std::atomic_bool _registrationComplete{};
 		std::atomic_bool _readySeen{};

@@ -19,4 +19,6 @@
 | Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
 | Pending | Preset logo, cover and screenshots, search and tag filter | Not ported | |
 | Superseded | Godray, imagespace, lens flare and precipitation editors; the weather editor's sky, sunlight, fog, cloud and effect lighting settings | Not ported; rain density and box size stay | Physical Sky, Post Processing and Real Rain replace them |
-| Pending | Editor window shell, form widgets, light editor, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |
+| Divergence | A docked editor window draws a copy of the frame in a viewport and pauses time itself | One window over the live game with the same content as the menu page; the menu library pauses the game while the window has the mouse, unless FallSouls mode is on | The menu library has no docking, and the live game needs no copy |
+| Divergence | Free camera and play mode previews with a lock key | Fly starts the free camera; the window hotkey returns the mouse, and closing the window, dying, saving or loading returns the camera | A save made in the free camera loads in the free camera |
+| Pending | Fly speed on the mouse wheel, form widgets, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |

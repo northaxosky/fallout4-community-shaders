@@ -29,5 +29,10 @@ namespace cs::host
 		std::function<bool()> shown;
 		std::function<DMUI_ManagedOverlayOptions()> options;
 		std::function<void()> draw;
+
+		// Only a window with controls sets both. The open menu hides it.
+		std::function<bool()> wantsInput;
+		// Escape, a load or a failure ended the input it wanted.
+		std::function<void()> close;
 	};
 }
