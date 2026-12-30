@@ -7,6 +7,6 @@
 | Divergence | SDR captures are the pre-interface scene | The interface is included; `CaptureWithoutInterface` saves the scene alone | FO4's own screenshot includes the interface |
 | Divergence | Free-form crop editor with saved presets and a live preview | Centered aspect presets (16:9, 21:9, 32:9, 4:3, 1:1), no preview | The forwarding UI has no draggable image editor |
 | Divergence | HDR PNG from R10 or fp16 back buffers | R10 PQ only | The compose pass writes R10 |
-| Pending | HDR AVIF (`HdrUseAvif`) | PNG only | The AVIF encoder is not ported |
+| Divergence | HDR AVIF (`HdrUseAvif`) | PNG only | The AVIF encoder would more than double the DLL for files about 40% smaller |
 | N/A | SDR BMP (`SdrUsePng`) | SDR is always PNG | Lossless PNG covers it |
 | N/A | `DisableVanillaScreenshot` also drops a queued multi-screenshot | | No FO4 input queues a multi-screenshot |
