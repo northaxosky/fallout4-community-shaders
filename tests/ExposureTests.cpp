@@ -1,4 +1,5 @@
-#include "PostProcessingValues.h"
+#include "Bloom.h"
+#include "GradingData.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "ShaderPass.h"
@@ -103,9 +104,9 @@ namespace
 		Storage<Histogram> histogram;
 		Storage<float> adapted;
 		ComPtr<ID3D11ComputeShader> bin, average, setup, down, horizontal, vertical, grid;
-		ComPtr<ID3D11PixelShader> manual, automatic, vignettePS, probe;
+		ComPtr<ID3D11PixelShader> manual, automatic, vignettePS, probe, combined;
 		ComPtr<ID3D11ComputeShader> vignetteCS;
-		ComPtr<ID3D11SamplerState> clamp, mirror;
+		ComPtr<ID3D11SamplerState> clamp, mirror, border;
 		Results result;
 
 		Exposure(const Passes& test, const Path& root, bool reference) :
@@ -131,12 +132,17 @@ namespace
 				manual = commands.Pixel(root, file, "PSComposite", ll);
 				ll.emplace_back("HAS_EXPOSURE", "1");
 				automatic = commands.Pixel(root, file, "PSComposite", ll);
+				ll.emplace_back("HAS_BLOOM", "1");
+				ll.emplace_back("HAS_LENS_FLARE", "1");
+				combined = commands.Pixel(root, file, "PSComposite", ll);
 			} else {
 				vignetteCS = commands.Compute(root, "FO4/PostProcessing/Vignette.cs.hlsl");
 				const auto file = Path(FO4CS_TEST_SHADER_DIR) / "Exposure.hlsl";
 				manual = commands.Pixel(root, file, "PSExposure", ll);
 				probe = commands.Pixel(root, file, "PSMeter", ll);
 				automatic = manual;
+				ll.emplace_back("AE", "1");
+				combined = commands.Pixel(root, "FO4/PostProcessing/Tonemap.ps.hlsl", "main", ll);
 				commands.Constants(cs::render::kFO4SharedDataSlot, cs::render::FO4SharedDataCB{});
 			}
 			D3D11_SAMPLER_DESC desc{};
@@ -145,6 +151,7 @@ namespace
 			desc.MaxAnisotropy = 1;
 			desc.MaxLOD = D3D11_FLOAT32_MAX;
 			desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+			Verify(device->CreateSamplerState(&cs::features::post_processing::kBloomSampler, &border));
 			Verify(device->CreateSamplerState(&desc, &clamp));
 			desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_MIRROR;
 			Verify(device->CreateSamplerState(&desc, &mirror));
@@ -239,6 +246,7 @@ namespace
 			constexpr float dt = 1.f / 60;
 			const auto ramp = [&](bool release) {
 				SceneHistory history;
+				const SceneHistory::Inputs inputs{ 1, 73u | (67u << 16) };
 				std::array<float, 5> levels{};
 				for (UINT frame = 0; frame < levels.size(); ++frame) {
 					// Releasing focus, lens or glare invalidates the views on consecutive
@@ -249,12 +257,16 @@ namespace
 					if (step != (frame ? Step::Advance : Step::Reset))
 						throw std::runtime_error("Unexpected meter reset after releasing scene views");
 					levels[frame] = Measure(frame ? high : low, step == Step::Reset, dt);
-					history.Complete(frame, step);
-					if (!history.Cached(frame, true) || history.Cached(frame, false))
+					history.Complete(frame, step, inputs);
+					if (!history.Cached(frame, true, false, inputs) || history.Cached(frame, false, false, inputs) ||
+						history.Cached(frame, true, true, inputs) ||
+						history.Cached(frame, true, false, { 2, inputs.target }) ||
+						history.Cached(frame, true, false, { 1, 64u | (48u << 16) }) ||
+						history.Cached(frame, true, false, { 1, inputs.target, true }))
 						throw std::runtime_error("Incorrect meter view cache");
 					if (release) {
 						history.rendered.reset();
-						if (history.Cached(frame, true) || history.Next(frame, true, false, frame == 0) != Step::Reuse)
+						if (history.Cached(frame, true, false, inputs) || history.Next(frame, true, false, frame == 0) != Step::Reuse)
 							throw std::runtime_error("Repeated draw advanced adaptation");
 					}
 				}
@@ -263,11 +275,20 @@ namespace
 					history.Next(6, true, false, false) != Step::Reset ||
 					history.Next(5, false, false, false) != Step::Off)
 					throw std::runtime_error("Resize, cut, skipped frame or disabled meter");
-				history.Complete(5, Step::Off);
-				if (!history.Cached(5, false) || history.Next(6, true, false, false) != Step::Reset)
+				history.Complete(5, Step::Off, inputs);
+				if (!history.Cached(5, false, false, inputs) || history.Next(6, true, false, false) != Step::Reset)
 					throw std::runtime_error("Re-enabled meter kept an old reading");
-				history.Complete(6, Step::Reset);
-				history = {};
+				history.Complete(6, Step::Reset, inputs);
+				// A second draw can lose PS b5 or its input SRV. A valid third draw
+				// must rebuild the views without stepping exposure or time twice.
+				history.Invalidate(6, true);
+				if (history.Cached(6, true, false, inputs) || history.Next(6, true, false, false) != Step::Reuse)
+					throw std::runtime_error("Missing input lost same-frame adaptation");
+				if (history.Delta(6, dt) != 0 || history.Delta(7, dt) != dt ||
+					history.Delta(7, -1) != 0 || history.Delta(7, std::numeric_limits<float>::quiet_NaN()) != 0)
+					throw std::runtime_error("Scene time advanced twice or accepted an invalid delta");
+				history.Complete(6, Step::Reuse, inputs);
+				history.Invalidate(7, true);
 				if (history.Next(7, true, false, false) != Step::Reset)
 					throw std::runtime_error("Lost inputs retained a stale reading");
 				return levels;
@@ -497,6 +518,110 @@ namespace
 			ctx->PSSetShaderResources(tLocal, 3, none);
 		}
 
+		void Combined(const Surface& scene, const Surface& log, const Surface& blur, const Grid& moments, Local params)
+		{
+			using namespace cs::features::post_processing;
+			const auto w = scene.width, h = scene.height;
+			const Surface dst(device, w, h, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET);
+			const auto bloom = Source(w / 2, h / 2, [&](UINT x, UINT y) {
+				return Pixel{ x == 0 ? 32.f : .5f, y % 3 == 2 ? 2.f : .25f, 1, 1 };
+			});
+			const auto flare = Source(w / 2, h / 2, [&](UINT x, UINT y) {
+				return Pixel{ .25f, x % 5 == 0 ? 3.f : 0.f, y == 0 ? 4.f : .5f, 1 };
+			});
+			const auto glare = Source(w, h, [](UINT, UINT) { return Pixel{ .5f, 0, .25f, 1 }; });
+			const auto removed = Source(w, h, [](UINT, UINT) { return Pixel{ -65504, -65504, -65504, 1 }; });
+			ID3D11ShaderResourceView* local[]{ log.srv.Get(), moments.view.Get(), blur.srv.Get() };
+			const UINT tLocal = skyrim ? 5 : cs::render::kLocalExposureSlot.first;
+			const UINT tMeter = skyrim ? 4 : cs::render::kPostInputsSlot.first + 1;
+			ctx->PSSetShaderResources(tLocal, 3, local);
+			ctx->PSSetShaderResources(tMeter, 1, adapted.srv.GetAddressOf());
+			ctx->PSSetSamplers(skyrim ? 1 : cs::render::kBloomSamplerSlot.first, 1, border.GetAddressOf());
+			commands.Constants(skyrim ? 2 : cs::render::kLocalExposureConstantsSlot.first, params);
+			if (!skyrim) {
+				const std::array<Pixel, 5> film{ Pixel{}, Pixel{ 1, 1, .18f, .02f }, Pixel{ 1, 0, 1, 1 } };
+				commands.Constants(1, ColorCB{});
+				commands.Constants(2, film);
+				commands.Constants(11, GradeOutput{ {}, 1, { 1, 1, 1 }, -1, {}, 0, 1 });
+				auto host = cs::render::FO4SharedDataCB{};
+				host.PostOutput = { 1, 1, 1, 0 };
+				commands.Constants(cs::render::kFO4SharedDataSlot, host);
+				ctx->PSSetSamplers(cs::render::kLensSamplerSlot.first, 1, clamp.GetAddressOf());
+				ctx->PSSetShaderResources(cs::render::kPostSceneSlot.first, 1, scene.srv.GetAddressOf());
+			}
+			const auto before = adapted.Read(ctx);
+			const auto draw = [&](unsigned mask, bool negative = false, bool record = true) {
+				Meter meter;
+				meter.target[2] = 3;
+				meter.target[3] = (mask & 1) ? .125f : 0.f;
+				meter.flare = { .25f, .75f, 1, mask & 2 ? .5f : 0.f };
+				meter.weight[3] = std::bit_cast<float>(w | (h << 16));
+				if (mask & 8) {
+					meter.adaptation[2] = std::log2(before) + 4;
+					meter.adaptation[3] = std::log2(before) + 2;
+					meter.target[0] = .5f;
+				}
+				ID3D11ShaderResourceView* lights[]{ mask & 2 ? flare.srv.Get() : nullptr, nullptr,
+					negative ? removed.srv.Get() : mask & 4 ? glare.srv.Get() : nullptr };
+				if (skyrim) {
+					commands.Constants(1, meter);
+					const Pixel size{ float(w), float(h), float(flare.width), float(flare.height) };
+					commands.Constants(3, std::array<Pixel, 3>{ size, meter.flare, Pixel{ 3, meter.target[3] } });
+					ctx->PSSetShaderResources(2, 1, lights);
+					ctx->PSSetShaderResources(3, 1, lights + 2);
+				} else {
+					commands.Constants(3, meter);
+					ctx->PSSetShaderResources(cs::render::kPostSceneSlot.first + 1, 3, lights);
+					ctx->PSSetShaderResources(cs::render::kPostInputsSlot.first, 1, bloom.srv.GetAddressOf());
+				}
+				commands.Draw(combined.Get(), dst, scene.srv.Get(), skyrim ? bloom.srv.Get() : nullptr);
+				const auto image = dst.Read<Pixel>(ctx);
+				if (!negative && record) {
+					result.composite.insert(result.composite.end(), image.begin(), image.end());
+					++result.draws;
+				}
+				return image;
+			};
+			const auto base = draw(0), soft = draw(1), ghost = draw(2), scatter = draw(4), all = draw(7);
+			const auto night = draw(15);
+			if (base == soft || base == ghost || base == scatter || night == all || base != draw(0) || adapted.Read(ctx) != before)
+				throw std::runtime_error("Composite enablement or exposure history");
+			const auto clipped = skyrim ? std::vector<Pixel>{} : draw(3, true);
+			for (size_t i = 0; i < base.size(); ++i) {
+				for (UINT c = 0; c < 3; ++c) {
+					const float extra = (soft[i][c] - base[i][c]) + (ghost[i][c] - base[i][c]);
+					const float tolerance = 2e-6f * std::max(1.f, all[i][c]);
+					Expect(all[i][c], scatter[i][c] + extra, tolerance, "Combined light order");
+					if (!skyrim)
+						Expect(clipped[i][c], extra, tolerance, "Glare removed independent highlights");
+				}
+			}
+			if (!skyrim) {
+				const auto invalid = Source(w, h, [](UINT, UINT) {
+					return Pixel{ std::numeric_limits<float>::infinity(), 2, std::numeric_limits<float>::quiet_NaN(), 1 };
+				});
+				ctx->PSSetShaderResources(cs::render::kPostSceneSlot.first, 1, invalid.srv.GetAddressOf());
+				params.curve[1] = 0;
+				commands.Constants(cs::render::kLocalExposureConstantsSlot.first, params);
+				const float expected = 2 * .18f * 1.5f / std::clamp(before, .0625f, 8.f);
+				for (const auto& p : draw(0, false, false)) {
+					Expect(p[0], 0, 0, "Infinite scene sample");
+					Expect(p[1], expected, 2e-6f, "Finite scene sample");
+					Expect(p[2], 0, 0, "NaN scene sample");
+				}
+			}
+			ID3D11ShaderResourceView* none[4]{};
+			ctx->PSSetShaderResources(tLocal, 3, none);
+			ctx->PSSetShaderResources(tMeter, 1, none);
+			if (skyrim)
+				ctx->PSSetShaderResources(2, 2, none);
+			else {
+				ctx->PSSetShaderResources(cs::render::kPostSceneSlot.first, 4, none);
+				ctx->PSSetShaderResources(cs::render::kPostInputsSlot.first, 1, none);
+				commands.Constants(cs::render::kFO4SharedDataSlot, cs::render::FO4SharedDataCB{});
+			}
+		}
+
 		void GameMeter()
 		{
 			constexpr float nan = std::numeric_limits<float>::quiet_NaN();
@@ -571,10 +696,9 @@ namespace
 			std::printf("Exposure WARP %u FO4 game gain and target checks passed\n", checked);
 		}
 
-		void Vignette()
+		void Vignette(UINT w, UINT h)
 		{
 			using Half = std::array<std::uint16_t, 4>;
-			constexpr UINT w = 93, h = 51;
 			Frame(w, h);
 			const auto scene = Source(w, h, [](UINT, UINT) { return Pixel{ 4, .25f, .5f, 1 }; });
 			const UINT flags = skyrim ? D3D11_BIND_RENDER_TARGET : D3D11_BIND_UNORDERED_ACCESS;
@@ -625,7 +749,7 @@ namespace
 			}
 		}
 
-		void Chart(UINT width, UINT height)
+		void Chart(UINT width, UINT height, UINT edge = 0)
 		{
 			// Upstream rounds up to count levels, then uses the texture's native
 			// floor dimensions for the views. Cap odd squares at D3D11's last mip.
@@ -657,17 +781,41 @@ namespace
 				return x < width / 2 ? .03125f : y < height / 2 ? 4.f :
 				                                                  .5f;
 			};
-			const auto scene = Source(width, height, [&](UINT x, UINT y) {
+			const auto sample = [&](UINT x, UINT y) {
+				if (edge) {
+					if (x == edge)
+						return Pixel{ .001f, .001f, 32, 1 };
+					return x < edge ? Pixel{ 4, .001f, 0, 1 } : Pixel{ 0, 1.f * y / height, .03125f, 1 };
+				}
 				const auto v = pattern(x, y);
 				return Pixel{ v, v, v, 1 };
-			});
+			};
+			const auto scene = Source(width, height, sample);
 			std::vector<Surface> chain;
 			for (UINT i = 0; i <= last; ++i)
 				chain.emplace_back(device, std::max(1u, width >> i), std::max(1u, height >> i), DXGI_FORMAT_R16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
 			const auto samples = Analyse(setup.Get(), chain.front(), scene);
+			std::vector<float> full;
+			if (edge) {
+				const Surface precise(device, width, height, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+				commands.Dispatch(setup.Get(), precise, 8, scene.srv.Get());
+				full = precise.Read<float>(ctx);
+			}
 			for (UINT y = 0; y < height; ++y)
-				for (UINT x = 0; x < width; ++x)
-					Expect(samples[y * width + x], std::log2(std::max(pattern(x, y), 0x1p-13f)), .004f, "Local scene units");
+				for (UINT x = 0; x < width; ++x) {
+					const auto p = sample(x, y);
+					const float luma = .2125f * p[0] + .7154f * p[1] + .0721f * p[2];
+					const float expected = std::log2(std::max(luma, 0x1p-13f));
+					const auto index = y * width + x;
+					if (edge) {
+						// Separate the log calculation from the WARP R16_FLOAT UAV store.
+						Expect(full[index], expected, 2e-6f, "Chromatic log luminance");
+						const auto bits = std::bit_cast<std::uint32_t>(full[index]);
+						Expect(samples[index], std::bit_cast<float>(bits & ~0x1fffu), 0, "Stored log luminance");
+					} else {
+						Expect(samples[index], expected, .004f, "Local scene units");
+					}
+				}
 			for (UINT i = 1; i <= last; ++i)
 				Analyse(down.Get(), chain[i], chain[i - 1]);
 			Surface temp(device, params.blurWidth, params.blurHeight, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
@@ -679,6 +827,30 @@ namespace
 			const auto moments = Moments(chain.front(), samples);
 			Measure(scene, true, 0);
 			Resolve(scene, chain.front(), blurred, moments, params);
+			if (edge == 64)
+				Combined(scene, chain.front(), blurred, moments, params);
+		}
+
+		void Crop()
+		{
+			// Pixels outside the active rectangle contain extreme radiance. The
+			// first reduction must read only the active source and clip negatives.
+			constexpr UINT width = 13, height = 9;
+			Frame(width, height);
+			Local params;
+			params.width = width;
+			params.height = height;
+			commands.Constants(1, params);
+			const auto scene = Source(32, 16, [](UINT x, UINT y) {
+				if (x >= width || y >= height)
+					return Pixel{ 65504, 65504, 65504, 1 };
+				return x & 1 ? Pixel{ -50, .25f, -.5f, 1 } : Pixel{ -1, -1, -1, 1 };
+			});
+			const Surface log(device, width, height, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+			const auto samples = Analyse(setup.Get(), log, scene);
+			for (UINT i = 0; i < width * height; ++i)
+				Expect(samples[i], (i % width) & 1 ? std::log2(.7154f * .25f) : -13.f, .004f, "Local exposure crop");
+			Moments(log, samples);
 		}
 
 		Results Run()
@@ -692,7 +864,19 @@ namespace
 			Chart(65, 8);
 			Chart(129, 65);
 			Chart(257, 131);
-			Vignette();
+			Crop();
+			// Move a saturated feature through a 64-pixel grid boundary and back.
+			const auto start = result.composite.size();
+			Chart(129, 67, 63);
+			const auto end = result.composite.size();
+			Chart(129, 67, 64);
+			Chart(129, 67, 65);
+			Chart(129, 67, 63);
+			if (!std::equal(result.composite.begin() + start, result.composite.begin() + end, result.composite.end() - (end - start)))
+				throw std::runtime_error("Local exposure kept a previous frame's edge");
+			Vignette(93, 51);
+			Vignette(211, 17);
+			Vignette(17, 211);
 			if (!skyrim)
 				GameMeter();
 			ctx->ClearState();
