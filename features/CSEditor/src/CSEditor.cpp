@@ -71,8 +71,10 @@ namespace cs::features
 			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", a_message);
 		};
 
-		if (const ui::Section section{ "cs-editor-time", "Time" }; section)
+		if (const ui::Section section{ "cs-editor-time", "Time" }; section) {
 			_weather.DrawTimeControls();
+			_weather.DrawDevelopmentConditions();
+		}
 
 		if (const ui::Section section{ "cs-editor-transitions", "Transitions" }; section) {
 			settings::SettingsEdit edit{ *this };

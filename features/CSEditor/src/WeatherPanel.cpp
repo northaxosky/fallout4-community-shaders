@@ -4,6 +4,8 @@
 #include "Host/HostClient.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
+#include "Render/FrameDispatcher.h"
+#include "Render/FrameState.h"
 #include "World/CelestialTransition.h"
 #include "World/EditorIDs.h"
 #include "World/FormKey.h"
@@ -12,7 +14,10 @@
 #include "World/WeatherControl.h"
 
 #include "RE/B/BGSShaderParticleGeometryData.h"
+#include "RE/C/Console.h"
 #include "RE/P/PlayerCharacter.h"
+#include "RE/P/ProcessLists.h"
+#include "RE/S/Setting.h"
 #include "RE/S/Sky.h"
 #include "RE/T/TESWeather.h"
 
@@ -246,6 +251,44 @@ namespace cs::features::cs_editor
 				return live && live->overrides.IsEnabled(scene::Layer::kWeather, key);
 			});
 		}
+	}
+
+	namespace
+	{
+		void ApplyDevelopmentConditions()
+		{
+			if (render::GetFrameState().mainOrLoading)
+				return;
+			RE::Console::ExecuteCommand("player.setav speedmult 500");
+			// ToggleAI flips this flag, so a second press must not run it.
+			if (const auto* actors = RE::ProcessLists::GetSingleton(); actors && actors->runSchedules)
+				RE::Console::ExecuteCommand("tai");
+			if (auto* vanity = RE::GetINISetting("bDisableAutoVanityMode:Camera"))
+				vanity->SetBinary(true);
+			engine::PauseGameTime();
+			engine::SetGameHour(12.0f);
+			engine::RequestTimeJumpTransition();
+			constexpr std::uint32_t kCommonwealthClear = 0x2B52A;
+			if (const auto* sky = RE::Sky::GetSingleton(); sky && sky->mode.get() == RE::Sky::Mode::kFull)
+				engine::LockWeather(RE::TESForm::GetFormByID<RE::TESWeather>(kCommonwealthClear));
+		}
+	}
+
+	void WeatherPanel::DrawDevelopmentConditions()
+	{
+		dmui::ui::BeginDisabled(render::GetFrameState().mainOrLoading);
+		if (dmui::ui::Button("Development Conditions"))
+			render::PostToFrame(&ApplyDevelopmentConditions);
+		dmui::ui::EndDisabled();
+		ui::Tooltip(
+			"Freezes the world for testing, without moving the player:\n"
+			"- player.setav speedmult 500: move fast\n"
+			"- tai: AI off. Run tai again to turn it on\n"
+			"- Time paused at noon. Resume Time undoes the pause\n"
+			"- Weather locked to CommonwealthClear outdoors. Unlock Weather undoes it\n"
+			"- No idle camera spin until the game closes\n"
+			"A later save keeps the speed and the stopped time. Normal is speedmult 100 and timescale 20.\n"
+			"Collision stays on. Run tcl in the console to fly.");
 	}
 
 	void WeatherPanel::DrawTimeControls()

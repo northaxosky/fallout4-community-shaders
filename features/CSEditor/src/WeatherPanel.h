@@ -22,6 +22,7 @@ namespace cs::features::cs_editor
 	class WeatherPanel
 	{
 	public:
+		void DrawDevelopmentConditions();
 		void DrawTimeControls();
 		void DrawStatus(RE::Sky& a_sky);
 		void DrawControls(RE::Sky& a_sky);

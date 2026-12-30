@@ -31,6 +31,7 @@
 - CS Editor: Scene Overrides change feature settings by time of day, in interiors and by place (worldspace, location type, region, location or cell), next to the weather overrides. Your own settings return when you leave.
 - CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering and Wetness Effects. IBL's saved weather profiles keep working.
 - CS Editor: weather changes ease in and out, and Weather Transition Length makes them up to 10 times shorter or longer.
+- CS Editor: the Development Conditions button sets a repeatable test scene: fast movement, AI off, time paused at noon and clear weather.
 - CS Editor: the sky, sun and shadows follow the Game Time slider while you drag it.
 - Terrain Shadows and Sky Sync: shadows move at once after a console or script time change of more than a game minute and after fast travel, as in Skyrim CS. Terrain shadows took a few seconds to catch up after changes of up to 15 game minutes.
 - Sky Sync: Override Sky North turns the sky, the sun's path and its shadows to a heading you choose.
