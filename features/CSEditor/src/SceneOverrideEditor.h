@@ -20,7 +20,8 @@ namespace cs::features::cs_editor
 	class SceneOverrideEditor
 	{
 	public:
-		void Draw(const RE::TESWeather* a_weather, ui::EditSession& a_edits);
+		// a_transitionSeconds applies to a place without its own length.
+		void Draw(const RE::TESWeather* a_weather, float a_transitionSeconds, ui::EditSession& a_edits);
 
 	private:
 		// Draws the pickers; the picked entry's key, empty for none.
@@ -28,6 +29,9 @@ namespace cs::features::cs_editor
 		std::string DrawLocationPicker();
 
 		scene::Layer _layer = scene::Layer::kWeather;
+		// The layer to return to when the player leaves an interior.
+		scene::Layer _outside = scene::Layer::kWeather;
+		bool _interior = false;
 		// Empty for an entry that holds all day.
 		std::string _period;
 		std::string _location;

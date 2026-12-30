@@ -117,6 +117,8 @@ namespace cs::scene
 			{
 				settings::Value from;
 				float start = 0.0f;
+				// The place's own length.
+				std::optional<float> seconds;
 			};
 			struct Applied
 			{
@@ -157,13 +159,14 @@ namespace cs::scene
 					a_applied.moves.clear();
 					return;
 				}
-				auto keys = a_applied.resolved.located;
-				keys.insert(a_resolved.located.begin(), a_resolved.located.end());
-				for (const auto& key : keys) {
+				// The place entered sets the length, else the one left.
+				auto located = a_resolved.located;
+				located.insert(a_applied.resolved.located.begin(), a_applied.resolved.located.end());
+				for (const auto& [key, seconds] : located) {
 					// Mid-move this is the moving value, so turning back never jumps.
 					const auto& from = ValueOf(a_applied.resolved, a_base, key);
 					if (CanBlend(from) && from != ValueOf(a_resolved, a_base, key))
-						a_applied.moves.insert_or_assign(key, Move{ from, _time });
+						a_applied.moves.insert_or_assign(key, Move{ from, _time, seconds });
 				}
 			}
 
@@ -172,9 +175,10 @@ namespace cs::scene
 				std::erase_if(a_applied.moves, [&](const auto& a_move) {
 					const auto& [key, move] = a_move;
 					const float elapsed = _time - move.start;
-					if (elapsed >= g_transitions.locationSeconds)
+					const float seconds = move.seconds.value_or(g_transitions.locationSeconds);
+					if (elapsed >= seconds)
 						return true;
-					a_resolved.values.insert_or_assign(key, Blend(move.from, ValueOf(a_resolved, a_base, key), Ease(elapsed / g_transitions.locationSeconds, g_transitions.ease)));
+					a_resolved.values.insert_or_assign(key, Blend(move.from, ValueOf(a_resolved, a_base, key), Ease(elapsed / seconds, g_transitions.ease)));
 					return false;
 				});
 			}

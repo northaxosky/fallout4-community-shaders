@@ -140,7 +140,7 @@ namespace cs::features
 				_weather.DrawInformation(*sky);
 		}
 		if (editable)
-			_overrides.Draw(sky ? _weather.GetTargetWeather(*sky) : nullptr, _edits);
+			_overrides.Draw(sky ? _weather.GetTargetWeather(*sky) : nullptr, GetSettings().locationTransitionSeconds, _edits);
 	}
 
 	const host::FeatureWindow* CSEditor::GetWindow()

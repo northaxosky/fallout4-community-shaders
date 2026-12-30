@@ -4,6 +4,7 @@
 #include "Menu/SettingWidgets.h"
 #include "RecordPicker.h"
 #include "World/EditorIDs.h"
+#include "World/FormKey.h"
 #include "World/Forms/FormEdits.h"
 #include "World/Location.h"
 #include "World/Sky.h"
@@ -72,7 +73,7 @@ namespace cs::features::cs_editor
 		{
 			return {
 				.records = [&a_type] {
-					auto records = GetRecords(a_type.formType);
+					auto records = engine::GetRecords(a_type.formType);
 					std::erase_if(records, [&](RE::TESForm* a_form) { return !forms::FormEdits::Get().Open(a_type, *a_form); });
 					return records; },
 				.placeholder = "Pick a record",
@@ -89,7 +90,7 @@ namespace cs::features::cs_editor
 			const auto link = std::ranges::find(fields, a_type.formType, &forms::FormField::linkType);
 			if (link == fields.end())
 				return;
-			const auto count = std::ranges::count_if(GetRecords(forms::Weathers().formType), [&](const RE::TESForm* a_weather) {
+			const auto count = std::ranges::count_if(engine::GetRecords(forms::Weathers().formType), [&](const RE::TESForm* a_weather) {
 				return std::get<std::string>(link->get(*a_weather)) == a_key;
 			});
 			dmui::ui::TextDisabled("%s", count == 1 ? "Used by 1 weather." : std::format("Shared by {} weathers.", count).c_str());
@@ -173,7 +174,7 @@ namespace cs::features::cs_editor
 		if (target != kTargets.end())
 			dmui::ui::SetNextItemWidth(dmui::ui::GetContentRegionAvail().x - dmui::ui::CalcTextSize("Edit").x - dmui::ui::GetFrameHeight());
 		const auto pick = PickRecord(a_label, linked,
-			{ .records = [&] { return GetRecords(a_field.linkType); }, .placeholder = a_key.empty() || linked ? "None" : a_key + " (missing)", .optional = true });
+			{ .records = [&] { return engine::GetRecords(a_field.linkType); }, .placeholder = a_key.empty() || linked ? "None" : a_key + " (missing)", .optional = true });
 		if (pick)
 			a_key = engine::FormKey(*pick);
 		if (target != kTargets.end()) {

@@ -286,7 +286,7 @@ Clear = { __enabled = true, SkyIBLScale = 4.0 }
 [features.ImageBasedLighting.scene]
 night = { __enabled = true, FogAmount = 1.0, DALCAmount = 0.0 }
 interior = { __enabled = true, SkyIBLScale = 5.0 }
-"0x4~Fallout4.esm" = { __enabled = true, FogAmount = 0.5 }
+"0x4~Fallout4.esm" = { __enabled = true, __transition = 3.0, FogAmount = 0.5 }
 "0x4~Fallout4.esm@night" = { __enabled = true, FogAmount = 0.75 }
 "0x5~Fallout4.esm@night" = { __enabled = true, DALCMode = 1 }
 )");
@@ -301,7 +301,13 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 		cs::scene::State state{ .active = true, .weather = "0x1~fallout4.esm", .previousWeather = "0x3~fallout4.esm", .weatherPct = 0.25f, .periods = { 0, 0, 1 } };
 		apply(state);
 		CHECK(binding.Get().SkyIBLScale == 1.25f && !binding.Get().EnableIBL && binding.Get().DALCMode == 1);
+		// Only a place holds its own transition length.
+		const cs::scene::State place{ .active = true, .periods = { 0, 0, 1 }, .locations = { "0x4~fallout4.esm" } };
+		const auto located = binding.overrides.Resolve(place, binding.SceneBase()).located;
+		CHECK(located.size() == 1 && located.at("FogAmount") == 3.0f);
 		std::string error;
+		const auto timed = toml::parse("__transition = 3.0\n");
+		CHECK(!binding.overrides.Set(Layer::kInterior, "interior", &timed, error));
 		auto prepared = binding.Prepare(toml::parse("SkyIBLScale = 3.0"), Scope::kAll, Persist::kNow, error);
 		CHECK(prepared.has_value());
 		CHECK(ApplyPreparedLiveSettings(std::span{ &*prepared, 1 }));

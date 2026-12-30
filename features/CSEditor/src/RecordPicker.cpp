@@ -5,7 +5,6 @@
 #include "Utils/StringCompare.h"
 #include "World/EditorIDs.h"
 
-#include "RE/T/TESDataHandler.h"
 #include "RE/T/TESObjectCELL.h"
 
 #include <algorithm>
@@ -14,25 +13,6 @@
 
 namespace cs::features::cs_editor
 {
-	std::vector<RE::TESForm*> GetRecords(RE::ENUM_FORM_ID a_type)
-	{
-		std::vector<RE::TESForm*> records;
-		auto* data = RE::TESDataHandler::GetSingleton();
-		if (!data)
-			return records;
-		const auto add = [&](const auto& a_forms) {
-			for (auto* form : a_forms) {
-				if (form && form->GetFile(0))
-					records.push_back(form);
-			}
-		};
-		if (a_type == RE::ENUM_FORM_ID::kCELL)
-			add(data->interiorCells);
-		else
-			add(data->formArrays[std::to_underlying(a_type)]);
-		return records;
-	}
-
 	std::optional<RE::TESForm*> PickRecord(const char* a_label, const RE::TESForm* a_current, const RecordChoices& a_choices)
 	{
 		struct Row
@@ -60,8 +40,11 @@ namespace cs::features::cs_editor
 		}
 		if (list.owner != a_label) {
 			list = { .owner = a_label };
-			for (auto* form : a_choices.records())
-				list.rows.push_back({ form, describe(*form), util::ToLowerAscii(std::format("{} {:08X}", engine::DescribeForm(form), form->GetFormID())) });
+			for (auto* form : a_choices.records()) {
+				auto label = describe(*form);
+				auto search = util::ToLowerAscii(std::format("{} {:08X} {}", engine::DescribeForm(form), form->GetFormID(), a_choices.searchLabel ? label : ""));
+				list.rows.push_back({ form, std::move(label), std::move(search) });
+			}
 			std::ranges::sort(list.rows, {}, &Row::label);
 			if (a_choices.optional)
 				list.rows.insert(list.rows.begin(), Row{ nullptr, a_choices.placeholder, {} });

@@ -4,16 +4,19 @@
 #include "Menu/EditSession.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
+#include "RecordPicker.h"
 #include "World/EditorIDs.h"
 #include "World/FormKey.h"
 #include "World/Location.h"
 
 #include <DearModdingUI/UI.h>
 
+#include "RE/T/TESObjectCELL.h"
 #include "RE/T/TESWeather.h"
 
 #include <algorithm>
 #include <format>
+#include <utility>
 
 namespace cs::features::cs_editor
 {
@@ -41,12 +44,28 @@ namespace cs::features::cs_editor
 		}
 		if (const auto pick = ui::PickChoice<std::string>({ "cs-editor-overrides-place", { .label = "Place", .help = "Smaller places win over larger ones." } }, _location, options))
 			_location = *pick;
+		ui::DrawActionField({ "cs-editor-overrides-other-place", { .label = "Other Place", .help = "Edit a place without going there." } }, [&](const char* a_label) {
+			const auto other = PickRecord(a_label, nullptr,
+				{ .records = &engine::GetAllLocationTargets, .placeholder = "Pick a place", .label = &engine::DescribeLocationTarget, .searchLabel = true });
+			if (other)
+				_location = engine::FormKey(*other);
+			return ui::EditResult{};
+		});
 		return _location;
 	}
 
 	std::string SceneOverrideEditor::DrawTarget(const RE::TESWeather* a_weather)
 	{
 		using scene::Layer;
+		// Weather and time of day do nothing indoors, so the page follows the player.
+		const auto* cell = engine::GetWhereabouts().cell;
+		const bool interior = cell && cell->IsInterior();
+		if (std::exchange(_interior, interior) != interior) {
+			if (interior && _layer != Layer::kLocation)
+				_outside = std::exchange(_layer, Layer::kInterior);
+			else if (!interior && _layer == Layer::kInterior)
+				_layer = _outside;
+		}
 		static const std::array layers{
 			dmui::ChoiceOption<Layer>{ Layer::kTimeOfDay, "Time of Day", "time-of-day" },
 			dmui::ChoiceOption<Layer>{ Layer::kWeather, "Weather", "weather" },
@@ -87,7 +106,7 @@ namespace cs::features::cs_editor
 		return scene::EntryKey(target, _period);
 	}
 
-	void SceneOverrideEditor::Draw(const RE::TESWeather* a_weather, ui::EditSession& a_edits)
+	void SceneOverrideEditor::Draw(const RE::TESWeather* a_weather, float a_transitionSeconds, ui::EditSession& a_edits)
 	{
 		const ui::Section section{ "cs-editor-overrides", "Scene Overrides" };
 		if (!section)
@@ -107,6 +126,8 @@ namespace cs::features::cs_editor
 				std::erase_if(variables, [](const settings::FieldView& a_field) { return !scene::CanBlend(a_field.defaultValue); });
 			if (variables.empty())
 				continue;
+			if (_layer == scene::Layer::kLocation)
+				variables.insert(variables.begin(), scene::TransitionField());
 			const auto stored = overrides.Get(_layer, key);
 			auto profile = stored.value_or(toml::table{ { scene::kEnabledKey, false } });
 			std::size_t overridden = 0;
@@ -141,7 +162,8 @@ namespace cs::features::cs_editor
 				}
 			}
 
-			const auto base = live->SceneBase();
+			auto base = live->SceneBase();
+			base.emplace(scene::kTransitionKey, a_transitionSeconds);
 			for (const auto& variable : variables) {
 				bool active = profile.contains(variable.key);
 				auto value = base.at(variable.key);
@@ -157,7 +179,7 @@ namespace cs::features::cs_editor
 					[&](const char*) {
 						drawn = true;
 						toggled = dmui::ui::Checkbox(("##override-" + variable.key).c_str(), &active);
-						ui::Tooltip("Override %s here", variable.key.c_str());
+						ui::Tooltip("Override it here.");
 						dmui::ui::SameLine();
 						const dmui::DisabledScope disabled{ !active };
 						return ui::EditValue(variable, value);

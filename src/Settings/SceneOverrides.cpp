@@ -1,5 +1,6 @@
 #include "Settings/SceneOverrides.h"
 
+#include "Settings/RowFields.h"
 #include "World/FormKey.h"
 
 #include <algorithm>
@@ -110,6 +111,13 @@ namespace cs::scene
 		}
 	}
 
+	const settings::FieldView& TransitionField()
+	{
+		constexpr settings::Range<float> range{ 0.0f, 300.0f };
+		static const auto field = settings::NumberRow({ std::string(kTransitionKey), "Transition Length", "Seconds to blend in this place outdoors." }, range, range);
+		return field;
+	}
+
 	std::string EntryKey(std::string_view a_target, std::string_view a_period)
 	{
 		std::string key(a_target);
@@ -159,10 +167,14 @@ namespace cs::scene
 			auto entry = GetVariables(section == kSections[0] ? Layer::kWeather : Layer::kLocation);
 			if (entry.empty())
 				continue;
+			if (section != kSections[0])
+				entry.push_back(TransitionField());
 			_sections[i].Bind(
 				{ .path = { "features", _feature, std::string(section) }, .entry = std::move(entry), .entryName = [section](std::string_view a_name) { return NormalizeKey(LayerOf(section, a_name), a_name); } },
 				[section, feature = _feature](std::string_view a_key, const FieldView& a_field) {
 					const auto layer = LayerOf(section, a_key);
+					if (a_field.key == kTransitionKey)
+						return layer == Layer::kLocation;
 					return Allows(layer, feature, a_field) &&
 				           (layer != Layer::kLocation || PeriodOf(a_key).empty() || CanBlend(a_field.defaultValue));
 				});
@@ -221,6 +233,13 @@ namespace cs::scene
 			source.periods[1] = source.periods[0];
 		else if (count == 2)
 			source.second = a_state.periods[active[1]];
+		// The current period's length wins over the all-day one.
+		for (const auto* entry : { source.flat, source.periods[1], source.periods[0] }) {
+			if (!entry)
+				continue;
+			if (const auto seconds = entry->find(kTransitionKey); seconds != entry->end())
+				source.transition = std::get<float>(seconds->second);
+		}
 		return source;
 	}
 
@@ -277,7 +296,7 @@ namespace cs::scene
 			if (a_state.interior || !IsInteriorOnly(_feature, key)) {
 				for (const auto& location : locations) {
 					if (apply(Pick(location, key, lower())))
-						result.located.insert(key);
+						result.located.insert_or_assign(key, location.transition);
 				}
 			}
 			if (value)

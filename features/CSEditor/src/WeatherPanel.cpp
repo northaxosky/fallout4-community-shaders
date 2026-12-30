@@ -406,7 +406,7 @@ namespace cs::features::cs_editor
 		};
 		const auto picked = PickRecord("Weather", _selected,
 			{ .records = [&] {
-				 auto weathers = GetRecords(RE::TESWeather::FORM_ID);
+				 auto weathers = engine::GetRecords(RE::TESWeather::FORM_ID);
 				 std::erase_if(weathers, std::not_fn(shown));
 				 return weathers; },
 				.placeholder = "Select Weather",

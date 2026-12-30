@@ -7,10 +7,12 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace RE
 {
 	class TESForm;
+	enum class ENUM_FORM_ID : std::int32_t;
 }
 
 namespace cs::engine
@@ -51,5 +53,7 @@ namespace cs::engine
 	std::string FormKey(const RE::TESForm* a_form);
 	// Null when the plugin or the form is not loaded.
 	RE::TESForm* LookupFormKey(std::string_view a_key);
+	// Every form of a type that a plugin holds; for cells, the interiors.
+	std::vector<RE::TESForm*> GetRecords(RE::ENUM_FORM_ID a_type);
 	bool IsPluginLoaded(std::string_view a_plugin);
 }

@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <map>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -34,6 +33,10 @@ namespace cs::scene
 
 	inline constexpr std::string_view kInteriorKey = "interior";
 	inline constexpr std::array<std::string_view, 6> kPeriods{ "dawn", "sunrise", "day", "sunset", "dusk", "night" };
+
+	// A place's own transition length in seconds, kept in its entries.
+	inline constexpr std::string_view kTransitionKey = "__transition";
+	const settings::FieldView& TransitionField();
 
 	// "<target>@<period>", or the one that is not empty.
 	std::string EntryKey(std::string_view a_target, std::string_view a_period);
@@ -63,8 +66,8 @@ namespace cs::scene
 	struct Resolved
 	{
 		Values values;
-		// The settings whose value a location decides.
-		std::set<std::string, std::less<>> located;
+		// Settings a location decides, with its transition length if any.
+		std::map<std::string, std::optional<float>, std::less<>> located;
 	};
 
 	// One feature's scene overrides: entry key to values, per layer.
@@ -108,6 +111,7 @@ namespace cs::scene
 			const Values* flat = nullptr;
 			std::array<const Values*, 2> periods{};
 			float second = 0.0f;
+			std::optional<float> transition;
 		};
 		static Source FindSource(const Entries& a_entries, std::string_view a_target, const State& a_state);
 		// The target's value, unset periods taking a_lower; null without one.

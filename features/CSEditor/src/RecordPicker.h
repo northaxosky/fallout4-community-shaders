@@ -11,9 +11,6 @@
 
 namespace cs::features::cs_editor
 {
-	// Every record of a type that a plugin holds; interiors for cells.
-	std::vector<RE::TESForm*> GetRecords(RE::ENUM_FORM_ID a_type);
-
 	struct RecordChoices
 	{
 		// Asked once when the list opens.
@@ -24,6 +21,8 @@ namespace cs::features::cs_editor
 		bool optional = false;
 		// engine::DescribeForm when empty.
 		std::function<std::string(const RE::TESForm&)> label{};
+		// The search also reads the label.
+		bool searchLabel = false;
 		std::function<dmui::ui::Vec4(const RE::TESForm&)> color{};
 	};
 
