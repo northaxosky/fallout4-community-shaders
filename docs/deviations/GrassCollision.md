@@ -7,5 +7,5 @@
 | Forced | Samples the field 95% of the way to the clump root, so each clump bends as one | Samples under each vertex, with the instance origin's height as ground | FO4 grass instances are patches up to 90 units wide, so clump sampling slid the whole patch when an actor touched its middle |
 | Divergence | Grass snaps into a contact and recovers with a spring (`PressTime` 0, `smoothRecovery` false, rate 1.5) | Contacts ease in over 0.04 s; smooth recovery at rate 0.75, the values upstream's Procedural Grass draft passes | Snapped contacts jerked the blades; with per-vertex sampling the spring swung them past upright in under 0.2 s |
 | Divergence | `EnableGrassCollision` setting | Framework `enabled` switch only | The host already draws an Enable switch for every feature |
-| Pending | A tile mask lets the cull skip the contact field for grass no actor touched | Every grass vertex near the camera samples the field | It saves GPU time only; the picture is the same |
+| Divergence | A tile mask lets the cull skip the contact field for grass no actor touched | Every grass vertex near the camera samples the field | The picture is the same; the GPU time it would save is not measured |
 | Pending | Wind settings (gusts, flutter, storm waves) | Not ported | They need the shared Wind service |
