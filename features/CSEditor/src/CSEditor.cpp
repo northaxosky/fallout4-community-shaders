@@ -147,7 +147,7 @@ namespace cs::features
 			if (const ui::Section section{ "cs-editor-controls", "Weather Controls" }; section)
 				_weather.DrawControls(*sky);
 			if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
-				_weather.DrawInformation(*sky, true);
+				_weather.DrawInformation(*sky);
 		}
 		// FO4: another thread presents loading screens.
 		if (render::IsAnyMenuOpen({ render::TrackedMenu::kLoading }))
@@ -171,7 +171,7 @@ namespace cs::features
 	{
 		if (auto* sky = DrawFullSky()) {
 			_weather.DrawStatus(*sky);
-			_weather.DrawInformation(*sky, false);
+			_weather.DrawInformation(*sky);
 		}
 	}
 

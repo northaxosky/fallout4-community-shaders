@@ -167,22 +167,12 @@ namespace cs::features::cs_editor
 				"Raw values: 0-255 (uint8), Normalized: 0.0-1.0");
 		}
 
-		void DisplayLightningInfo(RE::TESWeather* a_weather, bool a_editable)
+		void DisplayLightningInfo(const RE::TESWeather* a_weather)
 		{
 			if (!a_weather || engine::GetWeatherByte(*a_weather, Data::kThunderFreq) == 0)
 				return;
-			dmui::ui::Text("Lightning Color:");
-			dmui::ui::SameLine();
-			constexpr std::array channels{ Data::kLightningR, Data::kLightningG, Data::kLightningB };
-			util::Rgb color;
-			std::ranges::transform(channels, color.begin(), [&](Data a_index) { return engine::GetWeatherByte(*a_weather, a_index); });
-			{
-				const dmui::DisabledScope disabled{ !a_editable };
-				if (ui::EditColor(std::format("lightning-{:08X}", a_weather->GetFormID()).c_str(), color).changed) {
-					for (std::size_t i = 0; i < channels.size(); ++i)
-						a_weather->weatherData[static_cast<std::size_t>(channels[i])] = static_cast<std::int8_t>(color[i]);
-				}
-			}
+			const util::Rgb color{ engine::GetWeatherByte(*a_weather, Data::kLightningR), engine::GetWeatherByte(*a_weather, Data::kLightningG), engine::GetWeatherByte(*a_weather, Data::kLightningB) };
+			Bullet("Lightning Color: {}", util::FormatHexColor(color));
 			Bullet("Thunder Frequency: {}", engine::GetWeatherByte(*a_weather, Data::kThunderFreq));
 			ui::Tooltip(
 				"Thunder frequency raw value (0-255):\n\n"
@@ -222,11 +212,11 @@ namespace cs::features::cs_editor
 			}
 		}
 
-		void DisplayWeatherInfo(RE::TESWeather* a_weather, float a_pct, const RE::Sky& a_sky, bool a_editable)
+		void DisplayWeatherInfo(const RE::TESWeather* a_weather, float a_pct, const RE::Sky& a_sky)
 		{
 			DisplayBasicInfo(a_weather, a_pct);
 			DisplayPrecipitationInfo(a_weather);
-			DisplayLightningInfo(a_weather, a_editable);
+			DisplayLightningInfo(a_weather);
 			DisplayWindInfo(a_weather, a_sky);
 		}
 
@@ -444,7 +434,7 @@ namespace cs::features::cs_editor
 		}
 	}
 
-	void WeatherPanel::DrawInformation(RE::Sky& a_sky, bool a_editable)
+	void WeatherPanel::DrawInformation(RE::Sky& a_sky)
 	{
 		// Keep the last weather once the engine clears it.
 		if (a_sky.lastWeather)
@@ -459,11 +449,11 @@ namespace cs::features::cs_editor
 		dmui::ui::TableNextRow();
 		static_cast<void>(dmui::ui::TableNextColumn());
 		dmui::ui::PushID("current");
-		DisplayWeatherInfo(a_sky.currentWeather, a_sky.currentWeatherPct, a_sky, a_editable);
+		DisplayWeatherInfo(a_sky.currentWeather, a_sky.currentWeatherPct, a_sky);
 		dmui::ui::PopID();
 		static_cast<void>(dmui::ui::TableNextColumn());
 		dmui::ui::PushID("last");
-		DisplayWeatherInfo(last, std::abs(a_sky.currentWeatherPct - 1.0f), a_sky, a_editable);
+		DisplayWeatherInfo(last, std::abs(a_sky.currentWeatherPct - 1.0f), a_sky);
 		dmui::ui::PopID();
 		dmui::ui::EndTable();
 	}
