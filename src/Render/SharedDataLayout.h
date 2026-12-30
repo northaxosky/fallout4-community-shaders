@@ -119,9 +119,14 @@ namespace cs::render
 		std::uint32_t ShaderFixesFlags = 0;
 		std::uint32_t EnabledGrassCollision = 0;
 		float VanillaPBRMetalTint = 1.0f;
-		std::uint32_t EnabledTruePBR = 0, pad0 = 0;
+		std::uint32_t EnabledTruePBR = 0;
+		std::uint32_t EnabledGrassWind = 0;
+		float GrassSwayScale = 1.0f;
+		// The storm wave clock over the engine's grass clock, now and last frame.
+		float GrassStormTime = 1.0f, GrassStormTimePrevious = 1.0f;
+		std::uint32_t pad0 = 0;
 	};
-	static_assert(sizeof(FO4SharedDataCB) == 208);
+	static_assert(sizeof(FO4SharedDataCB) == 224);
 	static_assert(offsetof(FO4SharedDataCB, DebugOwner) == 0);
 	static_assert(offsetof(FO4SharedDataCB, DebugMode) == 4);
 	static_assert(offsetof(FO4SharedDataCB, EnabledSSR) == 8);
@@ -156,6 +161,7 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, EnabledGrassCollision) == 192);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRMetalTint) == 196);
 	static_assert(offsetof(FO4SharedDataCB, EnabledTruePBR) == 200);
+	static_assert(offsetof(FO4SharedDataCB, EnabledGrassWind) == 204);
 
 	[[nodiscard]] inline FrameDataCB PackFrameData(
 		const engine::WorldCameraRecord& a_camera, DirectX::XMFLOAT2 a_ratio,

@@ -2502,6 +2502,13 @@ struct PS_OUTPUT
 #		include "GrassCollision/GrassCollision.hlsli"
 #	endif
 
+#	if defined(GRASS_WIND) && GRASS && VC && !SKINNED
+#		define FO4_GRASS_WIND
+#		define GRASS_WIND_REGISTER b3
+#		include "FO4/FO4ShaderData.hlsli"
+#		include "GrassCollision/GrassWind.hlsli"
+#	endif
+
 cbuffer PerFrame_CB12 : register(b12)
 {
 	float4 WorldToView_row0;
@@ -3103,14 +3110,18 @@ float3 RotateByQuaternion(float4 rotation, float3 direction)
 
 #	if GRASS
 // A blade leans on a gust whose shape folds a doubled sine into a cosine ripple.
-float GrassGust(float angle, float halfSpan)
+float GrassWave(float angle)
 {
 	float phase;
 	float ripple;
 	sincos(angle, phase, ripple);
 	float2 wave = sin(phase * float2(3.1415927, 6.2831853));
-	float gust = (wave.x + wave.y) * 0.3 + cos(ripple * 3.1415927) * 0.2 + 1.0;
-	return gust * halfSpan + WindVectorEx.x;
+	return (wave.x + wave.y) * 0.3 + cos(ripple * 3.1415927) * 0.2 + 1.0;
+}
+
+float GrassGust(float angle, float halfSpan)
+{
+	return GrassWave(angle) * halfSpan + WindVectorEx.x;
 }
 
 // Each collider pushes the blade sideways in clip space only, so the world lane keeps its place.
@@ -3326,7 +3337,28 @@ VertexOutput main(VertexInput input)
 	float2 grassAngle = float2(WindVector.w, WindVector.z) - (input.grass_origin.x + input.grass_origin.y) * 0.0078125;
 	float grassSpan = (WindVectorEx.y - WindVectorEx.x) * 0.5;
 	grassAngle *= WindVectorEx.z;
-	float grassSweep = GrassGust(grassAngle.x, grassSpan) * (VERTEX_COLOR.a * VERTEX_COLOR.a * 0.5);
+#			if defined(FO4_GRASS_WIND)
+	float2 grassWaves = float2(GrassWave(grassAngle.x), GrassWave(grassAngle.y));
+	float2 grassGusts = grassWaves * grassSpan + WindVectorEx.x;
+	float grassSteadyLean = grassSpan + WindVectorEx.x;
+	[branch] if (FO4SharedData::EnabledGrassWind != 0 && grassSteadyLean > 0.0)
+	{
+		float4 grassInstance = float4(input.grass_origin.xyz, 1.0);
+		float2 grassWorld = float2(dot(World_row0, grassInstance), dot(World_row1, grassInstance));
+		// FO4: the engine scales the whole angle, where upstream has a fixed 0.4.
+		float grassFrequency = WindVectorEx.z / 0.4;
+		float2 grassStorm = ApplyStormWaves(grassWaves - 1.0,
+			input.grass_origin.xy * grassFrequency,
+			WindVector.wz * grassFrequency * float2(FO4SharedData::GrassStormTime, FO4SharedData::GrassStormTimePrevious));
+		// FO4: the wave is small beside a steady lean, so gusts use the lean's units.
+		float2 grassWind = ApplyGrassGusts(grassStorm * (grassSpan / grassSteadyLean), grassWorld, grassWorld - PosAdjust.xy);
+		grassGusts = (grassWind * FO4SharedData::GrassSwayScale + 1.0) * grassSteadyLean;
+	}
+#				define GRASS_GUST(frame) grassGusts.frame
+#			else
+#				define GRASS_GUST(frame) GrassGust(grassAngle.frame, grassSpan)
+#			endif
+	float grassSweep = GRASS_GUST(x) * (VERTEX_COLOR.a * VERTEX_COLOR.a * 0.5);
 	float3 grassLean;
 	sincos(WindVector.x, grassLean.y, grassLean.x);
 	grassLean.z = 0.0;
@@ -3340,7 +3372,7 @@ VertexOutput main(VertexInput input)
 	position.xyz = grassPlaced + grassGust + input.grass_origin.xyz;
 #		if VC && (!(TREE_ANIM || SPLINE) || defined(FO4_GRASS_PREVIOUS_GUST))
 	// The previous gust only shapes the previous frame, so it is taken after the blade lands.
-	float3 grassPreviousGust = grassLean * (GrassGust(grassAngle.y, grassSpan) * (VERTEX_COLOR.a * VERTEX_COLOR.a * 0.5));
+	float3 grassPreviousGust = grassLean * (GRASS_GUST(y) * (VERTEX_COLOR.a * VERTEX_COLOR.a * 0.5));
 #		elif !(TREE_ANIM || SPLINE)
 	float3 grassPreviousGust = float3(0.0, 0.0, 0.0);
 #		endif

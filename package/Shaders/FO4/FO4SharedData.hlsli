@@ -42,6 +42,10 @@ namespace FO4SharedData
 		uint EnabledGrassCollision;
 		float VanillaPBRMetalTint;
 		uint EnabledTruePBR;
+		uint EnabledGrassWind;
+		float GrassSwayScale;
+		float GrassStormTime;
+		float GrassStormTimePrevious;
 	};
 #if defined(FO4CS_SUBSTRATE) && (defined(TERRAIN_SHADOWS_FULLSCREEN_DEBUG) || defined(WATER_EFFECTS_FULLSCREEN_DEBUG) || defined(SKYLIGHTING_FULLSCREEN_DEBUG))
 	Texture2D<float4> DebugTexture : register(t61);

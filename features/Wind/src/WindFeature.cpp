@@ -2,9 +2,13 @@
 
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Render/Engine.h"
+#include "Render/FeatureShaderBindings.h"
+#include "Render/FrameBuffer.h"
 #include "Render/FrameState.h"
 #include "Render/HookRegistry.h"
 #include "Telemetry/Telemetry.h"
+#include "World/Sky.h"
 #include "World/Weather.h"
 
 #include "RE/B/BSTimer.h"
@@ -12,6 +16,7 @@
 #include "RE/T/TESWeather.h"
 
 #include <algorithm>
+#include <optional>
 
 namespace cs::features
 {
@@ -31,21 +36,18 @@ namespace cs::features
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		::Wind::Weather ReadWeather(const RE::TESWeather* a_weather)
+		std::optional<::Wind::Weather> ReadWeather(const RE::TESWeather* a_weather)
 		{
 			if (!a_weather)
-				return {};
+				return std::nullopt;
 			using Data = RE::TESWeather::WeatherData;
 			using Flag = RE::TESWeather::WeatherDataFlags;
-			const auto raw = [&](Data a_index) {
-				return static_cast<std::uint8_t>(a_weather->weatherData[static_cast<std::size_t>(a_index)]);
-			};
-			const auto has = [flags = raw(Data::kFlags)](Flag a_flag) {
+			const auto has = [flags = engine::GetWeatherByte(*a_weather, Data::kFlags)](Flag a_flag) {
 				return (flags & static_cast<std::uint8_t>(a_flag)) != 0;
 			};
 			// FO4: the snow flag marks its dust and radiation storms.
-			return {
-				.windSpeed = raw(Data::kWindSpeed) / 255.0f,
+			return ::Wind::Weather{
+				.windSpeed = engine::GetWeatherByte(*a_weather, Data::kWindSpeed) / 255.0f,
 				.rainy = has(Flag::kRainy),
 				.snowy = has(Flag::kSnow),
 				.cloudy = has(Flag::kCloudy)
@@ -66,7 +68,54 @@ namespace cs::features
 			FailLoad("Wind hook failed to install.");
 			return;
 		}
+		if (!engine::RegisterFeatureShaderBindings(*this)) {
+			FailLoad("Wind shader contribution registration failed.");
+			return;
+		}
 		::Wind::SetStormTuning({ .windCalm = kWindCalm, .windStorm = kWindStorm });
+	}
+
+	void WindFeature::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
+	{
+		if (!a_device)
+			return;
+		_grass.CreateResources();
+		_resourcesReady.store(true, std::memory_order_release);
+	}
+
+	bool WindFeature::ValidateInjectionPrerequisites(std::string& a_error)
+	{
+		if (!_resourcesReady.load(std::memory_order_acquire)) {
+			a_error = "the grass wind buffer is unavailable";
+			return false;
+		}
+		return RequireSharedData(a_error, "b7 carries no grass wind switch");
+	}
+
+	void WindFeature::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
+	{
+		if (!_injectionsOperational.load(std::memory_order_acquire) || !engine::IsFullSky())
+			return;
+		const auto frame = engine::GetFrameCount();
+		std::scoped_lock lock(_mutex);
+		if (frame != _grassFrame) {
+			const auto camera = engine::GetCapturedWorldCameraRecord(frame);
+			if (!camera)
+				return;
+			_grassFrame = frame;
+			_grass.Update(_settings, _seconds, { camera->PosAdjust.x, camera->PosAdjust.y });
+		}
+		_grass.WriteSharedData(a_fo4);
+	}
+
+	void WindFeature::Prepass()
+	{
+		if (!IsEnabled() || !_injectionsOperational.load(std::memory_order_acquire))
+			return;
+		if (auto* context = engine::GetImmediateContext()) {
+			std::scoped_lock lock(_mutex);
+			_grass.Bind(context);
+		}
 	}
 
 	void WindFeature::ApplySettings() const
@@ -83,6 +132,9 @@ namespace cs::features
 
 	void WindFeature::OnWindUpdated(const RE::Sky& a_sky)
 	{
+		// Without a full sky the engine sets the angle itself.
+		if (!engine::IsFullSky())
+			return;
 		// FO4: grass, near trees, cables and their shadows all read this angle.
 		static const REL::Relocation<float*> shaderAngle{ RE::ID::Sky::ShaderWindAngle };
 		if (!IsEnabled()) {
@@ -90,6 +142,7 @@ namespace cs::features
 			return;
 		}
 
+		std::scoped_lock lock(_mutex);
 		const auto frame = render::GetFrameState();
 		if (frame.engineFrame != _frame) {
 			_frame = frame.engineFrame;
@@ -100,31 +153,24 @@ namespace cs::features
 
 		ApplySettings();
 		const auto weather = engine::SnapshotWeather();
-		::Wind::SkyState state{
-			.windAngle = a_sky.windAngle,
-			.windSpeed = a_sky.windSpeed,
-			.weather = ReadWeather(weather.current),
-			.weatherPct = weather.transitionPct
-		};
-		if (weather.previous)
-			state.lastWeather = ReadWeather(weather.previous);
-		::Wind::Update(state, _seconds);
-
-		const auto& wind = ::Wind::Get();
-		*shaderAngle = wind.angle;
-		std::scoped_lock lock(_statusMutex);
-		_status = wind;
+		::Wind::Update({ .windAngle = a_sky.windAngle,
+						   .windSpeed = a_sky.windSpeed,
+						   .weather = ReadWeather(weather.current),
+						   .lastWeather = ReadWeather(weather.previous),
+						   .weatherPct = weather.transitionPct },
+			_seconds);
+		*shaderAngle = ::Wind::Get().angle;
 	}
 
-	::Wind::Ambient WindFeature::GetStatus() const
+	WindFeature::Status WindFeature::GetStatus() const
 	{
-		std::scoped_lock lock(_statusMutex);
-		return _status;
+		std::scoped_lock lock(_mutex);
+		return { ::Wind::Get(), ::Wind::GetCameraGust() };
 	}
 
 	void WindFeature::CollectTelemetry(telemetry::Sink& a_sink) const
 	{
-		const auto wind = GetStatus();
+		const auto [wind, cameraGust] = GetStatus();
 		a_sink.Field("angle", wind.angle)
 			.Field("base_angle", wind.baseAngle)
 			.Field("speed", wind.speed)
@@ -132,14 +178,16 @@ namespace cs::features
 			.Field("rain", wind.rain)
 			.Field("dust", wind.snow)
 			.Field("gust", wind.gust)
+			.Field("camera_gust", cameraGust)
+			.Field("grass_operational", _injectionsOperational.load(std::memory_order_relaxed))
 			.Field("turn", wind.turn);
 	}
 
 	void WindFeature::DrawSettings()
 	{
 		constexpr float kDegrees = 57.29578f;
-		const auto wind = GetStatus();
-		dmui::ui::Text("Shared wind: angle %.0f deg   speed %.2f   storminess %.2f   gust %.2f", wind.angle * kDegrees, wind.speed, wind.storminess, wind.gust);
+		const auto [wind, cameraGust] = GetStatus();
+		dmui::ui::Text("Shared wind: angle %.0f deg   speed %.2f   storminess %.2f   gust %.2f", wind.angle * kDegrees, wind.speed, wind.storminess, cameraGust);
 		dmui::ui::Text("Storm shift: %+.0f deg   speed x%.2f   turn %.2f", wind.rawAngleOffset * kDegrees, wind.rawSpeedScale, wind.turn);
 
 		settings::SettingsEdit edit{ *this };
@@ -157,6 +205,19 @@ namespace cs::features
 			field(&Settings::Lulls, { .format = "%.2f", .flags = clamped });
 			field(&Settings::Smoothing, { .format = "%.1f s", .flags = clamped });
 			dmui::ui::EndDisabled();
+		}
+		if (const ui::Section section{ "wind-grass", "Grass" }; section) {
+			field(&Settings::WindGustStrength, { .format = "%.2f", .flags = clamped });
+			field(&Settings::WindGustFront);
+			dmui::ui::BeginDisabled(!_live.Draft().WindGustFront);
+			field(&Settings::WindFrontSpeed, { .format = "%.0f", .flags = clamped });
+			dmui::ui::EndDisabled();
+			field(&Settings::WindFlutterStrength, { .format = "%.2f", .flags = clamped });
+			field(&Settings::WindFlutterSpeed, { .format = "%.1f", .flags = clamped });
+			field(&Settings::WindStormBoost, { .format = "%.2f", .flags = clamped });
+			field(&Settings::WindStormRipple, { .format = "%.2f", .flags = clamped });
+			field(&Settings::WindStormWaveSpeed, { .format = "%.2f", .flags = clamped });
+			field(&Settings::WindStormWaveVariation, { .format = "%.2f", .flags = clamped });
 		}
 	}
 

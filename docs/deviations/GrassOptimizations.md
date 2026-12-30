@@ -21,4 +21,3 @@ Upstream name: Grass Optimizations.
 | Divergence | `CollisionDistance` setting, default 2048 units | The bend always ends at 2048 units | [Grass Collision](GrassCollision.md) fades it out in the vertex shader |
 | N/A | Simple shading for clumps under 8 pixels | Not applied | It skips forward light work; FO4 lights each screen pixel once, in later passes. `FarClumpPixelSize` already makes small clumps cheaper |
 | N/A | Complex grass detection | Not applied | FO4 grass keeps its normal and specular maps in separate textures |
-| Pending | Grass wind waves | Not ported | They need the shared Wind service |

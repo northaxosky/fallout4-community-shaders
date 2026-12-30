@@ -44,7 +44,6 @@ finished features leave the map. Payoff and effort cover all port slices.
 | [Extended Materials](deviations/ExtendedMaterials.md) | Mixed | Object POM with height pyramid trace, warping fix, terrain POM/height blend (height from `_s` alpha); terrain virtual texture pending | Ext: sun parallax soft shadows (done). Superseded: complex envmask material (TruePBR). N/A: point-light parallax shadows | Pt | H | M | Med |
 | Extended Horizon | Port | Far water skirt past the LOD map edge, far-plane depth fold in the water VS, depth of field, reflection, SSAO and sky consumers*; conditional on a visible gap at the FO4 coast | — | NS | L | M | Low |
 | Extended Translucency | N/A | — | N/A: FO4 never forward-renders lit alpha-blended world geometry; vanilla has no translucent lit fabric | — | L | — | High |
-| [Grass Collision](deviations/GrassCollision.md) | Port | Contact field, blade deformation/motion, optimized-grass consumer; wind settings pending | — | Pt | M | M | Med |
 | [Better Grass](deviations/GrassOptimizations.md) (Grass Optimizations) | Mixed | Distance, frustum and Hi-Z culling per instance, density thinning, edge fade | Ext: indirect submission from the engine's own instance buffers (done), object clipping (done), far clumps from LOD models or built from each grass mesh (done) | Pt | H | L | Med |
 | [HDR Display](deviations/HDRDisplay.md) | Port | HDR10 output container and settings, native tonemap unclamp, UI brightness, sun gain, DLSS-G and FSR-G transport | AutoHDR ports with Effects11 or Post Processing color grading | Pt | H | L | Med |
 | [IBL](deviations/IBL.md) | Port | Environment SH, sky SH*, ambient/fog/effect consumers, occlusion integration, specular IBL on TruePBR pixels | N/A: static IBL, world-map toggle, ENB | Pt | H | L | Med |
@@ -79,13 +78,13 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Volumetric Lighting | Extension | — | Ext: native GFSDK godray controls and output-relative resolution for interiors (`feat/volumetric-lighting`). Superseded: exterior and moon godrays (Physical Sky's shared volume; its default preset turns exterior Volumetric Lighting off). N/A: upstream feature (targets Skyrim's froxel VL, which FO4 lacks) | NS | M | M | Med |
 | [Water Effects](deviations/WaterEffects.md) | Port | Exterior caustics, interior heights*, debug, water parallax (height from water-normal alpha); secondary caustics pending | N/A: FLOWMAP parallax (no FO4 flowmap path) | Pt | H | M | High |
 | [Wetness Effects](deviations/WetnessEffects.md) | Port | Shelter, puddles, shore wetness, ground ripples/splashes, water-surface rain ripples, wall rain flow, wet albedo | N/A: weather accumulation (native global wetness), flowmap ripples (no FO4 flowmap path) | Pt | H | M | High |
-| [Wind](deviations/Wind.md) | Port | Shared wind service (gusts, storm shifts, lulls) turning grass, near trees and cables; grass gust front, flutter and storm waves pending | Superseded: precipitation gust push (Real Rain drives rain with its own gusts). N/A: Tree Wind consumer | Pt | L | M | Med |
 
 [FrameGeneration](deviations/FrameGeneration.md) and [MotionVectorFixes](deviations/MotionVectorFixes.md)
 are FO4-only rule-4 port features. Two upstream features are covered without a row: Developer Tools (mechanical)
 by [RenderDoc](deviations/RenderDoc.md) and [Remote Control](deviations/RemoteControl.md), and Terrain Shadows -
 Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five FO4 worldspace heightmaps.
-[Volumetric Shadows](deviations/VolumetricShadows.md) and [TruePBR](deviations/TruePBR.md) are finished.
+[Grass Collision](deviations/GrassCollision.md), [Volumetric Shadows](deviations/VolumetricShadows.md),
+[TruePBR](deviations/TruePBR.md) and [Wind](deviations/Wind.md) are finished.
 
 ## Slice notes
 

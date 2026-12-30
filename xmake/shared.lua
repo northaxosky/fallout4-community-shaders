@@ -47,6 +47,7 @@ function main(target)
             "features/Extended Materials/Shaders/ExtendedMaterials/HeightPyramid.cs.hlsl",
             "features/Grass Collision/Shaders/GrassCollision/CollisionUpdateCS.hlsl",
             "features/Grass Collision/Shaders/GrassCollision/GrassCollision.hlsli",
+            "features/Grass Collision/Shaders/GrassCollision/GrassWind.hlsli",
             "features/Grass Lighting/Shaders/GrassLighting/GrassLighting.hlsli",
             "features/HDR Display/Shaders/HDRDisplay/HDROutputCS.hlsl",
             "features/HDR Display/Shaders/HDRDisplay/HDRSun.hlsli",

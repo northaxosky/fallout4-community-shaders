@@ -2,11 +2,15 @@
 
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "GrassWind.h"
+#include "ShaderDefines.h"
 #include "Wind.h"
 #include "WindSettings.h"
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <string>
 
 namespace RE
 {
@@ -16,7 +20,7 @@ namespace RE
 namespace cs::features
 {
 	// Runs the shared Wind service and steers the engine's foliage wind with it.
-	class WindFeature : public Feature
+	class WindFeature : public ShaderFeature<wind_shader::kShaderDefines>
 	{
 	public:
 		using Settings = wind::Settings;
@@ -27,10 +31,15 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Shared wind for grass, nearby trees and cables, with gusts, storm turns and lulls.";
+			return "Shared wind for grass, nearby trees and cables, with gusts that sweep across the grass, storm turns and lulls.";
 		}
+		// Trees and cables keep the shared wind while custom shaders are off.
+		bool FollowsShaderOwnership() const override { return false; }
 
 		void Load() override;
+		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
+		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB& a_fo4) override;
+		void Prepass() override;
 		void DrawSettings() override;
 
 		// Game thread, after Sky::UpdateWind.
@@ -41,20 +50,30 @@ namespace cs::features
 
 	private:
 		WindFeature() = default;
+		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
 		void ApplySettings() const;
-		::Wind::Ambient GetStatus() const;
+
+		struct Status
+		{
+			::Wind::Ambient wind{};
+			float cameraGust = 0.0f;
+		};
+		Status GetStatus() const;
 
 		settings::LiveSettings<wind::kSchema> _live;
 		const Settings& _settings = _live.Get();
 
-		// Game thread only.
+		// Guards the wind service, which the render thread and the menu also read.
+		mutable std::mutex _mutex;
 		double _seconds = 0.0;
-		std::uint32_t _frame = 0;
+		wind::GrassWind _grass;
+		std::uint32_t _grassFrame = UINT32_MAX;
+		std::atomic_bool _resourcesReady{ false };
 
-		mutable std::mutex _statusMutex;
-		::Wind::Ambient _status{};
+		// Game thread only.
+		std::uint32_t _frame = 0;
 	};
 }

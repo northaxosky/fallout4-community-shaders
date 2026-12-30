@@ -5,6 +5,7 @@
 #include "../features/VanillaPBR/src/BlurMatchConstants.h"
 #include "../features/VanillaPBR/src/ShaderDefines.h"
 #include "../features/VolumetricShadows/src/ShaderDefines.h"
+#include "../features/Wind/src/GrassWindConstants.h"
 #include "Render/DirectionalShadowLightData.h"
 #include "Render/ForwardDraw.h"
 #include "Render/PrepassLane.h"
@@ -311,6 +312,8 @@ namespace
 			ABI(FO4SharedDataCB, VanillaPBREnableEyeSpecialHandling), ABI(FO4SharedDataCB, VanillaPBRSplitMode),
 			ABI(FO4SharedDataCB, VanillaPBRLiveEnvironment), ABI(FO4SharedDataCB, ShaderFixesFlags),
 			ABI(FO4SharedDataCB, EnabledGrassCollision), ABI(FO4SharedDataCB, VanillaPBRMetalTint), ABI(FO4SharedDataCB, EnabledTruePBR),
+			ABI(FO4SharedDataCB, EnabledGrassWind), ABI(FO4SharedDataCB, GrassSwayScale),
+			ABI(FO4SharedDataCB, GrassStormTime), ABI(FO4SharedDataCB, GrassStormTimePrevious),
 			ABI(FO4SharedDataCB, EnabledDynamicCubemaps), ABI(FO4SharedDataCB, EnabledWaterEffects),
 			ABI(FO4SharedDataCB, EnabledTerrainVariation), ABI(FO4SharedDataCB, EnabledSkylighting),
 			ABI(FO4SharedDataCB, EnabledScreenSpaceGI), ABI(FO4SharedDataCB, EnabledUnifiedWater),
@@ -661,6 +664,19 @@ namespace
 		return {};
 	}
 
+	std::string VerifyGrassWindABI(const std::filesystem::path& a_root)
+	{
+		using Constants = cs::features::wind::GrassWindCB;
+		std::string error;
+		const auto grass = Reflect(a_root, "DFPrepass.hlsl",
+			{ { "BSDFPREPASS_VS_SOURCE", "1" }, { "GRASS", "1" }, { "VC", "1" }, { "GRASS_WIND", "1" }, { "FO4CS_SUBSTRATE", "1" } }, "vs_5_0", error);
+		if (!grass)
+			return error;
+		const ABIField fields[]{ ABI(Constants, Gust), ABI(Constants, Flutter), ABI(Constants, FlutterPhase), ABI(Constants, FlutterPrevPhase),
+			ABI(Constants, FrontParams), ABI(Constants, RippleScale), ABI(Constants, GustTable), ABI(Constants, StormWave),
+			ABI(Constants, StormVariation), ABI(Constants, GustPrevSeconds), ABI(Constants, GrassWindPad1) };
+		return CheckConstantBuffer(grass.Get(), { "GrassWindParams", cs::render::kGrassWindSlot, sizeof(Constants), fields });
+	}
 	std::string VerifyPrepassLaneABI(const std::filesystem::path& a_root)
 	{
 		std::string error;
@@ -713,5 +729,7 @@ std::string VerifyShaderABI(const std::filesystem::path& a_root)
 		return "Vanilla PBR ABI: " + error;
 	if (auto error = VerifyPrepassLaneABI(a_root); !error.empty())
 		return "Prepass lane ABI: " + error;
+	if (auto error = VerifyGrassWindABI(a_root); !error.empty())
+		return "Grass wind ABI: " + error;
 	return {};
 }

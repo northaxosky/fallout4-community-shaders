@@ -8,4 +8,4 @@
 | Divergence | Grass snaps into a contact and recovers with a spring (`PressTime` 0, `smoothRecovery` false, rate 1.5) | Contacts ease in over 0.04 s; smooth recovery at rate 0.75, the values upstream's Procedural Grass draft passes | Snapped contacts jerked the blades; with per-vertex sampling the spring swung them past upright in under 0.2 s |
 | Divergence | `EnableGrassCollision` setting | Framework `enabled` switch only | The host already draws an Enable switch for every feature |
 | Divergence | A tile mask lets the cull skip the contact field for grass no actor touched | Every grass vertex near the camera samples the field | The picture is the same; the GPU time it would save is not measured |
-| Pending | Wind settings (gusts, flutter, storm waves) | Not ported | They need the shared Wind service |
+| Divergence | Holds the grass wind settings (gusts, flutter, storm waves) | [Wind](Wind.md) holds them | Turning collision off keeps the gusts |
