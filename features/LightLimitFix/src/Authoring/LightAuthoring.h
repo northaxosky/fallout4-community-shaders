@@ -55,6 +55,7 @@ namespace cs::features::light_limit_fix
 		std::optional<std::array<float, 3>> offset;
 		// Replaces all of kAuthoredFlags; 0 clears them.
 		std::optional<std::uint32_t> flags;
+		std::optional<float> shadowDepthBias;
 
 		void Apply(const AuthoredLight& a_override);
 		// True when the entry replaces the falloff, which stops the derivation.

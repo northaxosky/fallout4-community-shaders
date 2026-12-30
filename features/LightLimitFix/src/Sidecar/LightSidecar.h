@@ -51,6 +51,8 @@ namespace cs::features::light_limit_fix
 		float intensityScale = 1;
 		bool shadowCaster = false;
 		float cullRadius = 0;
+		// The engine's own, known once a shadow light culls.
+		std::optional<float> nativeShadowBias;
 		bool derived = false;
 
 		bool IsAnimated() const noexcept { return (flags & kAnimatedFlags) != 0; }
@@ -73,6 +75,8 @@ namespace cs::features::light_limit_fix
 		// True once for a light that nothing in its cell animates yet.
 		bool QueueUpdates(const RE::NiLight& a_light);
 		bool UpdateCullRadius(const RE::NiLight& a_light);
+		// Puts the engine's own back while a_authored is false.
+		void UpdateShadowBias(const RE::NiLight& a_light, float& a_bias, bool a_authored);
 		void RestoreNative();
 		void RemoveReference(RE::TESFormID a_reference);
 		bool Remove(const RE::NiLight& a_light);

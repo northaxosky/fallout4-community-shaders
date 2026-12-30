@@ -240,6 +240,9 @@ namespace cs::features::light_limit_fix
 			a_own.size, falloff.size.value_or(kDefaultSize), { 0.01f, 10.0f }, inverse);
 		slider({ "llf-editor-cutoff", { .label = "Cutoff", .help = "The light ends at this brightness. 1 uses 0.05, shadow lights 0.022.", .format = "%.3f" } },
 			a_own.cutoff, falloff.cutoff.value_or(1.0f), { kMinCutoff, 1.0f }, inverse);
+		if (data.shadowCaster)
+			slider({ "llf-editor-shadow-bias", { .label = "Shadow Depth Bias", .help = "Raise it to remove shadow stripes.", .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic } },
+				a_own.shadowDepthBias, a_shown.shadowDepthBias.value_or(data.nativeShadowBias.value_or(1.0f)), { 0.0f, 50.0f });
 		toggle({ "llf-editor-linear", { .label = "Linear Color" } }, a_own.linear, falloff.linear.value_or(false));
 
 		const auto current = a_shown.flags.value_or(data.formFlags & (kNegativeFlag | kAnimatedFlags));

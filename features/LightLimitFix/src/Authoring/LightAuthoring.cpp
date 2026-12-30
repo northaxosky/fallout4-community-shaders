@@ -38,7 +38,8 @@ namespace cs::features::light_limit_fix
 			Field<float>{ "fade", &AuthoredLight::fade, 0.0f },
 			Field<float>{ "radius", &AuthoredLight::radius, 0.1f },
 			Field<Float3>{ "offset", &AuthoredLight::offset, std::numeric_limits<float>::lowest(), true },
-			Field<std::uint32_t>{ "flags", &AuthoredLight::flags }
+			Field<std::uint32_t>{ "flags", &AuthoredLight::flags },
+			Field<float>{ "shadow_depth_bias", &AuthoredLight::shadowDepthBias, 0.0f }
 		};
 
 		template <class Visitor>

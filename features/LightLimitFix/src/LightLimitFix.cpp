@@ -302,6 +302,8 @@ namespace cs::features
 						if (data && g_state.sidecar.QueueUpdates(*light))
 							render::PostToFrame([id = data->referenceID] { StartUpdates(id); });
 					}
+					if (a_light->IsShadowLight())
+						g_state.sidecar.UpdateShadowBias(*light, static_cast<RE::BSShadowLight*>(a_light)->shadowDepthBias, Enabled());
 					if (g_state.sidecar.UpdateCullRadius(*light))
 						a_light->InvalidateSpotCone();
 				}

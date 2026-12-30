@@ -271,6 +271,17 @@ namespace cs::features::light_limit_fix
 			flags |= static_cast<std::uint32_t>(LightFlags::kLinear);
 	}
 
+	void LightSidecar::UpdateShadowBias(const RE::NiLight& a_light, float& a_bias, bool a_authored)
+	{
+		const auto it = _lights.find(&a_light);
+		if (it == _lights.end())
+			return;
+		auto& data = it->second.data;
+		if (!data.nativeShadowBias)
+			data.nativeShadowBias = a_bias;
+		a_bias = a_authored ? data.authored.shadowDepthBias.value_or(*data.nativeShadowBias) : *data.nativeShadowBias;
+	}
+
 	const RuntimeLightData* LightSidecar::Apply(const RE::NiLight& a_light, bool a_hidden, std::optional<bool> a_shadowCaster)
 	{
 		const auto it = _lights.find(&a_light);
