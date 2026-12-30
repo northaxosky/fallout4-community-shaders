@@ -90,16 +90,21 @@ while the value differs from its default, and a "Restart required" warning for s
 `Section`s of standalone fields. `SettingsEdit::Bind(_live)` draws schema members from the feature's
 draft; widgets never write live state. After the page draws, `FeatureManager::CommitEdits` posts the
 changed keys as one commit at the frame boundary (text fields commit when the edit completes), and
-leaving the page flushes the keys still unsaved and then calls `Feature::OnPageClosed()`, where a
-feature saves held edits of its own stores. Each saved commit is one step of
+leaving the page flushes the keys still unsaved. Each saved commit is one step of
 `FeatureManager::History()`, whose undo puts the feature's whole stored table back;
-`ui::EditSetting`, `ui::EditChoice` and `ui::DrawField` cover values outside a schema. The page ends
-with a "Restore defaults" field, enabled while `Feature::HasModifiedSettings()` reports a
-difference from the defaults or, where an enabled preset sets a value, from the preset. A feature with a `GetEditorTitle()` also gets a page inside the CS Editor page, picked from a
+`ui::EditSetting`, `ui::EditChoice` and `ui::DrawField` cover values outside a schema, and
+`ui::EditSession` (`Menu\EditSession.h`) shows their edits live and saves each once, when its control
+is released or no longer drawn. The page ends with a "Restore defaults" field, enabled while
+`Feature::HasModifiedSettings()` reports a difference from the defaults or, where an enabled preset
+sets a value, from the preset. Notifications carry a title (feature or preset name, else Community
+Shaders).
+
+A feature with a `GetEditorTitle()` also gets a page inside the CS Editor page, picked from a
 dropdown. `DrawFeatureEditor` runs its `DrawEditor()` with that feature's own draft, A/B lock and
 quarantine, so a failure there leaves the CS Editor running. The CS Editor window draws the same
 page as a focused overlay. A window with `FeatureWindow::wantsInput` gets the mouse and keyboard
-while that returns true, hides while the menu is open, and closes on Escape. Notifications carry a title (feature or preset name, else Community Shaders).
+while that returns true, hides while the menu is open, and closes on Escape.
+
 The Performance Overlay frame graphs are host annotated plots with 30/60/120 FPS reference lines
 in theme colors.
 

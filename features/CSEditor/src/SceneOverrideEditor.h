@@ -9,15 +9,18 @@ namespace RE
 	class TESWeather;
 }
 
-namespace cs::features::cs_editor
+namespace cs::ui
 {
 	class EditSession;
+}
 
+namespace cs::features::cs_editor
+{
 	// Edits and persists each feature's overrides for one part of the scene.
 	class SceneOverrideEditor
 	{
 	public:
-		void Draw(const RE::TESWeather* a_weather, EditSession& a_edits);
+		void Draw(const RE::TESWeather* a_weather, ui::EditSession& a_edits);
 
 	private:
 		// Draws the pickers; the picked entry's key, empty for none.

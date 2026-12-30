@@ -1,8 +1,9 @@
 #include "SceneOverrideEditor.h"
 
-#include "EditSession.h"
 #include "Feature.h"
+#include "Menu/EditSession.h"
 #include "Menu/Section.h"
+#include "Menu/SettingWidgets.h"
 #include "World/EditorIDs.h"
 #include "World/FormKey.h"
 #include "World/Location.h"
@@ -86,7 +87,7 @@ namespace cs::features::cs_editor
 		return scene::EntryKey(target, _period);
 	}
 
-	void SceneOverrideEditor::Draw(const RE::TESWeather* a_weather, EditSession& a_edits)
+	void SceneOverrideEditor::Draw(const RE::TESWeather* a_weather, ui::EditSession& a_edits)
 	{
 		const ui::Section section{ "cs-editor-overrides", "Scene Overrides" };
 		if (!section)
@@ -159,7 +160,7 @@ namespace cs::features::cs_editor
 						ui::Tooltip("Override %s here", variable.key.c_str());
 						dmui::ui::SameLine();
 						const dmui::DisabledScope disabled{ !active };
-						return EditValue(variable, value);
+						return ui::EditValue(variable, value);
 					},
 					[&] { active = false; });
 				edit.changed |= toggled;

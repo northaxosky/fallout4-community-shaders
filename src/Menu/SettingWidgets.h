@@ -19,6 +19,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 namespace cs::ui
@@ -143,6 +144,37 @@ namespace cs::ui
 			result.completed = dmui::ui::IsItemDeactivatedAfterEdit();
 		}
 		return result;
+	}
+
+	// The slider bounds of a described field.
+	template <class T>
+	settings::Range<T> EditRange(const settings::FieldView& a_field)
+	{
+		const auto& min = a_field.editMinimum ? a_field.editMinimum : a_field.minimum;
+		const auto& max = a_field.editMaximum ? a_field.editMaximum : a_field.maximum;
+		settings::Range<T> range;
+		if (min && std::holds_alternative<T>(*min))
+			range.min = std::get<T>(*min);
+		if (max && std::holds_alternative<T>(*max))
+			range.max = std::get<T>(*max);
+		return range;
+	}
+
+	// The control of a described number, toggle or vector.
+	inline EditResult EditValue(const settings::FieldView& a_field, settings::Value& a_value)
+	{
+		const FieldSpec spec{ a_field.key };
+		const std::string hidden = "##" + a_field.key;
+		return std::visit([&](auto& a_v) -> EditResult {
+			using T = std::remove_cvref_t<decltype(a_v)>;
+			if constexpr (std::same_as<T, std::string> || std::same_as<T, settings::Float2> || std::same_as<T, settings::Float8> || std::same_as<T, settings::StringList>) {
+				dmui::ui::TextDisabled("Not editable here");
+				return {};
+			} else {
+				return EditControl(hidden.c_str(), spec, a_v, EditRange<T>(a_field));
+			}
+		},
+			a_value);
 	}
 
 	// Opens the color popup; fills the width left, so it fits a table cell.

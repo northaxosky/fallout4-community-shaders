@@ -1,10 +1,10 @@
 #pragma once
 
 #include "CSEditorSettings.h"
-#include "EditSession.h"
 #include "EditorWindow.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "Menu/EditSession.h"
 #include "RecordEditor.h"
 #include "SceneOverrideEditor.h"
 #include "WeatherPanel.h"
@@ -52,7 +52,7 @@ namespace cs::features
 		settings::LiveSettings<cs_editor::kSchema> _live{ { .finalize = [](const cs_editor::Settings&) { ApplyTransitions(); }, .notComparable = { "showWeatherWindow" } } };
 		cs_editor::EditorWindow _window;
 		cs_editor::WeatherPanel _weather;
-		cs_editor::EditSession _edits;
+		ui::EditSession _edits;
 		cs_editor::RecordEditor _records;
 		cs_editor::SceneOverrideEditor _overrides;
 		Feature* _editor = nullptr;

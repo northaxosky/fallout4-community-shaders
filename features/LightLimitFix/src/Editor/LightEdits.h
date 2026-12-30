@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Authoring/LightAuthoring.h"
+#include "Settings/FeatureConfig.h"
 
 #include <filesystem>
 #include <string>
@@ -8,7 +9,7 @@
 
 namespace cs::features::light_limit_fix
 {
-	// The editor's own light file and its live copy; frame boundary only.
+	// The editor's own light file and its live copy; main thread only.
 	class LightEdits
 	{
 	public:
@@ -24,18 +25,17 @@ namespace cs::features::light_limit_fix
 		// Why the file cannot be edited; empty when it can.
 		const std::string& Error() const noexcept { return _error; }
 
-		// Shows the values without saving them; a_label names the undo step.
-		void Preview(Definitions a_definitions, std::string a_label);
-		// Saves the shown values as one undo step.
-		void Commit();
+		// Shows the values at the next frame boundary without saving them.
+		void Preview(Definitions a_definitions);
+		// Saves the shown values as one undo step, which a_label names.
+		feature_config::WriteResult Commit(std::string a_label);
 
 	private:
-		bool Save(const Definitions& a_definitions, std::string& a_error);
+		feature_config::WriteResult Save(const Definitions& a_definitions);
 
 		std::filesystem::path _directory;
 		Apply _apply;
 		Definitions _live, _saved;
-		std::string _label;
 		std::string _error;
 	};
 }

@@ -39,10 +39,7 @@ namespace cs::features
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
-	}
 
-	namespace
-	{
 		// Null, with the reason drawn, unless the weather panels can read it.
 		RE::Sky* DrawFullSky()
 		{
@@ -118,8 +115,11 @@ namespace cs::features
 		// The next frame still counts, until the page draws again.
 		openUntil.store(render::GetFrameState().engineFrame + 2, std::memory_order_relaxed);
 		_window.DrawButtons();
+		// FO4: another thread presents loading screens; edits need the main one.
+		const bool editable = !render::IsAnyMenuOpen({ render::TrackedMenu::kLoading });
 		if (auto* editor = PickEditor()) {
-			host::HostClient::Get().DrawFeatureEditor(*editor);
+			if (editable)
+				host::HostClient::Get().DrawFeatureEditor(*editor);
 			return;
 		}
 
@@ -149,8 +149,7 @@ namespace cs::features
 			if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
 				_weather.DrawInformation(*sky);
 		}
-		// FO4: another thread presents loading screens.
-		if (render::IsAnyMenuOpen({ render::TrackedMenu::kLoading }))
+		if (!editable)
 			return;
 		_records.Draw(_edits);
 		_overrides.Draw(sky ? _weather.GetTargetWeather(*sky) : nullptr, _edits);

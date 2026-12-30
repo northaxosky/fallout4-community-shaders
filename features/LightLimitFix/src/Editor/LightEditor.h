@@ -2,6 +2,7 @@
 
 #include "LightAccess.h"
 #include "LightEdits.h"
+#include "Menu/EditSession.h"
 
 #include <string>
 #include <vector>
@@ -21,6 +22,8 @@ namespace cs::features::light_limit_fix
 			_edits(a_edits) {}
 
 		void Draw();
+		// Once per frame after the page.
+		void SaveUndrawn() { _session.SaveUndrawn(); }
 
 	private:
 		// Outlives the NiLight, which is new after each cell load.
@@ -39,15 +42,13 @@ namespace cs::features::light_limit_fix
 		void DrawSelected(const TrackedLight& a_light);
 		// The entry the edits go to; empty identity when neither can be saved.
 		LightDefinition DrawScope(const TrackedLight& a_light);
-		void PostCommit();
 		// Draws every row; true once an edit is finished.
 		bool DrawFields(const TrackedLight& a_light, bool a_placed, const AuthoredLight& a_shown, AuthoredLight& a_own);
 
 		LightEdits& _edits;
+		ui::EditSession _session;
 		LightView _view;
 		Selection _selected;
-		// The light whose rows the last frame drew.
-		Selection _drawn;
 		bool _wholeForm = false;
 		bool _showMarkers = true;
 	};

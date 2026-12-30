@@ -31,6 +31,7 @@
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ForwardDraw.h"
+#include "Render/FrameBoundary.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/FrameState.h"
 #include "Render/LocalLights.h"
@@ -160,7 +161,8 @@ namespace cs::features
 			}
 			return IsInverseSquare(a_data.shaderData) ? view.hideInverseSquare : view.hideRegular;
 		}
-		// Puts the authored values and the editor's view on a light; callers hold the mutex.
+
+		// Writes the authored values and the editor's view; callers hold the mutex.
 		const RuntimeLightData* ApplyAuthoring(const RE::NiLight& a_light, std::optional<bool> a_shadowCaster = {})
 		{
 			const auto* data = g_state.sidecar.Find(a_light);
@@ -574,6 +576,7 @@ namespace cs::features
 		g_state.store.SetFiles(std::move(documents.definitions));
 		g_state.store.SetEditor(documents.editor);
 		g_edits.Load(std::move(documents.editor), std::move(documents.editorError));
+		render::RegisterPostSwap(*this, [] { g_editor.SaveUndrawn(); });
 		render::forward_draw::Subscribe(this, "LLF strict lights",
 			{ engine::ShaderInjectionTarget::kEffect, engine::ShaderInjectionTarget::kBsWater }, &OnForwardDraw);
 		if (!engine::RegisterFeatureShaderBindings(*this, [](engine::ShaderReplacementRegistration& registration) {
@@ -786,10 +789,6 @@ namespace cs::features
 	void LightLimitFix::DrawEditor()
 	{
 		g_editor.Draw();
-	}
-	void LightLimitFix::OnPageClosed()
-	{
-		g_edits.Commit();
 	}
 	std::string LightLimitFix::GetStartupNotice() const
 	{

@@ -677,7 +677,7 @@ namespace cs::host
 	void HostClient::DrawFeatureEditor(Feature& a_feature)
 	{
 		if (auto* previous = std::exchange(_editorFeature, &a_feature); previous && previous != &a_feature)
-			ClosePage(*previous);
+			FlushEdits(*previous);
 		FeatureManager::Get().RunRuntimeCallback(a_feature, "DearModdingUI::DrawEditor", [&] {
 			DrawHostedControls(a_feature, [&] { a_feature.DrawEditor(); });
 		});
@@ -794,29 +794,26 @@ namespace cs::host
 		}
 	}
 
-	void HostClient::ClosePage(Feature& a_feature) noexcept
+	void HostClient::FlushEdits(Feature& a_feature) noexcept
 	{
 		auto& manager = FeatureManager::Get();
-		static constexpr std::string_view phase = "DearModdingUI::ClosePage";
+		constexpr std::string_view phase = "DearModdingUI::SaveSettings";
 		// Inactive features draw editable settings, so they must also flush.
 		if (!manager.PrepareMenuCallback(a_feature, phase))
 			return;
 		try {
 			manager.CommitEdits(a_feature, true);
-			render::PostToFrame([feature = &a_feature] {
-				FeatureManager::Get().RunRuntimeCallback(*feature, phase, [feature] { feature->OnPageClosed(); });
-			});
 		} catch (...) {
 			manager.QuarantineRuntimeCallback(a_feature, phase, util::CurrentExceptionMessage());
 		}
 	}
 
-	void HostClient::ClosePages(Feature* a_owner) noexcept
+	void HostClient::FlushPage(Feature* a_owner) noexcept
 	{
 		if (auto* editor = std::exchange(_editorFeature, nullptr))
-			ClosePage(*editor);
+			FlushEdits(*editor);
 		if (a_owner)
-			ClosePage(*a_owner);
+			FlushEdits(*a_owner);
 	}
 
 	void HostClient::ObservePageActivity(
@@ -827,7 +824,7 @@ namespace cs::host
 			return;
 		Menu::Get().ReleaseDebugImages();
 		const auto closed = std::ranges::find(_pages, a_activity.previousPage, &Page::handle);
-		ClosePages(closed != _pages.end() ? (*closed)->feature : nullptr);
+		FlushPage(closed != _pages.end() ? (*closed)->feature : nullptr);
 	}
 
 	void HostClient::SyncWindows() noexcept
@@ -840,7 +837,7 @@ namespace cs::host
 			if (!window.wantsInput || !channel.overlay.page)
 				continue;
 			if (std::exchange(channel.shown, shown) && !shown)
-				ClosePages(channel.feature);
+				FlushPage(channel.feature);
 			SyncWindowInput(channel);
 		}
 	}

@@ -2,7 +2,6 @@
 
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
-#include "Render/FrameDispatcher.h"
 #include "Sidecar/InverseSquareMath.h"
 #include "Utils/StringCompare.h"
 #include "Utils/UI.h"
@@ -86,7 +85,7 @@ namespace cs::features::light_limit_fix
 				continue;
 			const Selection row{ light.data.formID, light.data.referenceID };
 			const auto color = ToRgb(light.data.native.color);
-			if (row == _drawn)
+			if (row == _selected)
 				list.AddCircleFilled(*at, radius * 2.2f, accent);
 			list.AddCircleFilled(*at, radius * 1.4f, outline);
 			list.AddCircleFilled(*at, radius, dmui::ui::ColorConvertFloat4ToU32({ color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, 1.0f }));
@@ -272,8 +271,10 @@ namespace cs::features::light_limit_fix
 		const auto before = found != definitions.end() ? found->data : AuthoredLight{};
 		const auto shown = GetAuthoredLight(data.formID, target.reference ? data.referenceID : 0);
 		target.data = before;
+		const auto id = std::format("{}-{:X}", target.identity.plugin, target.identity.formID);
 		const bool completed = DrawFields(a_light, target.reference, shown, target.data);
-		if (target.data != before) {
+		const bool changed = target.data != before;
+		if (changed) {
 			KeepDerivedLook(data, shown, target.data);
 			if (found == definitions.end())
 				definitions.push_back(std::move(target));
@@ -281,15 +282,10 @@ namespace cs::features::light_limit_fix
 				definitions.erase(found);
 			else
 				found->data = target.data;
-			render::PostToFrame([this, definitions = std::move(definitions), label = "Light " + name] { _edits.Preview(definitions, label); });
 		}
-		if (completed)
-			PostCommit();
-	}
-
-	void LightEditor::PostCommit()
-	{
-		render::PostToFrame([this] { _edits.Commit(); });
+		_session.Update(
+			id, { changed, completed }, [&](std::string&) { _edits.Preview(std::move(definitions)); return true; },
+			[this, label = "Light " + name] { return _edits.Commit(label); });
 	}
 
 	void LightEditor::Draw()
@@ -312,16 +308,12 @@ namespace cs::features::light_limit_fix
 		const auto selected = std::ranges::find_if(lights, [&](const TrackedLight& a_light) {
 			return _selected == Selection{ a_light.data.formID, a_light.data.referenceID };
 		});
-		// A held edit gets no release once its rows are gone.
-		const auto drawn = selected == lights.end() ? Selection{} : _selected;
-		if (std::exchange(_drawn, drawn) != drawn)
-			PostCommit();
 		if (selected == lights.end())
 			return;
 		if (const ui::Section section{ "llf-editor-selected", "Selected Light" }; section) {
 			if (_edits.Error().empty()) {
 				// An active text box must not carry over to another light.
-				dmui::ui::PushID(std::format("{:08X}{:08X}", drawn.form, drawn.reference).c_str());
+				dmui::ui::PushID(std::format("{:08X}{:08X}", _selected.form, _selected.reference).c_str());
 				DrawSelected(*selected);
 				dmui::ui::PopID();
 			} else

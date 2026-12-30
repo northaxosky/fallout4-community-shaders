@@ -1,6 +1,7 @@
 #include "RecordEditor.h"
 
 #include "Menu/Section.h"
+#include "Menu/SettingWidgets.h"
 #include "RecordPicker.h"
 #include "World/EditorIDs.h"
 #include "World/Forms/FormEdits.h"
@@ -126,9 +127,9 @@ namespace cs::features::cs_editor
 				return DrawTimes(a_label, a_header, [&](const std::string& a_id, std::size_t a_time) { return DrawColor(a_id, std::get<settings::StringList>(a_value)[a_time]); });
 			}
 			if (!a_field.byTime)
-				return EditValue(a_field.view, a_value);
+				return ui::EditValue(a_field.view, a_value);
 			return DrawTimes(a_label, a_header, [&](const std::string& a_id, std::size_t a_time) {
-				return ui::EditControl(a_id.c_str(), { a_id }, std::get<settings::Float8>(a_value)[a_time], EditRange<float>(a_field.view));
+				return ui::EditControl(a_id.c_str(), { a_id }, std::get<settings::Float8>(a_value)[a_time], ui::EditRange<float>(a_field.view));
 			});
 		}
 	}
@@ -178,7 +179,7 @@ namespace cs::features::cs_editor
 		return { pick.has_value(), pick.has_value() };
 	}
 
-	bool RecordEditor::DrawRow(const forms::FormType& a_type, forms::FormRecord& a_record, const forms::FormField& a_field, bool a_covered, bool a_header, EditSession& a_edits)
+	bool RecordEditor::DrawRow(const forms::FormType& a_type, forms::FormRecord& a_record, const forms::FormField& a_field, bool a_covered, bool a_header, ui::EditSession& a_edits)
 	{
 		const auto id = std::format("cs-editor-records-{}-{}", a_record.GetKey(), a_field.view.key);
 		auto value = a_record.Get(a_field);
@@ -198,24 +199,24 @@ namespace cs::features::cs_editor
 		return drawn;
 	}
 
-	void RecordEditor::DrawRecord(const forms::FormType& a_type, forms::FormRecord& a_record, RE::TESForm& a_form, EditSession& a_edits)
+	void RecordEditor::DrawRecord(const forms::FormType& a_type, forms::FormRecord& a_record, RE::TESForm& a_form, ui::EditSession& a_edits)
 	{
 		DrawSharing(a_type, a_record.GetKey());
 		{
 			const dmui::DisabledScope disabled{ !a_record.HasEdits() };
 			bool enabled = a_record.IsEnabled();
 			if (ui::EditSetting({ "cs-editor-records-enabled", { .label = "Use the edits", .help = "Off shows the record without its edits and keeps them saved." } }, enabled, true).changed)
-				EditSession::Report(a_record.SetEnabled(enabled));
+				ui::EditSession::Report(a_record.SetEnabled(enabled));
 		}
 		ui::DrawActionField({ "cs-editor-records-copy", { .label = "Copy from", .help = "Takes every value below from another record of this type. Undo brings yours back." } }, [&](const char* a_label) {
 			if (const auto source = PickRecord(a_label, nullptr, ChoicesOf(a_type)); source && *source != &a_form)
-				EditSession::Report(a_record.CopyFrom(**source));
+				ui::EditSession::Report(a_record.CopyFrom(**source));
 			return ui::EditResult{};
 		});
 		{
 			const dmui::DisabledScope disabled{ !a_record.IsOwn() };
 			if (ui::DrawButtonField({ "cs-editor-records-reset", { .label = "Reset record", .help = "Removes all your edits of this record. Edits from an enabled preset come back." } }, "Reset"))
-				EditSession::Report(a_record.Reset());
+				ui::EditSession::Report(a_record.Reset());
 		}
 
 		for (const auto rows : a_type.fields | std::views::chunk_by([](const forms::FormField& a_a, const forms::FormField& a_b) { return a_a.group == a_b.group; })) {
@@ -237,7 +238,7 @@ namespace cs::features::cs_editor
 		}
 	}
 
-	void RecordEditor::Draw(EditSession& a_edits)
+	void RecordEditor::Draw(ui::EditSession& a_edits)
 	{
 		const ui::Section section{ "cs-editor-records", "Records" };
 		if (!section)

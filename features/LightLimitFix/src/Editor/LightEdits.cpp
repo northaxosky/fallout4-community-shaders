@@ -1,7 +1,7 @@
 #include "LightEdits.h"
 
 #include "Feature.h"
-#include "Menu/Menu.h"
+#include "Render/FrameDispatcher.h"
 
 namespace cs::features::light_limit_fix
 {
@@ -11,39 +11,38 @@ namespace cs::features::light_limit_fix
 		_error = std::move(a_error);
 	}
 
-	void LightEdits::Preview(Definitions a_definitions, std::string a_label)
+	void LightEdits::Preview(Definitions a_definitions)
 	{
-		_label = std::move(a_label);
 		_live = std::move(a_definitions);
-		_apply(_live);
+		render::PostToFrame([this] { _apply(_live); });
 	}
 
-	bool LightEdits::Save(const Definitions& a_definitions, std::string& a_error)
+	feature_config::WriteResult LightEdits::Save(const Definitions& a_definitions)
 	{
-		if (!SaveEditorLights(_directory, a_definitions, a_error))
-			return false;
-		_saved = a_definitions;
-		return true;
+		feature_config::WriteResult saved;
+		saved.success = SaveEditorLights(_directory, a_definitions, saved.error);
+		if (saved)
+			_saved = a_definitions;
+		return saved;
 	}
 
-	void LightEdits::Commit()
+	feature_config::WriteResult LightEdits::Commit(std::string a_label)
 	{
+		feature_config::WriteResult saved{ .success = true };
 		if (_live == _saved)
-			return;
+			return saved;
 		util::UndoHistory::Target target{
-			.label = _label,
+			.label = std::move(a_label),
 			.capture = [this] { return util::UndoHistory::Capture(_saved); },
 			.restore = [this](const util::UndoHistory::Snapshot& a_snapshot) -> util::UndoHistory::Result {
 				const auto& definitions = util::UndoHistory::Get<Definitions>(a_snapshot);
-				if (std::string error; !Save(definitions, error))
-					return std::unexpected(std::move(error));
-				Preview(definitions, {});
+				if (auto restored = Save(definitions); !restored)
+					return std::unexpected(std::move(restored.error));
+				Preview(definitions);
 				return {};
 			}
 		};
-		std::string error;
-		FeatureManager::Get().History().Change(std::move(target), [&] { Save(_live, error); });
-		if (!error.empty())
-			Menu::ShowToast(error, 6.0, DMUI_STATUS_SEVERITY_ERROR, "Light Editor");
+		FeatureManager::Get().History().Change(std::move(target), [&] { saved = Save(_live); });
+		return saved;
 	}
 }
