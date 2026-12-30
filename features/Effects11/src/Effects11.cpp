@@ -1,6 +1,7 @@
 #include "EffectManager.h"
 #include "Feature.h"
 #include "Menu/Section.h"
+#include "Menu/SettingsEdit.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameState.h"
@@ -58,6 +59,12 @@ namespace cs::features
 
 		void DrawSettings() override
 		{
+			if (const ui::Section section{ "effects11-color", "Color correction" }; section) {
+				settings::SettingsEdit edit{ *this };
+				const auto field = edit.Bind(_live);
+				field(&effects11::Settings::Brightness, { .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic });
+				field(&effects11::Settings::GammaCurve, { .format = "%.2f" });
+			}
 			if (const ui::Section section{ "effects11-file", "Cinematic effect" }; section) {
 				dmui::ui::TextWrapped(_status.load());
 				if (dmui::ui::Button("Reload Effects11.fx"))
@@ -109,11 +116,14 @@ namespace cs::features
 				return;
 			if (render::TemporalPipeline::Get().IsHdrContainerActive() && !render::IsSharedDataReady())
 				return;
-			output = _manager.ExecuteEffects(a_context, REX::FModule::IsRuntimeOG(), render::GetRenderResolution().Scaled());
+			output = _manager.ExecuteEffects(a_context, REX::FModule::IsRuntimeOG(), render::GetRenderResolution().Scaled(), _live.Get(), frame.engineFrame);
 			if (output)
 				engine::BindInjectionShaderResources(a_context, slot.first, 1, &output);
 		}
 
+		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
+
+		settings::LiveSettings<effects11::kSchema> _live;
 		effects11::EffectManager _manager;
 		std::atomic<const char*> _status{ "No effect loaded." };
 		std::atomic<bool> _reload{};

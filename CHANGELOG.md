@@ -5,6 +5,7 @@
 - Frame Generation: the game's own TAA stays on when Upscaling is off at startup.
 - Rendering: with the game's own TAA on and Upscaling off at startup, hair, wet surfaces, grass and the sky no longer show a fixed noise pattern.
 - Effects 11: an optional .fx file can replace the cinematic tone curve, including during fades.
+- Effects 11: brightness and gamma controls adjust the scene before the effect runs.
 - Menu: the Home page and the log list shader files that are missing or differ from this release, for example after another mod overwrote them.
 - Menu: Undo and Redo, in every feature page's title row and on Ctrl+Z and Ctrl+Y, step through feature setting changes, Reset to Defaults and Scene Override edits. A value you had not set yourself goes back to the preset or default.
 - Menu: each feature page shows the GPU time its own passes take per frame, colored by cost.

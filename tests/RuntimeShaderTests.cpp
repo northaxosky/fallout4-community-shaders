@@ -142,6 +142,8 @@ namespace
 			{ "Upscaling/RCAS/RCAS.hlsl", "cs_5_1" },
 
 			{ "FO4/FullscreenVS.hlsl", "vs_5_0" },
+			{ "FO4/Effects11/ColorCorrection.ps.hlsl", "ps_5_0" },
+			{ "FO4/Effects11/ColorCorrection.cs.hlsl" },
 			{ "ZPrePass.hlsl", "vs_5_0", { { "OFFSET_DEPTH", "" } } },
 			{ "FO4/OccluderBatchVS.hlsl", "vs_5_0", {}, { Toggle("MERGE_INSTANCED"), Toggle("ALPHA_TEST") } },
 			{ "FO4/OccluderBatchAlphaPS.hlsl", "ps_5_0" },

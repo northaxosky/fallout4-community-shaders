@@ -2,6 +2,7 @@
 #include "CSEditorSettings.h"
 #include "CloudShadowsSettings.h"
 #include "DynamicCubemapsSettings.h"
+#include "Effects11Settings.h"
 #include "ExtendedMaterialsSettings.h"
 #include "FrameGenerationSettings.h"
 #include "GrassLightingSettings.h"
@@ -107,7 +108,7 @@ namespace
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
 			std::pair{ "HDRDisplay", MakeSchemaView(hdr_display::kSchema) },
-			std::pair{ "Effects11", SchemaView{} },
+			std::pair{ "Effects11", MakeSchemaView(effects11::kSchema) },
 			std::pair{ "PerformanceOverlay", MakeSchemaView(performance_overlay::kSchema) },
 			std::pair{ "RenderDoc", MakeSchemaView(renderdoc_settings::kSchema) },
 			std::pair{ "Screenshot", MakeSchemaView(screenshot_settings::kSchema) },
@@ -256,6 +257,25 @@ namespace
 			CHECK(!Parse(sss::kSchema, toml::parse(document), candidate, error));
 			CHECK(!error.empty());
 			CHECK(candidate.SurfaceThickness == tuned.SurfaceThickness && candidate.ShadowContrast == tuned.ShadowContrast);
+		}
+	}
+
+	void TestEffectCorrection(const Registry& a_registry, const std::filesystem::path& a_path)
+	{
+		namespace fx = cs::features::effects11;
+		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		constexpr std::array path{
+			std::string_view("features"), std::string_view("Effects11"), std::string_view("settings")
+		};
+		std::string error;
+		for (const auto& edit : { fx::Settings{ 0.99f, 1.01f }, fx::Settings{ 0, 2.2f }, fx::Settings{ 10000.0f, 2.2f }, fx::Settings{} }) {
+			const toml::table values{ { "Brightness", edit.Brightness }, { "GammaCurve", edit.GammaCurve } };
+			CHECK(UpdateOwnedSettings(path, values));
+			CHECK(InitializeAt(a_path, a_registry).error.empty());
+			const auto feature = GetFeature("Effects11");
+			LiveSettings<fx::kSchema> binding;
+			CHECK(feature && binding.Configure(*feature, error));
+			CHECK(binding.Get().Brightness == edit.Brightness && binding.Get().GammaCurve == edit.GammaCurve);
 		}
 	}
 
@@ -780,6 +800,7 @@ int main()
 		const auto registry = BuildFullRegistry();
 		TestRegistry(registry);
 		TestDocument(registry, directory / "settings.toml");
+		TestEffectCorrection(registry, directory / "correction.toml");
 		TestInvalidDocument(registry, directory / "invalid.toml");
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");

@@ -28,3 +28,13 @@ technique11 Tone
 Optional float textures are `TextureBloom` and `TextureAdaptation`. Check each texture's dimensions
 before indexing it. A draw that needs a missing input or reduced-resolution bloom uses the game's curve.
 Includes, samplers, constant buffers, state changes and additional stages are unsupported.
+
+## Color correction
+
+Brightness and Gamma curve affect only `TextureColor`. Both default to 1. The game keeps control of bloom
+and luminance. The unsigned HDR scene passes through unchanged at the defaults. Signed FP16 uses the absolute
+RGB values and adds dither after correction, including at the defaults.
+
+Under `[features.Effects11.settings]`, `Brightness` multiplies the result of raising each channel to
+`GammaCurve`. For example, set `Brightness = 0.99` to reduce scene intensity by one per cent before the effect.
+Switch the feature off to compare with the game's own curve.
