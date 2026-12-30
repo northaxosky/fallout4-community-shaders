@@ -12,14 +12,14 @@ void ENBLens::Execute()
 	auto textureLens = textureManager.GetCommonTexture("TextureLens");
 
 	if (!textureHDRTemp || !textureLens) {
-		return;
+		return RejectPass();
 	}
 
 	// Set dowsampled texture, typically the one used (use 1024x1024 mip)
 	auto downsampledInputSRV = TextureManager::GetSingleton().GetDownsampleTexture();
 
 	if (!downsampledInputSRV) {
-		return;
+		return RejectPass();
 	}
 
 	[[maybe_unused]] auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), downsampledInputSRV, *textureLens, *textureHDRTemp);
