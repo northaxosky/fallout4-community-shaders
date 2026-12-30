@@ -1684,10 +1684,16 @@ struct PS_OUTPUT
 		const float canopyHeight = asfloat(PrepassFeatureLane.z);
 		const float canopyVisibility = GrassLighting::GetCanopyVisibility(canopyHeight > 0.0 ? saturate(input.canopyPosition.w / canopyHeight) : 1.0);
 		const float3 clumpNormal = normalize(input.canopyPosition.xyz + input.canopyUp * max(0.5 * abs(canopyHeight), 0.5));
-		const float3 clumpAxes = GrassLighting::GetClumpBlendedNormal(normalize(float3(axisX, axisY, axisZ)), clumpNormal);
-		axisX = clumpAxes.x;
-		axisY = clumpAxes.y;
-		axisZ = clumpAxes.z;
+#		if defined(FO4_TRUE_PBR_BRANCH)
+		// RunGrass.hlsl:678: authored sphere normals take no clump shading.
+		[branch] if (!pbrSphereNormals)
+#		endif
+		{
+			const float3 clumpAxes = GrassLighting::GetClumpBlendedNormal(normalize(float3(axisX, axisY, axisZ)), clumpNormal);
+			axisX = clumpAxes.x;
+			axisY = clumpAxes.y;
+			axisZ = clumpAxes.z;
+		}
 #	endif
 #	if defined(FO4_WETNESS)
 	// FO4: tessellated rows hold the view-projection basis, others the view's.
