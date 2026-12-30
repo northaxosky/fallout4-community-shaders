@@ -1,4 +1,5 @@
 #include "Common/PreExposure.hlsli"
+#include "FO4/PostProcessing/Radiance.hlsli"
 // Physical Glare — Threshold extraction and zero-padded downsampling
 // Community Shaders / Post Processing — Author: Jiaye, 2026
 //
@@ -71,7 +72,7 @@ cbuffer GlareCB : register(b1)
 			[loop] for (uint x = first.x; x < limit.x; ++x) {
 				uint2 p = uint2(x, y);
 				uint2 overlap = min(end, (p + 1) * sceneSize) - max(start, p * sceneSize);
-				extracted += max(0, TexColor[p].rgb - cutoff) * float(overlap.x * overlap.y);
+				extracted += max(0, FiniteRadiance(TexColor[p].rgb) - cutoff) * float(overlap.x * overlap.y);
 			}
 		}
 		extracted /= float(extent.x * extent.y);

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <type_traits>
 #include <utility>
@@ -627,6 +628,58 @@ namespace
 			if (original != draw("restored"))
 				throw std::runtime_error("Glare cache changed restored output");
 			return view;
+		}
+
+		void GlareInputs()
+		{
+			PhysicalGlare glare(root);
+			Settings s;
+			s.physical_glare = true;
+			s.FFTResolution = 128;
+			s.GlareIntensity = .25f;
+			s.GlareThresholdEV = 8;
+			s.TearFilmStrength = 0;
+			const auto draw = [&](float scale, bool invalid) {
+				std::vector<Pixel> pixels(w * h);
+				for (UINT i = 0; i < w * h; ++i) {
+					auto p = Chart(i % w, i / w);
+					for (UINT k = 0; k < 3; ++k)
+						p[k] *= scale;
+					pixels[i] = p;
+				}
+				if (invalid) {
+					pixels[11][0] = std::numeric_limits<float>::infinity();
+					pixels[13][1] = std::numeric_limits<float>::quiet_NaN();
+					pixels[17][2] = -std::numeric_limits<float>::infinity();
+				}
+				const D3D11_SUBRESOURCE_DATA init{ pixels.data(), w * sizeof(Pixel) };
+				const Surface scene(commands.device, w, h, rgba, 0, &init);
+				struct
+				{
+					cs::render::SharedDataCB data{};
+					Pixel padding{};
+				} frame;
+				frame.data.BufferDim = { w, h, 1.f / w, 1.f / h };
+				frame.data.PreExposure = scale;
+				frame.data.RcpPreExposure = 1.f / scale;
+				commands.Constants(cs::render::kSharedDataSlot, frame);
+				auto* correction = glare.Draw(commands.context, scene.srv.Get(), s, s.ResolveOptics(float(w) / h), w, h);
+				auto packed = Read<Pixel>(glare.Packed(), s.FFTResolution, s.FFTResolution, rgba);
+				const auto half = Read<Half>(correction, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+				for (const auto& pixel : half)
+					packed.push_back({ DirectX::PackedVector::XMConvertHalfToFloat(pixel[0]),
+						DirectX::PackedVector::XMConvertHalfToFloat(pixel[1]), DirectX::PackedVector::XMConvertHalfToFloat(pixel[2]), 1 });
+				for (auto& pixel : packed)
+					for (UINT k = 0; k < 3; ++k)
+						pixel[k] /= scale;
+				return packed;
+			};
+			const auto reference = draw(1, false);
+			if (draw(2, false) != reference || draw(.5f, false) != reference)
+				throw std::runtime_error("Glare changed scene units with storage scale");
+			if (draw(1, true) != reference)
+				throw std::runtime_error("Invalid radiance entered the glare FFT or signed correction");
+			std::printf("Optics glare storage and finite-input checks passed for %zu samples\n", reference.size() * 3);
 		}
 
 		void PupilClock(const Surface& scene)
@@ -2204,6 +2257,7 @@ namespace
 				CheckLensExposure();
 				CheckMappedGlare();
 				CheckGlareTransfer();
+				GlareInputs();
 			}
 			const auto glare = Glare(scene);
 			PupilClock(scene);

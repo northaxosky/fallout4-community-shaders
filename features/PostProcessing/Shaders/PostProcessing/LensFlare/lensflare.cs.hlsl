@@ -1,4 +1,5 @@
 #include "PostProcessing/common.hlsli"
+#include "FO4/PostProcessing/Radiance.hlsli"
 
 static const float PI = 3.14159265359;
 static const float EPSILON = 1e-6;
@@ -113,6 +114,7 @@ float DiscMask(float2 screenPos)
 		}
 	}
 	result += (color / 9.0f) * 0.5f;
+	result = FiniteRadiance(result);
 
 	if (!DisableThreshold) {
 		float luminance = dot(result, float3(0.333f, 0.333f, 0.333f));

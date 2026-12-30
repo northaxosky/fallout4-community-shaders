@@ -1,4 +1,5 @@
 #include "Common/PreExposure.hlsli"
+#include "FO4/PostProcessing/Radiance.hlsli"
 // Physical Glare — Scene composite with energy conservation
 // Community Shaders / Post Processing — Author: Jiaye, 2026
 //
@@ -133,7 +134,7 @@ float3 ReconstructGlare(uint2 tid, uint2 extent, uint sceneSize, uint padding)
 
 	uint padding = uint(float(FFTResolution) * PaddingRatio);
 	uint sceneSize = FFTResolution - 2 * padding;
-	float3 scene = TexScene[tid].rgb;
+	float3 scene = FiniteRadiance(TexScene[tid].rgb);
 	float3 glare = max(0, ReconstructGlare(tid, extent, sceneSize, padding));
 
 	// Sanitize extreme values
