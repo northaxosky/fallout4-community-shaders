@@ -10,6 +10,7 @@
 - Performance Overlay: pick one of five styles, Classic (redesigned), OSD, Compact Bar, Analysis or Minimal, with a target FPS, value colors and stutter highlights. The window fits its content.
 - Presets: several presets can be on at once, in an order you pick, and your own changes always win over them. Enable replaces Load, Use Preset Values drops your changes to what a preset sets, and the page shows conflicts, missing features and version warnings. Older preset files keep working; a preset with Auto-load on boot becomes an enabled preset.
 - Presets: Export saves the features you pick, with their scene overrides, an author, a version and a description. The file also lists the plugins those overrides need.
+- Presets: a preset can have a logo, a cover and screenshots, which you pick in the export form. The Presets page shows them.
 - Frame Generation: the view through reflex sights and other clear weapon glass no longer doubles while you turn.
 - Frame Generation: the menu shows the display's refresh rate and warns below 120 Hz, where VSync halves the real frame rate.
 - Frame Generation: Match refresh rate, on by default, caps real frames with VSync off so generated output matches the display, never below 60 FPS.

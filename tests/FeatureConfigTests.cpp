@@ -22,7 +22,7 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/FeatureKeys.h"
 #include "Settings/LiveSettings.h"
-#include "Settings/PresetFile.h"
+#include "Settings/PresetPictures.h"
 #include "Settings/RowFields.h"
 #include "Settings/SettingsRegistry.h"
 #include "SkinSettings.h"
@@ -515,6 +515,63 @@ FogAmount = 0.25
 		CHECK(copy.error.empty() && copy.warnings.empty() && copy.layer == stack && copy.manifest.version == "2.1.0");
 	}
 
+	// Names that leave the preset's folder load nothing; an export keeps pictures.
+	void TestPresetPictures(const std::filesystem::path& a_directory)
+	{
+		std::filesystem::create_directories(a_directory / "Art" / "old");
+		std::filesystem::create_directories(a_directory / "picked");
+		const auto path = a_directory / "Art.toml";
+		const auto folder = a_directory / "Art";
+		WriteFile(path, R"([meta]
+schema_version = 1
+logo = "../picked/new.png"
+cover = "old/poster.JPG"
+screenshots = ["C:/a.png", "/a.png", "old/../../a.png", "Art.toml", "first.png", "second.png"]
+)");
+		WriteFile(folder / "old/poster.JPG", "poster");
+		WriteFile(folder / "first.png", "first");
+		WriteFile(folder / "second.png", "second");
+		WriteFile(folder / "notes.txt", "mine");
+		WriteFile(a_directory / "picked/new.png", "new");
+		const auto preset = cs::ReadPreset(path, false);
+		CHECK(preset.error.empty() && preset.warnings.size() == 5);
+		CHECK(preset.manifest.logo.empty() && preset.manifest.screenshots.size() == 2);
+
+		const auto save = [&](const cs::PresetManifest& a_old, const cs::PictureFiles& a_files) {
+			auto manifest = a_old;
+			std::string error;
+			CHECK(cs::SavePictures(path, a_files, manifest, error));
+			WriteFile(path, cs::WritePreset("Art", manifest, {}));
+			CHECK(cs::RemovePictures(path, a_old, manifest).empty());
+			return cs::ReadPreset(path, false).manifest;
+		};
+		auto files = cs::FindPictures(path, preset.manifest);
+		files[cs::kLogo] = { a_directory / "picked/new.png" };
+		const auto saved = save(preset.manifest, files);
+		CHECK(saved.logo == "logo.png" && saved.cover == "cover.jpg");
+		CHECK(ReadFile(folder / "logo.png") == "new" && ReadFile(folder / "cover.jpg") == "poster");
+		CHECK(!std::filesystem::exists(folder / "old") && !std::filesystem::exists(folder / "first.png"));
+
+		// Nothing new keeps the files; swapped ones do not overwrite each other.
+		files = cs::FindPictures(path, saved);
+		CHECK(save(saved, files).screenshots == saved.screenshots);
+		std::ranges::reverse(files[cs::kScreenshots]);
+		files[cs::kCover].clear();
+		const auto swapped = save(saved, files);
+		CHECK(ReadFile(folder / "screenshot1.png") == "second" && ReadFile(folder / "screenshot2.png") == "first");
+		CHECK(swapped.cover.empty() && !std::filesystem::exists(folder / "cover.jpg"));
+
+		// A file that cannot be copied leaves the saved ones alone.
+		files[cs::kLogo] = { a_directory / "gone.png" };
+		auto failed = swapped;
+		std::string error;
+		CHECK(!cs::SavePictures(path, files, failed, error) && !error.empty());
+		CHECK(ReadFile(folder / "logo.png") == "new" && ReadFile(folder / "screenshot1.png") == "second");
+
+		CHECK(cs::RemovePictures(path, swapped, {}).empty());
+		CHECK(ReadFile(folder / "notes.txt") == "mine" && std::ranges::distance(std::filesystem::directory_iterator(folder)) == 1);
+	}
+
 	// A record's rows merge: presets under the player, each row on its own.
 	void TestMergedRows(const Registry& a_registry, const std::filesystem::path& a_directory)
 	{
@@ -790,6 +847,7 @@ int main()
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestSceneOverrides(registry, directory / "weather.toml");
 		TestPresetStack(registry, directory / "Presets");
+		TestPresetPictures(directory / "Pictures");
 		TestMergedRows(registry, directory / "Presets");
 		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");

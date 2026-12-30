@@ -352,6 +352,7 @@ target("FeatureConfigTests", function()
         "src/Settings/FeatureConfig.cpp",
         "src/Settings/KeyedSection.cpp",
         "src/Settings/PresetFile.cpp",
+        "src/Settings/PresetPictures.cpp",
         "src/Settings/RowFields.cpp",
         "src/Settings/SceneOverrides.cpp"
     )

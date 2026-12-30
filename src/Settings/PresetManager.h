@@ -1,7 +1,11 @@
 #pragma once
 
-#include "Settings/PresetFile.h"
+#include "Settings/PresetPictures.h"
 
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -15,7 +19,10 @@ namespace cs
 	struct PresetExport
 	{
 		std::string name;
+		// The picture names come from `pictures`.
 		PresetManifest manifest;
+		// By PictureKind; unset keeps what a replaced preset has.
+		std::array<std::optional<std::vector<std::filesystem::path>>, kPictureKinds> pictures;
 		// Config keys.
 		std::set<std::string, std::less<>> features;
 		// Every keyed section of those features.
@@ -32,6 +39,8 @@ namespace cs
 		void LoadAtBoot();
 
 		const std::vector<Preset>& List() const { return _presets; }
+		// Changes whenever the preset files are reread.
+		std::uint32_t Revision() const { return _revision; }
 		const Preset* Find(std::string_view a_identity) const;
 		// Lowest priority first; may name presets that are not installed now.
 		const settings::StringList& Enabled() const { return _enabled; }
@@ -63,6 +72,7 @@ namespace cs
 		bool Apply(settings::StringList a_enabled, std::string& a_err);
 
 		std::vector<Preset> _presets;
+		std::uint32_t _revision = 0;
 		settings::StringList _enabled;
 	};
 }

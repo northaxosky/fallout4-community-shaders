@@ -2,6 +2,7 @@
 
 #include "LogThrottle.h"
 #include "Menu/DebugViewSelection.h"
+#include "Menu/PresetGallery.h"
 #include "Menu/SettingsLayout.h"
 #include "Menu/Wumbo.h"
 #include "Render/ShaderInjectionTargets.h"
@@ -44,7 +45,7 @@ namespace cs
 		void RequestClearShaderCache();
 		// UI thread. a_submit runs once the player confirms; its text is an error.
 		void RequestConfirm(std::string a_title, std::string a_body, std::string a_accept, dmui::DialogSession::Submit a_submit);
-		void ReleaseDebugImages() noexcept;
+		void ReleaseImages() noexcept;
 
 		static void ToggleCustomShaders();
 		static void ToggleShaderTargets(std::string a_label, std::vector<engine::ShaderInjectionTarget> a_targets);
@@ -122,6 +123,7 @@ namespace cs
 		void DrawPresetStack();
 		void DrawPresetDetails(dmui::Client& a_client);
 		void DrawPresetExport(dmui::Client& a_client);
+		static void DrawPresetPictureChoices(PresetExport& a_form);
 		static void RunPresetChange(std::string a_done, std::function<bool(PresetManager&, std::string&)> a_run);
 		static void EnablePreset(const std::string& a_identity);
 		void DrawDebugTexture(dmui::Client& a_client, const Feature& a_feature);
@@ -150,6 +152,7 @@ namespace cs
 		std::unordered_map<std::string, log::ChangeLatch<DMUI_Result>> _hostCallFailures;
 		dmui::DialogSession _dialog;
 		std::string _selectedPreset;
+		PresetGallery _presetGallery;
 		// Just enabled; the page asks whether its values replace the player's.
 		std::string _presetToResolve;
 		std::optional<PresetExport> _presetExport;

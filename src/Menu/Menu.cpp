@@ -122,7 +122,7 @@ namespace cs
 	void Menu::OnHostDeviceReady() noexcept
 	{
 		++_debugImageGeneration;
-		ReleaseDebugImages();
+		ReleaseImages();
 	}
 
 	void Menu::StartDialog(
@@ -214,9 +214,10 @@ namespace cs
 		return false;
 	}
 
-	void Menu::ReleaseDebugImages() noexcept
+	void Menu::ReleaseImages() noexcept
 	{
 		_debugImages.clear();
+		_presetGallery.Release();
 	}
 
 	void Menu::OpenPath(const std::filesystem::path& a_path, DMUI_ExternalTargetKind a_kind)

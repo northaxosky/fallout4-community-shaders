@@ -819,7 +819,7 @@ namespace cs::host
 		if (a_activity.kind != dmui::PageActivityKind::kDeactivated &&
 			a_activity.kind != dmui::PageActivityKind::kChanged)
 			return;
-		Menu::Get().ReleaseDebugImages();
+		Menu::Get().ReleaseImages();
 		const auto closed = std::ranges::find(_pages, a_activity.previousPage, &Page::handle);
 		FlushPage(closed != _pages.end() ? (*closed)->feature : nullptr);
 	}

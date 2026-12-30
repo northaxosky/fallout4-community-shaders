@@ -14,7 +14,10 @@
 | Divergence | Weather details in a window you can move | In the shared status window at the bottom right, on a saved switch and a hotkey | The same window already shows other features' status |
 | Divergence | Wind panel shows wind relative to the player using a 30.5 degree offset | Player heading only | The offset is Skyrim-calibrated |
 | Divergence | Transition length and easing always run | They run while CS Editor is loaded | Upstream's editor is core code; FO4 loads each feature from the TOML |
-| Divergence | Preset packs are folders with a JSON manifest: Baseline packs hold settings, CS packs hold scene layers | One TOML file per preset holds settings and scene overrides, with the details in `[meta]` | One stack; files saved by earlier versions stay valid |
+| Divergence | Preset packs are folders with a JSON manifest: Baseline packs hold settings, CS packs hold scene layers | One TOML file per preset holds settings and scene overrides, with the details in `[meta]`; pictures sit in a folder with the preset's name | One stack; files saved by earlier versions stay valid |
+| Forced | Preset pictures can be WebP | PNG, JPEG, BMP, GIF, TIFF or DDS | The menu library does not read WebP |
+| Pending | Preset search and tag filter | Not ported | |
+| Divergence | A clicked screenshot fills the screen, with arrows to the next one | It opens at the page's width; a click closes it | The menu library has no full-screen layer |
 | Divergence | New Baseline packs enable themselves; a startup message names the ones that conflict | Only the player enables a preset; the page lists every conflict | A file the player exported must not change the game by itself |
 | Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
 | Divergence | Weather, cell, lighting template and visual effect widgets in their own windows, one JSON file per record | One Records page in the CS Editor; only the edited rows are saved, in `[features.CSEditor.<type>."0xID~Plugin"]` | Presets, undo and Reset work on them like on every setting |
@@ -22,7 +25,6 @@
 | Divergence | Cell and lighting template widgets | Also the lighting template of the current room | FO4 rooms can replace the lighting of their cell. Interiors with sky lighting take the weather instead, and the page says so |
 | Forced | Weather values for 4 times of day | 8 times of day | FO4 weathers store 8 |
 | Divergence | Weather parents copy a value while their widget is open | Rows ticked under Parent follow the parent, its edits included, in saves and presets | An edit of the parent reaches its children without opening them |
-| Pending | Preset logo, cover and screenshots, search and tag filter | Not ported | |
 | Superseded | Godray, imagespace, lens flare and precipitation editors; the weather editor's sky, sunlight, fog, cloud and effect lighting settings | Not ported; rain density and box size stay | Physical Sky, Post Processing and Real Rain replace them |
 | Divergence | A docked editor window draws a copy of the frame in a viewport and pauses time itself | One window over the live game with the same content as the menu page; the menu library pauses the game while the window has the mouse, unless FallSouls mode is on | The menu library has no docking, and the live game needs no copy |
 | Divergence | Free camera and play mode previews with a lock key | Fly starts the free camera; the window hotkey returns the mouse, and closing the window, dying, saving or loading returns the camera | A save made in the free camera loads in the free camera |

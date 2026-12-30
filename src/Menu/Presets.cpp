@@ -8,6 +8,7 @@
 #include "World/FormKey.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <ranges>
 
@@ -183,6 +184,7 @@ namespace cs
 			_selectedPreset = *pick;
 
 		const auto& preset = *presets.Find(_selectedPreset);
+		_presetGallery.Draw(preset, presets.Revision());
 		const auto& manifest = preset.manifest;
 		const bool enabled = presets.IsEnabled(preset.identity);
 		DrawLabeled("preset-description", "Description", manifest.description.empty() ? "No description provided." : manifest.description);
@@ -249,15 +251,17 @@ namespace cs
 		dmui::ui::SameLine();
 		{
 			const dmui::DisabledScope disabled{ preset.builtin || !preset.error.empty() };
-			if (dmui::ui::Button("Fill Export Form"))
+			if (dmui::ui::Button("Fill Export Form")) {
 				_presetExport = PresetExport{ .name = preset.name, .manifest = manifest, .features = { features.begin(), features.end() } };
+				std::ranges::copy(FindPictures(preset.path, manifest), _presetExport->pictures.begin());
+			}
 			ui::Tooltip("Copies its details to the form below, so you can export it again with your current settings.");
 		}
 		dmui::ui::SameLine();
 		{
 			const dmui::DisabledScope disabled{ preset.builtin };
 			if (dmui::ui::Button("Delete") && !_dialog.Active()) {
-				const auto body = std::format("Delete preset '{}'? The file is removed from disk. This cannot be undone.", preset.name);
+				const auto body = std::format("Delete preset '{}'? The file and its pictures are removed from disk. This cannot be undone.", preset.name);
 				StartDialog(a_client, { DMUI_DIALOG_KIND_CONFIRM, "Delete Preset", body.c_str(), "Delete", "Cancel", nullptr, nullptr, 1u },
 					[identity = preset.identity, name = preset.name](std::string_view) -> std::optional<std::string> {
 						RunPresetChange(std::format("Deleted {}", name), [identity](PresetManager& a_presets, std::string& a_error) { return a_presets.Delete(identity, a_error); });
@@ -285,13 +289,14 @@ namespace cs
 		ui::EditSetting({ "preset-export-name", { .label = "Name", .help = "Letters, digits, underscore and hyphen. An existing name replaces that preset." } }, form.name, std::string{});
 		std::apply([&](const auto&... a_fields) {
 			([&] {
-				// Export fills these in.
-				if (a_fields.key != "cs_version" && a_fields.key != "required_features")
+				// Export fills in the first two; the pictures have their own rows.
+				if (!std::ranges::contains(std::array<std::string_view, 5>{ "cs_version", "required_features", "logo", "cover", "screenshots" }, a_fields.key))
 					ui::EditSetting(a_fields, form.manifest, PresetManifest{}, ui::FieldOptions{});
 			}(),
 				...);
 		},
 			kPresetManifest.fields);
+		DrawPresetPictureChoices(form);
 		ui::EditSetting({ "preset-export-entries", { .label = "Scene overrides and record edits", .help = "Adds your weather, time, place and record edits." } }, form.keyedSections, true);
 		for (const auto* feature : features) {
 			const auto key = feature->GetConfigKey();
@@ -310,7 +315,20 @@ namespace cs
 		if (!dmui::ui::Button("Export") || _dialog.Active())
 			return;
 		const auto start = [form](bool a_replace) {
-			RunPresetChange(std::format("Exported {}", form.name), [form, a_replace](PresetManager& a_presets, std::string& a_error) { return a_presets.Export(form, a_replace, a_error); });
+			RunPresetChange(std::format("Exported {}", form.name), [form, a_replace](PresetManager& a_presets, std::string& a_error) {
+				if (!a_presets.Export(form, a_replace, a_error))
+					return false;
+				// The export renamed the files the form pointed at.
+				const auto* saved = a_presets.Find(MakePresetIdentity(false, form.name));
+				if (auto& current = Menu::Get()._presetExport; current && current->name == form.name && saved) {
+					auto files = FindPictures(saved->path, saved->manifest);
+					for (std::size_t kind = 0; kind < files.size(); ++kind) {
+						if (current->pictures[kind])
+							current->pictures[kind] = std::move(files[kind]);
+					}
+				}
+				return true;
+			});
 		};
 		const auto* replaced = PresetManager::Get().Find(MakePresetIdentity(false, form.name));
 		if (!replaced) {

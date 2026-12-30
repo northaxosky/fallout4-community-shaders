@@ -25,6 +25,10 @@ namespace cs
 		settings::StringList requiredPlugins;
 		std::string csVersion;
 		settings::StringList requiredFeatures;
+		// File names in the folder beside the preset file.
+		std::string logo;
+		std::string cover;
+		settings::StringList screenshots;
 	};
 
 	inline constexpr settings::Schema kPresetManifest{
@@ -36,7 +40,10 @@ namespace cs
 			settings::StringListField{ "tags", "Tags", &PresetManifest::tags },
 			settings::StringListField{ "required_plugins", "Required plugins", &PresetManifest::requiredPlugins }.Help("File names such as DLCCoast.esm. Players without them get a warning."),
 			settings::Field{ "cs_version", "Made for Community Shaders", &PresetManifest::csVersion },
-			settings::StringListField{ "required_features", "Required features", &PresetManifest::requiredFeatures } }
+			settings::StringListField{ "required_features", "Required features", &PresetManifest::requiredFeatures },
+			settings::Field{ "logo", "Logo", &PresetManifest::logo },
+			settings::Field{ "cover", "Cover", &PresetManifest::cover },
+			settings::StringListField{ "screenshots", "Screenshots", &PresetManifest::screenshots } }
 	};
 
 	struct Preset

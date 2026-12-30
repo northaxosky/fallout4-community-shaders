@@ -33,3 +33,17 @@ ambient_z_neg = "#2B2F33"
 - Rows that the file leaves out keep the value of a lower preset or of the record. `__enabled = false`
   keeps an entry without applying it.
 - The player's own edit of a row wins over the preset.
+
+## Pictures
+
+A preset can have a logo, a cover and screenshots. Pick them in the export form, or name them in `[meta]`:
+
+```toml
+logo = "logo.png"
+cover = "cover.jpg"
+screenshots = ["screenshot1.png", "screenshot2.png"]
+```
+
+- The files go in a folder beside the preset file with the preset's name: `Presets\<name>\logo.png`. Ship that
+  folder too.
+- They can be PNG, JPEG, BMP, GIF, TIFF or DDS, up to 8192 pixels on a side and 64 MiB.

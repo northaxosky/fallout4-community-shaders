@@ -424,6 +424,12 @@ namespace cs::engine
 		return rendererData ? reinterpret_cast<ID3D11Device*>(rendererData->device) : nullptr;
 	}
 
+	[[nodiscard]] inline HWND GetGameWindow()
+	{
+		auto* rendererData = RE::BSGraphics::GetRendererData();
+		return rendererData ? reinterpret_cast<HWND>(rendererData->renderWindow[0].hwnd) : nullptr;
+	}
+
 	[[nodiscard]] inline ID3D11DeviceContext* GetImmediateContext()
 	{
 		auto* rendererData = RE::BSGraphics::GetRendererData();

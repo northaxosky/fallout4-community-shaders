@@ -5,13 +5,13 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/LiveSettings.h"
 #include "Settings/SettingsRegistry.h"
+#include "Utils/AtomicFile.h"
 #include "Utils/DirectoryScan.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/StringCompare.h"
 
 #include <algorithm>
 #include <format>
-#include <fstream>
 #include <system_error>
 #include <utility>
 
@@ -41,6 +41,12 @@ namespace cs
 		{
 			const auto values = a_live.SceneBase();
 			return std::ranges::all_of(a_live.SceneSchema(), [&](const settings::FieldView& a_field) { return values.at(a_field.key) == a_field.defaultValue; });
+		}
+
+		void DropPictures(const std::filesystem::path& a_preset, const PresetManifest& a_old, const PresetManifest& a_kept)
+		{
+			for (const auto& file : RemovePictures(a_preset, a_old, a_kept))
+				L->warn("Could not delete the picture {}", util::PathToUtf8(file));
 		}
 
 		void Scan(std::string_view a_root, bool a_builtin, std::vector<Preset>& a_out)
@@ -81,6 +87,7 @@ namespace cs
 
 	void PresetManager::Refresh()
 	{
+		++_revision;
 		_presets.clear();
 		Scan(kBuiltinRoot, true, _presets);
 		Scan(kUserRoot, false, _presets);
@@ -224,6 +231,7 @@ namespace cs
 			return false;
 		}
 		const auto path = preset->path;
+		const auto manifest = preset->manifest;
 		if (IsEnabled(a_identity) && !Disable(a_identity, a_err))
 			return false;
 		std::error_code ec;
@@ -231,6 +239,7 @@ namespace cs
 			a_err = std::format("Could not delete {}: {}", util::PathToUtf8(path), ec.message());
 			return false;
 		}
+		DropPictures(path, manifest, {});
 		Refresh();
 		return true;
 	}
@@ -290,7 +299,10 @@ namespace cs
 			return false;
 		}
 		const auto identity = MakePresetIdentity(false, a_export.name);
-		if (const auto* replaced = a_replace ? Find(identity) : nullptr) {
+		const auto* replaced = a_replace ? Find(identity) : nullptr;
+		const auto old = replaced ? replaced->manifest : PresetManifest{};
+		auto pictures = replaced ? FindPictures(replaced->path, old) : PictureFiles{};
+		if (replaced) {
 			if (const auto* held = replaced->layer["features"].as_table()) {
 				for (const auto& [key, node] : *held) {
 					if (std::ranges::contains(exportable, key.str(), &Feature::GetConfigKey))
@@ -306,14 +318,22 @@ namespace cs
 
 		const auto path = std::filesystem::path(kUserRoot) / util::PathFromUtf8(a_export.name + ".toml");
 		std::error_code ec;
+		if (!a_replace && std::filesystem::exists(path, ec)) {
+			a_err = util::PathToUtf8(path) + " already exists. Press Refresh to see it.";
+			return false;
+		}
+		for (std::size_t kind = 0; kind < pictures.size(); ++kind) {
+			if (const auto& picked = a_export.pictures[kind])
+				pictures[kind] = *picked;
+		}
 		std::filesystem::create_directories(path.parent_path(), ec);
-		std::ofstream output(path, std::ios::binary | (a_replace ? std::ios::trunc : std::ios::noreplace));
-		output << WritePreset(a_export.name, manifest, toml::table{ { "features", std::move(features) } });
-		output.close();
-		if (!output) {
+		if (!SavePictures(path, pictures, manifest, a_err))
+			return false;
+		if (!util::WriteFileAtomically(path, WritePreset(a_export.name, manifest, toml::table{ { "features", std::move(features) } }))) {
 			a_err = "Could not write " + util::PathToUtf8(path);
 			return false;
 		}
+		DropPictures(path, old, manifest);
 		Refresh();
 		return !IsEnabled(identity) || (Apply(_enabled, a_err) && DropBaseEdits(a_err));
 	}

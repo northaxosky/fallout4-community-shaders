@@ -1,5 +1,6 @@
 #include "Settings/PresetFile.h"
 
+#include "Settings/PresetPictures.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/StringCompare.h"
 #include "World/FormKey.h"
@@ -79,6 +80,7 @@ namespace cs
 		feature_config::Sanitize(settings::MakeSchemaView(kPresetManifest), *meta, "meta", preset.warnings);
 		std::string ignored;
 		settings::ParseTable(kPresetManifest, *meta, preset.manifest, ignored);
+		CheckPictures(preset.manifest, preset.warnings);
 		if (const auto* features = loaded.table["features"].as_table())
 			preset.layer = feature_config::ReadLayer(Nest(*features), preset.warnings);
 		return preset;
