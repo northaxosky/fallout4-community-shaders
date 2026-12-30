@@ -1,10 +1,9 @@
 #include "Settings/RowFields.h"
 
+#include "Utils/HexColor.h"
 #include "World/FormKey.h"
 
 #include <algorithm>
-#include <charconv>
-#include <format>
 #include <utility>
 
 namespace cs::settings
@@ -63,18 +62,12 @@ namespace cs::settings
 
 	std::string FormatColor(std::uint32_t a_packed)
 	{
-		return std::format("#{:02X}{:02X}{:02X}", a_packed & 0xFF, (a_packed >> 8) & 0xFF, (a_packed >> 16) & 0xFF);
+		return util::FormatHexColor({ static_cast<std::uint8_t>(a_packed), static_cast<std::uint8_t>(a_packed >> 8), static_cast<std::uint8_t>(a_packed >> 16) });
 	}
 
 	std::optional<std::uint32_t> ParseColor(std::string_view a_text)
 	{
-		std::uint32_t rgb = 0;
-		if (a_text.size() != 7 || a_text.front() != '#')
-			return std::nullopt;
-		const auto [end, error] = std::from_chars(a_text.data() + 1, a_text.data() + a_text.size(), rgb, 16);
-		if (error != std::errc{} || end != a_text.data() + a_text.size())
-			return std::nullopt;
-		return (rgb >> 16) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16);
+		return util::ParseHexColor(a_text).transform([](const util::Rgb& a_color) { return a_color[0] | a_color[1] << 8 | static_cast<std::uint32_t>(a_color[2]) << 16; });
 	}
 
 	FieldView NumberRow(const RowText& a_text, bool a_byTime, const Range<float>& a_edit, const Range<float>& a_accepted)

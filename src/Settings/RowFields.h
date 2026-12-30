@@ -13,7 +13,7 @@ namespace cs::settings
 	// One value per time of day.
 	inline constexpr std::size_t kTimes = std::tuple_size_v<Float8>;
 
-	// "#RRGGBB" for packed bytes with red lowest; the top byte is dropped.
+	// util::HexColor for packed bytes, red lowest; the top byte is dropped.
 	std::string FormatColor(std::uint32_t a_packed);
 	std::optional<std::uint32_t> ParseColor(std::string_view a_text);
 
