@@ -20,7 +20,7 @@
 - Subsurface Scattering: with Screen Space GI on, the skin blur no longer blurs its bounce light and shading, as in Skyrim CS.
 - Shader Fixes: ground textures blend across land borders instead of ending in a straight line, as in Skyrim CS.
 - Shader Fixes: distant ground no longer sags by up to 230 units along the edge of the loaded area.
-- Real Rain: rain falls as refractive drops that catch the sun and nearby lamps and lean with the wind, as in Skyrim CS. Dynamic Cubemaps adds reflections; Enable Gusts adds sweeping sheets of heavier rain.
+- Real Rain: rain falls as refractive drops that catch the sun and nearby lamps and lean with the wind, as in Skyrim CS. Dynamic Cubemaps adds reflections; Enable Gusts adds sweeping sheets of heavier rain, and Enable Shells fills the air past the nearby drops with faint streaks and haze.
 - Wetness Effects: character hair shines in the rain instead of only getting darker, as in Skyrim CS. The Skin Wetness slider sets how much.
 - Advanced Skin: new feature ported from Skyrim CS. Skin gets a broad and a tight highlight, soft fuzz at the edges, pores and, with Wetness Effects, a water film in the rain, faces included.
 - Hair Specular: hair takes more of its own color at soft shadow edges, as in Skyrim CS.

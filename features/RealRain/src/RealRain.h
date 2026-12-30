@@ -4,6 +4,7 @@
 #include "FeatureCategories.h"
 #include "Features/RealRain/RainModel.h"
 #include "Features/RealRain/TextureFootprint.h"
+#include "RainLayers.h"
 #include "RealRainSettings.h"
 #include "ShaderDefines.h"
 
@@ -42,6 +43,7 @@ namespace cs::features
 
 		void Load() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
+		void Prepass() override;
 		void DrawSettings() override;
 		void WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&) override;
 
@@ -76,6 +78,8 @@ namespace cs::features
 		void BindRain(ID3D11DeviceContext* a_context) noexcept;
 		void AdvanceMotion(const RE::BSParticleShaderCubeEmitter& a_emitter, float a_seconds, float a_boxSize);
 		void SelectLights(const DirectX::XMFLOAT4& a_eye);
+		void RecordMotion(bool a_teleported);
+		void DrawLayers(ID3D11DeviceContext* a_context, const RE::BSParticleShaderCubeEmitter& a_emitter);
 
 		settings::LiveSettings<real_rain::kSchema> _live;
 		const Settings& _settings = _live.Get();
@@ -96,7 +100,10 @@ namespace cs::features
 		// Shared data.
 		std::uint32_t _writeFrame = 0;
 		RainModel::CameraMotion _camera;
+		RainModel::MotionHistory _motionHistory;
 		RainModel::LightList _lights;
+
+		RainLayers _layers;
 
 		std::atomic_bool _drawing{ false };
 		std::atomic_uint32_t _boundFrame{ 0 };

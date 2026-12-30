@@ -53,7 +53,10 @@ namespace cs::render
 			FO4SharedDataCB fo4{};
 			// Last full b5 upload, patched in place when the mip bias scope changes.
 			SharedDataCB shared{};
+			FrameDataCB frame{};
 			bool sharedWritten = false;
+			buffer::CachedConstantBuffer<FrameDataCB> nativeDepthFrame;
+			buffer::CachedConstantBuffer<SharedDataCB> nativeDepthShared;
 			float mipBias = 0.0f;
 			// Render thread only.
 			float timer = 0.0f;
@@ -283,6 +286,7 @@ namespace cs::render
 			state.fo4 = a_data.fo4;
 			if (a_firstBuffer == 0) {
 				state.shared = a_data.shared;
+				state.frame = a_data.frame;
 				state.sharedWritten = true;
 			}
 			return true;
@@ -355,6 +359,8 @@ namespace cs::render
 			DX::ThrowIfFailed(a_device->CreateBuffer(&desc, nullptr, state.buffers[index].put()));
 			annotation::SetName(state.buffers[index].get(), names[index]);
 		}
+		state.nativeDepthFrame.Create("Render/NativeDepth.FrameData");
+		state.nativeDepthShared.Create("Render/NativeDepth.SharedData");
 		InitializeCanonicalDepth(a_device);
 		forward_draw::Initialize(a_device);
 
@@ -543,5 +549,18 @@ namespace cs::render
 		case engine::ShaderStage::kCount:
 			break;
 		}
+	}
+
+	void BindNativeDepthSharedData(ID3D11DeviceContext* a_context)
+	{
+		auto& state = GetSubstrateState();
+		auto frame = state.frame;
+		auto shared = state.shared;
+		MapToNativeDepth(frame, shared);
+		ID3D11Buffer* buffers[kSubstrateBufferCount]{ state.nativeDepthFrame.Update(frame), state.nativeDepthShared.Update(shared) };
+		for (std::size_t index = kFeatureDataSlot - kFrameDataSlot; index < kSubstrateBufferCount; ++index)
+			buffers[index] = state.buffers[index].get();
+		a_context->VSSetConstantBuffers(kFrameDataSlot, kSubstrateBufferCount, buffers);
+		a_context->PSSetConstantBuffers(kFrameDataSlot, kSubstrateBufferCount, buffers);
 	}
 }

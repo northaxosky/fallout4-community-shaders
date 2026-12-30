@@ -15,6 +15,7 @@
 #include "Log.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "RainPass.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -27,17 +28,18 @@
 #include "Render/SkyReflectionCube.h"
 #include "Render/SubstrateSlots.h"
 #include "Sidecar/InverseSquareMath.h"
+#include "Skylighting.h"
 #include "Telemetry/Telemetry.h"
 #include "World/Weather.h"
 
 #include "RE/B/BGSShaderParticleGeometryData.h"
-#include "RE/B/BSEffectShaderProperty.h"
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSParticleShaderCubeEmitter.h"
 #include "RE/B/BSTimer.h"
 #include "RE/P/Precipitation.h"
 #include "RE/S/ShadowSceneNode.h"
 #include "RE/S/Sky.h"
+#include "RE/T/TESWaterSystem.h"
 #include "RE/T/TESWeather.h"
 
 namespace cs::features
@@ -163,19 +165,12 @@ namespace cs::features
 			return precipitation->prevPrecipParticleGeometry.get() == a_geometry ? sky->lastWeather : nullptr;
 		}
 
-		RE::BSParticleShaderCubeEmitter* GetEmitter(const RE::BSGeometry* a_geometry)
-		{
-			auto* property = a_geometry ? netimmerse_cast<RE::BSEffectShaderProperty*>(a_geometry->properties[1].get()) : nullptr;
-			return property ? property->emitter : nullptr;
-		}
-
 		struct UpdateShaderGeometry
 		{
 			static void thunk(RE::BSGeometry* a_geometry, RE::NiCamera* a_camera, float a_seconds, float a_boxSize,
 				float a_density, float a_windSpeed, float a_windAngle)
 			{
-				const auto* emitter = GetEmitter(a_geometry);
-				if (emitter && emitter->emitterType.get() == RE::BSParticleShaderEmitter::EmitterType::kRain)
+				if (const auto* emitter = rain_pass::GetRainEmitter(a_geometry))
 					a_density = RealRain::GetSingleton()->Step(a_geometry, *emitter, a_seconds, a_boxSize, a_density);
 				func(a_geometry, a_camera, a_seconds, a_boxSize, a_density, a_windSpeed, a_windAngle);
 			}
@@ -201,6 +196,9 @@ namespace cs::features
 			FailLoad("Real Rain needs the sky reflection cube.");
 			return;
 		}
+		rain_pass::Install(*this, [](ID3D11DeviceContext* a_context, const RE::BSParticleShaderCubeEmitter& a_emitter) {
+			GetSingleton()->DrawLayers(a_context, a_emitter);
+		});
 		static bool installed = false;
 		if (!engine::EnsureDetourInstalled<UpdateShaderGeometry>(installed, RE::ID::BGSShaderParticleGeometryData::UpdateShaderGeometry,
 				"BGSShaderParticleGeometryData::UpdateShaderGeometry"))
@@ -226,6 +224,7 @@ namespace cs::features
 			DX::ThrowIfFailed(a_device->CreateBlendState(&blendDesc, _alphaBlend.put()));
 			render::annotation::SetName(_alphaBlend.get(), "RealRain/AlphaBlend");
 			_raindrops = LoadRaindrops(a_device, _footprint);
+			_layers.Create(a_device, _alphaBlend.get());
 		} catch (const std::exception& e) {
 			L->error("Real Rain resource creation failed: {}", e.what());
 		}
@@ -362,14 +361,16 @@ namespace cs::features
 		if (!drawing) {
 			_lights.Clear();
 			_camera = {};
+			_motionHistory.Reset();
 		} else if (std::exchange(_writeFrame, frame) != frame) {
 			if (const auto camera = engine::GetCapturedWorldCameraRecord()) {
 				const auto& eye = camera->PosAdjust;
-				_camera.Update({ eye.x * kUnitsToMeters, eye.y * kUnitsToMeters }, render::GetRealTimeDelta());
+				RecordMotion(!_camera.Update({ eye.x * kUnitsToMeters, eye.y * kUnitsToMeters }, render::GetRealTimeDelta()));
 				SelectLights(eye);
 			}
 		}
 
+		const auto sizes = RainModel::GetSizeClasses(rainRate, weather.storm);
 		auto& data = a_feature.realRainSettings;
 		data = {
 			.Enable = drawing ? 1u : 0u,
@@ -379,8 +380,10 @@ namespace cs::features
 			.TextureBounds = DirectX::XMFLOAT4{ _footprint.uvBounds.data() },
 			.TextureRadiusScale = { _footprint.radiusScale[0], _footprint.radiusScale[1] },
 			.RainVisibility = _settings.RainVisibility * _settings.RainVisibilityFactor,
+			.ShellVisibility = _settings.ShellVisibility,
 			.DropVelocity = _dropVelocity,
 			.RainRate = rainRate,
+			.ShellDensity = _settings.ShellDensity,
 			.Storminess = weather.storm,
 			.Gust = { static_cast<float>(_gusts.drift[0]), static_cast<float>(_gusts.drift[1]), static_cast<float>(_gusts.time), _gustiness },
 			.Wind = { _wind.direction.x, _wind.direction.y, _wind.speed, _gusts.atCamera },
@@ -388,14 +391,51 @@ namespace cs::features
 				_gusts.pushVelocity.x * kMetersToUnits, _gusts.pushVelocity.y * kMetersToUnits },
 			.WindSwing = { _wind.mean.x, _wind.mean.y, _wind.veer, 0.0f },
 			.CameraVelocity = { _camera.velocity.x * kMetersToUnits, _camera.velocity.y * kMetersToUnits, 0.0f, 0.0f },
-			.RainContrast = _settings.RainContrast
+			.MotionHistory = { _motionHistory.Age(), RainModel::MotionHistory::kRate, static_cast<float>(_motionHistory.Count()), 0.0f },
+			.ShellOverlap = static_cast<float>(_settings.ShellQuality + 1),
+			.RainContrast = _settings.RainContrast,
+			.ShellRain = { sizes.slope, sizes.crossSection, 0.0f, 0.0f }
 		};
+		std::ranges::copy(sizes.classes, data.ShellClasses);
 		data.LightCount = _lights.Write(data.LightPosition, data.LightColor);
 
 		const std::scoped_lock lock(_readoutMutex);
 		_readout.rainRate = rainRate;
 		_readout.storminess = weather.storm;
 		_readout.lights = data.LightCount;
+	}
+
+	void RealRain::RecordMotion(bool a_teleported)
+	{
+		// The path before a teleport belongs to another place.
+		if (a_teleported)
+			_motionHistory.Reset();
+		const float real = render::GetRealTimeDelta();
+		if (real <= 0.0f)
+			return;
+		const float game = RE::BSTimer::QGameDeltaTime();
+		_motionHistory.Advance({ _dropVelocity.x * real + (_gusts.pushVelocity.x * game - _camera.step.x) * kMetersToUnits,
+								   _dropVelocity.y * real + (_gusts.pushVelocity.y * game - _camera.step.y) * kMetersToUnits },
+			real);
+	}
+
+	void RealRain::DrawLayers(ID3D11DeviceContext* a_context, const RE::BSParticleShaderCubeEmitter& a_emitter)
+	{
+		const auto* water = RE::TESWaterSystem::GetSingleton();
+		if (!_settings.Layers || !IsDrawing() || (water && water->underwater))
+			return;
+		_layers.Draw(a_context, { .emitter = a_emitter,
+									.history = _motionHistory,
+									.dropMotion = { _dropVelocity.x + (_gusts.pushVelocity.x - _camera.velocity.x) * kMetersToUnits,
+										_dropVelocity.y + (_gusts.pushVelocity.y - _camera.velocity.y) * kMetersToUnits },
+									.zenithDepth = Skylighting::GetSingleton()->GetZenithDepthSRV(),
+									.shells = _settings.Layers });
+	}
+
+	void RealRain::Prepass()
+	{
+		rain_pass::BeginFrame();
+		_layers.ReleaseIdle();
 	}
 
 	void RealRain::BindRain(ID3D11DeviceContext* a_context) noexcept
@@ -438,6 +478,7 @@ namespace cs::features
 			.Field("gustiness", static_cast<double>(readout.gustiness))
 			.Field("gust_at_camera", static_cast<double>(readout.gustAtCamera))
 			.Field("lights", readout.lights);
+		_layers.CollectTelemetry(a_sink);
 	}
 
 	void RealRain::DrawSettings()
@@ -461,6 +502,18 @@ namespace cs::features
 			field(&Settings::Gusts);
 			const dmui::DisabledScope disabled{ !field.Values().Gusts };
 			field(&Settings::WindGusts, { .format = "%.2f" });
+		}
+		if (const ui::Section section{ "real-rain-shells", "Rain Shells" }; section) {
+			field(&Settings::Layers);
+			const dmui::DisabledScope disabled{ !field.Values().Layers };
+			field(&Settings::ShellVisibility, { .format = "%.1f", .flags = kLogarithmic });
+			field(&Settings::ShellDensity, { .format = "%.2f" });
+			static const std::array qualities{
+				dmui::ChoiceOption<std::int32_t>{ 0, "Low", "low" },
+				dmui::ChoiceOption<std::int32_t>{ 1, "Medium", "medium" },
+				dmui::ChoiceOption<std::int32_t>{ 2, "High", "high" }
+			};
+			field.Choice(&Settings::ShellQuality, qualities);
 		}
 	}
 

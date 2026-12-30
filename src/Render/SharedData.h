@@ -44,6 +44,9 @@ namespace cs::render
 		ID3D11DeviceContext* a_context,
 		engine::ShaderStage a_stage) noexcept;
 
+	// Render thread, swapped state: b4 to b7, with b4 and b5 on raw main depth.
+	void BindNativeDepthSharedData(ID3D11DeviceContext* a_context);
+
 	// Render thread; zero outside the scope so shadow and cube draws see none.
 	void SetMainViewMipBias(float a_bias) noexcept;
 

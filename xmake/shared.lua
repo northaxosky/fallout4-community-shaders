@@ -56,6 +56,8 @@ function main(target)
             "features/IBL/Shaders/IBL/DiffuseIBLCS.hlsl",
             "features/IBL/Shaders/IBL/IBL.hlsli",
             "features/Real Rain/Shaders/RealRain/DropLight.hlsli",
+            "features/Real Rain/Shaders/RealRain/DropSkyLight.hlsl",
+            "features/Real Rain/Shaders/RealRain/Layers.hlsl",
             "features/Real Rain/Shaders/RealRain/NearDrop.hlsli",
             "features/Real Rain/Shaders/RealRain/Raindrop.hlsli",
             "features/Real Rain/Shaders/RealRain/Raindrops.png",

@@ -195,4 +195,21 @@ namespace cs::render
 			a_ratio.x - a_clampOffset, a_previousRatio.x - a_clampOffset };
 		return data;
 	}
+
+	// Raw main depth for CameraViewProj, its inverse and CameraData only.
+	inline void MapToNativeDepth(FrameDataCB& a_frame, SharedDataCB& a_shared) noexcept
+	{
+		constexpr float kScale = 1.01f;
+		constexpr float kOffset = 0.01f;
+		auto& project = a_frame.CameraViewProj.m;
+		for (std::size_t column = 0; column < 4; ++column)
+			project[2][column] = (project[2][column] + kOffset * project[3][column]) / kScale;
+		for (auto& row : a_frame.CameraViewProjInverse.m) {
+			row[3] -= kOffset * row[2];
+			row[2] *= kScale;
+		}
+		auto& depth = a_shared.CameraData;
+		depth.x += kOffset * depth.z;
+		depth.z *= kScale;
+	}
 }

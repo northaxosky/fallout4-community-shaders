@@ -21,6 +21,10 @@ namespace cs::features::real_rain
 		std::int32_t DropDensity = 8;
 		bool Gusts = false;
 		float WindGusts = 1.0f;
+		bool Layers = false;
+		float ShellVisibility = 2.0f;
+		float ShellDensity = 0.25f;
+		std::int32_t ShellQuality = 2;
 	};
 
 	inline constexpr settings::Schema kSchema{
@@ -34,6 +38,10 @@ namespace cs::features::real_rain
 			settings::Field{ "RainContrast", "Rain Contrast", &Settings::RainContrast, settings::Range{ 1.0f, 3.0f } }.Help("Each drop shows the ground through its middle and the sky around its edge. Higher pushes the two apart, so drops show against a flat sky as faint dark streaks. 1 is physical."),
 			settings::Field{ "DropDensity", "Drop Density", &Settings::DropDensity, settings::Range{ 1, 16 } }.Help("How many volumes of nearby drops are drawn in heavy rain; lighter rain draws fewer. Each extra volume costs a little GPU time."),
 			settings::Field{ "Gusts", "Enable Gusts", &Settings::Gusts }.Help("Gusts gather the rain into sheets: when one passes, the rain bursts heavier and is driven sideways, then eases into a lull before returning to normal. Storms gust hard, steady rain barely at all. Costs some GPU time."),
-			settings::Field{ "WindGusts", "Gust Strength", &Settings::WindGusts, settings::Range{ 0.0f, 2.0f } }.Help("How strongly the gusts gather and drive the rain. The weather's wind scales it.") }
+			settings::Field{ "WindGusts", "Gust Strength", &Settings::WindGusts, settings::Range{ 0.0f, 2.0f } }.Help("How strongly the gusts gather and drive the rain. The weather's wind scales it."),
+			settings::Field{ "Layers", "Enable Shells (Intensive)", &Settings::Layers }.Help("Fills the air with the drops real rain holds, which the game's rain is far too sparse to show: faint streaks nearby and a grey veil further out. Costs noticeable GPU time, most at high resolutions."),
+			settings::Field{ "ShellVisibility", "Shell Visibility", &Settings::ShellVisibility, settings::Range{ 1.0f, 6.0f } }.Help("How visible each streak in the rain shells is. 1 is physical. Like Rain Visibility, it wants more by day than at night: a night override can lower it."),
+			settings::Field{ "ShellDensity", "Shell Density", &Settings::ShellDensity, settings::Range{ 0.05f, 1.0f } }.Help("Share of real rain's drops the rain shells draw. Lower is sparser and less grainy."),
+			settings::Field{ "ShellQuality", "Shell Quality", &Settings::ShellQuality, settings::Range{ 0, 2 } }.Help("How many streaks the rain shells draw in each pixel before the rest blend into an even haze. Lower is faster, with fewer distinct streaks and more haze.") }
 	};
 }
