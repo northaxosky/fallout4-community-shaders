@@ -1,3 +1,4 @@
+#include "PostProcessingValues.h"
 #include "Render/SharedDataLayout.h"
 #include "ShaderPass.h"
 
@@ -148,7 +149,7 @@ namespace
 			srvs[19] = aperture;
 			ID3D11UnorderedAccessView* uavs[4]{};
 			for (const auto& [slot, s] : inputs)
-				srvs[slot] = s->srv.Get();
+				srvs[slot] = s ? s->srv.Get() : nullptr;
 			for (const auto& [slot, s] : outputs) {
 				uavs[slot] = s->uav.Get();
 				ctx->ClearUnorderedAccessViewFloat(uavs[slot], poison.data());
@@ -246,6 +247,56 @@ namespace
 				throw std::runtime_error("Camera grain colour did not change");
 		}
 
+		void Aspect()
+		{
+			const auto pass = Commands();
+			pass.Triangle(root);
+			const auto lens = pass.Pixel(root, "PostProcessing/Camera/camera.ps.hlsl");
+			ctx->PSSetSamplers(0, 1, linear.GetAddressOf());
+			for (const auto [width, height] : { std::pair{ 319u, 37u }, { 37u, 319u } }) {
+				const auto ramp = Source([&](UINT x, UINT y) {
+					return Pixel{ (x + .5f) / width, (y + .5f) / height, 0, 1 };
+				}, width, height);
+				const auto dst = Target(width, height, 4, true);
+				const float ratio = float(width) / height;
+				const float radius = .5f * std::sqrt(1 + ratio * ratio);
+				for (float fov : { 20.f, 155.f }) {
+					const Pixel size{ float(width), float(height), 1.f / width, 1.f / height };
+					pass.Constants(1, std::array<Pixel, 5>{ size, Pixel{ .4f, ratio, radius, fov } });
+					pass.Draw(lens.Get(), dst, ramp.srv.Get());
+					const auto frame = Read(dst, "Camera aspect");
+					const float strength = std::min(.75f, .4f * std::tan(fov * std::numbers::pi_v<float> / 360));
+					for (UINT y = 0; y < height; ++y)
+						for (UINT x = 0; x < width; ++x) {
+							const float dx = (x + .5f) / width - .5f, dy = (y + .5f) / height - .5f;
+							const float r2 = (dx * dx * ratio * ratio + dy * dy) / (radius * radius);
+							const float k = (1 - strength) / (1 - strength * r2);
+							const auto index = 4 * (y * width + x);
+							Expect(frame[index], .5f + dx * k, .0006f, "Camera horizontal scale");
+							Expect(frame[index + 1], .5f + dy * k, .0006f, "Camera vertical scale");
+						}
+					const D3D11_VIEWPORT crop{ 3, 5, float(width - 9), float(height - 13), 0, 1 };
+					const Pixel blank{};
+					ctx->ClearRenderTargetView(dst.rtv.Get(), blank.data());
+					ctx->RSSetViewports(1, &crop);
+					ctx->PSSetShaderResources(0, 1, ramp.srv.GetAddressOf());
+					ctx->OMSetRenderTargets(1, dst.rtv.GetAddressOf(), nullptr);
+					ctx->Draw(3, 0);
+					ctx->OMSetRenderTargets(0, nullptr, nullptr);
+					ID3D11ShaderResourceView* empty{};
+					ctx->PSSetShaderResources(0, 1, &empty);
+					const auto subset = Read(dst, "Camera crop");
+					for (UINT y = 0; y < height; ++y)
+						for (UINT x = 0; x < width; ++x)
+							for (UINT c = 0; c < 4; ++c) {
+								const auto index = 4 * (y * width + x) + c;
+								const bool inside = x >= 3 && x < width - 6 && y >= 5 && y < height - 8;
+								Expect(subset[index], inside ? frame[index] : 0.f, 0, "Camera viewport");
+							}
+				}
+			}
+		}
+
 		void Motion()
 		{
 			const auto chart = [](UINT x, UINT y) {
@@ -261,27 +312,32 @@ namespace
 			};
 			ID3D11SamplerState* samplers[]{ linear.Get(), point.Get() };
 			ctx->CSSetSamplers(0, 2, samplers);
-			auto run = [&](float dx, float dy, bool split, float depthStep) {
-				const auto vectors = Source([&](UINT x, UINT) {
+			auto run = [&](float dx, float dy, bool split, float depthStep, bool reduced = false) {
+				Pixel params = velocity;
+				if (reduced)
+					params = { 300, 40.f / w, 30.f / h, 0 };
+				const auto vectors = Source([&](UINT x, UINT y) {
+					if (reduced && (x >= 40 || y >= 30))
+						return Pixel{ 0, 1, 0, 0 };
 					return (split && x >= w / 2) ? Pixel{} : Pixel{ dx / 300, dy / 300, 0, 0 };
-				});
+				}, reduced ? 56 : w, reduced ? 40 : h);
 				const auto depth = Source([&](UINT x, UINT) {
 					return .5f + (x < w / 2 ? -.5f : .5f) * depthStep;
 				});
-				Commands().Constants(0, std::array<Pixel, 2>{ velocity, screen });
+				Commands().Constants(0, std::array<Pixel, 2>{ params, screen });
 				const auto verify = [&](const Samples& values) {
 					if (split)
 						return;
 					const float length = std::hypot(dx, dy);
 					const float scale = length > 0 ? .5f / length : 0;
-					const Pixel encoded{ .5f + dx * scale, .5f + dy * scale, length / 20, 1 };
+					const Pixel encoded{ .5f + dx * scale, .5f + dy * scale, std::min(length / 20, 1.f), 1 };
 					for (size_t i = 0; i < values.size(); ++i)
 						Expect(values[i], encoded[i % 4], .0005f, "Motion tile");
 				};
 				verify(Run("MotionBlur/motionblur_horizontalpass.cs.hlsl", { { 0, &vectors } }, { { 0, &strips } }));
 				verify(Run("MotionBlur/motionblur_verticalpass.cs.hlsl", { { 0, &strips } }, { { 0, &tiles } }));
 				verify(Run("MotionBlur/motionblur_neighborpass.cs.hlsl", { { 0, &tiles } }, { { 0, &neighbors } }));
-				Commands().Constants(0, Blur{ velocity, 16 });
+				Commands().Constants(0, Blur{ params, 16 });
 				return Run("MotionBlur/motionblur_blurpass.cs.hlsl",
 					{ { 0, &scene }, { 1, &vectors }, { 2, &neighbors }, { 3, &depth } }, { { 0, &output } });
 			};
@@ -301,6 +357,20 @@ namespace
 			Expect(horizontal[p + 1], 0, 0, "Motion X orthogonal");
 			Expect(vertical[p + 1], amount, .0005f, "Motion Y");
 			Expect(vertical[p + 2], 0, 0, "Motion Y orthogonal");
+			// The shader can also read a smaller active region in a padded velocity field.
+			// The current FO4 host requires matching sizes after upscaling.
+			if (run(10, 0, false, 0, true) != horizontal)
+				throw std::runtime_error("Motion read outside the active region");
+			run(36, -48, false, 0);
+			const auto diagonal = Source([](UINT x, UINT y) {
+				return x == 9 && y == 9 ? Pixel{ .8f, .9f, .5f, 1 } : Pixel{ .5f, .5f, 0, 1 };
+			}, 20, 20);
+			const auto spread = Run("MotionBlur/motionblur_neighborpass.cs.hlsl", { { 0, &diagonal } }, { { 0, &neighbors } });
+			const auto magnitude = [&](UINT x, UINT y) { return spread[(y * 20 + x) * 4 + 2]; };
+			Expect(magnitude(10, 10), .5f, .0005f, "Motion approaching diagonal");
+			Expect(magnitude(8, 8), 0, 0, "Motion departing diagonal");
+			Expect(magnitude(9, 8), .5f, .0005f, "Motion axial neighbour");
+			Expect(magnitude(11, 11), 0, 0, "Motion outside neighbourhood");
 			// Across a moving to stationary edge only the centre spread contributes.
 			for (float step : { -1.f, 0.f, 1.f })
 				Expect(run(10, 0, true, step)[p + 2], amount * (.5f + .5f * step), .0005f, "Motion depth");
@@ -333,7 +403,10 @@ namespace
 
 		void Depth()
 		{
-			constexpr UINT hw = w / 2, hh = h / 2, tw = (hw + 7) / 8, th = (hh + 7) / 8;
+			using cs::features::post_processing::DoFHalfSize;
+			constexpr UINT hw = DoFHalfSize(w), hh = DoFHalfSize(h), tw = (hw + 7) / 8, th = (hh + 7) / 8;
+			static_assert(DoFHalfSize(1) == 1 && DoFHalfSize(2) == 1 && DoFHalfSize(3) == 2);
+			static_assert(DoFHalfSize(2560) == 1280 && DoFHalfSize(1440) == 720);
 			constexpr float nearLimit = .10f, farLimit = .06f;
 			struct DoF
 			{
@@ -349,9 +422,10 @@ namespace
 				float roundness, area, sensor;
 			};
 			static_assert(sizeof(DoF) == 128);
-			Commands().Constants(1, DoF{ {}, { 160, 1, 1, 1 }, { 4, 1, .25f, 0 },
+			DoF constants{ {}, { 160, 1, 1, 1 }, { 4, 1, .25f, 0 },
 										.5f, 0, .125f, .25f, 0, nearLimit, farLimit, 2, tw, th, hw, hh,
-										0, 1, 1, nearLimit * w, 8, 1, 1, 36 });
+										0, 1, 1, nearLimit * w, 8, 1, 1, 36 };
+			Commands().Constants(1, constants);
 			ctx->CSSetSamplers(0, 1, mirror.GetAddressOf());
 			const auto metres = [](UINT x) {
 				return x < 13 ? 1.f : x < 24 ? 3.f :
@@ -398,8 +472,26 @@ namespace
 				return std::array{ mip(2), mip(4), mip(8) };
 			};
 			const auto colors = levels(4), circles = levels(1);
-			for (const char* rings : std::array<const char*, 3>{ nullptr, "4", "5" }) {
-				Run(rings ? "CS_Downsample" : "CS_DownsampleLegacy", { { 0, &scene }, { 3, &full } }, { { 0, &pre }, { 2, &half } });
+			const auto mask = Source([](UINT x, UINT y) {
+				return Pixel{ 1, .5f, .125f, float(x < 8 || y >= 8) };
+			}, 16, 16);
+			struct Case
+			{
+				const char* rings;
+				UINT edge;
+				bool custom;
+			};
+			Samples procedural, masked;
+			for (auto [rings, edge, custom] : { Case{}, Case{ "4" }, Case{ "5" }, Case{ "5", 12 }, Case{ "5", 12, true }, Case{ "5", 13, true }, Case{ "5", 12, true } }) {
+				const auto bright = Source([&](UINT x, UINT y) {
+					const bool band = y > h / 2 - 2 && y < h / 2 + 2;
+					return Pixel{ band && x == edge ? 128.f : 0.f, y == h - 1 && x > w - 10 ? 32.f : 0.f,
+						band && x == w - 1 ? 64.f : 0.f, 1 };
+				});
+				const auto& sourceImage = edge ? bright : scene;
+				constants.mode = custom;
+				Commands().Constants(1, constants);
+				Run(rings ? "CS_Downsample" : "CS_DownsampleLegacy", { { 0, &sourceImage }, { 3, &full } }, { { 0, &pre }, { 2, &half } });
 				const auto& reduced = images[images.size() - 2].values;
 				Expect(reduced[6], rings ? coc[12] : (coc[12] + coc[13]) / 2, .000062f, "DoF edge radius");
 				for (bool foreground : { false, true }) {
@@ -416,13 +508,43 @@ namespace
 						}
 					}
 					const auto name = foreground ? (rings ? "CS_NearGather" : "CS_NearBlur") : (rings ? "CS_FarGather" : "CS_FarBlur");
-					Run(name, { { 0, source }, { 9, &half }, { foreground ? 11u : 10u, foreground ? &dilated : &tile }, { 12, &colors[0] }, { 13, &colors[1] }, { 14, &colors[2] }, { 15, &circles[0] }, { 16, &circles[1] }, { 17, &circles[2] } }, { { 0, target } }, rings, samples.Get());
+					Run(name, { { 0, source }, { 8, custom ? &mask : nullptr }, { 9, &half }, { foreground ? 11u : 10u, foreground ? &dilated : &tile }, { 12, &colors[0] }, { 13, &colors[1] }, { 14, &colors[2] }, { 15, &circles[0] }, { 16, &circles[1] }, { 17, &circles[2] } }, { { 0, target } }, rings, samples.Get());
 				}
 				Run("CS_GatherPostfilter", { { 0, &farLayer }, { 6, &nearLayer } }, { { 0, &filtered }, { 3, &pre } });
-				Run("CS_Combiner", { { 0, &scene }, { 3, &full }, { 5, &filtered }, { 6, &pre } }, { { 0, &combined } });
+				Run("CS_Combiner", { { 0, &sourceImage }, { 3, &full }, { 5, &filtered }, { 6, &pre } }, { { 0, &combined } });
 				Run("CS_PostSmoothing1", { { 0, &combined }, { 3, &full } }, { { 0, &smoothed } });
 				const auto result = Run("CS_PostSmoothing2AndFocusing",
 					{ { 0, &combined }, { 3, &full }, { 7, &smoothed } }, { { 0, &output } });
+				if (edge) {
+					double nearLight = 0, farLight = 0, bottomLight = 0;
+					for (UINT y = 0; y < h; ++y) {
+						for (UINT x = 0; x < w; ++x) {
+							const auto pos = (y * w + x) * 4;
+							if (x > 30)
+								Expect(result[pos], 0, 0, "DoF foreground leak");
+							if (x < w - 20)
+								Expect(result[pos + 2], 0, 0, "DoF background leak");
+							if (x != edge)
+								nearLight += result[pos];
+							if (x != w - 1)
+								farLight += result[pos + 2];
+							if (y != h - 1)
+								bottomLight += result[pos + 1];
+						}
+					}
+					if (!(nearLight > 0 && farLight > 0 && bottomLight > 0))
+						throw std::runtime_error("DoF clipped highlight did not spread");
+					if (edge == 12) {
+						if (!custom)
+							procedural = result;
+						else {
+							if (procedural == result || (!masked.empty() && result != masked))
+								throw std::runtime_error("DoF aperture mask or moving edge");
+							masked = result;
+						}
+					}
+					continue;
+				}
 				for (UINT y = 0; y < h; ++y) {
 					for (UINT c = 0; c < 4; ++c)
 						Expect(result[(y * w + w / 2) * 4 + c], chart(w / 2, y)[c], 0, "DoF focal plane");
@@ -455,7 +577,7 @@ void CheckCamera(const std::filesystem::path& root)
 	auto verify = [&](const char* label, void (CameraTest::*run)()) {
 		actual.images.clear();
 		(actual.*run)();
-		std::printf("Camera WARP %s analytical checks passed at %ux%u\n", label, w, h);
+		std::printf("Camera WARP %s analytical checks passed\n", label);
 		if (reference.empty())
 			return;
 		if (std::filesystem::equivalent(root, reference))
@@ -482,6 +604,7 @@ void CheckCamera(const std::filesystem::path& root)
 		std::printf("Camera WARP %s Skyrim comparison passed for %zu images, %zu equal FP16 channels\n", label, actual.images.size(), total);
 	};
 	verify("lens", &CameraTest::Lens);
+	verify("aspect and crop", &CameraTest::Aspect);
 	verify("motion", &CameraTest::Motion);
 	verify("DoF", &CameraTest::Depth);
 }
