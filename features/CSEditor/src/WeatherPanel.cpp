@@ -68,14 +68,9 @@ namespace cs::features::cs_editor
 			Flag::kPleasant, Flag::kCloudy, Flag::kRainy, Flag::kSnow, Flag::kPermAurora, Flag::kAuroraFollowsSun
 		};
 
-		std::uint8_t Raw(const RE::TESWeather& a_weather, Data a_index)
-		{
-			return static_cast<std::uint8_t>(a_weather.weatherData[static_cast<std::size_t>(a_index)]);
-		}
-
 		std::uint32_t Flags(const RE::TESWeather& a_weather)
 		{
-			return Raw(a_weather, Data::kFlags);
+			return engine::GetWeatherByte(a_weather, Data::kFlags);
 		}
 
 		const FlagInfo& Info(Flag a_flag)
@@ -167,8 +162,8 @@ namespace cs::features::cs_editor
 				Bullet("Particle Density: {:.3f}", settings[kParticleDensity].f);
 			const auto* texture = a_weather->precipitationData->particleTexture.textureName.c_str();
 			Bullet("Particle Texture: {}", texture && *texture ? texture : "None");
-			const auto begin = Raw(*a_weather, Data::kBeginPrecip);
-			const auto end = Raw(*a_weather, Data::kEndPrecip);
+			const auto begin = engine::GetWeatherByte(*a_weather, Data::kBeginPrecip);
+			const auto end = engine::GetWeatherByte(*a_weather, Data::kEndPrecip);
 			Bullet("Precip Begin Fade-In: {:.3f} (raw {})", begin / 255.0f, begin);
 			Bullet("Precip End Fade-Out: {:.3f} (raw {})", end / 255.0f, end);
 			ui::Tooltip(
@@ -180,7 +175,7 @@ namespace cs::features::cs_editor
 
 		void DisplayLightningInfo(RE::TESWeather* a_weather, bool a_interactive)
 		{
-			if (!a_weather || Raw(*a_weather, Data::kThunderFreq) == 0)
+			if (!a_weather || engine::GetWeatherByte(*a_weather, Data::kThunderFreq) == 0)
 				return;
 			dmui::ui::Text("Lightning Color:");
 			// The forwarding ABI has no color editor, so channels edit as 0-255 sliders.
@@ -189,14 +184,14 @@ namespace cs::features::cs_editor
 			};
 			dmui::ui::BeginDisabled(!a_interactive);
 			for (const auto& [index, name] : channels) {
-				int value = Raw(*a_weather, index);
+				int value = engine::GetWeatherByte(*a_weather, index);
 				constexpr int min = 0, max = 255;
 				const auto label = std::format("{}##lightning-{:08X}", name, a_weather->GetFormID());
 				if (dmui::ui::SliderScalar(label.c_str(), &value, &min, &max))
 					a_weather->weatherData[static_cast<std::size_t>(index)] = static_cast<std::int8_t>(static_cast<std::uint8_t>(value));
 			}
 			dmui::ui::EndDisabled();
-			Bullet("Thunder Frequency: {}", Raw(*a_weather, Data::kThunderFreq));
+			Bullet("Thunder Frequency: {}", engine::GetWeatherByte(*a_weather, Data::kThunderFreq));
 			ui::Tooltip(
 				"Thunder frequency raw value (0-255):\n\n"
 				"Known data points from Creation Kit slider:\n"
@@ -207,23 +202,23 @@ namespace cs::features::cs_editor
 				"- Raw 255 = ~0% frequency (lowest thunder)\n\n"
 				"Range: 0-255 (unsigned 8-bit integer)\n"
 				"Note: Creation Kit interprets this value non-linearly");
-			const auto begin = Raw(*a_weather, Data::kBeginThunder);
-			const auto end = Raw(*a_weather, Data::kEndThunder);
+			const auto begin = engine::GetWeatherByte(*a_weather, Data::kBeginThunder);
+			const auto end = engine::GetWeatherByte(*a_weather, Data::kEndThunder);
 			Bullet("Lightning Begin Fade-In: {:.3f} (raw {})", begin / 255.0f, begin);
 			Bullet("Lightning End Fade-Out: {:.3f} (raw {})", end / 255.0f, end);
 		}
 
 		void DisplayWindInfo(const RE::TESWeather* a_weather, const RE::Sky& a_sky)
 		{
-			const auto speed = a_weather ? Raw(*a_weather, Data::kWindSpeed) : 0;
+			const auto speed = a_weather ? engine::GetWeatherByte(*a_weather, Data::kWindSpeed) : 0;
 			if (!a_weather || (speed == 0 && a_sky.windSpeed <= 0.0f))
 				return;
 			Bullet("Weather Wind Speed: {:.2f} (raw {})", speed / 255.0f, speed);
 			ui::Tooltip("Wind speed from weather definition");
 			Bullet("Sky Wind Speed: {:.2f}", a_sky.windSpeed);
 			ui::Tooltip("Current active wind speed from the sky system\nThis affects particle behavior and wind-based effects");
-			const auto direction = Raw(*a_weather, Data::kWindDir);
-			const auto range = Raw(*a_weather, Data::kWindDirRange);
+			const auto direction = engine::GetWeatherByte(*a_weather, Data::kWindDir);
+			const auto range = engine::GetWeatherByte(*a_weather, Data::kWindDirRange);
 			Bullet("Wind Direction: {:.1f}\xc2\xb0 (raw {})", direction * (360.0f / 256.0f), direction);
 			Bullet("Wind Direction Range: {:.1f}\xc2\xb0 (raw {})", range * (180.0f / 256.0f), range);
 			// FO4: wind-vs-player needs Skyrim's 30.5 degree offset; heading only.

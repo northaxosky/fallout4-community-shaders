@@ -12,6 +12,7 @@
 #include "World/Moon.h"
 #include "World/Sky.h"
 #include "World/SunPlacement.h"
+#include "World/Weather.h"
 
 #include "RE/B/BGSGodRays.h"
 #include "RE/B/BSTimer.h"
@@ -62,7 +63,7 @@ namespace cs::features
 		// Weather color and glare bytes, as 0 to 1
 		float GetWeatherFraction(const RE::TESWeather& a_weather, RE::TESWeather::WeatherData a_data)
 		{
-			return static_cast<std::uint8_t>(a_weather.weatherData[static_cast<std::size_t>(a_data)]) / 255.0f;
+			return engine::GetWeatherByte(a_weather, a_data) / 255.0f;
 		}
 
 		// FO4: the worldspace union holds a temp-data offset for interiors.
