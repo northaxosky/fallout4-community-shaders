@@ -1723,6 +1723,7 @@ float2 goboUV = float2(omniUV.x,
 #	endif
 		FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 		FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
+		FO4_HAIR_DETAILED_SHADOW(hairShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 		FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -1926,7 +1927,7 @@ float2 goboUV = float2(omniUV.x,
 
 		FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 		FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), true);
-		FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+		FO4_HAIR_OUTPUT(hair, output, shadow, hairShadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
 		FO4_HAIR_FILM_OUTPUT(hairFilm, FO4_HAIR_NATIVE_LOBES(hair), output, posView, LightVector.xyz, LightColor_row0.xyz * shadow, true);
 		return output;
 	}
@@ -2545,6 +2546,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 			FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 			FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
+			FO4_HAIR_DETAILED_SHADOW(hairShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -2872,7 +2874,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	endif
 			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), true);
-			FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+			FO4_HAIR_OUTPUT(hair, output, shadow, hairShadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
 			FO4_HAIR_FILM_OUTPUT(hairFilm, FO4_HAIR_NATIVE_LOBES(hair), output, posView, LightVector.xyz, LightColor_row0.xyz * shadow, true);
 			return output;
 		}
@@ -3571,6 +3573,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 			FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 			FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
+			FO4_HAIR_DETAILED_SHADOW(hairShadow, shadow);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -3902,7 +3905,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	endif
 			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), true);
-			FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+			FO4_HAIR_OUTPUT(hair, output, shadow, hairShadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
 			FO4_HAIR_FILM_OUTPUT(hairFilm, FO4_HAIR_NATIVE_LOBES(hair), output, posView, LightVector.xyz, LightColor_row0.xyz * shadow, true);
 			return output;
 		}
@@ -4342,7 +4345,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			output.diffuse *= attenuation;
 			output.diffuse /= 3.0;
 			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation, FO4_PASS_FACE_SHADOW, 1.0, FO4_PASS_SPECULAR);
-			FO4_HAIR_OUTPUT(hair, output, cookieRGB * attenuation, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
+			FO4_HAIR_OUTPUT(hair, output, cookieRGB * attenuation, 1.0, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
 			FO4_HAIR_FILM_OUTPUT(hairFilm, FO4_HAIR_NATIVE_LOBES(hair), output, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation, FO4_PASS_SPECULAR);
 			return output;
 		}
@@ -5762,7 +5765,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 
 			FO4_SOFT_LOBES_APPLY(output, softDiffuse, softShadow);
 			FO4_TRUE_PBR_OUTPUT_UNSHADOWED(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
-			FO4_HAIR_OUTPUT(hair, output, FO4_UNSHADOWED_SCALE, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
+			FO4_HAIR_OUTPUT(hair, output, FO4_UNSHADOWED_SCALE, FO4_UNSHADOWED_DETAILED, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
 			FO4_HAIR_FILM_OUTPUT(hairFilm, FO4_HAIR_NATIVE_LOBES(hair), output, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz) * FO4_UNSHADOWED_LIGHT * FO4_UNSHADOWED_DETAILED, FO4_PASS_SPECULAR);
 			return output;
 		}

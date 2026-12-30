@@ -18,21 +18,23 @@
 // Marschner light replaces the native lobes.
 #	define FO4_HAIR_NATIVE_LOBES(hair) (!hair.active)
 // A local light's lobes, before its native attenuation and cookie.
-#	define FO4_HAIR_LIGHT(hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular) \
-		[branch] if (hair.active)                                                                                         \
-		{                                                                                                                 \
-			diffuse = 0.0;                                                                                                \
-			specular = FO4Hair::Direct(hair, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular, 0.0);  \
+#	define FO4_HAIR_LIGHT(hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)                       \
+		[branch] if (hair.active)                                                                                                               \
+		{                                                                                                                                       \
+			diffuse = 0.0;                                                                                                                      \
+			specular = FO4Hair::Direct(hair, pixelPosition, viewPosition, lightDirection, lightColor, FO4_PASS_LOCAL_SHADOW, hasSpecular, 0.0); \
 		}
+// Upstream tints by the detailed shadow, without terrain or clouds.
+#	define FO4_HAIR_DETAILED_SHADOW(detailedShadow, shadow) const float detailedShadow = shadow
 // FO4: hair light goes to specular; the composite tints diffuse by albedo.
-#	define FO4_HAIR_OUTPUT(hair, output, scale, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)                                        \
-		[branch] if (hair.active)                                                                                                                             \
-		{                                                                                                                                                     \
-			output.diffuse.xyz = FO4_PASS_AMBIENT / 3.0;                                                                                                      \
-			output.specular.xyz = 0.0;                                                                                                                        \
-			const float3 hairScale = (scale) * FO4_SUN_TRANSMISSION * FO4_SUN_CAUSTICS;                                                                       \
-			[branch] if (any(hairScale != 0.0))                                                                                                               \
-				output.specular.xyz = FO4Hair::Direct(hair, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular, FO4_HAIR_DISK) * hairScale; \
+#	define FO4_HAIR_OUTPUT(hair, output, scale, detailedShadow, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)                                        \
+		[branch] if (hair.active)                                                                                                                                             \
+		{                                                                                                                                                                     \
+			output.diffuse.xyz = FO4_PASS_AMBIENT / 3.0;                                                                                                                      \
+			output.specular.xyz = 0.0;                                                                                                                                        \
+			const float3 hairScale = (scale) * FO4_SUN_TRANSMISSION * FO4_SUN_CAUSTICS;                                                                                       \
+			[branch] if (any(hairScale != 0.0))                                                                                                                               \
+				output.specular.xyz = FO4Hair::Direct(hair, pixelPosition, viewPosition, lightDirection, lightColor, detailedShadow, hasSpecular, FO4_HAIR_DISK) * hairScale; \
 		}
 // Upstream takes ambient at the facing normal, weighted by the lobes.
 #	define FO4_HAIR_AMBIENT(hair, ambient, pixelPosition, viewPosition, gradient)                        \
@@ -75,6 +77,7 @@
 #	define FO4_HAIR_DECODE(hair, pixelPosition, material)
 #	define FO4_HAIR_NATIVE_LOBES(hair) true
 #	define FO4_HAIR_LIGHT(hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)
-#	define FO4_HAIR_OUTPUT(hair, output, scale, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)
+#	define FO4_HAIR_DETAILED_SHADOW(detailedShadow, shadow)
+#	define FO4_HAIR_OUTPUT(hair, output, scale, detailedShadow, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)
 #endif
 #endif

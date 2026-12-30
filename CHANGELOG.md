@@ -18,6 +18,7 @@
 - Shader Fixes: ground textures blend across land borders instead of ending in a straight line, as in Skyrim CS.
 - Shader Fixes: distant ground no longer sags by up to 230 units along the edge of the loaded area.
 - Wetness Effects: character hair shines in the rain instead of only getting darker, as in Skyrim CS. The Skin Wetness slider sets how much.
+- Hair Specular: hair takes more of its own color at soft shadow edges, as in Skyrim CS.
 - Wetness Effects: raindrops draw rings on rivers, lakes and the sea. With Skylighting on, the rings fade out under cover. They replace the game's ripple meshes; Enable Vanilla Ripples brings those back.
 - Wetness Effects: the Debug section can force surface wetness, puddles and rain, indoors too. Nothing is saved.
 - Remote Control: the `communityshaders.frames` tool records every frame's time, passes, shader compiles and cell loads, and names the slowest frames.

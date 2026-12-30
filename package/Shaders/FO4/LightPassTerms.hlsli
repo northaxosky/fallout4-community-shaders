@@ -20,6 +20,12 @@
 #else
 #	define FO4_PASS_FACE_SHADOW 1.0
 #endif
+// Upstream's local shadow also carries the cone and distance fades.
+#if defined(BSDFLIGHT_PS_DEFERRED) && (defined(POINTSPOT) || defined(POINTOMNI))
+#	define FO4_PASS_LOCAL_SHADOW shadowFactor
+#else
+#	define FO4_PASS_LOCAL_SHADOW 1.0
+#endif
 // Sun factors outside the pass shadow.
 #if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS) && !defined(SHADOW_ONLY)
 #	define FO4_SUN_TRANSMISSION transmissionContactShadow
