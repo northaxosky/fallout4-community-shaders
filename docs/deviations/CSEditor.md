@@ -16,4 +16,5 @@
 | Divergence | New Baseline packs enable themselves; a startup message names the ones that conflict | Only the player enables a preset; the page lists every conflict | A file the player exported must not change the game by itself |
 | Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
 | Pending | Preset logo, cover and screenshots, search and tag filter | Not ported | |
-| Pending | Weather detail overlay, editor window shell, form widgets, light editor, palette, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |
+| Superseded | Godray, imagespace, lens flare and precipitation editors; the weather editor's sky, sunlight, fog, cloud and effect lighting settings | Not ported; rain density and box size stay | Physical Sky, Post Processing and Real Rain replace them |
+| Pending | Weather detail overlay, editor window shell, weather, cell lighting, lighting template and visual effect editors, light editor, palette, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |

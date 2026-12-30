@@ -9,6 +9,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Forced | A FO4 engine difference leaves no alternative. |
 | Divergence | FO4-specific design or behavior upstream lacks. |
 | Pending | Upstream functionality not ported yet. |
+| Superseded | Upstream functionality another feature replaces; never ported. |
 | N/A | Upstream functionality with no FO4 counterpart. |
 
 ## Cross-cutting

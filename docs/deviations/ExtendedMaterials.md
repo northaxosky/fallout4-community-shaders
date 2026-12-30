@@ -17,4 +17,4 @@
 | N/A | LOD land rebuilt from LAND records | Not applied | FO4 ships baked LOD textures |
 | N/A | `bLandSpecular` INI enable | Not applied | FO4 landscape always binds a separate `_s` map |
 | Pending | Loaded terrain reads height and color from a terrain virtual texture | Height trace and sun shadow sample the four `_s` layers directly, with the same sample limits | Separate port: page bakes would replay landscape passes in the prepass |
-| Pending | Complex Material (`EnableComplexMaterial`) | Published as 0 | FO4's envmap loader has no separate mask |
+| Superseded | Complex Material (`EnableComplexMaterial`) | Published as 0 | [TruePBR](TruePBR.md) covers it |
