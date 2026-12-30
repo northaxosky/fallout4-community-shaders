@@ -72,14 +72,14 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Terrain Helper | N/A | — | N/A: Extended Materials terrain POM reads `_s` alpha height | — | L | — | High |
 | [Terrain Shadows](deviations/TerrainShadows.md) | Port | Height-field producer, world receivers, time/transition events, secondary/remaining receivers, diagnostics | — | Pt | H | L | High |
 | [Terrain Variation](deviations/TerrainVariation.md) | Port | Landscape stochastic sampling, landscape-textured meshes, height/PBR coherence | — | Pt | H | M | High |
-| Tree Wind | N/A | — | N/A: vanilla FO4 ships no billboard tree LOD; near trees already sway | — | L | — | High |
+| Tree Wind | N/A | — | N/A: distant trees are merged with buildings into meshes that hold no tree data; near trees already sway | — | L | — | High |
 | [Unified Water](deviations/UnifiedWater.md) | Port | Optical distance blend, distant terrain tile generation/lifetime, cache UI, material identity fix | FO4-specific requirement: preserve vanilla placed-water distance rendering. N/A: Skyrim world flowmap | Pt | M | S/M | Med |
 | [Upscaling](deviations/Upscaling.md) | Port | SR/native AA, DR/RCAS/reflection/depth consumers, masks, underwater chain, FG/UI/Reflex, frame limits, installed DLL versions | — | Pt | H | L | High |
 | [Vanilla PBR](deviations/VanillaPBR.md) | Extension | — | FO4-original gloss/intensity mappings, deferred direct GGX, and the Dynamic Cubemaps live cube inside the native envmap formula, based on upstream PR #2332 | Pt | H | M | High |
 | Volumetric Lighting | Extension | — | Ext: native GFSDK godray controls and output-relative resolution for interiors (`feat/volumetric-lighting`). Superseded: exterior and moon godrays (Physical Sky's shared volume; its default preset turns exterior Volumetric Lighting off). N/A: upstream feature (targets Skyrim's froxel VL, which FO4 lacks) | NS | M | M | Med |
 | [Water Effects](deviations/WaterEffects.md) | Port | Exterior caustics, interior heights*, debug, water parallax (height from water-normal alpha); secondary caustics pending | N/A: FLOWMAP parallax (no FO4 flowmap path) | Pt | H | M | High |
 | [Wetness Effects](deviations/WetnessEffects.md) | Port | Shelter, puddles, shore wetness, ground ripples/splashes, water-surface rain ripples, wall rain flow, wet albedo | N/A: weather accumulation (native global wetness), flowmap ripples (no FO4 flowmap path) | Pt | H | M | High |
-| Wind | Port | Shared wind service (gusts, storm shifts, lulls); grass gust front, flutter and storm waves (with Grass Optimizations) | Superseded: precipitation gust push (Real Rain drives rain with its own gusts). N/A: snow push (vanilla has no snow), Tree Wind consumer | NS | L | M | Med |
+| [Wind](deviations/Wind.md) | Port | Shared wind service (gusts, storm shifts, lulls) turning grass, near trees and cables; grass gust front, flutter and storm waves pending | Superseded: precipitation gust push (Real Rain drives rain with its own gusts). N/A: Tree Wind consumer | Pt | L | M | Med |
 
 [FrameGeneration](deviations/FrameGeneration.md) and [MotionVectorFixes](deviations/MotionVectorFixes.md)
 are FO4-only rule-4 port features. Two upstream features are covered without a row: Developer Tools (mechanical)

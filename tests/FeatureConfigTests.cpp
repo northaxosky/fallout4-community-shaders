@@ -31,6 +31,7 @@
 #include "VanillaPBRSettings.h"
 #include "WaterEffectsSettings.h"
 #include "WetnessEffectsSettings.h"
+#include "WindSettings.h"
 
 #include "Check.h"
 #include <filesystem>
@@ -72,6 +73,7 @@ namespace
 			std::pair{ "LODBlending", MakeSchemaView(lod_blending::kSchema) },
 			std::pair{ "TerrainVariation", MakeSchemaView(terrain_variation::kSchema) },
 			std::pair{ "TerrainBlending", SchemaView{} },
+			std::pair{ "Wind", MakeSchemaView(wind::kSchema) },
 			std::pair{ "GrassCollision", SchemaView{} },
 			std::pair{ "GrassLighting", MakeSchemaView(grass_lighting::kSchema) },
 			std::pair{ "GrassOptimizations", MakeSchemaView(grass_optimizations::kSchema) },

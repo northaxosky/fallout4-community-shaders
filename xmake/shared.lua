@@ -105,6 +105,8 @@ function main(target)
             "src/Utils/SphericalHarmonics.cpp",
             "src/Utils/VTableHookFallback.h",
             "src/Utils/VTableHookFallback.cpp",
+            "src/Wind.h",
+            "src/Wind.cpp",
             "src/Features/ScreenSpaceShadows/bend_sss_cpu.h"
         },
         licenses = {
