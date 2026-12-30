@@ -669,7 +669,7 @@ namespace cs::host
 	void HostClient::DrawFeatureEditor(Feature& a_feature)
 	{
 		if (auto* previous = std::exchange(_editorFeature, &a_feature); previous && previous != &a_feature)
-			FlushEdits(*previous);
+			ClosePage(*previous);
 		FeatureManager::Get().RunRuntimeCallback(a_feature, "DearModdingUI::DrawEditor", [&] {
 			const auto restartSettings = a_feature.RestartPending();
 			const ui::FieldPage page{ restartSettings };
@@ -784,18 +784,29 @@ namespace cs::host
 		}
 	}
 
-	void HostClient::FlushEdits(Feature& a_feature) noexcept
+	void HostClient::ClosePage(Feature& a_feature) noexcept
 	{
 		auto& manager = FeatureManager::Get();
-		constexpr std::string_view phase = "DearModdingUI::SaveSettings";
+		static constexpr std::string_view phase = "DearModdingUI::ClosePage";
 		// Inactive features draw editable settings, so they must also flush.
 		if (!manager.PrepareMenuCallback(a_feature, phase))
 			return;
 		try {
 			manager.CommitEdits(a_feature, true);
+			render::PostToFrame([feature = &a_feature] {
+				FeatureManager::Get().RunRuntimeCallback(*feature, phase, [feature] { feature->OnPageClosed(); });
+			});
 		} catch (...) {
 			manager.QuarantineRuntimeCallback(a_feature, phase, util::CurrentExceptionMessage());
 		}
+	}
+
+	void HostClient::ClosePages(Feature* a_owner) noexcept
+	{
+		if (auto* editor = std::exchange(_editorFeature, nullptr))
+			ClosePage(*editor);
+		if (a_owner)
+			ClosePage(*a_owner);
 	}
 
 	void HostClient::ObservePageActivity(
@@ -805,15 +816,8 @@ namespace cs::host
 			a_activity.kind != dmui::PageActivityKind::kChanged)
 			return;
 		Menu::Get().ReleaseDebugImages();
-		if (auto* editor = std::exchange(_editorFeature, nullptr))
-			FlushEdits(*editor);
-
-		for (const auto& page : _pages) {
-			if (page->handle != a_activity.previousPage || !page->feature)
-				continue;
-			FlushEdits(*page->feature);
-			return;
-		}
+		const auto closed = std::ranges::find(_pages, a_activity.previousPage, &Page::handle);
+		ClosePages(closed != _pages.end() ? (*closed)->feature : nullptr);
 	}
 
 	void HostClient::SyncWindows() noexcept

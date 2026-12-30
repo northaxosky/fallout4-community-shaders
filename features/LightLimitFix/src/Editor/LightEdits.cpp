@@ -11,8 +11,9 @@ namespace cs::features::light_limit_fix
 		_error = std::move(a_error);
 	}
 
-	void LightEdits::Preview(Definitions a_definitions)
+	void LightEdits::Preview(Definitions a_definitions, std::string a_label)
 	{
+		_label = std::move(a_label);
 		_live = std::move(a_definitions);
 		_apply(_live);
 	}
@@ -25,18 +26,18 @@ namespace cs::features::light_limit_fix
 		return true;
 	}
 
-	void LightEdits::Commit(std::string a_label)
+	void LightEdits::Commit()
 	{
 		if (_live == _saved)
 			return;
 		util::UndoHistory::Target target{
-			.label = std::move(a_label),
+			.label = _label,
 			.capture = [this] { return util::UndoHistory::Capture(_saved); },
 			.restore = [this](const util::UndoHistory::Snapshot& a_snapshot) -> util::UndoHistory::Result {
 				const auto& definitions = util::UndoHistory::Get<Definitions>(a_snapshot);
 				if (std::string error; !Save(definitions, error))
 					return std::unexpected(std::move(error));
-				Preview(definitions);
+				Preview(definitions, {});
 				return {};
 			}
 		};

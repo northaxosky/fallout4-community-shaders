@@ -18,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <utility>
 
 namespace cs::features::light_limit_fix
 {
@@ -259,10 +260,15 @@ namespace cs::features::light_limit_fix
 				definitions.erase(found);
 			else
 				found->data = target.data;
-			render::PostToFrame([this, definitions = std::move(definitions)] { _edits.Preview(definitions); });
+			render::PostToFrame([this, definitions = std::move(definitions), label = "Light " + name] { _edits.Preview(definitions, label); });
 		}
 		if (completed)
-			render::PostToFrame([this, label = "Light " + name] { _edits.Commit(label); });
+			PostCommit();
+	}
+
+	void LightEditor::PostCommit()
+	{
+		render::PostToFrame([this] { _edits.Commit(); });
 	}
 
 	void LightEditor::Draw()
@@ -282,12 +288,19 @@ namespace cs::features::light_limit_fix
 		const auto selected = std::ranges::find_if(lights, [&](const TrackedLight& a_light) {
 			return _selected == Selection{ a_light.data.formID, a_light.data.referenceID };
 		});
+		// A held edit gets no release once its rows are gone.
+		const auto drawn = selected == lights.end() ? Selection{} : _selected;
+		if (std::exchange(_drawn, drawn) != drawn)
+			PostCommit();
 		if (selected == lights.end())
 			return;
 		if (const ui::Section section{ "llf-editor-selected", "Selected Light" }; section) {
-			if (_edits.Error().empty())
+			if (_edits.Error().empty()) {
+				// An active text box must not carry over to another light.
+				dmui::ui::PushID(std::format("{:08X}{:08X}", drawn.form, drawn.reference).c_str());
 				DrawSelected(*selected);
-			else
+				dmui::ui::PopID();
+			} else
 				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "Fix or delete this file, then restart: %s", _edits.Error().c_str());
 		}
 	}

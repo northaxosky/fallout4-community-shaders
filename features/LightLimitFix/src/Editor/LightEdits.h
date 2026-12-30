@@ -24,10 +24,10 @@ namespace cs::features::light_limit_fix
 		// Why the file cannot be edited; empty when it can.
 		const std::string& Error() const noexcept { return _error; }
 
-		// Shows the values without saving them.
-		void Preview(Definitions a_definitions);
-		// Saves the shown values as one undo step named a_label.
-		void Commit(std::string a_label);
+		// Shows the values without saving them; a_label names the undo step.
+		void Preview(Definitions a_definitions, std::string a_label);
+		// Saves the shown values as one undo step.
+		void Commit();
 
 	private:
 		bool Save(const Definitions& a_definitions, std::string& a_error);
@@ -35,6 +35,7 @@ namespace cs::features::light_limit_fix
 		std::filesystem::path _directory;
 		Apply _apply;
 		Definitions _live, _saved;
+		std::string _label;
 		std::string _error;
 	};
 }

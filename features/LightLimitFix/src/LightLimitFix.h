@@ -36,6 +36,7 @@ namespace cs::features
 		void DrawSettings() override;
 		std::string_view GetEditorTitle() const override { return "Lights"; }
 		void DrawEditor() override;
+		void OnPageClosed() override;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		// Applies at the next launch: the boot value gates light creation.
 		bool DeriveUnauthoredLights() const noexcept { return _settings.deriveUnauthoredLights; }

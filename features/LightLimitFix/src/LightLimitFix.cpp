@@ -787,6 +787,10 @@ namespace cs::features
 	{
 		g_editor.Draw();
 	}
+	void LightLimitFix::OnPageClosed()
+	{
+		g_edits.Commit();
+	}
 	std::string LightLimitFix::GetStartupNotice() const
 	{
 		const auto rejected = g_state.rejectedDocuments.load();
