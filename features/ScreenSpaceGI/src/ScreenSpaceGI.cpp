@@ -82,17 +82,25 @@ namespace cs::features
 		_vanillaSSAOApplied = applied;
 	}
 
+	namespace
+	{
+		std::vector<std::pair<const char*, const char*>> ResolutionDefines(int a_mode)
+		{
+			if (a_mode == 1)
+				return { { "HALF_RES", "" } };
+			if (a_mode == 2)
+				return { { "QUARTER_RES", "" } };
+			return {};
+		}
+	}
+
 	bool ScreenSpaceGI::CompileShaders()
 	{
 		constexpr const wchar_t* files[]{
 			L"prefilterDepths.cs.hlsl", L"radianceDisocc.cs.hlsl", L"prefilterRadiance.cs.hlsl",
 			L"prefilterNormal.cs.hlsl", L"gi.cs.hlsl", L"blur.cs.hlsl", L"upsample.cs.hlsl"
 		};
-		std::vector<std::pair<const char*, const char*>> defines;
-		if (_settings.resolutionMode == 1)
-			defines.emplace_back("HALF_RES", "");
-		if (_settings.resolutionMode == 2)
-			defines.emplace_back("QUARTER_RES", "");
+		auto defines = ResolutionDefines(_settings.resolutionMode);
 		if (_settings.enableTemporalDenoiser)
 			defines.emplace_back("TEMPORAL_DENOISER", "");
 		if (_settings.enableGI)
@@ -110,6 +118,7 @@ namespace cs::features
 			ready &= static_cast<bool>(_shaders[i]);
 		}
 		_recompile = false;
+		_preview.reset();
 		QueueReset("shader_configuration");
 		return ready;
 	}
@@ -214,6 +223,7 @@ namespace cs::features
 			_textures = std::move(resources);
 			_width = width;
 			_height = height;
+			_preview.reset();
 			++_generation;
 			_lastAO = _lastGI = _lastAccum = _outputAO = _outputGI = 0;
 			QueueReset("resource_recreation");
@@ -293,6 +303,7 @@ namespace cs::features
 			if (_resourcesReady && ++_idleFrames > kReleaseIdleFrames) {
 				_resourcesReady = false;
 				_textures = {};
+				_preview.reset();
 			}
 			return;
 		}
@@ -417,6 +428,8 @@ namespace cs::features
 			_outputGI = gi;
 			_produced = true;
 			_failed = false;
+			if (SelectedView() > DebugView::kOcclusion)
+				RenderPreview(context, gi);
 		} catch (const std::exception& e) {
 			QueueReset("generation_failed");
 			_failed = true;
@@ -468,20 +481,86 @@ namespace cs::features
 
 	std::span<const FeatureDebugView> ScreenSpaceGI::GetDebugViews() const noexcept
 	{
-		static constexpr std::array views{ FeatureDebugView{ .id = "occlusion", .label = "Occlusion preview", .kind = FeatureDebugViewKind::kTexturePreview, .textureProvider = [](const Feature& a_feature) {
-																return static_cast<const ScreenSpaceGI&>(a_feature).GetOcclusionDebugTexture();
-															} } };
+		static constexpr auto view = [](std::string_view a_id, std::string_view a_label) {
+			return FeatureDebugView{ .id = a_id, .label = a_label, .textureProvider = [](const Feature& a_feature) {
+										return static_cast<const ScreenSpaceGI&>(a_feature).GetDebugTexture();
+									} };
+		};
+		static constexpr std::array views{
+			view("occlusion", "Occlusion preview"),
+			view("bounce", "Bounce light"),
+			view("radiance", "Radiance (light that can bounce)"),
+			view("depth", "Depth (white at Depth Fade Far)"),
+			view("normals", "View-space normals"),
+			view("history", "Accumulated frames (white at the maximum)")
+		};
 		return views;
 	}
-	FeatureDebugTexture ScreenSpaceGI::GetOcclusionDebugTexture() const
+
+	void ScreenSpaceGI::OnDebugViewSelected(std::uint32_t a_previous) noexcept
 	{
-		FeatureDebugTexture result{ .unavailableText = "Buffer not allocated." };
-		if (GetDebugView() && _resourcesReady) {
-			result.texture = _textures.aoOutput->srv.get();
-			result.width = _width;
-			result.height = _height;
+		if (a_previous == GetDebugView())
+			return;
+		_preview.reset();
+		_previewCS = nullptr;
+	}
+
+	std::string_view ScreenSpaceGI::DebugViewUnavailable() const noexcept
+	{
+		if (!_resourcesReady)
+			return "Buffer not allocated.";
+		const auto view = SelectedView();
+		if ((view == DebugView::kBounce || view == DebugView::kRadiance) && !_settings.enableGI)
+			return "Indirect Lighting is off.";
+		if (view == DebugView::kHistory && !_settings.enableTemporalDenoiser)
+			return "Temporal Denoiser is off.";
+		return {};
+	}
+
+	FeatureDebugTexture ScreenSpaceGI::GetDebugTexture() const
+	{
+		if (const auto reason = DebugViewUnavailable(); !reason.empty())
+			return { .unavailableText = reason };
+		if (SelectedView() == DebugView::kOcclusion)
+			return { .texture = _textures.aoOutput->srv.get(), .width = _width, .height = _height };
+		constexpr std::string_view pending = "Preview not drawn yet.";
+		return _preview ? _preview->GetDebugTexture(pending) : FeatureDebugTexture{ .unavailableText = pending };
+	}
+
+	void ScreenSpaceGI::RenderPreview(ID3D11DeviceContext* a_context, UINT a_gi)
+	{
+		if (!DebugViewUnavailable().empty())
+			return;
+		struct Source
+		{
+			const char* define;
+			std::array<ID3D11ShaderResourceView*, 3> srvs{};
+		};
+		const auto& t = _textures;
+		const auto source = [&]() -> Source {
+			switch (SelectedView()) {
+			case DebugView::kBounce:
+				return { "PREVIEW_BOUNCE", { t.luma[a_gi]->srv.get(), t.chroma[a_gi]->srv.get(), t.normalGloss->srv.get() } };
+			case DebugView::kRadiance:
+				return { "PREVIEW_RADIANCE", { t.radiance.texture->srv.get() } };
+			case DebugView::kDepth:
+				return { "PREVIEW_DEPTH", { t.depth.texture->srv.get() } };
+			case DebugView::kNormals:
+				return { "PREVIEW_NORMALS", { t.normalGloss->srv.get() } };
+			default:
+				return { "PREVIEW_HISTORY", { t.accumulation[_lastAccum]->srv.get() } };
+			}
+		}();
+		// A failed compile leaves the preview empty until the view changes.
+		if (!_preview) {
+			auto defines = ResolutionDefines(_settings.resolutionMode);
+			defines.emplace_back(source.define, "");
+			_previewCS = cs::util::CompileComputeShader("SSGI/Preview.CS", L"Data\\Shaders\\FO4\\ScreenSpaceGI\\PreviewCS.hlsl", defines);
+			_preview.emplace().Create(cs::engine::GetDevice(), _width, _height, "SSGI/Preview");
 		}
-		return result;
+		cs::render::annotation::ScopedEvent timing("ScreenSpaceGI::Preview");
+		a_context->CSSetShaderResources(1, 2, &source.srvs[1]);
+		_preview->Convert(a_context, _previewCS.get(), source.srvs[0]);
 	}
 
 	void ScreenSpaceGI::CollectTelemetry(cs::telemetry::Sink& a_sink) const

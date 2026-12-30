@@ -43,6 +43,11 @@ namespace
 		Toggle("GI_SPECULAR")
 	};
 
+	const std::vector<Axis> kScreenSpaceGIPreviewAxes{
+		kScreenSpaceGIAxes[0],
+		{ { { "PREVIEW_BOUNCE", "" } }, { { "PREVIEW_RADIANCE", "" } }, { { "PREVIEW_DEPTH", "" } }, { { "PREVIEW_NORMALS", "" } }, { { "PREVIEW_HISTORY", "" } } }
+	};
+
 	const std::vector<Axis> kSubsurfaceScatteringAxes{ { {}, { { "HORIZONTAL", "" } }, { { "BURLEY", "" } } } };
 
 	// Runtime-compiled shaders with the defines their call sites select.
@@ -85,6 +90,7 @@ namespace
 			{ "FrameGeneration/CopyDepthForFrameGenerationCS.hlsl" },
 
 			{ "FO4/ScreenSpaceGI/Prepare.cs.hlsl", "cs_5_0", {}, kScreenSpaceGIAxes },
+			{ "FO4/ScreenSpaceGI/PreviewCS.hlsl", "cs_5_0", {}, kScreenSpaceGIPreviewAxes },
 			{ "ScreenSpaceGI/prefilterDepths.cs.hlsl", "cs_5_0", { { "LINEAR_FILTER", "" } }, kScreenSpaceGIAxes },
 			{ "ScreenSpaceGI/radianceDisocc.cs.hlsl", "cs_5_0", {}, kScreenSpaceGIAxes },
 			{ "ScreenSpaceGI/prefilterRadiance.cs.hlsl", "cs_5_0", {}, kScreenSpaceGIAxes },
