@@ -19,20 +19,48 @@ namespace cs::features::effects11
 			a_error = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "FX compilation failed.";
 			return false;
 		}
-		a_error = "Expected one technique with one pixel pass.";
+		constexpr auto layoutError = "Expected one default technique and optionally ORIGINALPOSTPROCESS, each with one pixel pass.";
+		a_error = layoutError;
 		winrt::com_ptr<ID3DX11Effect> effect;
 		if (FAILED(D3DX11CreateEffectFromMemory(code->GetBufferPointer(), code->GetBufferSize(), 0, a_device, effect.put())))
 			return false;
 
 		D3DX11_EFFECT_DESC desc{};
-		D3DX11_TECHNIQUE_DESC technique{};
-		auto* selected = effect->GetTechniqueByIndex(0);
-		if (FAILED(effect->GetDesc(&desc)) || desc.Techniques != 1 || !selected->IsValid() ||
-			FAILED(selected->GetDesc(&technique)) || technique.Passes != 1)
+		if (FAILED(effect->GetDesc(&desc)) || !desc.Techniques || desc.Techniques > 2)
 			return false;
-		auto* pass = selected->GetPassByIndex(0);
+
+		Technique custom, original;
+		for (UINT i = 0; i < desc.Techniques; ++i) {
+			a_error = layoutError;
+			auto* selected = effect->GetTechniqueByIndex(i);
+			D3DX11_TECHNIQUE_DESC technique{};
+			if (!selected->IsValid() || FAILED(selected->GetDesc(&technique)) || technique.Passes != 1)
+				return false;
+			const bool useOriginal = technique.Name && std::string_view(technique.Name) == "ORIGINALPOSTPROCESS";
+			auto& output = useOriginal ? original : custom;
+			if (output.pass || !ReadTechnique(effect.get(), selected->GetPassByIndex(0), output, a_error))
+				return false;
+		}
+
+		// A single technique keeps its role as the default, whatever its name.
+		if (!custom.pass)
+			custom = original;
+		if (!custom.textures[0]) {
+			a_error = "The default technique must read TextureColor.";
+			return false;
+		}
+
+		_effect = std::move(effect);
+		_custom = custom;
+		_original = original;
+		a_error.clear();
+		return true;
+	}
+
+	bool Effect::ReadTechnique(ID3DX11Effect* a_effect, ID3DX11EffectPass* a_pass, Technique& a_result, std::string& a_error)
+	{
 		D3DX11_STATE_BLOCK_MASK mask{};
-		if (!pass->IsValid() || FAILED(pass->ComputeStateBlockMask(&mask)) || !mask.PS ||
+		if (!a_pass->IsValid() || FAILED(a_pass->ComputeStateBlockMask(&mask)) || !mask.PS ||
 			mask.VS || mask.CS || mask.DS || mask.HS || mask.GS || mask.OMRenderTargets ||
 			mask.RSRasterizerState || mask.OMBlendState || mask.OMDepthStencilState)
 			return false;
@@ -42,7 +70,7 @@ namespace cs::features::effects11
 		D3DX11_PASS_SHADER_DESC shader{};
 		D3DX11_EFFECT_SHADER_DESC pixel{};
 		winrt::com_ptr<ID3D11ShaderReflection> reflection;
-		if (FAILED(pass->GetPixelShaderDesc(&shader)) || !shader.pShaderVariable ||
+		if (FAILED(a_pass->GetPixelShaderDesc(&shader)) || !shader.pShaderVariable ||
 			FAILED(shader.pShaderVariable->GetShaderDesc(shader.ShaderIndex, &pixel)) || !pixel.pBytecode ||
 			FAILED(D3DReflect(pixel.pBytecode, pixel.BytecodeLength, IID_PPV_ARGS(reflection.put()))))
 			return false;
@@ -60,8 +88,7 @@ namespace cs::features::effects11
 				return false;
 		}
 
-		a_error = "Use TextureColor and optionally TextureBloom and TextureAdaptation as float Texture2D inputs.";
-		decltype(_textures) textures{};
+		a_error = "Only TextureColor, TextureBloom and TextureAdaptation are supported as float Texture2D inputs.";
 		constexpr std::array names{ "TextureColor", "TextureBloom", "TextureAdaptation" };
 		for (UINT i = 0; i < ps.BoundResources; ++i) {
 			D3D11_SHADER_INPUT_BIND_DESC binding{};
@@ -72,30 +99,24 @@ namespace cs::features::effects11
 			const auto it = std::ranges::find(names, std::string_view(binding.Name));
 			if (it == names.end())
 				return false;
-			auto* variable = effect->GetVariableByName(*it)->AsShaderResource();
+			auto* variable = a_effect->GetVariableByName(*it)->AsShaderResource();
 			if (!variable->IsValid())
 				return false;
-			textures[it - names.begin()] = variable;
+			a_result.textures[it - names.begin()] = variable;
 		}
-		if (!textures[0])
-			return false;
-
-		_effect = std::move(effect);
-		_pass = pass;
-		_textures = textures;
-		a_error.clear();
+		a_result.pass = a_pass;
 		return true;
 	}
 
-	Inputs Effect::ReadInputs(ID3D11DeviceContext* a_context, bool a_og, bool a_scaled, ID3D11Resource* a_output) const
+	Inputs Effect::Technique::ReadInputs(ID3D11DeviceContext* a_context, bool a_og, bool a_scaled, ID3D11Resource* a_output) const
 	{
 		// The game renders bloom into a subrectangle at reduced resolution.
-		if (!_pass || (a_scaled && _textures[1]))
+		if (!pass || (a_scaled && textures[1]))
 			return {};
 
 		Inputs inputs;
-		for (UINT i = 0; i < _textures.size(); ++i) {
-			if (!_textures[i])
+		for (UINT i = 0; i < textures.size(); ++i) {
+			if (i != 0 && !textures[i])
 				continue;
 			// FO4: OG swaps scene and bloom. Luminance stays at t2.
 			auto& view = inputs.views[i];
@@ -126,18 +147,18 @@ namespace cs::features::effects11
 		return inputs;
 	}
 
-	bool Effect::Draw(ID3D11DeviceContext* a_context, const Inputs& a_inputs) const
+	bool Effect::Technique::Draw(ID3D11DeviceContext* a_context, const Inputs& a_inputs) const
 	{
-		if (!_pass || !a_inputs.size.IsValid())
+		if (!pass || !a_inputs.size.IsValid())
 			return false;
 		auto bind = [&](bool a_active) {
 			bool valid = true;
-			for (size_t i = 0; i < _textures.size(); ++i)
-				if (_textures[i] && FAILED(_textures[i]->SetResource(a_active ? a_inputs.views[i].get() : nullptr)))
+			for (size_t i = 0; i < textures.size(); ++i)
+				if (textures[i] && FAILED(textures[i]->SetResource(a_active ? a_inputs.views[i].get() : nullptr)))
 					valid = false;
 			return valid;
 		};
-		const bool ready = bind(true) && SUCCEEDED(_pass->Apply(0, a_context));
+		const bool ready = bind(true) && SUCCEEDED(pass->Apply(0, a_context));
 		if (ready)
 			a_context->Draw(3, 0);
 		// The effect survives a resize, the engine's views must not.

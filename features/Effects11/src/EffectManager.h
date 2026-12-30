@@ -28,9 +28,10 @@ namespace cs::features::effects11
 		ID3D11ShaderResourceView* ExecuteEffects(ID3D11DeviceContext* a_context, bool a_og, bool a_scaled,
 			const Settings& a_settings, std::uint32_t a_frame)
 		{
-			if (!a_context || !Ready() || !_effect.Ready())
+			const auto& technique = _effect.Select(a_settings.UseOriginalPostProcessing);
+			if (!a_context || !Ready() || !technique.pass)
 				return nullptr;
-			auto inputs = _effect.ReadInputs(a_context, a_og, a_scaled, _output.texture.get());
+			auto inputs = technique.ReadInputs(a_context, a_og, a_scaled, _output.texture.get());
 			if (!inputs.size.IsValid())
 				return nullptr;
 			if (_output.size != inputs.size) {
@@ -41,7 +42,7 @@ namespace cs::features::effects11
 					return nullptr;
 			}
 
-			if (!ApplyColorCorrection(a_context, inputs, a_settings, a_frame))
+			if (technique.textures[0] && !ApplyColorCorrection(a_context, inputs, a_settings, a_frame))
 				return nullptr;
 
 			const render::FullscreenPass::Scope scope(_fullscreen, a_context, _output.rtv.get(), inputs.size.width, inputs.size.height);
@@ -50,7 +51,7 @@ namespace cs::features::effects11
 			// A discarded pixel must never expose the previous frame.
 			constexpr float clear[4]{};
 			a_context->ClearRenderTargetView(_output.rtv.get(), clear);
-			const bool drawn = _effect.Draw(a_context, inputs);
+			const bool drawn = technique.Draw(a_context, inputs);
 			// Drop temporary views before Scope swaps back to the game.
 			a_context->ClearState();
 			return drawn ? _output.srv.get() : nullptr;

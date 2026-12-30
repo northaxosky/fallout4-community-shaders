@@ -39,15 +39,32 @@ int main()
 	const auto load = [&](std::string_view a_source) {
 		return effect.LoadFXFile(device.get(), { reinterpret_cast<const std::uint8_t*>(a_source.data()), a_source.size() }, error);
 	};
-	CHECK(!load("") && !effect.Ready());
+	const auto& custom = effect.Select(false);
+	const auto& original = effect.Select(true);
+	CHECK(!load("") && !custom.pass);
 	CHECK(load(kEffect) && error.empty());
 	CHECK(!load("broken") && !error.empty());
 	auto extra = std::string(kEffect);
 	extra.insert(extra.rfind('}'), "pass Other { SetPixelShader(CompileShader(ps_5_0, Grade())); }");
-	CHECK(!load(extra) && effect.Ready());
+	CHECK(!load(extra) && custom.pass);
+	CHECK(!original.pass);
+	const auto both = std::string(kEffect) + R"(
+float4 Stock() : SV_Target0 { return float4(0.25, 0.5, 0.75, 1); }
+technique11 ORIGINALPOSTPROCESS
+{
+    pass Draw { SetPixelShader(CompileShader(ps_5_0, Stock())); }
+}
+)";
+	CHECK(load(both) && custom.pass && original.pass && custom.pass != original.pass);
+	auto invalid = both;
+	invalid.replace(invalid.rfind("SV_Target0"), 10, "SV_Target1");
+	CHECK(!load(invalid) && custom.pass && original.pass);
+	invalid = both;
+	invalid.replace(invalid.find("ORIGINALPOSTPROCESS"), 19, "Other");
+	CHECK(!load(invalid) && custom.pass && original.pass);
 	auto wrong = std::string(kEffect);
 	wrong.replace(wrong.find("SV_Target0"), 10, "SV_Target1");
-	CHECK(!load(wrong) && effect.Ready());
+	CHECK(!load(wrong) && custom.pass);
 
 	const auto view = [&](DXGI_FORMAT a_format, UINT a_width) {
 		D3D11_TEXTURE2D_DESC desc{ a_width, 1, 1, 1, a_format, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE };
@@ -67,19 +84,21 @@ int main()
 	for (bool og : { false, true }) {
 		ID3D11ShaderResourceView* views[]{ og ? bloom.get() : scene.get(), og ? scene.get() : bloom.get(), nullptr };
 		context->PSSetShaderResources(0, 3, views);
-		CHECK(!effect.ReadInputs(context.get(), og, false, nullptr).size.IsValid());
+		CHECK(!custom.ReadInputs(context.get(), og, false, nullptr).size.IsValid());
+		CHECK(original.ReadInputs(context.get(), og, true, nullptr).size.width == 4);
 		views[2] = integer.get();
 		context->PSSetShaderResources(0, 3, views);
-		CHECK(!effect.ReadInputs(context.get(), og, false, nullptr).size.IsValid());
+		CHECK(!custom.ReadInputs(context.get(), og, false, nullptr).size.IsValid());
 		views[2] = meter.get();
 		context->PSSetShaderResources(0, 3, views);
-		auto inputs = effect.ReadInputs(context.get(), og, false, nullptr);
+		auto inputs = custom.ReadInputs(context.get(), og, false, nullptr);
 		CHECK(inputs.size.width == 4 && inputs.size.height == 1);
 		CHECK(inputs.views[0] == scene && inputs.views[1] == bloom && inputs.views[2] == meter);
-		CHECK(!effect.ReadInputs(context.get(), og, true, nullptr).size.IsValid());
+		CHECK(!custom.ReadInputs(context.get(), og, true, nullptr).size.IsValid());
 		com_ptr<ID3D11Resource> output;
 		scene->GetResource(output.put());
-		CHECK(!effect.ReadInputs(context.get(), og, false, output.get()).size.IsValid());
+		CHECK(!custom.ReadInputs(context.get(), og, false, output.get()).size.IsValid());
 	}
+	CHECK(load(kEffect) && custom.pass && !original.pass);
 	return cs::tests::failures != 0;
 }

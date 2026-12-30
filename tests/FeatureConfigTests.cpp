@@ -268,14 +268,15 @@ namespace
 			std::string_view("features"), std::string_view("Effects11"), std::string_view("settings")
 		};
 		std::string error;
-		for (const auto& edit : { fx::Settings{ 0.99f, 1.01f }, fx::Settings{ 0, 2.2f }, fx::Settings{ 10000.0f, 2.2f }, fx::Settings{} }) {
-			const toml::table values{ { "Brightness", edit.Brightness }, { "GammaCurve", edit.GammaCurve } };
+		for (const auto& edit : { fx::Settings{ 0.99f, 1.01f, true }, fx::Settings{ 0, 2.2f }, fx::Settings{ 10000.0f, 2.2f }, fx::Settings{} }) {
+			const toml::table values{ { "Brightness", edit.Brightness }, { "GammaCurve", edit.GammaCurve }, { "UseOriginalPostProcessing", edit.UseOriginalPostProcessing } };
 			CHECK(UpdateOwnedSettings(path, values));
 			CHECK(InitializeAt(a_path, a_registry).error.empty());
 			const auto feature = GetFeature("Effects11");
 			LiveSettings<fx::kSchema> binding;
 			CHECK(feature && binding.Configure(*feature, error));
 			CHECK(binding.Get().Brightness == edit.Brightness && binding.Get().GammaCurve == edit.GammaCurve);
+			CHECK(binding.Get().UseOriginalPostProcessing == edit.UseOriginalPostProcessing);
 		}
 	}
 

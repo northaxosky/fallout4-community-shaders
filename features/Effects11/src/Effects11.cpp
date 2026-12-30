@@ -59,13 +59,14 @@ namespace cs::features
 
 		void DrawSettings() override
 		{
+			settings::SettingsEdit edit{ *this };
+			const auto field = edit.Bind(_live);
 			if (const ui::Section section{ "effects11-color", "Color correction" }; section) {
-				settings::SettingsEdit edit{ *this };
-				const auto field = edit.Bind(_live);
 				field(&effects11::Settings::Brightness, { .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic });
 				field(&effects11::Settings::GammaCurve, { .format = "%.2f" });
 			}
 			if (const ui::Section section{ "effects11-file", "Cinematic effect" }; section) {
+				field(&effects11::Settings::UseOriginalPostProcessing);
 				dmui::ui::TextWrapped(_status.load());
 				if (dmui::ui::Button("Reload Effects11.fx"))
 					_reload = true;
