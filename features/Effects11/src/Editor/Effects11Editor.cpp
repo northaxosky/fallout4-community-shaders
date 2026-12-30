@@ -147,7 +147,7 @@ namespace
 		if (a_category == "EFFECT")
 			return { "Effects", "Turn individual shader files and Effects 11 features on or off." };
 		if (a_category == "COLORCORRECTION")
-			return { "Color Correction", "Final brightness and gamma, applied after the shader chain." };
+			return { "Color Correction", "Brightness and gamma applied to the HDR scene before the preset shaders." };
 		if (a_category == "TIMEOFDAY")
 			return { "Time of Day", "When each time-of-day period peaks, in game hours, and how long dawn and dusk last." };
 		if (a_category == "WEATHER")
@@ -391,11 +391,29 @@ namespace
 		return true;
 	}
 
-	bool MenuItemsFloatClipboard(float& a_value, float a_min, float a_max, int a_decimals)
+	bool SelectOption(float& a_value, std::span<const Effects11UI::Option> a_options)
+	{
+		const auto selected = std::ranges::find(a_options, a_value, &Effects11UI::Option::value);
+		const std::string preview = selected != a_options.end() ? selected->label : std::format("{} (uses default)", a_value);
+		bool changed = false;
+		if (dmui::ui::BeginCombo("##v", preview.c_str())) {
+			for (const auto& option : a_options) {
+				if (Util::Selectable(option.label, a_value == option.value) && a_value != option.value) {
+					a_value = option.value;
+					changed = true;
+				}
+			}
+			dmui::ui::EndCombo();
+		}
+		return changed;
+	}
+
+	bool MenuItemsFloatClipboard(float& a_value, float a_min, float a_max, int a_decimals, std::span<const Effects11UI::Option> a_options = {})
 	{
 		if (dmui::ui::Selectable("Copy"))
 			Effects11UI::Clipboard::SetFloat(a_value);
-		const bool canPaste = Effects11UI::Clipboard::HasFloat();
+		const bool canPaste = Effects11UI::Clipboard::HasFloat() &&
+		                      Effects11UI::SupportsValue(a_options, Effects11UI::Clipboard::GetFloat());
 		const std::string paste = canPaste ? std::format("{} ({})", "Paste", FormatFloat(Effects11UI::Clipboard::GetFloat(), a_decimals)) : "Paste";
 		if (!dmui::ui::Selectable(paste.c_str(), false, canPaste ? dmui::ui::SelectableFlags::kNone : dmui::ui::SelectableFlags::kDisabled))
 			return false;
@@ -785,7 +803,7 @@ std::vector<const Setting*> Effects11Editor::CollectRows(const std::string& a_ca
 		if (a_category == "GLOBAL" && key == "UseEffect")
 			continue;
 		const Setting* setting = settingManager.GetSettingInfo(key, a_category);
-		if (!setting)
+		if (!setting || !Effects11UI::HasRendererControl(*setting))
 			continue;
 		if (!categoryMatches && !Effects11UI::ContainsNoCase(Effects11UI::PrettifyName(key), settingsFilter) && !Effects11UI::ContainsNoCase(key, settingsFilter))
 			continue;
@@ -1066,7 +1084,9 @@ void Effects11Editor::DrawSettingRow(const Setting& a_setting)
 			const float before = value;
 			const int decimals = Effects11UI::DecimalsForStep(a_setting.step);
 			const std::string format = Effects11UI::MakeFormat(decimals);
-			bool changed = Effects11UI::FloatValue("##v", &value, a_setting.minValue, a_setting.maxValue, a_setting.step, format.c_str());
+			const auto options = Effects11UI::GetOptions(a_setting);
+			bool changed = options.empty() ? Effects11UI::FloatValue("##v", &value, a_setting.minValue, a_setting.maxValue, a_setting.step, format.c_str()) :
+			                                 SelectOption(value, options);
 
 			if (editable) {
 				if (dmui::ui::BeginPopup("##ctx")) {
@@ -1074,7 +1094,7 @@ void Effects11Editor::DrawSettingRow(const Setting& a_setting)
 					if (defaultValue)
 						changed |= MenuItemResetFloat(value, *defaultValue, decimals);
 					dmui::ui::Separator();
-					changed |= MenuItemsFloatClipboard(value, a_setting.minValue, a_setting.maxValue, decimals);
+					changed |= MenuItemsFloatClipboard(value, a_setting.minValue, a_setting.maxValue, decimals, options);
 					dmui::ui::EndPopup();
 				}
 			}
@@ -1294,7 +1314,8 @@ void Effects11Editor::DrawSettingTooltip(const Setting& a_setting, const std::st
 			dmui::ui::Text("%s %s", "Default:", *defaultValue ? "On" : "Off");
 		break;
 	case SettingType::Float:
-		dmui::ui::Text("%s %s - %s", "Range:", FormatFloat(a_setting.minValue, decimals).c_str(), FormatFloat(a_setting.maxValue, decimals).c_str());
+		if (Effects11UI::GetOptions(a_setting).empty())
+			dmui::ui::Text("%s %s - %s", "Range:", FormatFloat(a_setting.minValue, decimals).c_str(), FormatFloat(a_setting.maxValue, decimals).c_str());
 		if (const auto* defaultValue = std::get_if<float>(&a_setting.defaultValue))
 			dmui::ui::Text("%s %s", "Default:", FormatFloat(*defaultValue, decimals).c_str());
 		break;
