@@ -164,19 +164,21 @@ void ENBAdaptation::Execute()
 
 	auto* currentSRV = textureManager.GetDownsampleTextureBlurry();
 	if (!currentSRV) {
-		return;
+		return RejectPass();
 	}
 
 	SetShaderResourceVariable("TextureCurrent", MaskProceduralSun(currentSRV));
 
 	// Without Downsample, Draw can still sample the scene directly
-	if (textureCurrent.texture && ExecuteTechnique("Downsample", textureCurrent))
+	if ((!textureCurrent.rtv || !textureCurrent.srv) && GetEnabledHelper("Downsample"))
+		return RejectPass();
+	if (ExecuteTechnique("Downsample", textureCurrent))
 		SetShaderResourceVariable("TextureCurrent", textureCurrent.srv.get());
 
 	// Set input texture (previous frame's adaptation value)
 	auto* texturePrevious = textureManager.GetCommonTexture(texturePreviousName);
-	if (!texturePrevious || !texturePrevious->rtv) {
-		return;
+	if (!texturePrevious || !texturePrevious->rtv || !texturePrevious->srv) {
+		return RejectPass();
 	}
 	if (!hasHistory) {
 		static constexpr float neutral[4] = { 1.0f };
@@ -186,8 +188,8 @@ void ENBAdaptation::Execute()
 
 	// Execute adaptation technique, writing to output texture
 	auto* textureAdaptation = textureManager.GetCommonTexture(textureAdaptationName);
-	if (!textureAdaptation) {
-		return;
+	if (!textureAdaptation || !textureAdaptation->rtv || !textureAdaptation->srv) {
+		return RejectPass();
 	}
 	if (ExecuteTechnique("Draw", *textureAdaptation))
 		outputTextureName = textureAdaptationName;
