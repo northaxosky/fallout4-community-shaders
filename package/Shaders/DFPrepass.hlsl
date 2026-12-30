@@ -138,6 +138,18 @@
 #	include "FO4/ShaderFixes.hlsli"
 #	include "FO4/HairSpecularConsumer.hlsli"
 
+// The Effects11 prepass contribution also owns the puddle bit. FO4 has
+// linear albedo here. Apply Skyrim's Lambert exponent once, before lighting,
+// without changing alpha, gradient coordinates, emissive or the interface.
+float3 PresetAlbedo(float3 color)
+{
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WET) && !PIPBOY_SCREEN && !MENU_SCREEN
+	float power = SharedData::enbSettings.ColorPow;
+	[branch] if (SharedData::enbSettings.Enable && power != 1.0) return pow(abs(color), power);
+#	endif
+	return color;
+}
+
 // FO4: Skyrim mesh exclusions as prepass variants; host rejects object LOD.
 #	if defined(TERRAIN_VARIATION) && TEXTURE && !LANDSCAPE && !(LOD_LANDSCAPE || SKIN_TINT || HAIR || EYE || TREE_ANIM || DISMEMBERMENT_MEATCUFF)
 #		define TERRAIN_VARIATION_MESH
@@ -921,6 +933,7 @@ struct PS_OUTPUT
 			}
 		}
 #		undef SampleTerrain
+		landAlbedo = PresetAlbedo(landAlbedo);
 #		if LAND_LOD_BLEND && INSTANCED
 		float3 landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, float3(input.lodAlbedoUV, g_bLandInstances[input.instanceIndex].lodSlice))
 	                               .xyz;
@@ -941,6 +954,9 @@ struct PS_OUTPUT
 		float3 landLodAlbedo = SAMPLE_MATERIAL(g_tLandLodAlbedo, g_sLandLodAlbedo, input.lodAlbedoUV)
 	                               .xyz;
 #			endif
+#		endif
+#		if LAND_LOD_BLEND
+		landLodAlbedo = PresetAlbedo(landLodAlbedo);
 #		endif
 #		if defined(LOD_BLENDING) && LAND_LOD_BLEND
 		// FO4: applied to the raw sampled LOD albedo; there is no ColorToLinear*VanillaDiffuseColorMult step here.
@@ -995,6 +1011,11 @@ struct PS_OUTPUT
 			albedoSample.xyz = sampledLodColor.rgb;
 		}
 #	endif
+#	if !LANDSCAPE && !GRADIENT_REMAP
+		// FO4 applies vertex colour before its skin soft light. Keep both
+		// operations on the corrected diffuse, outside the material exponent.
+		albedoSample.xyz = PresetAlbedo(albedoSample.xyz);
+#	endif
 #	if defined(LOD_BLENDING)
 #		if LOD_LANDSCAPE && !BONE_TINTING
 		// FO4: maps Skyrim's LODLANDSCAPE onto the prepass LOD terrain variant.
@@ -1031,6 +1052,7 @@ struct PS_OUTPUT
 		float4 gradientSample = g_tGradient.SampleLevel(
 			g_sGradient, float2(gradientU, gradientV), 0.0);
 #		endif
+		gradientSample.xyz = PresetAlbedo(gradientSample.xyz);
 #	endif
 
 #	if !LANDSCAPE
@@ -1203,6 +1225,7 @@ struct PS_OUTPUT
 #		endif
 		float4 gradientSample = g_tGradient.SampleLevel(
 			g_sGradient, float2(gradientU, gradientV), 0.0);
+		gradientSample.xyz = PresetAlbedo(gradientSample.xyz);
 #		if BLEND
 		gradientSample.xyz *= gradientScale;
 		float4 materialSample = SAMPLE_MATERIAL(g_tMaterial, g_sMaterial, uv);
@@ -1287,8 +1310,10 @@ struct PS_OUTPUT
 			gradientSample =
 				SAMPLE_MATERIAL(g_tCutAlbedo, g_sCutAlbedo, cuffSurfaceUV);
 			albedoSample = gradientSample;
+			gradientSample.xyz = PresetAlbedo(gradientSample.xyz);
 #		else
 			albedoSample = SAMPLE_MATERIAL(g_tCutAlbedo, g_sCutAlbedo, cuffSurfaceUV);
+			albedoSample.xyz = PresetAlbedo(albedoSample.xyz);
 #		endif
 			auxRoughness =
 				SAMPLE_MATERIAL(g_tCutMaterial, g_sCutMaterial, cuffSurfaceUV).y;
@@ -1645,10 +1670,14 @@ struct PS_OUTPUT
 // The cut cap is its own surface: it replaces the composed colour, then takes the fade.
 #	if EYE && DISMEMBERMENT
 		if (dismembered) {
-			output.albedo.xyz = SAMPLE_MATERIAL(g_tCutAlbedo, g_sCutAlbedo, input.cutCoord).xyz;
+			output.albedo.xyz = PresetAlbedo(SAMPLE_MATERIAL(g_tCutAlbedo, g_sCutAlbedo, input.cutCoord).xyz);
 		}
 #		if VC && BLEND
 		else {
+#			if GRADIENT_REMAP
+			// This branch uses the base texture instead of the gradient.
+			albedoSample.xyz = PresetAlbedo(albedoSample.xyz);
+#			endif
 			output.albedo.xyz = albedoSample.xyz * input.vertexColor.xyz;
 		}
 #		endif
