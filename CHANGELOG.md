@@ -13,6 +13,7 @@
 - Frame Generation: Match refresh rate, on by default, caps real frames with VSync off so generated output matches the display, never below 60 FPS.
 - Upscaling: Frame Rate Limit works on every graphics card and with every frame generation method. It did nothing on NVIDIA cards with FSR frame generation.
 - Menu: Esc on the main menu unlocks Continue, Load and New Game while shaders still compile, for that launch only.
+- Upscaling: a warning appears when DLSS is selected and the resolution is above its limit of 8192 pixels on either side, as in Skyrim CS.
 - Upscaling: the Debug section lists the versions of the installed DLSS and FSR files.
 - Subsurface Scattering: with Screen Space GI on, the skin blur no longer blurs its bounce light and shading, as in Skyrim CS.
 - Shader Fixes: ground textures blend across land borders instead of ending in a straight line, as in Skyrim CS.

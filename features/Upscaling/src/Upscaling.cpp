@@ -171,6 +171,16 @@ namespace cs::features
 			dmui::ui::TextDisabled("DLSS and FSR require windowed or borderless mode; exclusive fullscreen uses TAA.");
 			field.Choice(&Settings::upscaleMethod, methods, { .label = "Method" });
 
+			constexpr auto kMaxExtent = Streamline::kMaxDLSSOutputExtent;
+			const auto& output = status.display.output;
+			if (_live.Draft().upscaleMethod == static_cast<std::uint32_t>(render::temporal::SuperResolutionMethod::kDLSS) &&
+				(output.width > kMaxExtent || output.height > kMaxExtent)) {
+				const auto& warning = dmui::ui::GetThemeColors().warning;
+				dmui::ui::TextColored(warning, "The resolution %ux%u is above the DLSS maximum of %ux%u.",
+					output.width, output.height, kMaxExtent, kMaxExtent);
+				dmui::ui::TextColored(warning, "DLSS will not work. Lower the resolution or pick another method.");
+			}
+
 			const bool externalMethod =
 				render::temporal::IsExternalUpscaler(static_cast<render::temporal::SuperResolutionMethod>(_live.Draft().upscaleMethod));
 			if (externalMethod) {

@@ -31,6 +31,8 @@ namespace cs::features
 	{
 	public:
 		static constexpr const wchar_t* PluginDir = L"Data\\Shaders\\Upscaling\\Streamline";
+		// The SDK rejects larger outputs without reporting this limit.
+		static constexpr std::uint32_t kMaxDLSSOutputExtent = 8192;
 
 		Streamline() = default;
 
