@@ -569,6 +569,10 @@ size = 2.0
 plugin = "Test.esm"
 form_id = 0x801
 inverse_square = false
+color = "#FF8000"
+fade = 1.5
+radius = 300
+offset = [0, 0.1, -12]
 )"),
 			definitions, error));
 		CHECK(definitions.size() == 2);
@@ -589,6 +593,16 @@ inverse_square = "true"
 plugin = "Test.esm"
 form_id = 0x800
 size = nan
+)",
+				 R"([[lights]]
+plugin = "Test.esm"
+form_id = 0x800
+offset = [0, 0, 1]
+)",
+				 R"([[lights]]
+plugin = "Test.esm"
+form_id = 0x800
+color = "orange"
 )" }) {
 			CHECK(!ParseLightDefinitions(toml::parse(invalid), definitions, error));
 			CHECK(definitions.size() == 2);
@@ -597,13 +611,26 @@ size = nan
 		// A bad document is rejected alone; the rest still load.
 		std::filesystem::create_directories(a_directory);
 		WriteFile(a_directory / "a.toml", "[[lights]]\nplugin = \"Test.esm\"\nform_id = 0x800\n");
-		WriteFile(a_directory / "b.toml", "[[lights]]\nplugin = \"Test.esm\"\nform_id = 0x801\nradius = 300\n");
+		WriteFile(a_directory / "b.toml", "[[lights]]\nplugin = \"Test.esm\"\nform_id = 0x801\nbrightness = 300\n");
 		WriteFile(a_directory / "c.toml", "[[lights]\n");
 		WriteFile(a_directory / "d.toml", "[[references]]\nplugin = \"Test.esm\"\nform_id = 0x802\n");
 		LightDocuments documents;
 		CHECK(LoadLightDefinitions(a_directory, documents, error));
 		CHECK(documents.definitions.size() == 2);
 		CHECK(documents.rejected.size() == 2);
+
+		// The editor's file round-trips apart from the author files, which stay as they are.
+		const auto author = LoadFile(a_directory / "a.toml").table;
+		CHECK(SaveEditorLights(a_directory, definitions, error));
+		CHECK(LoadLightDefinitions(a_directory, documents, error));
+		CHECK(documents.editor == definitions);
+		CHECK(documents.definitions.size() == 2 && documents.editorError.empty());
+		CHECK(LoadFile(a_directory / "a.toml").table == author);
+
+		// A broken editor file is reported, so nothing overwrites it.
+		WriteFile(a_directory / "CSEditor.toml", "[[lights]\n");
+		CHECK(LoadLightDefinitions(a_directory, documents, error));
+		CHECK(documents.editor.empty() && !documents.editorError.empty());
 	}
 }
 
