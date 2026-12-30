@@ -48,14 +48,18 @@ namespace cs::engine
 		return *_lightingProperty;
 	}
 
+	RE::TESObjectREFR* PrepassDrawContext::Reference() noexcept
+	{
+		// FO4: the owner comes from the scene graph; there is no user data.
+		if (!_reference)
+			_reference = RE::TESObjectREFR::FindReferenceFor3D(pass->geometry);
+		return *_reference;
+	}
+
 	const RE::Actor* PrepassDrawContext::Actor() noexcept
 	{
-		if (!_actor) {
-			// FO4: the actor is the geometry's scene-graph owner; there is no user data.
-			const auto* reference = RE::TESObjectREFR::FindReferenceFor3D(pass->geometry);
-			_actor = reference ? reference->As<RE::Actor>() : nullptr;
-		}
-		return *_actor;
+		const auto* reference = Reference();
+		return reference ? reference->As<RE::Actor>() : nullptr;
 	}
 
 	const RE::TESRace* PrepassDrawContext::Race() noexcept

@@ -65,6 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Object parallax keeps thin details, and parallax shadows have softer edges. Landscape height blending fades out with distance.
 - Bounce light from Screen Space GI is more even, shows less noise when you turn and has the right color strength.
 - The brightness of the experimental HQ specular in Screen Space GI changed. It no longer applies the surface's reflectance twice.
+- Walls, rocks, curbs, mounds, leaf piles and placed plants take on the ground's material where they touch it. This replaces the old fade of the ground over them.
 
 ### Fixed
 - The game's own TAA stays on when Upscaling is off at startup. Hair, wet surfaces, grass and the sky no longer show a fixed noise pattern with it.

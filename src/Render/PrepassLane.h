@@ -18,6 +18,7 @@ namespace RE
 	class BGSTextureSet;
 	class BSLightingShaderProperty;
 	class BSRenderPass;
+	class TESObjectREFR;
 	class TESRace;
 	class NiTexture;
 	template <class>
@@ -50,7 +51,8 @@ namespace cs::engine
 		kTerrainVariation = PrepassLaneFlag::TerrainVariation,
 		kExtendedMaterials = PrepassLaneFlag::ExtendedMaterials,
 		kHumanSkin = PrepassLaneFlag::HumanSkin,
-		kFaceOnlySkin = PrepassLaneFlag::FaceOnlySkin
+		kFaceOnlySkin = PrepassLaneFlag::FaceOnlySkin,
+		kGroundContact = PrepassLaneFlag::GroundContact
 	};
 
 	struct PrepassLanePayload
@@ -82,6 +84,9 @@ namespace cs::engine
 
 		[[nodiscard]] RE::BSLightingShaderProperty* LightingProperty() noexcept;
 
+		// The placed object that owns the geometry, or null.
+		[[nodiscard]] RE::TESObjectREFR* Reference() noexcept;
+
 		// The actor that owns the geometry, or null.
 		[[nodiscard]] const RE::Actor* Actor() noexcept;
 
@@ -97,7 +102,7 @@ namespace cs::engine
 	private:
 		std::optional<bool> _inObjectLOD;
 		std::optional<RE::BSLightingShaderProperty*> _lightingProperty;
-		std::optional<const RE::Actor*> _actor;
+		std::optional<RE::TESObjectREFR*> _reference;
 	};
 
 	enum class PrepassRecordTexture : std::size_t

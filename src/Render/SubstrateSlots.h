@@ -122,8 +122,12 @@ namespace cs::render
 	inline constexpr SlotBlock kSssConsumerSlot{ SlotKind::kConstantBuffer, kSlotPixel, true, 9, { "Consumer" } };
 	inline constexpr SlotBlock kTerrainBlendingObjectDepthSlot{ SlotKind::kTexture, kSlotPixel, true, 55,
 		{ "TerrainBlendingMaskTexture" } };
+	inline constexpr SlotBlock kTerrainBlendingLandSlot{ SlotKind::kTexture, kSlotPixel, true, 56, { "LandVertices", "ContactSurface" } };
 	inline constexpr SlotBlock kTerrainBlendingReplaySlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TerrainBlendingDraw" } };
+	// A texture: every vertex buffer slot keeps another owner's data, never zero.
+	inline constexpr SlotBlock kTerrainBlendingReplayVertexSlot{ SlotKind::kTexture, kSlotVertex, true, 101,
+		{ "TerrainBlendingMask" } };
 	// Per landscape draw, one slot per layer.
 	inline constexpr SlotBlock kLandscapeDisplacementSlot{ SlotKind::kTexture, kSlotPixel, true, 78,
 		{ "g_tLandDisplacement[0]", "g_tLandDisplacement[1]", "g_tLandDisplacement[2]", "g_tLandDisplacement[3]" } };
@@ -148,7 +152,7 @@ namespace cs::render
 	inline constexpr SlotBlock kWaterCausticsSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 14, { "SampColorSampler" } };
 
 	// Pixel and compute, host-owned.
-	// Prepass aux: R parallax shadow, G human skin, B material AO, A grass clump.
+	// Aux: R parallax shadow, G skin or contact, B AO, A clump, lean or PBR.
 	inline constexpr SlotBlock kPrepassAuxSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 66, { "Aux" } };
 	// The record target: a PBR pixel's F0 or skin masks, and the record id.
 	inline constexpr SlotBlock kPrepassRecordSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 67, { "F0" } };
@@ -198,7 +202,7 @@ namespace cs::render
 		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kRaindropSlot, &kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,
 		&kLandscapeDisplacementSlot, &kLandscapeSeamsSlot,
-		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
+		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingLandSlot, &kTerrainBlendingReplaySlot, &kTerrainBlendingReplayVertexSlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
 		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kPrepassRecordSlot,
 		&kTruePBRRecordTableSlot, &kTruePBRGlintNoiseSlot, &kTruePBRDecalDrawSlot, &kTruePBRForwardDrawSlot,

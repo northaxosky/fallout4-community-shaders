@@ -51,7 +51,7 @@ namespace TruePBRRecord
 	static const uint GrassClassTag = 130;
 	// A blended draw won the pixel; its roughness and F0 hold its water film.
 	static const uint BlendedClassTag = 131;
-	// F0 target alpha of an opaque pixel: the record id, 0 for none.
+	// F0 target alpha of an opaque pixel: the lobes' record id, 0 for none.
 	static const uint IdMask = 0x7FFF;
 	static const uint BackFaceBit = 0x8000;
 	// The last id: a landscape pixel whose glint layers were blended.
@@ -143,6 +143,12 @@ namespace TruePBRRecord
 		id = PrepassRecordId::IsSkin(id) ? 0 : id;
 #	endif
 		return id;
+	}
+
+	// Films leave the aux ground mark alone; lobes do not.
+	bool HoldsLobes(uint a_id)
+	{
+		return a_id != 0 && a_id != FilmId && a_id != HairFilmId && !PrepassRecordId::IsSkin(a_id);
 	}
 
 	bool UnpackBackFace(float a_unorm)

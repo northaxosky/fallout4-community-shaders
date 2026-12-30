@@ -32,7 +32,7 @@ namespace cs::engine
 	{
 		auto* L = cs::log::Get("cs.render.prepassextratargets");
 
-		constexpr std::size_t kTerrainWritePhases = 3;
+		constexpr std::size_t kTerrainWritePhases = 2;
 
 		struct PrepassExtraWrite
 		{
@@ -54,6 +54,8 @@ namespace cs::engine
 			std::uint8_t nativeRCoupled = 0;
 			// Channels that follow RT3's full color write, masked otherwise.
 			std::uint8_t materialMask = 0;
+			// Channels a blended draw also leaves alone while kGroundContact is claimed.
+			std::uint8_t contactMask = 0;
 		};
 
 		using PrepassExtraTargetId = std::size_t;
@@ -92,6 +94,8 @@ namespace cs::engine
 		constexpr std::uint32_t kClassPolicy = 1u << 9;
 		// Policy bit beside the phase: a hair blend clears the class.
 		constexpr std::uint32_t kClearClassPolicy = 1u << 10;
+		// Policy bit beside the phase: blended draws keep the ground mark.
+		constexpr std::uint32_t kContactPolicy = 1u << 11;
 		constexpr std::uint32_t kPhasePolicyMask = kHairPolicy - 1;
 
 		struct Claim
@@ -149,7 +153,7 @@ namespace cs::engine
 				BindFrameShaderResources(a_context, stage, a_entry.target.publishSlot, 1, &a_view);
 		}
 
-		constexpr std::array<const char*, 5> kPhaseNames{ "native", "terrain-color", "terrain-data", "terrain-opaque", "decal" };
+		constexpr std::array<const char*, 4> kPhaseNames{ "native", "terrain-color", "terrain-data", "decal" };
 
 		bool EnsureTexture(Entry& a_entry, const RE::BSGraphics::State& a_graphics)
 		{
@@ -282,7 +286,7 @@ namespace cs::engine
 			return desc.IndependentBlendEnable && desc.RenderTarget[kMaterialHolderSlot].SrcBlendAlpha == D3D11_BLEND_BLEND_FACTOR;
 		}
 
-		std::optional<D3D11_BLEND_DESC> DeriveBlend(D3D11_BLEND_DESC a_desc, PrepassExtraWritePhase a_phase, bool a_hair, bool a_class, bool a_clearClass)
+		std::optional<D3D11_BLEND_DESC> DeriveBlend(D3D11_BLEND_DESC a_desc, PrepassExtraWritePhase a_phase, bool a_hair, bool a_class, bool a_clearClass, bool a_contact)
 		{
 			const auto expand = [&a_desc] {
 				if (a_desc.IndependentBlendEnable)
@@ -321,7 +325,7 @@ namespace cs::engine
 					}
 					// Blended draws keep the alpha beneath; it holds data, not color.
 					if (wanted.BlendEnable)
-						mask &= static_cast<std::uint8_t>(~kAlphaMask);
+						mask &= static_cast<std::uint8_t>(~(kAlphaMask | (a_contact ? entry.target.contactMask : 0)));
 					wanted.RenderTargetWriteMask = mask;
 					if (SameBlend(wanted, base))
 						continue;
@@ -396,9 +400,10 @@ namespace cs::engine
 			const bool classPhase = phase == PrepassExtraWritePhase::kNative || phase == PrepassExtraWritePhase::kDecal;
 			const bool claimed = g_blendedClass != 0 && classPhase && ActiveShaderInjectionVariantBinds(a_target, render::kTruePBRRecordTableSlot);
 			const bool clearClass = a_hair && ClassTagsReady();
-			const auto policy = static_cast<std::uint32_t>(phase) | (a_hair ? kHairPolicy : 0) | (claimed ? kClassPolicy : 0) | (clearClass ? kClearClassPolicy : 0);
-			auto* const target = g_blend.Resolve(bound.get(), policy, [phase, a_hair, claimed, clearClass](const D3D11_BLEND_DESC& a_desc) {
-				return DeriveBlend(a_desc, phase, a_hair, claimed, clearClass);
+			const bool contact = g_auxClaims[static_cast<std::size_t>(PrepassAuxChannel::kGroundContact)].activeThisFrame;
+			const auto policy = static_cast<std::uint32_t>(phase) | (a_hair ? kHairPolicy : 0) | (claimed ? kClassPolicy : 0) | (clearClass ? kClearClassPolicy : 0) | (contact ? kContactPolicy : 0);
+			auto* const target = g_blend.Resolve(bound.get(), policy, [phase, a_hair, claimed, clearClass, contact](const D3D11_BLEND_DESC& a_desc) {
+				return DeriveBlend(a_desc, phase, a_hair, claimed, clearClass, contact);
 			});
 			if (target == bound.get())
 				return;
@@ -575,10 +580,11 @@ namespace cs::engine
 				.clear = { 1, 0, 1, 0 },
 				.publishSlot = render::kPrepassAuxSlot,
 				.active = &EvaluateAuxClaims,
-				// Terrain blends shadow and AO like color, and owns the rest where it wins.
-				.terrain = { PrepassExtraWrite{ .blend = true, .mask = kRedMask | kBlueMask }, PrepassExtraWrite{ .mask = kGreenMask | kAlphaMask }, PrepassExtraWrite{ .mask = kColorMask | kAlphaMask } },
+				// Terrain owns every channel where it wins.
+				.terrain = { PrepassExtraWrite{}, PrepassExtraWrite{ .mask = kColorMask | kAlphaMask } },
 				.nativeRCoupled = kRedMask | kGreenMask,
-				.materialMask = kBlueMask | kAlphaMask });
+				.materialMask = kBlueMask | kAlphaMask,
+				.contactMask = kGreenMask });
 	}
 
 	bool RegisterPrepassRecordTarget(Feature& a_owner, std::function<bool()> a_active, bool a_tagsClass)
@@ -591,7 +597,7 @@ namespace cs::engine
 				.publishSlot = render::kPrepassRecordSlot,
 				.active = &EvaluateRecordClaims,
 				// Terrain fades neutral F0 like color, and owns alpha where it wins.
-				.terrain = { PrepassExtraWrite{ .blend = true, .mask = kColorMask }, PrepassExtraWrite{ .mask = kAlphaMask }, PrepassExtraWrite{ .mask = kColorMask | kAlphaMask } },
+				.terrain = { PrepassExtraWrite{ .blend = true, .mask = kColorMask }, PrepassExtraWrite{ .mask = kAlphaMask } },
 				.materialMask = kColorMask | kAlphaMask },
 			a_tagsClass);
 	}
@@ -644,7 +650,7 @@ namespace cs::engine
 			.Field("cache_entries", census.size());
 		std::size_t index = 0;
 		for (const auto& entry : census) {
-			a_sink.Field(std::format("state_{}", index++), std::format("phase={} hair={} class={} clear_class={} derived={} uses={} {}", kPhaseNames[entry.policy & kPhasePolicyMask], (entry.policy & kHairPolicy) != 0, (entry.policy & kClassPolicy) != 0, (entry.policy & kClearClassPolicy) != 0, entry.derived, entry.uses, entry.description));
+			a_sink.Field(std::format("state_{}", index++), std::format("phase={} hair={} class={} clear_class={} contact={} derived={} uses={} {}", kPhaseNames[entry.policy & kPhasePolicyMask], (entry.policy & kHairPolicy) != 0, (entry.policy & kClassPolicy) != 0, (entry.policy & kClearClassPolicy) != 0, (entry.policy & kContactPolicy) != 0, entry.derived, entry.uses, entry.description));
 		}
 	}
 }

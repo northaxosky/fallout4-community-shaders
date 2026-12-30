@@ -37,7 +37,9 @@ namespace FO4GrassLighting
 		[branch] if (SharedData::grassLightingSettings.ClumpShading > 0.0)
 		{
 			const int3 texel = int3(int2(pixelPosition), 0);
-			float encoded = FO4GBufferViews::Aux.Load(texel).w;
+			const float4 aux = FO4GBufferViews::Aux.Load(texel);
+			// A ground mark in G says that A holds an object's lean.
+			float encoded = aux.y > 0.0 ? 0.0 : aux.w;
 #	ifdef FO4_TRUE_PBR
 			// PBR lobes use that byte; grass leaves this one free.
 			[branch] if (TruePBRRecord::IsClassTag(materialClass))

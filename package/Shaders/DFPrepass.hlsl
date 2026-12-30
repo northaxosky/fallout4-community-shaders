@@ -183,8 +183,8 @@
 #		define FO4_PREPASS_VERTEX_AO 1
 #	endif
 
-// FO4: shared target; R parallax shadow, G human skin, B AO, A grass clump.
-#	if defined(EXTENDED_MATERIALS) || defined(SUBSURFACE_SCATTERING) || defined(FO4_TRUE_PBR) || defined(CS_SKIN) || defined(GRASS_LIGHTING)
+// FO4: R parallax shadow, G skin or contact, B AO, A clump, lean or PBR.
+#	if defined(EXTENDED_MATERIALS) || defined(SUBSURFACE_SCATTERING) || defined(FO4_TRUE_PBR) || defined(CS_SKIN) || defined(GRASS_LIGHTING) || defined(TERRAIN_BLENDING)
 #		define FO4_PREPASS_AUX
 #	endif
 
@@ -193,7 +193,7 @@
 #		define FO4_PREPASS_RECORD
 #	endif
 
-// FO4: loaded landscape replays after objects with alpha-blended writes.
+// FO4: loaded landscape replays over the objects that stand in it.
 #	if defined(TERRAIN_BLENDING) && LANDSCAPE && !BLEND && !INSTANCED
 #		define FO4_TERRAIN_BLENDING
 #	endif
@@ -286,13 +286,15 @@
 #		include "TerrainVariation/TerrainVariation.hlsli"
 #	endif
 
+#	if defined(TERRAIN_BLENDING)
+#		include "TerrainBlending/GroundContact.hlsli"
+#	endif
 #	if defined(FO4_TERRAIN_BLENDING)
-#		include "FO4/Depth.hlsli"
-#		include "TerrainBlending/TerrainBlending.hlsli"
-// FO4: b8 is bound only during landscape replay; unbound reads zero.
+#		include "FO4/TerrainBlending/Contact.hlsli"
+// FO4: b8 is bound only during the contact replay; unbound reads zero.
 cbuffer TerrainBlendingDraw : register(b8)
 {
-	uint TerrainBlendingPass;  // 1 colour lerp, 2 data replace, 3 opaque
+	uint TerrainBlendingPass;  // 0 the land itself, 1 colour lerp, 2 data replace
 	uint3 TerrainBlendingPad;
 };
 #	endif
@@ -306,6 +308,32 @@ float4 SampleTerrainVariation(Texture2D tex, SamplerState samp, float2 uv, Stoch
 		result = StochasticEffectBias(tex, samp, uv, offsets, SharedData::MipBias);
 	else result = SAMPLE_MATERIAL(tex, samp, uv);
 	return result;
+}
+#	endif
+
+#	if defined(FO4_TERRAIN_BLENDING)
+// A contact pixel's UV jumps at object edges, so it brings its own gradients.
+float4 SampleContactTerrain(Texture2D tex, SamplerState samp, float2 uv
+#		if defined(TERRAIN_VARIATION)
+	,
+	StochasticOffsets offsets
+#		endif
+)
+{
+	[branch] if (TerrainBlendingPass != 0)
+	{
+#		if defined(TERRAIN_VARIATION)
+		[branch] if (FO4SharedData::EnabledTerrainVariation != 0) return StochasticBlendColorTaps(
+			tex.SampleGrad(samp, uv + offsets.offset1, GroundContact::UvDx, GroundContact::UvDy),
+			tex.SampleGrad(samp, uv + offsets.offset2, GroundContact::UvDx, GroundContact::UvDy), offsets);
+#		endif
+		return tex.SampleGrad(samp, uv, GroundContact::UvDx, GroundContact::UvDy);
+	}
+#		if defined(TERRAIN_VARIATION)
+	return SampleTerrainVariation(tex, samp, uv, offsets);
+#		else
+	return SAMPLE_MATERIAL(tex, samp, uv);
+#		endif
 }
 #	endif
 
@@ -767,11 +795,7 @@ struct PS_OUTPUT
 	float3 specTint: SV_Target4;
 #	endif
 #	if PREPASS_MOTION_VECTOR
-#		if defined(FO4_TERRAIN_BLENDING)
-	float4 motionVec: SV_Target5;
-#		else
 	float2 motionVec: SV_Target5;
-#		endif
 #	endif
 #	if defined(FO4_PREPASS_AUX)
 	float4 aux: SV_Target6;
@@ -782,8 +806,7 @@ struct PS_OUTPUT
 #	endif
 };
 
-// FO4: early depth would write depth for pixels the blend clip discards.
-#	if EARLYDEPTH && !TREE_ANIM && !DISMEMBERMENT_MEATCUFF && !defined(FO4_TERRAIN_BLENDING)
+#	if EARLYDEPTH && !TREE_ANIM && !DISMEMBERMENT_MEATCUFF
 [earlydepthstencil]
 #	endif
 	PS_OUTPUT main(PS_INPUT input) {
@@ -792,20 +815,45 @@ struct PS_OUTPUT
 		float terrainBlendFactor = 1.0;
 		[branch] if (TerrainBlendingPass != 0)
 		{
-			const float depthSampled = TerrainBlending::TerrainBlendingMaskTexture[uint2(input.position.xy)].x;
-			const float depthSampledLinear = SharedData::GetScreenDepth(FO4Depth::ProjectionDepth(depthSampled));
-			const float depthPixelLinear = SharedData::GetScreenDepth(FO4Depth::ProjectionDepth(input.position.z));
-			terrainBlendFactor = saturate((depthSampledLinear - depthPixelLinear) / 10.0);
-			if (input.position.z == depthSampled)
-				terrainBlendFactor = 1;
-			// Opaque owns fully-in terrain; colour and data own the ramp, data from half in.
-			const float lower = TerrainBlendingPass == 1 ? 1.0 / 255.0 : (TerrainBlendingPass == 2 ? 0.5 : 1.0);
-			// Returning after discard keeps rejected waves from shading the layers.
-			[branch] if (terrainBlendFactor < lower || (TerrainBlendingPass != 3 && terrainBlendFactor >= 1.0))
+			// The contact mask admits only pixels of this quad that take ground.
+			const int2 pixel = input.position.xy;
+			const uint packedSurface = FO4Contact::ContactSurface.Load(int3(pixel, 0));
+			terrainBlendFactor = FO4Contact::UnpackBlend(packedSurface);
+			// Data has one owner, with the blend as the ground's odds.
+			[branch] if (TerrainBlendingPass == 2 && terrainBlendFactor <= FO4Contact::Odds(pixel.yx + 32))
 			{
 				discard;
 				return output;
 			}
+			const FO4Contact::Surface surface = FO4Contact::Evaluate(pixel, FO4Contact::UnpackTilt(packedSurface), FO4Contact::Position(pixel), input.curr_pos_u.xyz, ContactLayout::QuadOf(input.position.z) * ContactLayout::QuadBytes);
+			const GroundContact::Ground ground = surface.ground;
+			const float2 fold = GroundContact::Fold(surface.flatNormal);
+			const float2 uvPerUnit = FO4LandVertices::UvPerUnit();
+			const float2 uvScale = uvPerUnit * exp2(SharedData::MipBias);
+			GroundContact::UvDx = (surface.stepX.xy + fold * surface.stepX.z) * uvScale;
+			GroundContact::UvDy = (surface.stepY.xy + fold * surface.stepY.z) * uvScale;
+			const float2 sampleUv = ground.uv + fold * clamp(surface.height, 0.0, ContactLayout::Band) * uvPerUnit;
+
+			const float3x3 frame = mul(GroundContact::FaceFrame(ground, surface.normal), (float3x3)ViewToWorld);
+			input.tangent = float3(frame[0].x, frame[1].x, frame[2].x);
+			input.bitangent = float3(frame[0].y, frame[1].y, frame[2].y);
+			input.normal = float3(frame[0].z, frame[1].z, frame[2].z);
+			input.position.z = FO4Contact::Depth(pixel);
+			input.position.w = mul(-surface.toCamera, (float3x3)ViewToWorld).z;
+			input.curr_pos_u = float4(surface.position, sampleUv.x);
+			input.prev_pos_v = float4(surface.position, sampleUv.y);
+#		if defined(FO4_WETNESS_MODEL_POSITION)
+			input.wetModelPosition = surface.position;
+#		endif
+#		if VC
+			input.vertexColor = float4(pow(abs(ground.color), 2.2), 1.0);
+#		endif
+#		if defined(FO4_ENCODED_VERTEX_COLOR)
+			input.encodedColor = ground.color;
+#		endif
+			input.layerWeights = ground.weights;
+			input.lodBlend = float3(surface.position.xy, 0.0);
+			input.isFrontFace = 1;
 		}
 #	else
 	PS_OUTPUT output;
@@ -1120,7 +1168,12 @@ struct PS_OUTPUT
 		landInput.LandBlendWeights1 = landWeightSum > 0.0 ? input.layerWeights / landWeightSum : input.layerWeights;
 		landInput.LandBlendWeights2 = 0.0;
 		landInput.WorldPosition = input.curr_pos_u;
+#			if defined(FO4_TERRAIN_BLENDING)
+		// The march follows the land's surface, not the object's.
+		[branch] if (LANDSCAPE_PARALLAX_ENABLED && TerrainBlendingPass == 0)
+#			else
 		[branch] if (LANDSCAPE_PARALLAX_ENABLED)
+#			endif
 		{
 			float mipLevels[6];
 			float terrainMaxTexDim = 0.0;
@@ -1196,7 +1249,11 @@ struct PS_OUTPUT
 			}
 		}
 #		endif
-#		if defined(TERRAIN_VARIATION) && !INSTANCED
+#		if defined(FO4_TERRAIN_BLENDING) && defined(TERRAIN_VARIATION)
+#			define SampleTerrain(TEX, SAMP, UV, OFFSET) SampleContactTerrain(TEX, SAMP, UV, OFFSET)
+#		elif defined(FO4_TERRAIN_BLENDING)
+#			define SampleTerrain(TEX, SAMP, UV, OFFSET) SampleContactTerrain(TEX, SAMP, UV)
+#		elif defined(TERRAIN_VARIATION) && !INSTANCED
 #			define SampleTerrain(TEX, SAMP, UV, OFFSET) SampleTerrainVariation(TEX, SAMP, UV, OFFSET)
 #		else
 #			define SampleTerrain(TEX, SAMP, UV, OFFSET) SAMPLE_MATERIAL(TEX, SAMP, UV)
@@ -1212,6 +1269,17 @@ struct PS_OUTPUT
 			input.layerWeights = pbrWeightSum > 0.0 ? input.layerWeights / pbrWeightSum : input.layerWeights;
 			input.layerWeights = input.layerWeights > 0.01 ? input.layerWeights : 0.0;
 		}
+#		endif
+		bool landColor = true;
+		bool landData = true;
+#		if defined(FO4_TERRAIN_BLENDING)
+		// Each contact draw reads only what it writes; PBR decodes both at once.
+		landColor = TerrainBlendingPass != 2;
+		landData = TerrainBlendingPass != 1;
+#			if defined(FO4_TRUE_PBR_LANDSCAPE)
+		landColor = landColor || pbrPixel;
+		landData = landData || pbrPixel;
+#			endif
 #		endif
 		bool4 landActive = (input.layerWeights > 0.0);
 		float3 landAlbedo = 0.0;
@@ -1229,7 +1297,8 @@ struct PS_OUTPUT
 				float2 landNormalXY = SAMPLE_MATERIAL(g_tLandNormal, g_sLandNormal, landNormalUV)
 			                              .xy;
 #		else
-				landAlbedo += landWeight * SampleTerrain(g_tLandAlbedo[landLayer], g_sLandAlbedo[landLayer], uv, sharedOffset).xyz;
+				[branch] if (landColor)
+					landAlbedo += landWeight * SampleTerrain(g_tLandAlbedo[landLayer], g_sLandAlbedo[landLayer], uv, sharedOffset).xyz;
 				float2 landNormalXY = SampleTerrain(g_tLandNormal[landLayer], g_sLandNormal[landLayer], uv, sharedOffset).xy;
 #		endif
 				landNormalXY = landNormalXY * 2.0 - 1.0;
@@ -1241,7 +1310,9 @@ struct PS_OUTPUT
 				landMaterial += landWeight * SAMPLE_MATERIAL(g_tLandMaterial, g_sLandMaterial, landMaterialUV)
 			                                     .xy;
 #		else
-				const float4 landMaterialSample = SampleTerrain(g_tLandMaterial[landLayer], g_sLandMaterial[landLayer], uv, sharedOffset);
+				float4 landMaterialSample = 0.0;
+				[branch] if (landData)
+					landMaterialSample = SampleTerrain(g_tLandMaterial[landLayer], g_sLandMaterial[landLayer], uv, sharedOffset);
 				landMaterial += landWeight * landMaterialSample.xy;
 #		endif
 #		if defined(FO4_TRUE_PBR_LANDSCAPE)
@@ -1265,10 +1336,13 @@ struct PS_OUTPUT
 			const float seamWeight = LandscapeSeams::ExtraWeights[seamLayer];
 			[branch] if (seamWeight > 0.01)
 			{
-				landAlbedo += seamWeight * SampleTerrain(LandscapeSeams::Extras[seamLayer * 4], g_sLandAlbedo[0], uv, sharedOffset).xyz;
+				[branch] if (landColor)
+					landAlbedo += seamWeight * SampleTerrain(LandscapeSeams::Extras[seamLayer * 4], g_sLandAlbedo[0], uv, sharedOffset).xyz;
 				const float2 seamNormalXY = SampleTerrain(LandscapeSeams::Extras[seamLayer * 4 + 1], g_sLandAlbedo[0], uv, sharedOffset).xy * 2.0 - 1.0;
 				landNormal += seamWeight * float3(seamNormalXY, sqrt(1.0 - min(dot(seamNormalXY, seamNormalXY), 1.0)));
-				float4 seamMaterial = SampleTerrain(LandscapeSeams::Extras[seamLayer * 4 + 2], g_sLandAlbedo[0], uv, sharedOffset);
+				float4 seamMaterial = 0.0;
+				[branch] if (landData)
+					seamMaterial = SampleTerrain(LandscapeSeams::Extras[seamLayer * 4 + 2], g_sLandAlbedo[0], uv, sharedOffset);
 				landMaterial += seamWeight * seamMaterial.xy;
 #			if defined(FO4_TRUE_PBR_LANDSCAPE)
 				[branch] if (pbrPixel)
@@ -2309,11 +2383,7 @@ struct PS_OUTPUT
 		float2 prevNDC = float2(prevClipX, prevClipY) / prevClipW.xx;
 #		endif
 
-#		if defined(FO4_TERRAIN_BLENDING)
-		output.motionVec.xy = (currNDC - prevNDC) * float2(-0.5, 0.5);
-#		else
 		output.motionVec = (currNDC - prevNDC) * float2(-0.5, 0.5);
-#		endif
 #	endif
 #	if defined(FO4_PREPASS_AUX)
 	// Every draw writes all channels, so nothing keeps another surface's value.
@@ -2322,10 +2392,16 @@ struct PS_OUTPUT
 #		else
 		const float auxParallaxShadow = 1.0;
 #		endif
+		float auxSurface = 0.0;
+#		if defined(TERRAIN_BLENDING) && !LANDSCAPE
+		const float3 contactNormal = mul((float3x3)ViewToWorld, normalize(float3(input.tangent.z, input.bitangent.z, input.normal.z)));
+		const bool groundContact = (PrepassFeatureLane.x & PrepassLaneFlag::GroundContact) != 0;
+		if (groundContact)
+			auxSurface = GroundContact::EncodeMark(contactNormal.z);
+#		endif
 #		if defined(SUBSURFACE_SCATTERING) && !LANDSCAPE
-		const float auxHumanSkin = (PrepassFeatureLane.x & PrepassLaneFlag::HumanSkin) != 0 ? 1.0 : 0.0;
-#		else
-		const float auxHumanSkin = 0.0;
+		if ((PrepassFeatureLane.x & PrepassLaneFlag::HumanSkin) != 0)
+			auxSurface = 1.0;
 #		endif
 #		if BLEND
 		const float auxCoverage = output.albedo.w;
@@ -2333,7 +2409,11 @@ struct PS_OUTPUT
 		// Opaque alpha is data: 0 says no record.
 		const float auxCoverage = 0.0;
 #		endif
-		output.aux = float4(auxParallaxShadow, auxHumanSkin, 1, auxCoverage);
+		output.aux = float4(auxParallaxShadow, auxSurface, 1, auxCoverage);
+#		if defined(TERRAIN_BLENDING) && !LANDSCAPE && !BLEND
+		if (groundContact)
+			output.aux.w = GroundContact::EncodeLean(contactNormal.xy);
+#		endif
 #		if defined(GRASS_LIGHTING) && GRASS && !BLEND
 		output.aux.w = clumpCode;
 #		endif
@@ -2433,7 +2513,7 @@ struct PS_OUTPUT
 #				else
 				output.auxA.w = TruePBRRecord::ThinClassTag / 255.0;
 #				endif
-			output.f0.w = TruePBRRecord::PackId(PrepassFeatureLane.y & TruePBRRecord::IdMask, input.isFrontFace != 0);
+			output.f0.w = TruePBRRecord::PackId(lobeFlags != 0 ? PrepassFeatureLane.y & TruePBRRecord::IdMask : 0, input.isFrontFace != 0);
 #			endif
 #		endif
 			output.material = 0.0;
@@ -2472,7 +2552,7 @@ struct PS_OUTPUT
 			output.specTint.w = 0.0;
 #			endif
 #		endif
-			output.aux.xyz = float3(auxParallaxShadow, 0.0, surface.ao);
+			output.aux.xyz = float3(auxParallaxShadow, auxSurface, surface.ao);
 			output.f0.xyz = surface.f0;
 #		if defined(FO4_TRUE_PBR_LANDSCAPE)
 			// FO4: the id is the glint marker; the bytes hold the blended layers.
@@ -2489,6 +2569,8 @@ struct PS_OUTPUT
 			[branch] if (pbrFilm)
 			{
 				TruePBRFeatureBytes::Pack(TruePBRFeatureBytes::EncodeFilm(wet.waterNormal, wet.filmGloss), output.albedo, output.material, output.auxA, output.aux);
+				// A film has no use for this byte, so the mark stays.
+				output.aux.y = auxSurface;
 				output.f0.w = TruePBRRecord::PackId(pbrHair ? TruePBRRecord::HairFilmId : TruePBRRecord::FilmId, true);
 			}
 #		endif
@@ -2532,6 +2614,10 @@ struct PS_OUTPUT
 				TruePBRFeatures::AddGeometry(features, pbrRow, PrepassFeatureLane.w, featureGeometry);
 				TruePBRFeatureBytes::Pack(features, output.albedo, output.material, output.auxA, output.aux);
 			}
+#			if defined(TERRAIN_BLENDING)
+			[branch] if (SharedData::terrainBlendingSettings.Enabled && lobeFlags != 0)
+				TruePBRFeatureBytes::StoreGroundContact(output.aux, groundContact);
+#			endif
 #		endif
 			[branch] if (TruePBRDebug::IsMaterialView())
 				TruePBRDebug::ApplyMaterial(surface.baseColor, surface.roughness, surface.f0, surface.ao, output.albedo.xyz, output.specTint.xyz);
@@ -2560,14 +2646,6 @@ struct PS_OUTPUT
 		{
 			output.albedo.w = terrainBlendFactor;
 			output.normalOct.w = terrainBlendFactor;
-			output.auxA.w = terrainBlendFactor;
-			output.specTint.w = terrainBlendFactor;
-#		if PREPASS_MOTION_VECTOR
-			output.motionVec.w = terrainBlendFactor;
-#		endif
-#		if defined(FO4_PREPASS_AUX)
-			output.aux.w = terrainBlendFactor;
-#		endif
 #		if defined(FO4_PREPASS_RECORD)
 			output.f0.w = terrainBlendFactor;
 #		endif
@@ -2955,6 +3033,14 @@ float4 LoadMergedPosition(uint address)
 }
 #	endif
 
+// FO4: a contact draw's first cell covers the screen; the rest collapse.
+#	if defined(TERRAIN_BLENDING) && LANDSCAPE && !STRUCTURED_TERRAIN && !TESSELLATE_DISP_HEIGHT
+#		define FO4_TERRAIN_BLENDING
+#		include "TerrainBlending/GroundContact.hlsli"
+// The quad's value in the contact mask; unbound reads 0, the land itself.
+StructuredBuffer<float> TerrainBlendingMask : register(t101);
+#	endif
+
 // A merged draw feeds itself, so the pipeline hands it nothing but the vertex id.
 #	define ATTRIBUTE_VERTEX (!MERGE_INSTANCED)
 
@@ -2998,7 +3084,7 @@ struct VertexInput
 	uint instance_id: SV_InstanceID;
 #		endif
 #	endif
-#	if STRUCTURED_TERRAIN || MERGE_INSTANCED
+#	if STRUCTURED_TERRAIN || MERGE_INSTANCED || defined(FO4_TERRAIN_BLENDING)
 	uint vertex_id: SV_VertexID;
 #	endif
 };
@@ -3972,6 +4058,15 @@ VertexOutput main(VertexInput input)
 #				endif
 #			endif
 #		endif
+#	endif
+#	if defined(FO4_TERRAIN_BLENDING)
+	const float contactMask = TerrainBlendingMask[0];
+	[branch] if (contactMask != 0.0)
+	{
+		const float2 grid = float2(input.vertex_id % ContactLayout::Side, input.vertex_id / ContactLayout::Side);
+		output.position = float4(min(grid, 1.0) * 2.0 - 1.0, contactMask, 1.0);
+		output.currentPositionAndU.xyz -= float3(grid * ContactLayout::CellSize, input.position.z);
+	}
 #	endif
 	return output;
 }
