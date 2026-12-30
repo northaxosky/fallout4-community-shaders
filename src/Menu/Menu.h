@@ -121,6 +121,7 @@ namespace cs
 		void DrawShaderSettings(dmui::Client& a_client);
 		void DrawShaderBlocking();
 		void DrawPresetStack();
+		void DrawPresetChoice(dmui::Client& a_client);
 		void DrawPresetDetails(dmui::Client& a_client);
 		void DrawPresetExport(dmui::Client& a_client);
 		static void DrawPresetPictureChoices(PresetExport& a_form);
@@ -152,6 +153,9 @@ namespace cs
 		std::unordered_map<std::string, log::ChangeLatch<DMUI_Result>> _hostCallFailures;
 		dmui::DialogSession _dialog;
 		std::string _selectedPreset;
+		std::string _presetSearch;
+		// Lowercase; empty shows every tag.
+		std::string _presetTag;
 		PresetGallery _presetGallery;
 		// Just enabled; the page asks whether its values replace the player's.
 		std::string _presetToResolve;

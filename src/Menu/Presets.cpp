@@ -5,6 +5,7 @@
 #include "Menu/SettingWidgets.h"
 #include "Render/FrameDispatcher.h"
 #include "Settings/PresetManager.h"
+#include "Utils/StringCompare.h"
 #include "World/FormKey.h"
 
 #include <algorithm>
@@ -159,6 +160,51 @@ namespace cs
 		}
 	}
 
+	void Menu::DrawPresetChoice(dmui::Client& a_client)
+	{
+		using Options = std::vector<dmui::ChoiceOption<std::string>>;
+		const auto& presets = PresetManager::Get();
+		ui::DrawActionField({ "preset-search", { .label = "Search" } }, [&](const char* a_hidden) {
+			(void)CheckHostResult(a_client, a_client.DrawSearchInput(a_hidden, "Name, author, description or tag", _presetSearch).has_value(), "draw the preset search");
+			return ui::EditResult{};
+		});
+		Options tags;
+		for (const auto& preset : presets.List()) {
+			for (const auto& tag : preset.manifest.tags) {
+				const auto lower = util::ToLowerAscii(tag);
+				if (!lower.empty() && !std::ranges::contains(tags, lower, &dmui::ChoiceOption<std::string>::value))
+					tags.push_back({ lower, tag, "tag-" + lower, true });
+			}
+		}
+		if (!std::ranges::contains(tags, _presetTag, &dmui::ChoiceOption<std::string>::value))
+			_presetTag.clear();
+		if (!tags.empty()) {
+			std::ranges::sort(tags, {}, &dmui::ChoiceOption<std::string>::value);
+			tags.insert(tags.begin(), { {}, "All", "all", true });
+			if (const auto pick = ui::PickChoice<std::string>({ "preset-tag", { .label = "Tag" } }, _presetTag, tags))
+				_presetTag = *pick;
+		}
+
+		const auto matches = [&](const Preset& a_preset) {
+			const auto& manifest = a_preset.manifest;
+			const auto holds = [&](std::string_view a_text) { return dmui::ContainsFolded(a_text, _presetSearch); };
+			return (_presetTag.empty() || std::ranges::contains(manifest.tags, _presetTag, util::ToLowerAscii)) &&
+			       (holds(a_preset.name) || holds(manifest.author) || holds(manifest.description) || std::ranges::any_of(manifest.tags, holds));
+		};
+		Options options;
+		bool found = false;
+		for (const auto& preset : presets.List()) {
+			const bool match = matches(preset);
+			found |= match;
+			if (match || preset.identity == _selectedPreset)
+				options.push_back({ preset.identity, std::format("{}{}{}", preset.name, preset.builtin ? " (built in)" : "", presets.IsEnabled(preset.identity) ? " (enabled)" : ""), preset.identity, true });
+		}
+		if (!found)
+			dmui::ui::TextDisabled("No preset matches.");
+		if (const auto pick = ui::PickChoice<std::string>({ "preset-selection", { .label = "Preset" } }, _selectedPreset, options))
+			_selectedPreset = *pick;
+	}
+
 	void Menu::DrawPresetDetails(dmui::Client& a_client)
 	{
 		const ui::Section section{ "section-preset-list", "Installed Presets" };
@@ -177,11 +223,7 @@ namespace cs
 		}
 		if (!presets.Find(_selectedPreset))
 			_selectedPreset = list.front().identity;
-		std::vector<dmui::ChoiceOption<std::string>> options;
-		for (const auto& preset : list)
-			options.push_back({ preset.identity, std::format("{}{}{}", preset.name, preset.builtin ? " (built in)" : "", presets.IsEnabled(preset.identity) ? " (enabled)" : ""), preset.identity, true });
-		if (const auto pick = ui::PickChoice<std::string>({ "preset-selection", { .label = "Preset" } }, _selectedPreset, options))
-			_selectedPreset = *pick;
+		DrawPresetChoice(a_client);
 
 		const auto& preset = *presets.Find(_selectedPreset);
 		_presetGallery.Draw(preset, presets.Revision());

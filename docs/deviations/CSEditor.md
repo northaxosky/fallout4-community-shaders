@@ -16,7 +16,7 @@
 | Divergence | Transition length and easing always run | They run while CS Editor is loaded | Upstream's editor is core code; FO4 loads each feature from the TOML |
 | Divergence | Preset packs are folders with a JSON manifest: Baseline packs hold settings, CS packs hold scene layers | One TOML file per preset holds settings and scene overrides, with the details in `[meta]`; pictures sit in a folder with the preset's name | One stack; files saved by earlier versions stay valid |
 | Forced | Preset pictures can be WebP | PNG, JPEG, BMP, GIF, TIFF or DDS | The menu library does not read WebP |
-| Pending | Preset search and tag filter | Not ported | |
+| Divergence | The preset search covers name, author, description and tags | Also a tag choice | Tags are the only grouping; FO4 presets have no types |
 | Divergence | A clicked screenshot fills the screen, with arrows to the next one | It opens at the page's width; a click closes it | The menu library has no full-screen layer |
 | Divergence | New Baseline packs enable themselves; a startup message names the ones that conflict | Only the player enables a preset; the page lists every conflict | A file the player exported must not change the game by itself |
 | Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
