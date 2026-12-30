@@ -31,9 +31,10 @@ namespace cs::features::effects11
 		{
 			ID3DX11EffectPass* pass = nullptr;
 			std::array<ID3DX11EffectShaderResourceVariable*, 3> textures{};
+			ID3DX11EffectShaderResourceVariable* depth = nullptr;
 
 			[[nodiscard]] Inputs ReadInputs(ID3D11DeviceContext* a_context, bool a_og, bool a_scaled, ID3D11Resource* a_output, ID3D11Resource* a_postOutput = nullptr) const;
-			[[nodiscard]] bool Draw(ID3D11DeviceContext* a_context, const Inputs& a_inputs) const;
+			[[nodiscard]] bool Draw(ID3D11DeviceContext* a_context, const Inputs& a_inputs, ID3D11ShaderResourceView* a_depth) const;
 		};
 
 		bool LoadFXFile(ID3D11Device* a_device, std::span<const std::uint8_t> a_source, std::string& a_error, Stage a_stage = Stage::kCinematic);

@@ -12,5 +12,7 @@ namespace cs::render
 	void UpdateCanonicalDepth(ID3D11DeviceContext* a_context, const engine::WorldCameraRecord& a_camera);
 	// Canonical depth of the main depth target after upscaling; null if missing.
 	[[nodiscard]] ID3D11ShaderResourceView* UpdateOutputCanonicalDepth(ID3D11DeviceContext* a_context, const engine::WorldCameraRecord& a_camera);
+	// For full-screen cinematic draws after the resolve. Never expose a padded render rectangle.
+	[[nodiscard]] ID3D11ShaderResourceView* GetCinematicDepth(ID3D11DeviceContext* a_context, Extent a_scene);
 	[[nodiscard]] ID3D11ShaderResourceView* GetCanonicalSceneDepthSRV() noexcept;
 }

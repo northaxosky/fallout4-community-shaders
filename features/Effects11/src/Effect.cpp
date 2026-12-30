@@ -93,10 +93,10 @@ namespace cs::features::effects11
 		constexpr std::array sceneInputs{ "TextureColor", "TextureBloom", "TextureAdaptation" };
 		constexpr std::array postInputs{ "TextureColor", "TextureOriginal" };
 		std::span<const char* const> names = sceneInputs;
-		a_error = "Only TextureColor, TextureBloom and TextureAdaptation are supported as float Texture2D inputs.";
+		a_error = "Use TextureColor, TextureBloom, TextureAdaptation or TextureDepth as float Texture2D inputs.";
 		if (a_stage == Stage::kPost) {
 			names = postInputs;
-			a_error = "Use TextureColor or TextureOriginal as float Texture2D inputs for the post-pass.";
+			a_error = "Use TextureColor, TextureOriginal or TextureDepth as float Texture2D inputs for the post-pass.";
 		}
 		for (UINT i = 0; i < ps.BoundResources; ++i) {
 			D3D11_SHADER_INPUT_BIND_DESC binding{};
@@ -104,11 +104,16 @@ namespace cs::features::effects11
 				binding.Dimension != D3D_SRV_DIMENSION_TEXTURE2D || binding.BindCount != 1 ||
 				binding.ReturnType != D3D_RETURN_TYPE_FLOAT)
 				return false;
-			const auto it = std::ranges::find(names, std::string_view(binding.Name));
-			if (it == names.end())
-				return false;
-			auto* variable = a_effect->GetVariableByName(*it)->AsShaderResource();
+			auto* variable = a_effect->GetVariableByName(binding.Name)->AsShaderResource();
 			if (!variable->IsValid())
+				return false;
+			const std::string_view name(binding.Name);
+			if (name == "TextureDepth") {
+				a_result.depth = variable;
+				continue;
+			}
+			const auto it = std::ranges::find(names, name);
+			if (it == names.end())
 				return false;
 			a_result.textures[it - names.begin()] = variable;
 		}
@@ -155,12 +160,12 @@ namespace cs::features::effects11
 		return inputs;
 	}
 
-	bool Effect::Technique::Draw(ID3D11DeviceContext* a_context, const Inputs& a_inputs) const
+	bool Effect::Technique::Draw(ID3D11DeviceContext* a_context, const Inputs& a_inputs, ID3D11ShaderResourceView* a_depth) const
 	{
-		if (!pass || !a_inputs.size.IsValid())
+		if (!pass || !a_inputs.size.IsValid() || (depth && !a_depth))
 			return false;
 		auto bind = [&](bool a_active) {
-			bool valid = true;
+			bool valid = !depth || SUCCEEDED(depth->SetResource(a_active ? a_depth : nullptr));
 			for (size_t i = 0; i < textures.size(); ++i)
 				if (textures[i] && FAILED(textures[i]->SetResource(a_active ? a_inputs.views[i].get() : nullptr)))
 					valid = false;

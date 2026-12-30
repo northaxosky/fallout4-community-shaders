@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -30,7 +31,8 @@ namespace cs::render
 		{
 			std::string_view name;
 			std::unique_ptr<buffer::Texture2D> depth;
-			std::uint32_t publishedFrame = UINT32_MAX;
+			std::optional<std::uint32_t> publishedFrame;
+			Extent active{};
 		};
 		// The scene product is render-resolution; the output one follows upscaling.
 		Product scene{ "Render::CanonicalDepth" };
@@ -64,12 +66,19 @@ namespace cs::render
 			depth = std::move(texture);
 		}
 
-		bool Update(Product& a_product, ID3D11DeviceContext* a_context, const engine::WorldCameraRecord& a_camera,
-			const DirectX::XMFLOAT4X4& a_projection, Extent a_active)
+		enum class DepthUse
 		{
-			if (a_product.publishedFrame == a_camera.frameCount)
+			kFrame,
+			kCinematic
+		};
+
+		bool Update(Product& a_product, ID3D11DeviceContext* a_context, const engine::WorldCameraRecord& a_camera,
+			const DirectX::XMFLOAT4X4& a_projection, Extent a_active, DepthUse a_use = DepthUse::kFrame)
+		{
+			// The game can rewrite the same depth texture between cinematic draws.
+			if (a_use == DepthUse::kFrame && a_product.publishedFrame == a_camera.frameCount && a_product.active == a_active)
 				return true;
-			a_product.publishedFrame = UINT32_MAX;
+			a_product.publishedFrame.reset();
 			auto* source = engine::GetSceneDepthSRV();
 			const auto nearInverse = engine::GetPrepassFirstPersonProjectionInverse();
 			if (!a_context || !shader || !constants || !source || !nearInverse)
@@ -82,6 +91,8 @@ namespace cs::render
 			D3D11_TEXTURE2D_DESC desc{};
 			texture->GetDesc(&desc);
 			if (desc.SampleDesc.Count != 1 || !a_active.IsValid())
+				return false;
+			if (a_use == DepthUse::kCinematic && Extent{ desc.Width, desc.Height } != a_active)
 				return false;
 			Resize(a_product, desc.Width, desc.Height);
 			CanonicalDepthData data{};
@@ -115,6 +126,7 @@ namespace cs::render
 				a_context->CSSetShader(shader.get(), nullptr, 0);
 				a_context->Dispatch((desc.Width + 7) / 8, (desc.Height + 7) / 8, 1);
 			}
+			a_product.active = a_active;
 			a_product.publishedFrame = a_camera.frameCount;
 			return true;
 		}
@@ -139,6 +151,18 @@ namespace cs::render
 	{
 		// Unjittered and live: the resolve resets the ratio, not the latch.
 		return Update(output, a_context, a_camera, a_camera.ProjectionUnjittered, ReadLiveResolution().render) ? output.depth->srv.get() : nullptr;
+	}
+
+	ID3D11ShaderResourceView* GetCinematicDepth(ID3D11DeviceContext* a_context, Extent a_scene)
+	{
+		const auto* state = engine::GetGraphicsState();
+		if (!a_context || !state)
+			return nullptr;
+		const auto camera = engine::GetCapturedWorldCameraRecord(state->frameCount);
+		const auto live = ReadLiveResolution();
+		if (!camera || live.Scaled() || !live.output.IsValid() || live.output != a_scene)
+			return nullptr;
+		return Update(output, a_context, *camera, camera->ProjectionUnjittered, live.output, DepthUse::kCinematic) ? output.depth->srv.get() : nullptr;
 	}
 
 	ID3D11ShaderResourceView* GetCanonicalSceneDepthSRV() noexcept

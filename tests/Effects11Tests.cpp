@@ -114,5 +114,18 @@ technique11 GradeScene { pass Draw { SetPixelShader(CompileShader(ps_5_0, Grade(
 	CHECK(loadPost(post) && !custom.textures[0] && custom.textures[1]);
 	CHECK(!loadPost(std::string(post) + "technique11 Other { pass Draw { SetPixelShader(CompileShader(ps_5_0, Grade())); } }"));
 	CHECK(!load(post));
+	constexpr std::string_view withDepth = R"(
+Texture2D<float4> TextureColor;
+Texture2D<float> TextureDepth;
+float4 Grade() : SV_Target0 { return TextureColor.Load(int3(0, 0, 0)) * TextureDepth.Load(int3(0, 0, 0)); }
+technique11 GradeScene { pass Draw { SetPixelShader(CompileShader(ps_5_0, Grade())); } }
+)";
+	CHECK(load(withDepth) && custom.depth);
+	CHECK(!custom.Draw(context.get(), { { 4, 1 }, { scene, {}, {} } }, nullptr));
+	CHECK(loadPost(withDepth) && custom.depth);
+	auto badDepth = std::string(withDepth);
+	badDepth.replace(badDepth.find("<float>"), 7, "<uint>");
+	CHECK(!load(badDepth) && custom.depth);
+	CHECK(load(kEffect) && !custom.depth);
 	return cs::tests::failures != 0;
 }

@@ -29,6 +29,13 @@ Optional float textures are `TextureBloom` and `TextureAdaptation`. Check each t
 before indexing it. A draw that needs a missing input or reduced-resolution bloom uses the game's curve.
 Includes, samplers, constant buffers, state changes and additional stages are unsupported.
 
+## Scene depth
+
+Either pass can read `Texture2D<float> TextureDepth` at the same pixel coordinates as its color input.
+Depth uses the world projection for both first-person and world geometry. It is nonlinear, with 1 at
+the far plane. A pass that reads depth needs a current camera and full-size depth matching the scene.
+The game draws the frame if either is missing. Techniques that do not read depth skip this work.
+
 ## Original post-processing
 
 An effect can add a second technique named `ORIGINALPOSTPROCESS`. With **Use original post-processing**

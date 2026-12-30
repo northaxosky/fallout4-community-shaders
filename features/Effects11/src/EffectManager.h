@@ -2,6 +2,7 @@
 
 #include "Effect.h"
 #include "Effects11Settings.h"
+#include "Render/CanonicalDepth.h"
 #include "Render/FullscreenPass.h"
 
 namespace cs::features::effects11
@@ -73,16 +74,19 @@ namespace cs::features::effects11
 			const render::FullscreenPass::Scope scope(_fullscreen, a_context, _output.rtv.get(), inputs.size.width, inputs.size.height);
 			if (!scope.IsActive())
 				return nullptr;
+			// Resolve depth inside the isolated context so the game keeps its compute bindings.
+			const bool needsDepth = technique.depth || (usePost && post.depth);
+			auto* depth = needsDepth ? render::GetCinematicDepth(a_context, inputs.size) : nullptr;
 			// A discarded pixel must never expose the previous frame.
 			constexpr float clear[4]{};
 			a_context->ClearRenderTargetView(_output.rtv.get(), clear);
-			bool drawn = technique.Draw(a_context, inputs);
+			bool drawn = (!needsDepth || depth) && technique.Draw(a_context, inputs, depth);
 			if (drawn && usePost) {
 				auto* target = _postOutput.rtv.get();
 				a_context->OMSetRenderTargets(1, &target, nullptr);
 				a_context->ClearRenderTargetView(target, clear);
 				// The first SDR pass sees the same image under both names.
-				drawn = post.Draw(a_context, Inputs{ inputs.size, { _output.srv, _output.srv, {} } });
+				drawn = post.Draw(a_context, Inputs{ inputs.size, { _output.srv, _output.srv, {} } }, depth);
 			}
 			// Drop temporary views before Scope swaps back to the game.
 			a_context->ClearState();

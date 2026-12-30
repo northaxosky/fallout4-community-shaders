@@ -9,6 +9,7 @@
 - Effects 11: you can switch to the effect's original processing technique without reloading the file.
 - Effects 11: an optional SDR post-pass can run after the tone curve and before the cinematic fade.
 - Effects 11: presets that grade the image can skip the game's color filter.
+- Effects 11: the cinematic effect and its post-pass can read scene depth.
 - Menu: the Home page and the log list shader files that are missing or differ from this release, for example after another mod overwrote them.
 - Menu: Undo and Redo, in every feature page's title row and on Ctrl+Z and Ctrl+Y, step through feature setting changes, Reset to Defaults and Scene Override edits. A value you had not set yourself goes back to the preset or default.
 - Menu: each feature page shows the GPU time its own passes take per frame, colored by cost.
