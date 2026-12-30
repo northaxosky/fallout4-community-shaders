@@ -1,14 +1,16 @@
 #pragma once
 
+#include "Host/FeatureWindow.h"
 #include "Host/HostPageCatalog.h"
 #include "Host/ShaderCompileOverlay.h"
 #include "LogThrottle.h"
 
 #include <DearModdingUI/Client.h>
 
-#include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -47,10 +49,13 @@ namespace cs::host
 			std::string a_message,
 			std::uint32_t a_durationMilliseconds,
 			std::string a_title = {}) noexcept;
-		void ResetOverlay() noexcept;
+		// Discards the player's placement of a_feature's window.
+		void ResetWindow(const Feature& a_feature) noexcept;
 		void SelectPage(HostPageKind a_kind) noexcept;
 		// Inside another feature's page; a failure stops a_feature alone.
 		void DrawFeatureEditor(Feature& a_feature);
+		// Saves one on/off setting; a_key must outlive the frame.
+		static void PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on);
 
 	private:
 		HostClient();
@@ -88,9 +93,16 @@ namespace cs::host
 			log::ChangeLatch<DMUI_Result> demandFailure;
 		};
 
+		struct WindowChannel
+		{
+			Feature* feature;
+			const FeatureWindow* window;
+			OverlayChannel overlay{};
+		};
+
 		struct HotkeyChannel
 		{
-			const char* name;
+			const char* name{};
 			std::optional<DMUI_HotkeyActionHandle> handle;
 			log::ChangeLatch<std::string> binding;
 			log::ChangeLatch<DMUI_Result> enableFailure;
@@ -99,26 +111,11 @@ namespace cs::host
 			std::function<bool()> enabled;
 		};
 
-		enum Hotkey : std::size_t
-		{
-			kOverlay,
-			kWeatherWindow,
-			kCustomShaders,
-			kUndo,
-			kRedo,
-			kMultiCapture,
-			kCapture,
-			kDump,
-			kBlockPrevious,
-			kBlockNext,
-			kHotkeyCount
-		};
-
 		bool RegisterPages();
 		bool RegisterActionsAndObservers();
 		void RegisterHotkeys();
 		void RegisterHotkey(
-			HotkeyChannel& a_channel,
+			const char* a_name,
 			const char* a_id,
 			const char* a_displayName,
 			const char* a_suggestedChord,
@@ -129,16 +126,16 @@ namespace cs::host
 		void DrawPage(Page& a_page);
 		void DrawProfilingPage(Feature* a_overlay);
 		void DrawFeaturePage(Feature& a_feature);
-		void DrawOverlayPage();
+		void DrawWindow(const WindowChannel& a_channel);
 		void DrawShaderCompileOverlayPage();
 		void DrawFeatureStatusOverlayPage();
-		void DrawFeatureOverlay(Feature& a_feature);
+		static void DrawFeatureOverlay(Feature& a_feature, const std::function<void()>& a_draw);
 		[[nodiscard]] static bool ShowsStatusOverlay(const Feature& a_feature) noexcept;
 		void ObserveFrame() noexcept;
 		void PostStartupNotices() noexcept;
 		static void FlushEdits(Feature& a_feature) noexcept;
 		void ObservePageActivity(const dmui::PageActivity& a_activity) noexcept;
-		void SyncPerformanceOverlay() noexcept;
+		void SyncWindows() noexcept;
 		void SyncShaderCompileOverlay() noexcept;
 		void SyncFeatureStatusOverlay() noexcept;
 		void SyncOverlay(
@@ -160,22 +157,12 @@ namespace cs::host
 		std::vector<std::unique_ptr<Page>> _pages;
 		// Drew an editor since the last page change; its edits need a flush.
 		Feature* _editorFeature{};
-		OverlayChannel _performanceOverlay;
+		// Hotkey callbacks hold references into both.
+		std::deque<WindowChannel> _windows;
+		std::deque<HotkeyChannel> _hotkeys;
 		OverlayChannel _shaderCompileOverlay;
 		OverlayChannel _featureStatusOverlay;
 		ShaderCompileOverlay _shaderCompile;
-		std::array<HotkeyChannel, kHotkeyCount> _hotkeys{
-			HotkeyChannel{ "Performance Overlay" },
-			HotkeyChannel{ "Weather Window" },
-			HotkeyChannel{ "custom shaders" },
-			HotkeyChannel{ "undo" },
-			HotkeyChannel{ "redo" },
-			HotkeyChannel{ "RenderDoc multi-frame capture" },
-			HotkeyChannel{ "RenderDoc single-frame capture" },
-			HotkeyChannel{ "telemetry dump" },
-			HotkeyChannel{ "block previous shader" },
-			HotkeyChannel{ "block next shader" }
-		};
 		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};
 		// A Community Shaders page drew since the last frame observer.

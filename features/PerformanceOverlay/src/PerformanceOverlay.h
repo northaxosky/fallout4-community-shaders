@@ -28,8 +28,7 @@ namespace cs::features
 		void OnDataLoaded() override;
 		void OnRuntimeQuarantined(std::string_view, std::string_view) noexcept override;
 		void DrawSettings() override;
-		void DrawOverlay() override;
-		bool IsOverlayActive() const override { return settings.ShowInOverlay; }
+		const host::FeatureWindow* GetWindow() override;
 		void RestoreDefaultSettings() override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;
@@ -38,8 +37,6 @@ namespace cs::features
 		std::expected<void, std::string> StartComparison(const performance_overlay::ABComparison::Variant&, const performance_overlay::ABComparison::RunOptions&);
 		std::expected<void, std::string> StopComparison();
 		const performance_overlay::ABComparison& Comparison() const noexcept { return _comparison; }
-		DMUI_ManagedOverlayOptions ManagedOverlayOptions() const noexcept;
-		const std::string& SuggestedToggleHotkey() const noexcept { return settings.toggleHotkey; }
 		using Settings = performance_overlay::Settings;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
@@ -52,6 +49,8 @@ namespace cs::features
 		const Settings& settings = _live.Get();
 
 	private:
+		void DrawWindow();
+		DMUI_ManagedOverlayOptions WindowOptions() const noexcept;
 		void DrawGroupFilter(cs::settings::SettingsEdit&, Settings& a_draft);
 		void DrawDrawCalls(const std::vector<DrawCallRow>&);
 		performance_overlay::OverlayMetrics CollectMetrics() const;

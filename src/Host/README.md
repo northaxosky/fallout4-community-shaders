@@ -19,7 +19,8 @@ descriptors before any page that references their stable IDs:
   shows pass timings, then the Performance Overlay feature page (`Feature::IsInFeatureList`);
 - one settings page for every menu-visible registered feature that is in the feature list,
   including inactive features under Unloaded;
-- the managed Performance Overlay and Shader Compilation Overlay pages;
+- the managed Shader Compilation Overlay and feature status pages, and one page with a hotkey for each
+  `Feature::GetWindow()` (`FeatureWindow.h`), such as the Performance Overlay;
 - the Undo, Redo and Clear Shader Cache actions;
 - frame and page-activity observers;
 - the custom shaders toggle and contextual Performance Overlay, Weather Window,

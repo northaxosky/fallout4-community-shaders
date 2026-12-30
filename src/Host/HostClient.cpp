@@ -69,24 +69,13 @@ namespace cs::host
 			return settings::liveComparisonActive && a_feature.SharesLiveSettings();
 		}
 
-		void PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on)
-		{
-			render::PostToFrame([&a_feature, a_key, a_on] {
-				std::string error;
-				if (!FeatureManager::Get().CommitLiveSettings(
-						a_feature, toml::table{ { a_key, a_on } }, settings::Scope::kImmediate,
-						settings::Persist::kNow, "DearModdingUI::PostSwitch", error))
-					L->warn("{} {} switch failed: {}", a_feature.GetName(), a_key, error);
-			});
-		}
-
 		void DrawEnabledToggle(Feature& a_feature)
 		{
 			if (!a_feature.SupportsEnableToggle())
 				return;
 			bool enabled = a_feature.IsSwitchedOn();
 			if (ui::EditSetting({ "enabled", { .label = "Enabled" } }, enabled, a_feature.BaseEnabled()).changed)
-				PostSwitch(a_feature, "enabled", enabled);
+				HostClient::PostSwitch(a_feature, "enabled", enabled);
 		}
 
 		void StepHistory(bool a_undo)
@@ -177,6 +166,17 @@ namespace cs::host
 		return instance;
 	}
 
+	void HostClient::PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on)
+	{
+		render::PostToFrame([&a_feature, a_key, a_on] {
+			std::string error;
+			if (!FeatureManager::Get().CommitLiveSettings(
+					a_feature, toml::table{ { a_key, a_on } }, settings::Scope::kImmediate,
+					settings::Persist::kNow, "DearModdingUI::PostSwitch", error))
+				L->warn("{} {} switch failed: {}", a_feature.GetName(), a_key, error);
+		});
+	}
+
 	void HostClient::DiscoverAndRegister() noexcept
 	{
 		try {
@@ -229,14 +229,19 @@ namespace cs::host
 	{
 		std::vector<FeaturePageInput> inputs;
 		std::vector<Feature*> features;
+		std::vector<const FeatureWindow*> windows;
 		for (auto* feature : FeatureManager::Get().GetRegisteredFeatures()) {
 			if (!feature || !feature->IsInMenu())
 				continue;
+			if (const auto* window = feature->GetWindow()) {
+				_windows.push_back({ feature, window });
+				windows.push_back(window);
+			}
 			inputs.push_back(DescribeFeature(*feature));
 			features.push_back(feature);
 		}
 
-		auto catalog = BuildPageCatalog(inputs);
+		auto catalog = BuildPageCatalog(inputs, windows);
 		for (const auto& category : catalog.categories) {
 			if (!_client.AddCategory({ .id = category.id.c_str(),
 					.displayName = category.displayName.c_str(),
@@ -277,8 +282,8 @@ namespace cs::host
 				return false;
 			}
 			stored->handle = *handle;
-			if (stored->descriptor.kind == HostPageKind::kOverlay)
-				_performanceOverlay.page = stored;
+			if (stored->descriptor.kind == HostPageKind::kFeatureWindow)
+				_windows[stored->descriptor.featureIndex].overlay.page = stored;
 			else if (stored->descriptor.kind == HostPageKind::kShaderCompileOverlay)
 				_shaderCompileOverlay.page = stored;
 			else if (stored->descriptor.kind == HostPageKind::kFeatureStatusOverlay)
@@ -334,7 +339,7 @@ namespace cs::host
 	}
 
 	void HostClient::RegisterHotkey(
-		HotkeyChannel& a_channel,
+		const char* a_name,
 		const char* a_id,
 		const char* a_displayName,
 		const char* a_suggestedChord,
@@ -342,62 +347,63 @@ namespace cs::host
 		std::function<bool()> a_enabled,
 		DMUI_HotkeyContextPolicy a_contextPolicy)
 	{
-		a_channel.enabled = std::move(a_enabled);
-		a_channel.handle = _client.AddHotkeyAction(
+		auto& channel = _hotkeys.emplace_back();
+		channel.name = a_name;
+		channel.enabled = std::move(a_enabled);
+		channel.handle = _client.AddHotkeyAction(
 			a_id, a_displayName, a_suggestedChord, a_callback, a_contextPolicy);
 		// The host owns the chord grammar; keep the action listed for user binding.
-		if (!a_channel.handle && _client.LastResult() == DMUI_RESULT_UNKNOWN_CHORD) {
-			L->warn("DearModdingUI rejected {} hotkey '{}'; registering it unbound", a_channel.name, a_suggestedChord);
-			a_channel.handle = _client.AddHotkeyAction(
+		if (!channel.handle && _client.LastResult() == DMUI_RESULT_UNKNOWN_CHORD) {
+			L->warn("DearModdingUI rejected {} hotkey '{}'; registering it unbound", channel.name, a_suggestedChord);
+			channel.handle = _client.AddHotkeyAction(
 				a_id, a_displayName, "none", std::move(a_callback), a_contextPolicy);
 		}
-		if (!a_channel.handle) {
-			LogFailure(std::format("register {} hotkey", a_channel.name));
+		if (!channel.handle) {
+			LogFailure(std::format("register {} hotkey", channel.name));
 			return;
 		}
-		SetHotkeyEnabled(a_channel);
+		SetHotkeyEnabled(channel);
 	}
 
 	void HostClient::RegisterHotkeys()
 	{
-		auto* performance = features::PerformanceOverlay::GetSingleton();
-		RegisterHotkey(_hotkeys[kOverlay], "dearmodding.cs.performance-overlay.toggle", "Toggle Performance Overlay", performance->SuggestedToggleHotkey().c_str(), [this](bool pressed) {
-				auto* feature = features::PerformanceOverlay::GetSingleton();
-				if (pressed &&
-					_registrationComplete.load(std::memory_order_acquire) &&
-					feature->IsHealthy())
-					PostSwitch(*feature, "ShowInOverlay", !feature->settings.ShowInOverlay); }, [performance] { return performance->IsHealthy(); });
+		for (const auto& [feature, window, overlay] : _windows) {
+			const auto& hotkey = window->hotkey;
+			RegisterHotkey(window->name, hotkey.id, hotkey.displayName, hotkey.chord.c_str(), [this, feature, window](bool pressed) {
+					if (pressed && _registrationComplete.load(std::memory_order_acquire) && feature->IsHealthy())
+						window->toggle(); }, [feature] { return feature->IsHealthy(); }, hotkey.context);
+		}
 
 		auto* editor = features::CSEditor::GetSingleton();
-		RegisterHotkey(_hotkeys[kWeatherWindow], "dearmodding.cs.cs-editor.weather-window.toggle", "Toggle Weather Window", "Shift+F10", [this, editor](bool pressed) {
+		RegisterHotkey("Weather Window", "dearmodding.cs.cs-editor.weather-window.toggle", "Toggle Weather Window", "Shift+F10", [this, editor](bool pressed) {
 				if (pressed && _registrationComplete.load(std::memory_order_acquire) && editor->IsHealthy())
 					PostSwitch(*editor, "showWeatherWindow", !editor->GetSettings().showWeatherWindow); }, [editor] { return editor->IsHealthy(); });
 
-		RegisterHotkey(_hotkeys[kCustomShaders], "dearmodding.cs.shaders.toggle", "Toggle Custom Shaders", "NumpadMultiply", [this](bool pressed) {
+		RegisterHotkey("custom shaders", "dearmodding.cs.shaders.toggle", "Toggle Custom Shaders", "NumpadMultiply", [this](bool pressed) {
 				if (pressed && _registrationComplete.load(std::memory_order_acquire))
 					Menu::ToggleCustomShaders(); }, [] { return !settings::liveComparisonActive.load(std::memory_order_acquire); });
 
-		const auto registerStep = [this](Hotkey a_hotkey, const char* a_id, const char* a_name, const char* a_chord, std::function<bool()> a_enabled, std::function<void()> a_step) {
+		const auto registerStep = [this](const char* a_label, const char* a_id, const char* a_name, const char* a_chord, std::function<bool()> a_enabled, std::function<void()> a_step) {
 			RegisterHotkey(
-				_hotkeys[a_hotkey], a_id, a_name, a_chord, [this, step = std::move(a_step)](bool pressed) {
+				a_label, a_id, a_name, a_chord, [this, step = std::move(a_step)](bool pressed) {
 					if (pressed && _registrationComplete.load(std::memory_order_acquire))
 						step(); },
 				std::move(a_enabled), DMUI_HOTKEY_CONTEXT_ALWAYS);
 		};
 		const auto pageDrawn = [this] { return _pageDrawn; };
-		registerStep(kUndo, "dearmodding.cs.settings.undo", "Undo Setting Change", "Ctrl+Z", pageDrawn, [this] { StepHistory(true); });
-		registerStep(kRedo, "dearmodding.cs.settings.redo", "Redo Setting Change", "Ctrl+Y", pageDrawn, [this] { StepHistory(false); });
+		registerStep("undo", "dearmodding.cs.settings.undo", "Undo Setting Change", "Ctrl+Z", pageDrawn, [this] { StepHistory(true); });
+		registerStep("redo", "dearmodding.cs.settings.redo", "Redo Setting Change", "Ctrl+Y", pageDrawn, [this] { StepHistory(false); });
 
 		auto* renderDoc = features::RenderDoc::GetSingleton();
 		// Multi-frame capture wins conflicting defaults by registering first.
-		RegisterHotkey(_hotkeys[kMultiCapture], "dearmodding.cs.renderdoc.multi-capture", "Capture Configured Frames (alternate)", renderDoc->SuggestedMultiCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {
+		RegisterHotkey("RenderDoc multi-frame capture", "dearmodding.cs.renderdoc.multi-capture", "Capture Configured Frames (alternate)", renderDoc->SuggestedMultiCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire) &&
 					renderDoc->IsHealthy() &&
 					renderDoc->CaptureHotkeysEnabled())
 					renderDoc->TriggerMultiFrameCapture(); }, [renderDoc] { return renderDoc->IsHealthy() && renderDoc->CaptureHotkeysEnabled(); });
 
-		RegisterHotkey(_hotkeys[kCapture], "dearmodding.cs.renderdoc.capture", "Capture Configured Frames", renderDoc->SuggestedCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {
+		RegisterHotkey("RenderDoc single-frame capture", "dearmodding.cs.renderdoc.capture", "Capture Configured Frames", renderDoc->SuggestedCaptureHotkey().c_str(), [this, renderDoc](bool pressed) {
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire) &&
 					renderDoc->IsHealthy() &&
@@ -412,15 +418,15 @@ namespace cs::host
 				renderDoc->SuggestedMultiCaptureHotkey());
 		}
 
-		RegisterHotkey(_hotkeys[kDump], "dearmodding.cs.logging.dump", "Dump Community Shaders Log", log::GetDumpHotkey().c_str(), [this](bool pressed) {
+		RegisterHotkey("telemetry dump", "dearmodding.cs.logging.dump", "Dump Community Shaders Log", log::GetDumpHotkey().c_str(), [this](bool pressed) {
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire))
 					telemetry::pump::RequestDump(); }, [] { return true; }, DMUI_HOTKEY_CONTEXT_ALWAYS);
 
 		// Last, so a player's own Page Up or Page Down binding wins.
 		const auto blocking = [] { return Menu::blocksShaders.load(std::memory_order_relaxed); };
-		registerStep(kBlockPrevious, "dearmodding.cs.shaders.block-previous", "Block Previous Shader", "PageUp", blocking, [] { Menu::StepBlockedShader(false); });
-		registerStep(kBlockNext, "dearmodding.cs.shaders.block-next", "Block Next Shader", "PageDown", blocking, [] { Menu::StepBlockedShader(true); });
+		registerStep("block previous shader", "dearmodding.cs.shaders.block-previous", "Block Previous Shader", "PageUp", blocking, [] { Menu::StepBlockedShader(false); });
+		registerStep("block next shader", "dearmodding.cs.shaders.block-next", "Block Next Shader", "PageDown", blocking, [] { Menu::StepBlockedShader(true); });
 	}
 
 	void HostClient::PublishInitialStatus() noexcept
@@ -486,8 +492,8 @@ namespace cs::host
 			if (a_page.feature)
 				DrawFeaturePage(*a_page.feature);
 			break;
-		case HostPageKind::kOverlay:
-			DrawOverlayPage();
+		case HostPageKind::kFeatureWindow:
+			DrawWindow(_windows[a_page.descriptor.featureIndex]);
 			break;
 		case HostPageKind::kShaderCompileOverlay:
 			DrawShaderCompileOverlayPage();
@@ -674,9 +680,9 @@ namespace cs::host
 		});
 	}
 
-	void HostClient::DrawOverlayPage()
+	void HostClient::DrawWindow(const WindowChannel& a_channel)
 	{
-		DrawFeatureOverlay(*features::PerformanceOverlay::GetSingleton());
+		DrawFeatureOverlay(*a_channel.feature, a_channel.window->draw);
 	}
 
 	void HostClient::DrawShaderCompileOverlayPage()
@@ -688,21 +694,20 @@ namespace cs::host
 	{
 		for (auto* feature : FeatureManager::Get().GetAll()) {
 			if (ShowsStatusOverlay(*feature))
-				DrawFeatureOverlay(*feature);
+				DrawFeatureOverlay(*feature, [feature] { feature->DrawOverlay(); });
 		}
 	}
 
-	void HostClient::DrawFeatureOverlay(Feature& a_feature)
+	void HostClient::DrawFeatureOverlay(Feature& a_feature, const std::function<void()>& a_draw)
 	{
 		auto& manager = FeatureManager::Get();
 		if (manager.PrepareRuntimeCallback(a_feature, "DearModdingUI::DrawOverlay"))
-			manager.QuarantineOnThrow(a_feature, "DearModdingUI::DrawOverlay", [&] { a_feature.DrawOverlay(); });
+			manager.QuarantineOnThrow(a_feature, "DearModdingUI::DrawOverlay", a_draw);
 	}
 
 	bool HostClient::ShowsStatusOverlay(const Feature& a_feature) noexcept
 	{
-		// Performance Overlay owns its own window.
-		return &a_feature != features::PerformanceOverlay::GetSingleton() && a_feature.IsHealthy() && a_feature.IsOverlayActive();
+		return a_feature.IsHealthy() && a_feature.IsOverlayActive();
 	}
 
 	void HostClient::ObserveFrame() noexcept
@@ -730,7 +735,7 @@ namespace cs::host
 			FeatureManager::Get().RunRuntimeCallback(*performance, "DearModdingUI::TickHostFrame", [&] {
 				// Memory is shown by the visible overlay and in telemetry only.
 				const bool wantsMemory = telemetry::pump::Enabled() ||
-				                         (performance->IsHealthy() && performance->IsOverlayActive());
+				                         (performance->IsHealthy() && performance->settings.ShowInOverlay);
 				decltype(_client.QueryVideoMemory()) videoMemory;
 				if (wantsMemory)
 					videoMemory = _client.QueryVideoMemory();
@@ -755,7 +760,7 @@ namespace cs::host
 			} else {
 				--_bindingPollCountdown;
 			}
-			SyncPerformanceOverlay();
+			SyncWindows();
 			SyncShaderCompileOverlay();
 			SyncFeatureStatusOverlay();
 		} catch (...) {
@@ -811,17 +816,10 @@ namespace cs::host
 		}
 	}
 
-	void HostClient::SyncPerformanceOverlay() noexcept
+	void HostClient::SyncWindows() noexcept
 	{
-		auto* performance = features::PerformanceOverlay::GetSingleton();
-		const bool wanted =
-			performance->IsHealthy() &&
-			performance->IsOverlayActive();
-		SyncOverlay(
-			_performanceOverlay,
-			"performance overlay",
-			wanted,
-			performance->ManagedOverlayOptions());
+		for (auto& [feature, window, overlay] : _windows)
+			SyncOverlay(overlay, window->name, feature->IsHealthy() && window->shown(), window->options());
 	}
 
 	void HostClient::SyncShaderCompileOverlay() noexcept
@@ -1058,10 +1056,12 @@ namespace cs::host
 		}
 	}
 
-	void HostClient::ResetOverlay() noexcept
+	void HostClient::ResetWindow(const Feature& a_feature) noexcept
 	{
-		if (_performanceOverlay.page && !_client.ResetOverlay(_performanceOverlay.page->handle))
-			LogFailure("reset performance overlay layout");
+		for (const auto& [feature, window, overlay] : _windows) {
+			if (feature == &a_feature && overlay.page && !_client.ResetOverlay(overlay.page->handle))
+				LogFailure(std::format("reset {} layout", window->name));
+		}
 	}
 
 	void HostClient::SelectPage(HostPageKind a_kind) noexcept

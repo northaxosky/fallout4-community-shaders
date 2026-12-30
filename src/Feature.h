@@ -43,6 +43,11 @@ namespace cs
 		struct ShaderOwnershipConfig;
 	}
 
+	namespace host
+	{
+		struct FeatureWindow;
+	}
+
 	namespace telemetry
 	{
 		class Sink;
@@ -179,6 +184,9 @@ namespace cs
 
 		// True while DrawOverlay needs frames.
 		virtual bool IsOverlayActive() const { return false; }
+
+		// A window apart from the shared overlay; read once at registration.
+		virtual const host::FeatureWindow* GetWindow() { return nullptr; }
 
 		// Warning toast posted once when the host UI is ready; empty posts none.
 		virtual std::string GetStartupNotice() const { return {}; }

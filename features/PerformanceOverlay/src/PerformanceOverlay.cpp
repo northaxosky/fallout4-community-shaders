@@ -1,5 +1,6 @@
 #include "PerformanceOverlay.h"
 
+#include "Host/FeatureWindow.h"
 #include "Host/HostClient.h"
 #include "Log.h"
 #include "Menu/Menu.h"
@@ -434,9 +435,9 @@ namespace cs::features
 		dmui::ui::EndTable();
 	}
 
-	void PerformanceOverlay::DrawOverlay()
+	void PerformanceOverlay::DrawWindow()
 	{
-		if (!IsOverlayActive())
+		if (!settings.ShowInOverlay)
 			return;
 		using performance_overlay::OverlayStyle;
 		performance_overlay::OverlayCanvas canvas{ settings, _overlaySize };
@@ -551,7 +552,7 @@ namespace cs::features
 				field(&Settings::UpdateInterval, { .help = "How long the FPS readout averages over. It updates every frame; higher values steady it, lower values follow changes faster. Avg and 1% low refresh at this rate too (at most 4 times a second).", .format = "%.2f seconds", .flags = clamped });
 				field(&Settings::FrameHistorySize, { .format = "%d", .flags = clamped });
 				if (dmui::ui::Button("Reset Layout"))
-					host::HostClient::Get().ResetOverlay();
+					host::HostClient::Get().ResetWindow(*this);
 			}
 		}
 		if (const ui::Section section{ "overlay-ab-test", "A/B Testing" }; section) {
@@ -561,7 +562,22 @@ namespace cs::features
 		}
 	}
 
-	DMUI_ManagedOverlayOptions PerformanceOverlay::ManagedOverlayOptions() const noexcept
+	const host::FeatureWindow* PerformanceOverlay::GetWindow()
+	{
+		static const host::FeatureWindow window{
+			.name = "Performance Overlay",
+			.pageId = "overlay",
+			.title = "Community Shaders Overlay",
+			.hotkey = { "dearmodding.cs.performance-overlay.toggle", "Toggle Performance Overlay", settings.toggleHotkey },
+			.toggle = [this] { host::HostClient::PostSwitch(*this, "ShowInOverlay", !settings.ShowInOverlay); },
+			.shown = [this] { return settings.ShowInOverlay; },
+			.options = [this] { return WindowOptions(); },
+			.draw = [this] { DrawWindow(); }
+		};
+		return &window;
+	}
+
+	DMUI_ManagedOverlayOptions PerformanceOverlay::WindowOptions() const noexcept
 	{
 		return {
 			.anchor = DMUI_OVERLAY_ANCHOR_FREE,
