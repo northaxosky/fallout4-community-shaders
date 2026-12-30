@@ -107,6 +107,8 @@ namespace cs::features::post_processing
 		const FocusFrame step{ frame.engineFrame, depth != nullptr, shared.get() != nullptr, resized, frame.HasReset(), editing != looksMenu };
 		if (step.Skip())
 			return nullptr;
+		if (step.Reuse(last))
+			return previous->srv.get();
 		const bool reset = step.Reset(last);
 		looksMenu = editing;
 		if (reset || !s.targetFocus || !s.FollowGameCamera || editing)

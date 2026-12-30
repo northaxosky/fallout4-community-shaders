@@ -95,7 +95,7 @@ namespace cs::features::post_processing
 
 	void DepthOfField::Resize(UINT w, UINT h, bool adaptive, bool smooth)
 	{
-		const auto hw = std::max(1u, w / 2), hh = std::max(1u, h / 2);
+		const auto hw = DoFHalfSize(w), hh = DoFHalfSize(h);
 		const auto tw = (hw + 7) / 8, th = (hh + 7) / 8;
 		constexpr auto color = DXGI_FORMAT_R16G16B16A16_FLOAT;
 		constexpr auto coc = DXGI_FORMAT_R16_FLOAT;
