@@ -106,6 +106,8 @@ namespace cs::host
 			kMultiCapture,
 			kCapture,
 			kDump,
+			kBlockPrevious,
+			kBlockNext,
 			kHotkeyCount
 		};
 
@@ -163,7 +165,9 @@ namespace cs::host
 			HotkeyChannel{ "redo" },
 			HotkeyChannel{ "RenderDoc multi-frame capture" },
 			HotkeyChannel{ "RenderDoc single-frame capture" },
-			HotkeyChannel{ "telemetry dump" }
+			HotkeyChannel{ "telemetry dump" },
+			HotkeyChannel{ "block previous shader" },
+			HotkeyChannel{ "block next shader" }
 		};
 		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};

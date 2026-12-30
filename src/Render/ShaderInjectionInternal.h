@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -228,6 +229,8 @@ namespace cs::engine::injection
 		std::unordered_map<NativeVariantKey, std::shared_ptr<NativeVariant>,
 			NativeVariantKeyHash>
 			nativeVariants;
+		// Debug: this variant stays stock inside its owned family.
+		std::optional<NativeVariantKey> blockedVariant;
 		std::array<bool,
 			static_cast<std::size_t>(ShaderInjectionTarget::kCount)>
 			unsupportedNativeVariantReported{};

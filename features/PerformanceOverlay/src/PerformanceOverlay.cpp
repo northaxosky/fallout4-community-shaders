@@ -10,7 +10,9 @@
 #include "Render/FrameBoundary.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/FrameProfiler.h"
+#include "Render/NativeShaderFamily.h"
 #include "Render/RenderHooks.h"
+#include "Render/ShaderInjection.h"
 #include "Render/ShaderSubclassHooks.h"
 #include "Render/TemporalPipeline.h"
 #include "Telemetry/Telemetry.h"
@@ -44,6 +46,19 @@ namespace cs::features
 		float CostPerCall(float a_ms, float a_calls)
 		{
 			return a_calls > 0.0f ? a_ms / a_calls : 0.0f;
+		}
+
+		// The injection targets a table row covers; empty for summary rows.
+		std::vector<engine::ShaderInjectionTarget> RowTargets(const DrawCallRow& a_row)
+		{
+			using Target = engine::ShaderInjectionTarget;
+			if (a_row.shaderType < 0)
+				return {};
+			const auto type = static_cast<RE::BSShaderManager::ShaderEnum>(a_row.shaderType);
+			if (type == RE::BSShaderManager::ShaderEnum::kDFPrepass)
+				return { Target::kDeferredPrepass, Target::kBsdfLight };
+			const auto target = engine::ResolveGraphicsShaderTarget(type, a_row.label);
+			return target ? std::vector{ *target } : std::vector<Target>{};
 		}
 
 		const char* ShaderTooltip(int a_type)
@@ -390,11 +405,19 @@ namespace cs::features
 				return a_row.frameTime;
 			}
 		});
+		const auto ownership = engine::GetShaderOwnershipConfig();
 		for (const auto& row : rows) {
 			dmui::ui::TableNextRow();
 			(void)dmui::ui::TableSetColumnIndex(0);
-			dmui::ui::TextUnformatted(row.label.c_str());
-			ui::Tooltip(row.tooltip.c_str());
+			if (const auto targets = RowTargets(row); targets.empty()) {
+				dmui::ui::TextUnformatted(row.label.c_str());
+				ui::Tooltip(row.tooltip.c_str());
+			} else {
+				const bool on = ownership.targets[targets.front()];
+				if (dmui::ui::Selectable(std::format("{}{}###{}", row.label, on ? "" : " (off)", row.label).c_str()) && !settings::liveComparisonActive)
+					Menu::ToggleShaderTargets(row.label, targets);
+				ui::Tooltip("%s\nClick to switch its custom shaders until the game closes.", row.tooltip.c_str());
+			}
 			(void)dmui::ui::TableSetColumnIndex(1);
 			if (row.drawCalls >= 0)
 				dmui::ui::Text("%d", row.drawCalls);

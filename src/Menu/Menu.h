@@ -4,10 +4,12 @@
 #include "Menu/DebugViewSelection.h"
 #include "Menu/SettingsLayout.h"
 #include "Menu/Wumbo.h"
+#include "Render/ShaderInjectionTargets.h"
 #include "Settings/PresetManager.h"
 
 #include <DearModdingUI/Client.h>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -45,6 +47,10 @@ namespace cs
 		void ReleaseDebugImages() noexcept;
 
 		static void ToggleCustomShaders();
+		static void ToggleShaderTargets(std::string a_label, std::vector<engine::ShaderInjectionTarget> a_targets);
+		// Arms the stepping keys; never saved.
+		static inline std::atomic_bool blocksShaders{ false };
+		static void StepBlockedShader(bool a_next);
 		// Opens a path in the shell; a failure shows a toast.
 		static void OpenPath(const std::filesystem::path& a_path, DMUI_ExternalTargetKind a_kind);
 		static void ShowToast(
@@ -112,6 +118,7 @@ namespace cs
 		void DrawFaq(dmui::Client& a_client);
 		void DrawBulletList(dmui::Client& a_client, const std::vector<std::string>& a_items);
 		void DrawShaderSettings(dmui::Client& a_client);
+		void DrawShaderBlocking();
 		void DrawPresetStack();
 		void DrawPresetDetails(dmui::Client& a_client);
 		void DrawPresetExport(dmui::Client& a_client);

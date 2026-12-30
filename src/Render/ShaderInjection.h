@@ -334,6 +334,12 @@ namespace cs::engine
 	// Define change: retires a_targets' lookups, keeps compiles, re-queues.
 	void RebuildShaderInjectionVariants(std::span<const ShaderInjectionTarget> a_targets);
 
+	// Render thread. A blocked variant draws stock; its family stays owned.
+	std::vector<std::string> GetActiveShaders();
+	std::string GetBlockedShader();
+	// An empty name unblocks.
+	void BlockShader(const std::string& a_name);
+
 	const ShaderInjectionDefines* GetActiveShaderInjectionVariantDefines(
 		ShaderInjectionTarget a_target) noexcept;
 	bool ActiveShaderInjectionVariantHasDefine(

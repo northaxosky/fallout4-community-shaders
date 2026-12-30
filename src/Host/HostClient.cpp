@@ -362,15 +362,16 @@ namespace cs::host
 				if (pressed && _registrationComplete.load(std::memory_order_acquire))
 					Menu::ToggleCustomShaders(); }, [] { return !settings::liveComparisonActive.load(std::memory_order_acquire); });
 
-		const auto registerStep = [this](Hotkey a_hotkey, const char* a_id, const char* a_name, const char* a_chord, bool a_undo) {
+		const auto registerStep = [this](Hotkey a_hotkey, const char* a_id, const char* a_name, const char* a_chord, std::function<bool()> a_enabled, std::function<void()> a_step) {
 			RegisterHotkey(
-				_hotkeys[a_hotkey], a_id, a_name, a_chord, [this, a_undo](bool pressed) {
+				_hotkeys[a_hotkey], a_id, a_name, a_chord, [this, step = std::move(a_step)](bool pressed) {
 					if (pressed && _registrationComplete.load(std::memory_order_acquire))
-						StepHistory(a_undo); },
-				[this] { return _pageDrawn; }, DMUI_HOTKEY_CONTEXT_ALWAYS);
+						step(); },
+				std::move(a_enabled), DMUI_HOTKEY_CONTEXT_ALWAYS);
 		};
-		registerStep(kUndo, "dearmodding.cs.settings.undo", "Undo Setting Change", "Ctrl+Z", true);
-		registerStep(kRedo, "dearmodding.cs.settings.redo", "Redo Setting Change", "Ctrl+Y", false);
+		const auto pageDrawn = [this] { return _pageDrawn; };
+		registerStep(kUndo, "dearmodding.cs.settings.undo", "Undo Setting Change", "Ctrl+Z", pageDrawn, [this] { StepHistory(true); });
+		registerStep(kRedo, "dearmodding.cs.settings.redo", "Redo Setting Change", "Ctrl+Y", pageDrawn, [this] { StepHistory(false); });
 
 		auto* renderDoc = features::RenderDoc::GetSingleton();
 		// Multi-frame capture wins conflicting defaults by registering first.
@@ -400,6 +401,11 @@ namespace cs::host
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire))
 					telemetry::pump::RequestDump(); }, [] { return true; }, DMUI_HOTKEY_CONTEXT_ALWAYS);
+
+		// Last, so a player's own Page Up or Page Down binding wins.
+		const auto blocking = [] { return Menu::blocksShaders.load(std::memory_order_relaxed); };
+		registerStep(kBlockPrevious, "dearmodding.cs.shaders.block-previous", "Block Previous Shader", "PageUp", blocking, [] { Menu::StepBlockedShader(false); });
+		registerStep(kBlockNext, "dearmodding.cs.shaders.block-next", "Block Next Shader", "PageDown", blocking, [] { Menu::StepBlockedShader(true); });
 	}
 
 	void HostClient::PublishInitialStatus() noexcept

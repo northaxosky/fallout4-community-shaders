@@ -63,19 +63,68 @@ namespace
 		}
 		return options;
 	}();
+
+	// Unsaved, so a stray key press or click never outlives the session.
+	void FlipShaderOwnership(std::string a_label, auto a_flip)
+	{
+		cs::render::PostToFrame([label = std::move(a_label), flip = std::move(a_flip)] {
+			auto config = cs::engine::GetShaderOwnershipConfig();
+			const bool on = flip(config);
+			cs::FeatureManager::Get().ApplyShaderOwnership(config);
+			cs::Menu::ShowToast(std::format("{} {}", label, on ? "on" : "off"), 2.5);
+		});
+	}
 }
 
 namespace cs
 {
 	void Menu::ToggleCustomShaders()
 	{
-		// Unsaved, so a stray key press never outlives the session.
-		render::PostToFrame([] {
-			auto config = engine::GetShaderOwnershipConfig();
-			config.enableShaders = !config.enableShaders;
-			FeatureManager::Get().ApplyShaderOwnership(config);
-			ShowToast(config.enableShaders ? "Custom shaders on" : "Custom shaders off", 2.5);
+		FlipShaderOwnership("Custom shaders", [](auto& a_config) { return a_config.enableShaders = !a_config.enableShaders; });
+	}
+
+	void Menu::ToggleShaderTargets(std::string a_label, std::vector<engine::ShaderInjectionTarget> a_targets)
+	{
+		FlipShaderOwnership(std::format("Custom {} shaders", a_label), [targets = std::move(a_targets)](auto& a_config) {
+			const bool enable = !a_config.targets[targets.front()];
+			for (const auto target : targets)
+				a_config.targets[target] = enable;
+			return enable;
 		});
+	}
+
+	void Menu::StepBlockedShader(bool a_next)
+	{
+		render::PostToFrame([a_next] {
+			const auto active = engine::GetActiveShaders();
+			if (active.empty())
+				return;
+			const auto count = active.size();
+			const auto found = static_cast<std::size_t>(std::ranges::find(active, engine::GetBlockedShader()) - active.begin());
+			const auto& name = active[found == count ? (a_next ? 0 : count - 1) : (found + (a_next ? 1 : count - 1)) % count];
+			engine::BlockShader(name);
+			ShowToast(std::format("Blocked: {}", name), 4.0);
+		});
+	}
+
+	void Menu::DrawShaderBlocking()
+	{
+		const ui::Section section{ "section-shader-blocking", "Shader Blocking" };
+		if (!section)
+			return;
+		dmui::ui::TextWrapped("Draws one shader as the game's own, to find what it covers. Page Up and Page Down step through the shaders in view. Never saved.");
+		bool enabled = blocksShaders;
+		const auto blocked = engine::GetBlockedShader();
+		if (dmui::ui::Checkbox("Block shaders", &enabled)) {
+			blocksShaders = enabled;
+			render::PostToFrame([] { engine::BlockShader({}); });
+		}
+		if (!enabled)
+			return;
+		for (const auto& name : engine::GetActiveShaders()) {
+			if (dmui::ui::Selectable(name.c_str(), name == blocked))
+				render::PostToFrame([pick = name == blocked ? std::string{} : name] { engine::BlockShader(pick); });
+		}
 	}
 
 	void Menu::DrawShaderSettings(dmui::Client& a_client)
@@ -102,6 +151,8 @@ namespace cs
 				return true;
 			}))
 			return;
+
+		DrawShaderBlocking();
 
 		(void)DrawSectionTable(a_client, { "section-shader-cache", "Shader Cache", "advanced-shader-cache", "draw shader cache table" }, [&] {
 			static const auto startup = settings::ParseCoreSection(settings::core::kShaderCache, feature_config::GetRoot(), "shader_cache");

@@ -28,6 +28,8 @@
 - Remote Control: the Nsight Perf section keeps the last 8 captures and opens their CSV file or its folder.
 - Remote Control: the `communityshaders.frames` tool records every frame's time, passes, shader compiles and cell loads, and names the slowest frames.
 - Menu: for shader authors, Advanced > Shader Cache > Reload shaders on save shows edited shader files in the running game. A file that fails to compile keeps the last working shader and names the error. Off at every start.
+- Menu: for shader authors, Advanced > Shader Blocking lists the shaders in view and draws one as the game's own, with a click or Page Up and Page Down. Off at every start.
+- Performance Overlay: click a shader type in the draw-call table to switch its custom shaders off and on. The choice lasts until you quit.
 - CS Editor: Scene Overrides change feature settings by time of day, in interiors and by place (worldspace, location type, region, location or cell), next to the weather overrides. Your own settings return when you leave.
 - CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering and Wetness Effects. IBL's saved weather profiles keep working.
 - CS Editor: weather changes ease in and out, and Weather Transition Length makes them up to 10 times shorter or longer.

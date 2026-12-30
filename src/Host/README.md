@@ -23,7 +23,9 @@ descriptors before any page that references their stable IDs:
 - the Undo, Redo and Clear Shader Cache actions;
 - frame and page-activity observers;
 - the custom shaders toggle and contextual Performance Overlay, RenderDoc, and log-dump hotkeys;
-- the undo and redo hotkeys, enabled only while a Community Shaders page is open.
+- the undo and redo hotkeys, enabled only while a Community Shaders page is open;
+- the block previous and block next shader hotkeys, enabled only while Advanced > Shader Blocking is
+  on.
 
 The host-ready state remains authoritative for render services. The final D3D11-facing swapchain
 is attached from `D3D11Bootstrap` after any upscaling proxy has replaced the native chain. A busy

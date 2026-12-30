@@ -239,6 +239,8 @@ namespace cs::engine
 			std::shared_ptr<NativeVariant> candidate;
 			{
 				std::scoped_lock lock(service.nativeVariantMutex);
+				if (service.blockedVariant == a_key)
+					return nullptr;
 				const auto entry = service.nativeVariants.find(a_key);
 				if (entry != service.nativeVariants.end())
 					return entry->second;
