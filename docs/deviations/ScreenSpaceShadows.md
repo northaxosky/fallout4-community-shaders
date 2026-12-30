@@ -9,4 +9,4 @@
 | Forced | Local contact face term uses mesh derivatives | The face comes from canonical depth | Deferred light passes have no mesh |
 | Forced | Alpha-tested materials skip the local contact visibility | Only hair skips it, and hair also skips the face term | The G-buffer keeps no other alpha-test flag |
 | Forced | Grass takes local contact visibility without the face term | Grass takes both | The G-buffer has no grass class |
-| Pending | DistantTree 0.8 SSS strength; forward/alpha receivers | Not ported | No distant-tree discriminator exists in deferred material receivers |
+| N/A | `DistantTree` billboards take 80 percent of the contact shadow | | No FO4 archive ships billboard tree LOD; distant trees are object LOD meshes, which upstream also shadows at full strength |
