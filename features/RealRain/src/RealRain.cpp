@@ -60,6 +60,9 @@ namespace cs::features
 		constexpr float kWindShare = 0.5f;
 		constexpr float kMaxWind = 0.25f;
 		constexpr float kWindSpeedScale = 60.0f;
+		// Winds, on upstream's scale, where gusts start and reach full strength.
+		constexpr float kCalmWind = 0.08f;
+		constexpr float kGustyWind = 0.23f;
 
 		constexpr float kMinLightSoftening = 49.0f;
 		// FO4: puts a native light's half brightness where its curve has it.
@@ -286,18 +289,22 @@ namespace cs::features
 		const auto eye = camera ? camera->PosAdjust : DirectX::XMFLOAT4{};
 		const float engineDrift = std::hypot(engineWind.x, engineWind.y) * kUnitsToMeters;
 		const auto [angle, speed] = GetWind();
-		const auto wind = RainModel::MakeWind(angle, speed * kWindSpeedScale, 0.0f, static_cast<float>(_gusts.time));
-		_gusts.Update(wind, { .seconds = a_seconds,
-								.eye = { eye.x * kUnitsToMeters, eye.y * kUnitsToMeters },
-								.engineDrift = engineDrift,
-								.windSensitivity = _settings.WindSensitivity,
-								.volumeSize = boxMeters });
+		_gustiness = _settings.Gusts ? _settings.WindGusts * std::clamp((speed - kCalmWind) / (kGustyWind - kCalmWind), 0.0f, 1.0f) : 0.0f;
+		_wind = RainModel::MakeWind(angle, speed * kWindSpeedScale, _gustiness, static_cast<float>(_gusts.time));
+		_gusts.Update(_wind, { .gustiness = _gustiness,
+								 .seconds = a_seconds,
+								 .eye = { eye.x * kUnitsToMeters, eye.y * kUnitsToMeters },
+								 .engineDrift = engineDrift,
+								 .windSensitivity = _settings.WindSensitivity,
+								 .volumeSize = boxMeters });
 
 		const std::scoped_lock lock(_readoutMutex);
-		_readout.windSpeed = wind.speed;
+		_readout.windSpeed = _wind.speed;
 		_readout.windAngle = angle;
 		_readout.engineDrift = engineDrift;
 		_readout.addedDrift = std::hypot(_gusts.pushVelocity.x, _gusts.pushVelocity.y);
+		_readout.gustiness = _gustiness;
+		_readout.gustAtCamera = _gusts.atCamera;
 	}
 
 	void RealRain::SelectLights(const DirectX::XMFLOAT4& a_eye)
@@ -375,8 +382,11 @@ namespace cs::features
 			.DropVelocity = _dropVelocity,
 			.RainRate = rainRate,
 			.Storminess = weather.storm,
+			.Gust = { static_cast<float>(_gusts.drift[0]), static_cast<float>(_gusts.drift[1]), static_cast<float>(_gusts.time), _gustiness },
+			.Wind = { _wind.direction.x, _wind.direction.y, _wind.speed, _gusts.atCamera },
 			.GustPush = { static_cast<float>(_gusts.push[0]) * kMetersToUnits, static_cast<float>(_gusts.push[1]) * kMetersToUnits,
 				_gusts.pushVelocity.x * kMetersToUnits, _gusts.pushVelocity.y * kMetersToUnits },
+			.WindSwing = { _wind.mean.x, _wind.mean.y, _wind.veer, 0.0f },
 			.CameraVelocity = { _camera.velocity.x * kMetersToUnits, _camera.velocity.y * kMetersToUnits, 0.0f, 0.0f },
 			.RainContrast = _settings.RainContrast
 		};
@@ -425,6 +435,8 @@ namespace cs::features
 			.Field("wind_angle", static_cast<double>(readout.windAngle))
 			.Field("engine_drift", static_cast<double>(readout.engineDrift))
 			.Field("added_drift", static_cast<double>(readout.addedDrift))
+			.Field("gustiness", static_cast<double>(readout.gustiness))
+			.Field("gust_at_camera", static_cast<double>(readout.gustAtCamera))
 			.Field("lights", readout.lights);
 	}
 
@@ -444,6 +456,11 @@ namespace cs::features
 			field(&Settings::RainVisibilityFactor, { .format = "x%.2f", .flags = kLogarithmic });
 			field(&Settings::RainContrast, { .format = "%.2f" });
 			field(&Settings::DropDensity);
+		}
+		if (const ui::Section section{ "real-rain-gusts", "Wind Gusts" }; section) {
+			field(&Settings::Gusts);
+			const dmui::DisabledScope disabled{ !field.Values().Gusts };
+			field(&Settings::WindGusts, { .format = "%.2f" });
 		}
 	}
 

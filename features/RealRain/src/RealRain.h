@@ -37,7 +37,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kWater; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Rain as real rain looks: refractive drops, sized and falling as real rain, that catch the sun and nearby lamps.";
+			return "Rain as real rain looks: refractive drops, sized and falling as real rain, that catch the sun and nearby lamps, and wind gusts that sweep sheets of rain past.";
 		}
 
 		void Load() override;
@@ -60,6 +60,7 @@ namespace cs::features
 			float rainRate = 0.0f, storminess = 0.0f;
 			float windSpeed = 0.0f, windAngle = 0.0f;
 			float engineDrift = 0.0f, addedDrift = 0.0f;
+			float gustiness = 0.0f, gustAtCamera = 1.0f;
 			std::uint32_t lights = 0;
 		};
 
@@ -86,6 +87,8 @@ namespace cs::features
 		// Engine step.
 		bool _stepped = false;
 		std::uint32_t _stepFrame = 0;
+		RainModel::Wind _wind;
+		float _gustiness = 0.0f;
 		RainModel::Gusts _gusts;
 		double _fall = 0.0;  // meters
 		DirectX::XMFLOAT4 _dropVelocity{};

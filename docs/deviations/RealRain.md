@@ -2,7 +2,7 @@
 
 | Kind | Upstream | FO4 | Why |
 |---|---|---|---|
-| Pending | Rain shells, storm curtains and wind gusts | Not ported yet; the rain drifts with the steady wind | They follow the drops |
+| Pending | Rain shells and storm curtains | Not ported yet | They follow the drops and gusts |
 | Forced | Extra drops are instanced copies of the engine's rain | The engine draws its own rain mesh more often, up to 40 times; Drop Density is scaled to the smaller FO4 rain volume | FO4 already draws the mesh once per unit of rain density |
 | Forced | The weather's rain density scales Rain Rate directly | Density 7 is ordinary rain, and thunder doubles it | FO4 storms have the same density as rain; Skyrim's have twice as much |
 | Divergence | Wind at the weather's full value | Half of it, at most a quarter of the scale | FO4 weathers have about twice Skyrim's wind, and Nuka-World's storm has four times that |
