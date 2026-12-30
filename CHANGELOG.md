@@ -40,9 +40,10 @@
 - CS Editor: the Development Conditions button sets a repeatable test scene: fast movement, AI off, time paused at noon and clear weather.
 - CS Editor: Show Weather Window keeps weather details on screen while you play (Shift+F10).
 - CS Editor: the Lights page edits loaded lights live, one at a time or every light of a form. It needs Light Limit Fix and saves to `Lights\CSEditor.toml`.
-- CS Editor: the page also opens as a window over the running game (Ctrl+F10), with a free camera and light markers you can click.
+- CS Editor: the page also opens as a window over the running game (Ctrl+F10), with a free camera and light markers you can click. The mouse wheel sets the camera speed.
+- CS Editor: place overrides can be edited without going there, and each place can have its own transition length.
 - CS Editor: colors open a popup with sliders, a hex box, favorites and recent colors.
-- CS Editor: the Records page edits weathers, interior lighting, visual effects and precipitation. Presets can include the edits.
+- CS Editor: the Records page edits weathers, interior lighting, visual effects and precipitation. Presets can include the edits. A weather can follow a parent weather, row by row.
 - CS Editor: the sky, sun and shadows follow the Game Time slider while you drag it.
 - CS Editor: with Accelerate Weather Change on, a picked weather shows while the menu is open. The sky turned magenta until the menu closed.
 - Wind: new feature ported from Skyrim CS. Storm wind wanders, turns and lulls, gusts sweep across the grass, and grass, nearby trees and cables turn with the wind.

@@ -21,9 +21,9 @@
 | Forced | Ambient color, ambient specular color and fresnel power | Not offered; the six ambient directions are | No FO4 shader reads them |
 | Divergence | Cell and lighting template widgets | Also the lighting template of the current room | FO4 rooms can replace the lighting of their cell. Interiors with sky lighting take the weather instead, and the page says so |
 | Forced | Weather values for 4 times of day | 8 times of day | FO4 weathers store 8 |
-| Pending | Weather parents with inherit flags | Copy from takes the values of another record once | |
+| Divergence | Weather parents copy a value while their widget is open | Rows ticked under Parent follow the parent, its edits included, in saves and presets | An edit of the parent reaches its children without opening them |
 | Pending | Preset logo, cover and screenshots, search and tag filter | Not ported | |
 | Superseded | Godray, imagespace, lens flare and precipitation editors; the weather editor's sky, sunlight, fog, cloud and effect lighting settings | Not ported; rain density and box size stay | Physical Sky, Post Processing and Real Rain replace them |
 | Divergence | A docked editor window draws a copy of the frame in a viewport and pauses time itself | One window over the live game with the same content as the menu page; the menu library pauses the game while the window has the mouse, unless FallSouls mode is on | The menu library has no docking, and the live game needs no copy |
 | Divergence | Free camera and play mode previews with a lock key | Fly starts the free camera; the window hotkey returns the mouse, and closing the window, dying, saving or loading returns the camera | A save made in the free camera loads in the free camera |
-| Pending | Fly speed on the mouse wheel, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |
+| Divergence | A location transition length per setting | One per place and feature, `__transition` in the entry | One place needs one length |

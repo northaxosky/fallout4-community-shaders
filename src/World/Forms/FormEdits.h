@@ -4,6 +4,7 @@
 #include "World/Forms/FormField.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -59,6 +60,12 @@ namespace cs::forms
 		Store* FindStore(const FormType& a_type);
 		void Update();
 		static bool Holds(const FormType& a_type, const RE::TESForm* a_form);
+		// The entry with the rows that it takes from its parent.
+		static std::shared_ptr<const settings::Values> Resolve(const Store& a_store, const settings::KeyedSection::Entries& a_entries, const std::shared_ptr<const settings::Values>& a_entry);
+		// Null while the entry does not take the row from a parent.
+		static std::optional<settings::Value> FromParent(const Store& a_store, const settings::KeyedSection::Entries& a_entries, const settings::Values& a_entry, const FormField& a_field, std::size_t a_depth = 0);
+		// The record's own value, before any edit.
+		static settings::Value Original(const Store& a_store, std::string_view a_key, const RE::TESForm& a_form, const FormField& a_field);
 		bool ApplyAll(Store& a_store, bool a_force);
 		bool Apply(const FormType& a_type, RE::TESForm& a_form, Applied& a_record, const settings::Values* a_edits);
 		std::uint32_t Revision() const noexcept;
@@ -94,12 +101,19 @@ namespace cs::forms
 		// Off shows the record without its edits.
 		bool IsEnabled() const;
 
+		RE::TESForm* GetParent() const;
+		bool IsFromParent(const FormField& a_field) const;
+
 		// Shows at the next frame without saving; FormEdits::Commit ends it.
 		bool Preview(const FormField& a_field, const settings::Value& a_value, std::string& a_error);
 
 		// Each saves at once, as one undo step.
 		feature_config::WriteResult SetEnabled(bool a_enabled);
 		feature_config::WriteResult Reset();
+		// Null clears it. Refuses a parent that already takes rows from this one.
+		feature_config::WriteResult SetParent(const RE::TESForm* a_parent);
+		// Null means every row.
+		feature_config::WriteResult SetFromParent(const FormField* a_field, bool a_taken);
 		// Takes every row of another record of the type.
 		feature_config::WriteResult CopyFrom(const RE::TESForm& a_source);
 
@@ -109,6 +123,8 @@ namespace cs::forms
 			_edits(a_edits), _store(a_store), _form(a_form), _key(std::move(a_key)) {}
 
 		void Put(toml::table& a_entry, const FormField& a_field, const settings::Value& a_value) const;
+		// Writes the parent or the names of the rows taken from it.
+		void PutLink(toml::table& a_entry, std::string_view a_key, const settings::Value& a_value) const;
 		toml::table Entry() const { return _store.section.Get(_key).value_or(toml::table{}); }
 		feature_config::WriteResult Save(const toml::table* a_entry);
 

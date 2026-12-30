@@ -31,4 +31,6 @@ namespace cs::settings
 	FieldView ColorRow(const RowText& a_text, bool a_byTime);
 	// Another record by its form key; empty for none.
 	FieldView LinkRow(const RowText& a_text);
+	// The keys of other rows.
+	FieldView NamesRow(const RowText& a_text);
 }

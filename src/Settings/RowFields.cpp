@@ -110,4 +110,15 @@ namespace cs::settings
 		};
 		return view;
 	}
+
+	FieldView NamesRow(const RowText& a_text)
+	{
+		auto view = Describe(a_text, StringList{});
+		view.read = [key = a_text.key](const toml::node& a_node) -> std::expected<Value, std::string> {
+			if (auto names = ReadStringList(a_node))
+				return std::move(*names);
+			return std::unexpected(key + ": expected array of strings");
+		};
+		return view;
+	}
 }

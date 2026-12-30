@@ -195,7 +195,15 @@ namespace cs::features::cs_editor
 		bool drawn = false;
 		const auto draw = [&](const char* a_label) {
 			drawn = true;
-			const dmui::DisabledScope disabled{ a_covered };
+			const bool taken = a_record.IsFromParent(a_field);
+			if (a_record.GetParent()) {
+				bool next = taken;
+				if (dmui::ui::Checkbox(std::format("##parent-{}", a_field.view.key).c_str(), &next))
+					ui::EditSession::Report(a_record.SetFromParent(&a_field, next));
+				ui::Tooltip("Take this from the parent.");
+				dmui::ui::SameLine();
+			}
+			const dmui::DisabledScope disabled{ a_covered || taken };
 			return a_field.look == forms::Look::kLink ? DrawLink(a_label, a_field, std::get<std::string>(value)) : DrawValue(a_label, a_field, value, a_header);
 		};
 		const ui::FieldSpec spec{ id, { .label = a_field.view.description, .help = a_field.view.help } };
@@ -222,6 +230,22 @@ namespace cs::features::cs_editor
 				ui::EditSession::Report(a_record.CopyFrom(**source));
 			return ui::EditResult{};
 		});
+		if (a_type.hasParent) {
+			ui::DrawActionField({ "cs-editor-records-parent", { .label = "Parent", .help = "Rows you tick below follow this record." } }, [&](const char* a_label) {
+				auto* parent = a_record.GetParent();
+				auto choices = ChoicesOf(a_type);
+				choices.placeholder = "None";
+				choices.optional = true;
+				dmui::ui::SetNextItemWidth(dmui::ui::GetContentRegionAvail().x - dmui::ui::CalcTextSize("Take All").x - dmui::ui::GetFrameHeight());
+				if (const auto pick = PickRecord(a_label, parent, choices); pick && *pick != &a_form)
+					ui::EditSession::Report(a_record.SetParent(*pick));
+				dmui::ui::SameLine();
+				const dmui::DisabledScope disabled{ !parent };
+				if (dmui::ui::Button(std::format("Take All{}", a_label).c_str()))
+					ui::EditSession::Report(a_record.SetFromParent(nullptr, true));
+				return ui::EditResult{};
+			});
+		}
 		{
 			const dmui::DisabledScope disabled{ !a_record.IsOwn() };
 			if (ui::DrawButtonField({ "cs-editor-records-reset", { .label = "Reset record", .help = "Removes your edits. Preset edits stay." } }, "Reset"))
@@ -230,10 +254,10 @@ namespace cs::features::cs_editor
 
 		for (const auto rows : a_type.fields | std::views::chunk_by([](const forms::FormField& a_a, const forms::FormField& a_b) { return a_a.group == a_b.group; })) {
 			const auto& first = rows.front();
-			const auto own = std::ranges::count_if(rows, [&](const forms::FormField& a_field) { return a_record.IsOwn(a_field); });
+			const auto edited = std::ranges::count_if(rows, [&](const forms::FormField& a_field) { return a_record.IsOwn(a_field) || a_record.IsFromParent(a_field); });
 			const auto& title = first.group.empty() ? a_type.name : first.group;
 			const ui::Section section{ std::format("cs-editor-records-{}-{}", a_type.section, title).c_str(), title.c_str(),
-				ui::Collapsible{ .count = static_cast<std::size_t>(own), .expandedByDefault = first.group.empty(), .framed = false } };
+				ui::Collapsible{ .count = static_cast<std::size_t>(edited), .expandedByDefault = first.group.empty(), .framed = false } };
 			if (!section)
 				continue;
 			const bool covered = first.coversGroup && std::get<bool>(a_record.Get(first));
