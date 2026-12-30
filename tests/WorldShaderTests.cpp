@@ -182,6 +182,8 @@ namespace
 			++samples;
 		}
 
+		void CheckAlbedo();
+		void CheckCinematic();
 		void CheckContactShadow();
 		void CheckGIPrepare();
 		void CheckGIResolve(int mip, const char* mode);
@@ -189,6 +191,7 @@ namespace
 		void CheckGIPyramid(int quarters, const char* mode);
 		void CheckGIHistory();
 		void CheckGIBounds();
+		void CheckGIHorizon();
 
 		WorldInputs input;
 		Pixel technique{};
@@ -221,6 +224,173 @@ namespace
 		ComPtr<ID3D11Texture2D> target, staging;
 		ComPtr<ID3D11RenderTargetView> rtv;
 	};
+
+	void WorldFixture::CheckAlbedo()
+	{
+		using cs::shader_test::Surface;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		passes.Triangle(shaderRoot);
+		constexpr Pixel base{ .5f, .25f, .75f, 1 };
+		constexpr Pixel second{ .25f, .75f, .5f, 1 };
+		const D3D11_SUBRESOURCE_DATA first{ base.data(), sizeof(Pixel) }, next{ second.data(), sizeof(Pixel) };
+		Surface albedo(device.Get(), 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, &first);
+		Surface layer(device.Get(), 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, &next);
+		Surface result(device.Get(), 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET);
+		std::array<Pixel, 32> params{};
+		params[0][2] = .375f;
+		passes.Constants(12, std::array<Pixel, 64>{});
+		passes.Constants(render::kFO4SharedDataSlot, render::FO4SharedDataCB{});
+		ComPtr<ID3D11SamplerState> point;
+		context->PSGetSamplers(0, 1, &point);
+		context->PSSetSamplers(5, 1, point.GetAddressOf());
+		ID3D11ShaderResourceView* empty = nullptr;
+		context->PSSetShaderResources(4, 1, &empty);
+		context->PSSetShaderResources(5, 1, layer.srv.GetAddressOf());
+		context->PSSetSamplers(9, 1, point.GetAddressOf());
+		context->PSSetShaderResources(9, 1, layer.srv.GetAddressOf());
+		const auto fixture = std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "PresetAlbedo.hlsl";
+		bool matches = true;
+		for (const auto* mode : { "mesh", "GRASS", "LANDSCAPE", "SKIN_TINT", "HAIR", "FACE", "MENU_SCREEN", "unowned",
+				 "skinVertex", "skinBlend", "eyeBlend", "eyeGradient", "cutGradient" }) {
+			const std::string_view kind(mode);
+			cs::shader_test::Defines defines{ { "AE", "1" } };
+			if (kind != "unowned")
+				defines.emplace_back("EFFECTS11_WET", "1");
+			const bool skin = kind == "skinVertex" || kind == "skinBlend";
+			const bool cut = kind == "cutGradient";
+			const bool eye = kind == "eyeBlend" || kind == "eyeGradient" || cut;
+			if (eye) {
+				defines.emplace_back("EYE", "1");
+				defines.emplace_back("DISMEMBERMENT", "1");
+				defines.emplace_back("BLEND", "1");
+				if (cut)
+					defines.emplace_back("CUT_SURFACE", "1");
+			} else if (skin) {
+				defines.emplace_back("SKIN_TINT", "1");
+			} else if (kind != "mesh" && kind != "unowned") {
+				defines.emplace_back(mode, "1");
+			}
+			if (kind == "HAIR" || kind == "eyeGradient" || cut)
+				defines.emplace_back("GRADIENT_REMAP", "1");
+			params[2] = { eye ? 1.f : 0.f, 0, 0, kind == "skinBlend" ? .5f : 0.f };
+			passes.Constants(2, params);
+			const bool tinted = kind != "HAIR" && kind != "SKIN_TINT";
+			if (tinted)
+				defines.emplace_back("VC", "1");
+			const auto shader = passes.Pixel(shaderRoot, fixture, "main", defines);
+			for (const float power : { 0.f, 1.f, 2.f, 1.3f }) {
+				render::SharedFeatureDataCB data{};
+				data.enbSettings.Enable = power != 0;
+				data.enbSettings.ColorPow = power == 0 ? 2.f : power;
+				passes.Constants(render::kFeatureDataSlot, data);
+				passes.Draw(shader.Get(), result, albedo.srv.Get(), layer.srv.Get());
+				const auto actual = result.Read<Pixel>(context.Get()).front();
+				constexpr Pixel vertex{ .5f, .25f, 1, 1 };
+				Pixel expected{};
+				for (UINT c = 0; c < 3; ++c) {
+					const float value = kind == "LANDSCAPE" ? .5f * (base[c] + second[c]) : (kind == "HAIR" || cut) ? second[c] :
+					                                                                                                  base[c];
+					const float exponent = power == 0 || kind == "unowned" || kind == "MENU_SCREEN" ? 1 : power;
+					float color = std::pow(value, exponent) * (tinted && !cut ? vertex[c] : 1);
+					// FO4 soft light at black squares its input. Blend at half strength.
+					if (kind == "skinBlend")
+						color = .5f * (color + color * color);
+					expected[c] = color;
+				}
+				expected[3] = kind == "HAIR" ? base[1] : eye ? 1.f :
+				                                               params[0][2];
+				for (UINT c = 0; c < 4; ++c) {
+					if (!std::isfinite(actual[c]) || std::abs(actual[c] - expected[c]) > .0002f) {
+						std::printf("%s ColorPow %.2f, channel %u: expected %.6f, got %.6f\n", mode, power, c, expected[c], actual[c]);
+						matches = false;
+						break;
+					}
+				}
+				++samples;
+			}
+		}
+		context->PSSetShaderResources(5, 1, &empty);
+		context->PSSetShaderResources(9, 1, &empty);
+		if (!matches)
+			throw std::runtime_error("Deferred albedo, vertex colour or material alpha mismatch");
+	}
+
+	// Run the cinematic replacement, including the visor branch which is absent
+	// from the stock identity corpus. Use the opposite scene slot for OG.
+	void WorldFixture::CheckCinematic()
+	{
+		using cs::shader_test::Surface;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		passes.Triangle(shaderRoot);
+		constexpr UINT w = 256, h = 192;
+		std::vector<Pixel> pixels(w * h);
+		for (UINT i = 0; i < w * h; ++i)
+			pixels[i] = { (i % 8) / 8.0f, ((i / w) % 8) / 8.0f, 0.5f, 1.0f };
+		const D3D11_SUBRESOURCE_DATA data{ pixels.data(), w * sizeof(Pixel) };
+		Surface image(device.Get(), w, h, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, &data);
+		Surface result(device.Get(), w, h, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET);
+		constexpr Pixel original{ 0.2f, 0.3f, 0.4f, 1.0f };
+		const D3D11_SUBRESOURCE_DATA texel{ original.data(), sizeof(Pixel) };
+		Surface scene(device.Get(), 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, &texel);
+		std::array<Pixel, 6> params{};
+		params[1] = { 1, 1, 1, 0.02f };
+		params[2] = params[4] = { 1, 1, 1, 1 };
+		params[5] = { 0.2f, 0.4f, 0.6f, 0.25f };
+		passes.Constants(2, params);
+		Texture(2, { .5f, 0, 0, 0 });
+		D3D11_SAMPLER_DESC desc{};
+		desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+		desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		ComPtr<ID3D11SamplerState> sampler;
+		Check(device->CreateSamplerState(&desc, &sampler));
+		for (UINT slot = 0; slot < 4; ++slot)
+			context->PSSetSamplers(slot, 1, sampler.GetAddressOf());
+
+		for (const auto* runtime : { "OG", "NG", "AE" }) {
+			const bool og = std::string_view(runtime) == "OG";
+			const auto normal = passes.Pixel(shaderRoot, "FO4/Effects11/Tonemap.ps.hlsl", "main", { { runtime, "1" } });
+			const auto fade = passes.Pixel(shaderRoot, "FO4/Effects11/Tonemap.ps.hlsl", "main", { { runtime, "1" }, { "FADE", "1" } });
+			const auto run = [&](float visor, bool mask, bool fading, bool hdr, bool menu, bool preset = true) {
+				render::SharedDataCB shared{};
+				shared.Timer = 1.25f;
+				shared.HDRData = { hdr ? 1.f : 0.f, 200.f, 1000.f, menu ? 1.f : 0.f };
+				passes.Constants(render::kSharedDataSlot, shared);
+				render::FO4SharedDataCB settings{};
+				settings.PresetVisor = visor;
+				passes.Constants(render::kFO4SharedDataSlot, settings);
+				Texture(3, { 0, 0, 0, mask ? 4.f / 255 : 0.f });
+				auto* output = preset ? image.srv.Get() : nullptr;
+				context->PSSetShaderResources(render::kEffectOutputSlot.first, 1, &output);
+				passes.Draw(fading ? fade.Get() : normal.Get(), result, og ? nullptr : scene.srv.Get(), og ? scene.srv.Get() : nullptr);
+				auto values = result.Read<Pixel>(context.Get());
+				for (UINT i = 0; i < w * h; ++i) {
+					for (UINT channel = 0; channel < 3; ++channel) {
+						float expected = std::pow(pixels[i][channel], 2.2f);
+						if (hdr && !menu)
+							expected += 4 * std::pow(expected, 2.75f);
+						if (fading)
+							expected = std::lerp(expected, params[5][channel], params[5][3]);
+						const float actual = values[i][channel];
+						if (!std::isfinite(actual) || (mask && actual != original[channel]) ||
+							(preset && !mask && visor == 0 && std::abs(actual - expected) > .0002f))
+							throw std::runtime_error(std::string(runtime) + " cinematic conversion, mask or fade");
+					}
+				}
+				++samples;
+				return values;
+			};
+			const auto clean = run(0, false, false, false, false);
+			const auto wet = run(1, false, false, false, false);
+			run(1, true, true, true, false);
+			run(0, false, true, false, false);
+			run(0, false, false, true, false);
+			const auto restored = run(0, false, false, true, true);
+			const auto fallback = run(0, false, false, false, false, false);
+			if (clean == wet || clean != restored || clean == fallback || fallback != run(1, false, false, false, false, false))
+				throw std::runtime_error(std::string(runtime) + " visor isolation or missing effect fallback");
+		}
+	}
 
 	void WorldFixture::CheckContactShadow()
 	{
@@ -752,6 +922,7 @@ namespace
 		ID3D11UnorderedAccessView* outputs[]{ radiance.uav.Get(), frames.uav.Get() };
 		D3D11_SAMPLER_DESC desc{ D3D11_FILTER_MIN_MAG_MIP_POINT, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_CLAMP };
 		desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		desc.MaxLOD = D3D11_FLOAT32_MAX;
 		ComPtr<ID3D11SamplerState> point, linear;
 		Check(device->CreateSamplerState(&desc, &point));
 		desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
@@ -859,6 +1030,7 @@ namespace
 		ID3D11SamplerState* none[2]{};
 		context->CSSetShaderResources(0, 11, empty);
 		CheckGIBounds();  // Uses the same point and linear clamp samplers.
+		CheckGIHorizon();
 		context->CSSetSamplers(0, 2, none);
 		context->CSSetShader(nullptr, nullptr, 0);
 	}
@@ -1006,6 +1178,187 @@ namespace
 		run(1, "QUARTER_RES", 0, 2);
 		run(3, "THREE_QUARTER_RES", .25f, .25f);
 		run(4, nullptr, .25f, .25f);
+	}
+
+	void WorldFixture::CheckGIHorizon()
+	{
+		using cs::shader_test::Surface;
+		using DirectX::PackedVector::XMConvertFloatToHalf;
+		constexpr UINT pitch = 32, rows = 33, width = 16;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		const auto shader = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Preset.cs.hlsl", "main", { { "THREE_QUARTER_RES", "" } });
+
+		// Crop the projection to a 16 x 16 patch of a 2560 x 1440 view.
+		// One slice and one step isolate the two near taps on a road tilted by ten degrees.
+		cs::features::ssgi::Constants data{};
+		data.TexDim = { pitch, rows };
+		data.RcpTexDim = { 1.f / pitch, 1.f / rows };
+		data.FrameDim = { width, width };
+		data.RcpFrameDim = { 1.f / width, 1.f / width };
+		data.NDCToViewMul = { 1.678199f * width / 2560, -.943987f * width / 1440, 0, 0 };
+		data.NDCToViewAdd = { 1.678199f * (592.f / 2560 - .5f), -.943987f * (680.f / 1440 - .5f), 0, 0 };
+		data.DepthFadeRange = { 1024, 2048 };
+		data.NumSlices = data.NumSteps = 1;
+		data.EffectRadius = 128;
+		data.AORadius = 1;
+		data.Thickness = 32;
+		passes.Constants(1, data);
+		passes.Constants(render::kSharedDataSlot, render::SharedDataCB{});
+		cs::features::ssgi::ConsumerCB consumer{};
+		consumer.ComplexAO = consumer.SourceMip = 1;
+
+		const auto field = [&](std::uint8_t x, std::uint8_t y) {
+			const std::vector<std::array<std::uint8_t, 2>> values(pitch * rows, { x, y });
+			const D3D11_SUBRESOURCE_DATA initial{ values.data(), pitch * 2 };
+			return Surface(device.Get(), pitch, rows, DXGI_FORMAT_R8G8_UNORM, 0, &initial);
+		};
+		// Depth and packed normals use two bytes per texel, radiance uses four.
+		const auto pyramid = [&](DXGI_FORMAT format, const void* high, const void* low, UINT size = 2, const void* quarter = nullptr) {
+			const D3D11_SUBRESOURCE_DATA levels[]{ { high, pitch * size }, { low, pitch / 2 * size }, { quarter, pitch / 4 * size } };
+			const D3D11_TEXTURE2D_DESC desc{ pitch, rows, quarter ? 3u : 2u, 1, format, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE };
+			ComPtr<ID3D11Texture2D> texture;
+			ComPtr<ID3D11ShaderResourceView> view;
+			Check(device->CreateTexture2D(&desc, levels, &texture));
+			Check(device->CreateShaderResourceView(texture.Get(), nullptr, &view));
+			return view;
+		};
+		using PackedNormal = std::array<std::uint8_t, 2>;
+		const std::vector<PackedNormal> fine(pitch * rows, { 128, 19 });
+		std::vector<PackedNormal> coarse(pitch / 2 * (rows / 2), { 128, 19 });
+		std::fill_n(coarse.begin() + 2 * (pitch / 2), pitch / 2, PackedNormal{ 128, 236 });
+		const auto normal = pyramid(DXGI_FORMAT_R8G8_UNORM, fine.data(), coarse.data());
+		Surface ao(device.Get(), pitch, rows, DXGI_FORMAT_R16_UNORM, D3D11_BIND_UNORDERED_ACCESS);
+		Surface luma(device.Get(), pitch, rows, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+		Surface chroma(device.Get(), pitch, rows, DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+		Surface previousGeo(device.Get(), pitch, rows, DXGI_FORMAT_R11G11B10_FLOAT, D3D11_BIND_UNORDERED_ACCESS);
+		const auto dispatch = [&](ID3D11ComputeShader* kernel, ID3D11ShaderResourceView* z, ID3D11ShaderResourceView* surface,
+								  ID3D11ShaderResourceView* pattern, ID3D11ShaderResourceView* light) {
+			passes.Constants(render::kSsgiConsumerSlot.first, consumer);
+			ID3D11ShaderResourceView* inputs[]{ z, nullptr, light, pattern, nullptr, nullptr, nullptr, nullptr, surface };
+			ID3D11UnorderedAccessView* outputs[]{ ao.uav.Get(), luma.uav.Get(), chroma.uav.Get(), nullptr, previousGeo.uav.Get() };
+			context->CSSetShaderResources(0, 9, inputs);
+			context->CSSetUnorderedAccessViews(0, 5, outputs, nullptr);
+			context->CSSetShader(kernel, nullptr, 0);
+			context->Dispatch(2, 2, 1);
+			ID3D11ShaderResourceView* empty[9]{};
+			ID3D11UnorderedAccessView* release[5]{};
+			context->CSSetShaderResources(0, 9, empty);
+			context->CSSetUnorderedAccessViews(0, 5, release, nullptr);
+		};
+		const auto probe = [&](const char* name, UINT y, float above, float centre, float below, UINT sectors, std::uint8_t direction = 6, std::uint8_t jitter = 3) {
+			const auto noise = field(direction, jitter);
+			std::vector<std::uint16_t> depth(pitch * rows), half(pitch / 2 * (rows / 2)), quarter(pitch / 4 * (rows / 4));
+			const UINT row = (2 * y + 1) * 2 / 3;
+			depth[row * pitch + 8] = XMConvertFloatToHalf(848);
+			const UINT step = 1u << consumer.SourceMip;
+			auto& mip = step == 2 ? half : quarter;
+			auto dst = mip.begin() + (row / step - 1) * (pitch / step);
+			for (float value : { above, centre, below })
+				dst = std::fill_n(dst, pitch / step, XMConvertFloatToHalf(value));
+			const auto view = pyramid(DXGI_FORMAT_R16_FLOAT, depth.data(), half.data(), 2, step == 4 ? quarter.data() : nullptr);
+			dispatch(shader.Get(), view.Get(), normal.Get(), noise.srv.Get(), nullptr);
+			const auto value = ao.Read<std::uint16_t>(context.Get())[y * pitch + 6];
+			// Distance weights take less than one sector off the two near hits.
+			const float covered = value * (32.f / 65535.f);
+			if (sectors == 0 ? value != 0 : covered <= sectors - 1.f || covered > sectors)
+				throw std::runtime_error(std::string("Preset AO ") + name + " sectors " + std::to_string(covered));
+			++samples;
+		};
+		// The right ray crosses row 8.54. Its true depth is 847.8. The nearest
+		// mip centre reads 846 and wrongly blocks eleven of thirty-two sectors.
+		probe("sloped surface", 6, 853.5f, 846, 839, 0);
+		probe("silhouette", 6, 1500, 846, 839, 16);
+		probe("cropped edge", 11, 848, 848, 780, 0);
+		probe("foreground bleed", 6, 748, 848, 848, 0);
+		probe("background bleed", 6, 946, 846, 839, 16);
+		// At y=8.03 the generated depth cell starts at 8 even on a 33-row
+		// allocation. Multiplying the UV by the truncated mip height selects row 3.
+		probe("odd height", 6, 1500, 846, 846, 26, 30);
+		// At mip 2 the same plane has neighbours at y=6 and y=10.
+		// Using the nearest depth of 842.5 would block fifteen sectors.
+		consumer.SourceMip = 2;
+		probe("coarse slope", 6, 857, 842.5f, 829, 0);
+		probe("coarse step", 6, 1500, 846, 846, 26, 30);
+		consumer.SourceMip = 1;
+		data.Thickness = 0;
+		passes.Constants(1, data);
+		probe("zero thickness", 6, 1500, 846, 839, 0);
+		data.Thickness = 32;
+		passes.Constants(1, data);
+		consumer.RejectSelf = 1;
+		probe("receiver rejection", 6, 1500, 846, 839, 0);
+		// The same y=8.03 ray occupies row 3 of the reduced normal mip.
+		// Row 2 faces the other way and must not count as a crossing wall.
+		probe("odd normal", 6, 1500, 846, 846, 0, 30);
+		probe("crossing wall", 6, 846, 1500, 1500, 27, 38);
+
+		// At the same odd edge the radiance and normal pyramids also
+		// start at working resolution. Put a single emitter on row 3.
+		using DirectX::PackedVector::XMFLOAT3PK;
+		const auto indirect = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Preset.cs.hlsl", "main", { { "THREE_QUARTER_RES", "" }, { "GI", "" } });
+		const auto noise = field(30, 3);
+		data.GIRadius = 1;
+		passes.Constants(1, data);
+		const auto emitter = [&](UINT depthRow, UINT normalRow, UINT lightRow, bool visible) {
+			std::vector<std::uint16_t> depth(pitch * rows);
+			depth[8 * pitch + 8] = XMConvertFloatToHalf(848);
+			constexpr UINT stride = pitch / 2, cells = stride * (rows / 2);
+			std::vector<std::uint16_t> mip(cells, XMConvertFloatToHalf(1500));
+			std::fill_n(mip.begin() + depthRow * stride, stride, XMConvertFloatToHalf(846));
+			std::vector<PackedNormal> direction(cells, { 128, 19 });
+			std::fill_n(direction.begin() + normalRow * stride, stride, PackedNormal{ 128, 236 });
+			std::vector<XMFLOAT3PK> black(pitch * rows, XMFLOAT3PK(0, 0, 0)), color(cells, XMFLOAT3PK(0, 0, 0));
+			std::fill_n(color.begin() + lightRow * stride, stride, XMFLOAT3PK(1, 1, 1));
+			const auto depths = pyramid(DXGI_FORMAT_R16_FLOAT, depth.data(), mip.data());
+			const auto normals = pyramid(DXGI_FORMAT_R8G8_UNORM, fine.data(), direction.data());
+			const auto lights = pyramid(DXGI_FORMAT_R11G11B10_FLOAT, black.data(), color.data(), 4);
+			dispatch(indirect.Get(), depths.Get(), normals.Get(), noise.srv.Get(), lights.Get());
+			const auto y = luma.Read<std::array<std::uint16_t, 4>>(context.Get())[6 * pitch + 6][0];
+			const float value = DirectX::PackedVector::XMConvertHalfToFloat(y);
+			if (!std::isfinite(value) || (visible ? value <= 0.f : value != 0.f))
+				throw std::runtime_error("Preset GI odd edge " + std::to_string(depthRow) + "/" + std::to_string(normalRow) + "/" +
+										 std::to_string(lightRow) + " luma " + std::to_string(value));
+			++samples;
+		};
+		emitter(4, 3, 3, true);
+		emitter(3, 3, 3, false);
+		emitter(4, 2, 3, false);
+		emitter(4, 3, 2, false);
+
+		// A longer ray leaves the fine end of the search and hits y=8.13.
+		// The truncated hardware mip sees 1500 instead of the occluder at 840.
+		consumer.RejectSelf = 0;
+		data.FrameDim.x = pitch;
+		data.RcpFrameDim.x = 1.f / pitch;
+		data.NDCToViewMul.x = 1.678199f * pitch / 2560;
+		passes.Constants(1, data);
+		probe("distant silhouette", 6, 1500, 840, 840, 3, 2, 75);
+
+		// The prefilters dispatch whole working pixels. An odd crop can end
+		// halfway through the next cell even with a 16-aligned allocation.
+		constexpr UINT size = 80;
+		data.TexDim = { size, size };
+		data.RcpTexDim = { 1.f / size, 1.f / size };
+		const auto edge = [&](const char* mode, UINT divisor) {
+			const auto kernel = passes.Compute(shaderRoot, std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "PresetGrid.hlsl", "ProbeEdge", { { mode, "" } });
+			for (UINT extent : { 64u, 65u, 67u }) {
+				data.FrameDim = { float(extent), float(extent) };
+				passes.Constants(1, data);
+				const UINT last = extent / divisor - 1;
+				std::vector<XMFLOAT3PK> cells(size * size, XMFLOAT3PK(8, 8, 8));
+				cells[last * size + last] = XMFLOAT3PK(1, 1, 1);
+				const D3D11_SUBRESOURCE_DATA initial{ cells.data(), size * sizeof(XMFLOAT3PK) };
+				Surface lights(device.Get(), size, size, DXGI_FORMAT_R11G11B10_FLOAT, 0, &initial);
+				dispatch(kernel.Get(), nullptr, nullptr, nullptr, lights.srv.Get());
+				const auto result = luma.Read<std::array<std::uint16_t, 4>>(context.Get()).front()[0];
+				if (result != XMConvertFloatToHalf(1))
+					throw std::runtime_error(std::string("Preset GI sampled outside ") + mode + " crop " + std::to_string(extent) +
+											 " with luma " + std::to_string(DirectX::PackedVector::XMConvertHalfToFloat(result)));
+				++samples;
+			}
+		};
+		edge("HALF_RES", 2);
+		edge("QUARTER_RES", 4);
 	}
 
 	void CheckLighting(WorldFixture& test)
@@ -1492,6 +1845,8 @@ try {
 	test.CheckGIPyramid(2, "HALF_RES");
 	test.CheckGIPyramid(1, "QUARTER_RES");
 	test.CheckGIHistory();
+	test.CheckCinematic();
+	test.CheckAlbedo();
 	CheckBorders(root);
 	CheckRays(root);
 	std::printf("World shader WARP checks passed (%d samples)\n", test.samples);
