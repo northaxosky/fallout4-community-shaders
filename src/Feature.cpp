@@ -729,6 +729,13 @@ namespace cs
 		});
 	}
 
+	void FeatureManager::OnBeforeSaveOrLoadAll()
+	{
+		DispatchRuntimeCallbacks(*this, "OnBeforeSaveOrLoad", [](Feature& a_feature) {
+			a_feature.OnBeforeSaveOrLoad();
+		});
+	}
+
 	void FeatureManager::OnPostPostLoadAll()
 	{
 		DispatchRuntimeCallbacks(*this, "OnPostPostLoad", [](Feature& a_feature) {

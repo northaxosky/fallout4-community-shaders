@@ -27,7 +27,6 @@ namespace cs::settings
 		using Entries = std::map<std::string, std::shared_ptr<const Values>, std::less<>>;
 		using Accepts = std::function<bool(std::string_view a_key, const FieldView& a_field)>;
 
-		// a_section names the path, the fields, the key check and the merge rule.
 		// a_accepts narrows the fields by entry key; empty allows all.
 		void Bind(Section a_section, Accepts a_accepts = {});
 		const Section& Describe() const noexcept { return _section; }
@@ -52,8 +51,7 @@ namespace cs::settings
 		// Every entry, as a preset holds the section.
 		toml::table Snapshot() const;
 
-		// Applies live; a null entry removes the player's.
-		// With merged fields, one missing from a_entry returns to the presets.
+		// Live. Null, or a merged row left out, returns to the presets' value.
 		bool Set(std::string_view a_key, const toml::table* a_entry, std::string& a_error);
 		feature_config::WriteResult Save() const;
 

@@ -217,8 +217,7 @@ namespace cs::feature_config
 			return section && section->mergeRows;
 		}
 
-		// a_visit(feature, table in a_first, key, equal).
-		// An entry is one key, unless its section merges rows.
+		// a_visit(feature, table in a_first, key, equal); by row if rows merge.
 		template <class Table, class Visit>
 		void ForEachShared(const settings::Registry& a_registry, Table& a_first, const toml::table& a_second, Visit&& a_visit)
 		{

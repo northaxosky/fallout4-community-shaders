@@ -7,7 +7,6 @@
 #include "Utils/UI.h"
 #include "World/EditorIDs.h"
 #include "World/FormKey.h"
-#include "WorldView.h"
 
 #include <DearModdingUI/UI.h>
 #include <DearModdingUI/UI/Colors.h>
@@ -80,7 +79,7 @@ namespace cs::features::light_limit_fix
 		ui::EditSetting({ "llf-editor-hide-isl", { .label = "Hide Inverse Square Lights", .help = "Turns off every light with inverse square falloff until you quit or switch this off." } }, _view.hideInverseSquare, false);
 	}
 
-	void LightEditor::DrawMarkers(const cs_editor::WorldView& a_view, const std::vector<TrackedLight>& a_lights)
+	void LightEditor::DrawMarkers(const host::WorldView& a_view, const std::vector<TrackedLight>& a_lights)
 	{
 		const auto list = dmui::ui::BackgroundDrawList();
 		const float radius = dmui::ui::GetFontSize() * 0.3f;
@@ -296,13 +295,12 @@ namespace cs::features::light_limit_fix
 			[this, label = "Light " + name] { return _edits.Commit(label); });
 	}
 
-	void LightEditor::Draw()
+	void LightEditor::Draw(const std::optional<host::WorldView>& a_view)
 	{
-		const auto view = cs_editor::GetWorldView();
 		_view.blinking = nullptr;
 		const auto lights = GetTrackedLights();
-		if (view && _showMarkers)
-			DrawMarkers(*view, lights);
+		if (a_view && _showMarkers)
+			DrawMarkers(*a_view, lights);
 		if (const ui::Section section{ "llf-editor-table", "Loaded Lights" }; section) {
 			if (lights.empty())
 				dmui::ui::TextDisabled("No light is loaded. Load a game first.");
@@ -311,7 +309,7 @@ namespace cs::features::light_limit_fix
 		}
 		DrawSelection(lights);
 		if (const ui::Section section{ "llf-editor-view", "View" }; section)
-			DrawView(view.has_value());
+			DrawView(a_view.has_value());
 		SetLightView(_view);
 	}
 

@@ -1,16 +1,13 @@
 #pragma once
 
+#include "Host/WorldView.h"
 #include "LightAccess.h"
 #include "LightEdits.h"
 #include "Menu/EditSession.h"
 
+#include <optional>
 #include <string>
 #include <vector>
-
-namespace cs::features::cs_editor
-{
-	struct WorldView;
-}
 
 namespace cs::features::light_limit_fix
 {
@@ -21,7 +18,7 @@ namespace cs::features::light_limit_fix
 		explicit LightEditor(LightEdits& a_edits) :
 			_edits(a_edits) {}
 
-		void Draw();
+		void Draw(const std::optional<host::WorldView>& a_view);
 		// Once per frame after the page.
 		void SaveUndrawn() { _session.SaveUndrawn(); }
 
@@ -37,7 +34,7 @@ namespace cs::features::light_limit_fix
 
 		void DrawView(bool a_inWindow);
 		// Marks every light over the game; a click picks the nearest mark.
-		void DrawMarkers(const cs_editor::WorldView& a_view, const std::vector<TrackedLight>& a_lights);
+		void DrawMarkers(const host::WorldView& a_view, const std::vector<TrackedLight>& a_lights);
 		void DrawTable(const std::vector<TrackedLight>& a_lights);
 		void DrawSelection(const std::vector<TrackedLight>& a_lights);
 		void DrawSelected(const TrackedLight& a_light);

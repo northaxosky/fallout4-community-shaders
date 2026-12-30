@@ -27,7 +27,6 @@ namespace cs::features::cs_editor
 		std::function<dmui::ui::Vec4(const RE::TESForm&)> color{};
 	};
 
-	// A dropdown with a search by editor ID and form ID. Holds the record picked
-	// this frame, null for none.
+	// Searches editor and form IDs. Holds the pick of this frame, null for none.
 	std::optional<RE::TESForm*> PickRecord(const char* a_label, const RE::TESForm* a_current, const RecordChoices& a_choices);
 }

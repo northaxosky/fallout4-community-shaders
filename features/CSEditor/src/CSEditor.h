@@ -11,12 +11,6 @@
 
 namespace cs::features
 {
-	namespace cs_editor
-	{
-		// Any thread. True while the CS Editor page or window is drawn.
-		bool IsOpen() noexcept;
-	}
-
 	// Upstream CS Editor's weather picker, time and override tools.
 	class CSEditor final : public Feature
 	{
@@ -37,8 +31,8 @@ namespace cs::features
 		bool IsOverlayActive() const override;
 		const host::FeatureWindow* GetWindow() override;
 		void OnRuntimeQuarantined(std::string_view, std::string_view) noexcept override { _window.Close(); }
-		// Main thread, before the game saves or loads.
-		void OnBeforeSaveOrLoad() { _window.LeaveCamera(); }
+		std::span<const host::FeatureHotkey> GetHotkeys() override;
+		void OnBeforeSaveOrLoad() override { _window.LeaveCamera(); }
 
 		const cs_editor::Settings& GetSettings() const { return _live.Get(); }
 

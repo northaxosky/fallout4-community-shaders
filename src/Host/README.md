@@ -23,8 +23,8 @@ descriptors before any page that references their stable IDs:
   `Feature::GetWindow()` (`FeatureWindow.h`): the Performance Overlay and the CS Editor window;
 - the Undo, Redo and Clear Shader Cache actions;
 - frame and page-activity observers;
-- the custom shaders toggle and contextual Performance Overlay, Weather Window,
-  RenderDoc, and log-dump hotkeys;
+- each `Feature::GetHotkeys()` entry, such as the Weather Window toggle;
+- the custom shaders toggle and contextual Performance Overlay, RenderDoc, and log-dump hotkeys;
 - the undo and redo hotkeys, enabled only while a Community Shaders page is open;
 - the block previous and block next shader hotkeys, enabled only while Advanced > Shader Blocking is
   on.

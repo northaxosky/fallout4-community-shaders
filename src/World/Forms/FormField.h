@@ -77,8 +77,7 @@ namespace cs::forms
 		std::ranges::move(a_rows, std::back_inserter(a_fields));
 	}
 
-	// Builds the rows of one record type. An access returns a reference to the
-	// value in a Form&; a color that also takes a time makes a row by time.
+	// An access returns the value in a Form&; one with a time makes a row by time.
 	template <class Form>
 	struct Rows
 	{

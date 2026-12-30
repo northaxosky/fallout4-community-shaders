@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Host/FeatureWindow.h"
+#include "Host/WorldView.h"
 
 #include <atomic>
 #include <functional>
@@ -17,6 +18,8 @@ namespace cs::features::cs_editor
 		host::FeatureWindow Describe(std::function<void()> a_draw);
 		// The window's own buttons, at the top of the page.
 		void DrawButtons();
+		// Null while the menu page draws.
+		std::optional<host::WorldView> GetWorldView() const;
 
 		void Close() noexcept { _state.store(State::kClosed); }
 		// Main thread, before a save or load; a save would keep the free camera.
@@ -36,6 +39,8 @@ namespace cs::features::cs_editor
 		void Update();
 
 		std::atomic<State> _state{ State::kClosed };
+		// Draw callback only.
+		bool _drawing = false;
 		// Main thread only.
 		bool _wasFlying = false;
 		bool _ownsCamera = false;

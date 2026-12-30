@@ -18,16 +18,13 @@
 #include <DearModdingUI/UI/Colors.h>
 
 #include <algorithm>
-#include <atomic>
+#include <array>
 #include <vector>
 
 namespace cs::features
 {
 	namespace
 	{
-		// The first engine frame that finds the page closed.
-		std::atomic<std::uint32_t> openUntil{ 0 };
-
 		struct Sky_UpdateWeather
 		{
 			static void thunk(RE::Sky* a_sky)
@@ -49,11 +46,6 @@ namespace cs::features
 			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", sky ? "Sky not in full mode" : "Sky not available");
 			return nullptr;
 		}
-	}
-
-	bool cs_editor::IsOpen() noexcept
-	{
-		return render::GetFrameState().engineFrame < openUntil.load(std::memory_order_relaxed);
 	}
 
 	CSEditor* CSEditor::GetSingleton()
@@ -110,14 +102,12 @@ namespace cs::features
 
 	void CSEditor::DrawSettings()
 	{
-		// The next frame still counts, until the page draws again.
-		openUntil.store(render::GetFrameState().engineFrame + 2, std::memory_order_relaxed);
 		_window.DrawButtons();
 		// FO4: another thread presents loading screens; edits need the main one.
 		const bool editable = !render::IsAnyMenuOpen({ render::TrackedMenu::kLoading });
 		if (const auto page = PickPage(); page.feature || page.records) {
 			if (editable && page.feature)
-				host::HostClient::Get().DrawFeatureEditor(*page.feature);
+				host::HostClient::Get().DrawFeatureEditor(*page.feature, _window.GetWorldView());
 			else if (editable)
 				_records.Draw(_edits);
 			return;
@@ -157,6 +147,15 @@ namespace cs::features
 	{
 		static const auto window = _window.Describe([this] { DrawSettings(); });
 		return &window;
+	}
+
+	std::span<const host::FeatureHotkey> CSEditor::GetHotkeys()
+	{
+		static const std::array hotkeys{
+			host::FeatureHotkey{ "Weather Window", "dearmodding.cs.cs-editor.weather-window.toggle", "Toggle Weather Window", "Shift+F10",
+				[this] { host::HostClient::PostSwitch(*this, "showWeatherWindow", !GetSettings().showWeatherWindow); } }
+		};
+		return hotkeys;
 	}
 
 	bool CSEditor::IsOverlayActive() const

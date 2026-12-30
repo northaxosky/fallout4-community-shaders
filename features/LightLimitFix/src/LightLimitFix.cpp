@@ -786,9 +786,9 @@ namespace cs::features
 			field(&Settings::localShadowFilterScale, { .label = "Shadow Filter Scale" });
 		}
 	}
-	void LightLimitFix::DrawEditor()
+	void LightLimitFix::DrawEditor(const std::optional<host::WorldView>& a_view)
 	{
-		g_editor.Draw();
+		g_editor.Draw(a_view);
 	}
 	std::string LightLimitFix::GetStartupNotice() const
 	{

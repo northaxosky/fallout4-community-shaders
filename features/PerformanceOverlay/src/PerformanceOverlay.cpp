@@ -565,11 +565,10 @@ namespace cs::features
 	const host::FeatureWindow* PerformanceOverlay::GetWindow()
 	{
 		static const host::FeatureWindow window{
-			.name = "Performance Overlay",
 			.pageId = "overlay",
 			.title = "Community Shaders Overlay",
-			.hotkey = { "dearmodding.cs.performance-overlay.toggle", "Toggle Performance Overlay", settings.toggleHotkey },
-			.toggle = [this] { host::HostClient::PostSwitch(*this, "ShowInOverlay", !settings.ShowInOverlay); },
+			.hotkey = { "Performance Overlay", "dearmodding.cs.performance-overlay.toggle", "Toggle Performance Overlay", settings.toggleHotkey,
+				[this] { host::HostClient::PostSwitch(*this, "ShowInOverlay", !settings.ShowInOverlay); } },
 			.shown = [this] { return settings.ShowInOverlay; },
 			.options = [this] { return WindowOptions(); },
 			.draw = [this] { DrawWindow(); }

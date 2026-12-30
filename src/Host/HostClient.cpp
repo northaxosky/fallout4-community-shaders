@@ -14,7 +14,6 @@
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
-#include "CSEditor.h"
 #include "PerformanceOverlay.h"
 #include "RenderDoc.h"
 
@@ -379,19 +378,17 @@ namespace cs::host
 
 	void HostClient::RegisterHotkeys()
 	{
-		for (const auto& channel : _windows) {
-			auto* feature = channel.feature;
-			const auto* window = channel.window;
-			const auto& hotkey = window->hotkey;
-			RegisterHotkey(window->name, hotkey.id, hotkey.displayName, hotkey.chord.c_str(), [this, feature, window](bool pressed) {
-					if (pressed && _registrationComplete.load(std::memory_order_acquire) && feature->IsHealthy())
-						window->toggle(); }, [feature] { return feature->IsHealthy(); }, hotkey.context);
+		const auto add = [this](Feature& a_feature, const FeatureHotkey& a_hotkey) {
+			RegisterHotkey(a_hotkey.name, a_hotkey.id, a_hotkey.displayName, a_hotkey.chord.c_str(), [this, &a_feature, &a_hotkey](bool pressed) {
+					if (pressed && _registrationComplete.load(std::memory_order_acquire) && a_feature.IsHealthy())
+						a_hotkey.press(); }, [&a_feature] { return a_feature.IsHealthy(); }, a_hotkey.context);
+		};
+		for (const auto& channel : _windows)
+			add(*channel.feature, channel.window->hotkey);
+		for (auto* feature : FeatureManager::Get().GetRegisteredFeatures()) {
+			for (const auto& hotkey : feature->GetHotkeys())
+				add(*feature, hotkey);
 		}
-
-		auto* editor = features::CSEditor::GetSingleton();
-		RegisterHotkey("Weather Window", "dearmodding.cs.cs-editor.weather-window.toggle", "Toggle Weather Window", "Shift+F10", [this, editor](bool pressed) {
-				if (pressed && _registrationComplete.load(std::memory_order_acquire) && editor->IsHealthy())
-					PostSwitch(*editor, "showWeatherWindow", !editor->GetSettings().showWeatherWindow); }, [editor] { return editor->IsHealthy(); });
 
 		RegisterHotkey("custom shaders", "dearmodding.cs.shaders.toggle", "Toggle Custom Shaders", "NumpadMultiply", [this](bool pressed) {
 				if (pressed && _registrationComplete.load(std::memory_order_acquire))
@@ -674,12 +671,12 @@ namespace cs::host
 		}
 	}
 
-	void HostClient::DrawFeatureEditor(Feature& a_feature)
+	void HostClient::DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view)
 	{
 		if (auto* previous = std::exchange(_editorFeature, &a_feature); previous && previous != &a_feature)
 			FlushEdits(*previous);
 		FeatureManager::Get().RunRuntimeCallback(a_feature, "DearModdingUI::DrawEditor", [&] {
-			DrawHostedControls(a_feature, [&] { a_feature.DrawEditor(); });
+			DrawHostedControls(a_feature, [&] { a_feature.DrawEditor(a_view); });
 		});
 	}
 
@@ -833,7 +830,7 @@ namespace cs::host
 		for (auto& channel : _windows) {
 			const auto& window = *channel.window;
 			const bool shown = channel.feature->IsHealthy() && window.shown() && !(window.wantsInput && menuOpen);
-			SyncOverlay(channel.overlay, window.name, shown, window.options());
+			SyncOverlay(channel.overlay, window.title.c_str(), shown, window.options());
 			if (!window.wantsInput || !channel.overlay.page)
 				continue;
 			if (std::exchange(channel.shown, shown) && !shown)
@@ -864,7 +861,7 @@ namespace cs::host
 		// Busy: another window holds the input, so ask again next frame.
 		if (!wanted || _client.LastResult() == DMUI_RESULT_BUSY)
 			return;
-		LogFailureOnce(std::format("{} input request", window.name), a_channel.focusFailure);
+		LogFailureOnce(std::format("{} input request", window.title), a_channel.focusFailure);
 		window.close();
 	}
 
@@ -1106,7 +1103,7 @@ namespace cs::host
 	{
 		for (const auto& channel : _windows) {
 			if (channel.feature == &a_feature && channel.overlay.page && !_client.ResetOverlay(channel.overlay.page->handle))
-				LogFailure(std::format("reset {} layout", channel.window->name));
+				LogFailure(std::format("reset {} layout", channel.window->title));
 		}
 	}
 

@@ -16,11 +16,9 @@ namespace cs::ui
 		using Preview = std::function<bool(std::string& a_error)>;
 		using Save = std::function<feature_config::WriteResult()>;
 
-		// Call for each control drawn; a_id names what it edits. a_save must not
-		// need the frame's state, because it can run on a later one.
+		// For each control drawn, by what it edits; a_save can run on a later frame.
 		void Update(const std::string& a_id, EditResult a_edit, const Preview& a_preview, Save a_save);
-		// Once per frame after the page: an edit whose control was not drawn is
-		// over, for example because its section or the menu closed.
+		// Once per frame after the page: an edit without a drawn control is over.
 		void SaveUndrawn();
 		// Shows why a change was not saved, if so.
 		static void Report(const feature_config::WriteResult& a_saved);

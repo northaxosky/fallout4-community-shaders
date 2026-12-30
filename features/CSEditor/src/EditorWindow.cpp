@@ -1,5 +1,4 @@
 #include "EditorWindow.h"
-#include "WorldView.h"
 
 #include "Menu/SettingWidgets.h"
 #include "Render/Engine.h"
@@ -9,7 +8,6 @@
 
 #include "RE/F/FreeCameraState.h"
 #include "RE/M/Main.h"
-#include "RE/N/NiCamera.h"
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/PlayerCharacter.h"
 
@@ -23,9 +21,6 @@ namespace cs::features::cs_editor
 {
 	namespace
 	{
-		// Draw callback only.
-		bool drawing = false;
-
 		dmui::ui::Vec2 ScreenSize()
 		{
 			const auto* graphics = engine::GetGraphicsState();
@@ -63,27 +58,13 @@ namespace cs::features::cs_editor
 		}
 	}
 
-	std::optional<dmui::ui::Vec2> WorldView::Project(const RE::NiPoint3& a_point) const
+	std::optional<host::WorldView> EditorWindow::GetWorldView() const
 	{
-		const auto* camera = RE::Main::WorldRootCamera();
-		if (!camera)
-			return std::nullopt;
-		// The engine divides by |w|, which mirrors points behind the camera.
-		const auto& row = camera->worldToCam[3];
-		float x = 0.0f, y = 0.0f, z = 0.0f;
-		if (row[0] * a_point.x + row[1] * a_point.y + row[2] * a_point.z + row[3] <= 0.0f ||
-			!camera->WorldPtToScreenPt3(a_point, x, y, z, 1e-5f))
-			return std::nullopt;
-		return dmui::ui::Vec2{ x * size.x, (1.0f - y) * size.y };
-	}
-
-	std::optional<WorldView> GetWorldView()
-	{
-		if (!drawing)
+		if (!_drawing)
 			return std::nullopt;
 		// Without the input, the pointer state holds no size.
 		const auto pointer = dmui::ui::GetPointerState();
-		WorldView view{ pointer.active ? pointer.viewport : ScreenSize(), std::nullopt };
+		host::WorldView view{ pointer.active ? pointer.viewport : ScreenSize(), std::nullopt };
 		if (pointer.pressed & DMUI_POINTER_BUTTON_LEFT)
 			view.click = pointer.position;
 		return view;
@@ -98,12 +79,10 @@ namespace cs::features::cs_editor
 	host::FeatureWindow EditorWindow::Describe(std::function<void()> a_draw)
 	{
 		return {
-			.name = "CS Editor window",
 			.pageId = "cs-editor-window",
 			.title = "CS Editor",
 			// Always: it must also act while the window has the input.
-			.hotkey = { "dearmodding.cs.cs-editor.window.toggle", "Toggle CS Editor Window", "Ctrl+F10", DMUI_HOTKEY_CONTEXT_ALWAYS },
-			.toggle = [this] { Toggle(); },
+			.hotkey = { "CS Editor window", "dearmodding.cs.cs-editor.window.toggle", "Toggle CS Editor Window", "Ctrl+F10", [this] { Toggle(); }, DMUI_HOTKEY_CONTEXT_ALWAYS },
 			.shown = [this] { return _state.load() != State::kClosed; },
 			.options = [] {
 				const auto screen = ScreenSize();
@@ -119,10 +98,10 @@ namespace cs::features::cs_editor
 					.borderVisible = 1u,
 					.allowArrangement = 1u
 				}; },
-			.draw = [draw = std::move(a_draw)] {
-				drawing = true;
+			.draw = [this, draw = std::move(a_draw)] {
+				_drawing = true;
 				draw();
-				drawing = false; },
+				_drawing = false; },
 			.wantsInput = [this] { return _state.load() == State::kEditing; },
 			.close = [this] { Close(); }
 		};
@@ -130,7 +109,7 @@ namespace cs::features::cs_editor
 
 	void EditorWindow::DrawButtons()
 	{
-		if (drawing) {
+		if (_drawing) {
 			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "Fly moves the camera with the game's controls while this window stays open. The hotkey of this window, Ctrl+F10 at first, returns the mouse. Closing the window returns the camera." } }, [&](const char* a_label) {
 				if (dmui::ui::Button(std::format("Fly{}", a_label).c_str()))
 					Fly();

@@ -45,7 +45,9 @@ namespace cs
 
 	namespace host
 	{
+		struct FeatureHotkey;
 		struct FeatureWindow;
+		struct WorldView;
 	}
 
 	namespace telemetry
@@ -106,6 +108,8 @@ namespace cs
 		virtual void Load() {}
 		virtual ActivationResult Activate();
 		virtual void OnDataLoaded() {}
+		// Main thread, before the game saves or loads.
+		virtual void OnBeforeSaveOrLoad() {}
 		virtual void Prepass() {}
 		virtual void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB&) {}
 		// Fills the b5 frame block the host built; the b6 and b8 writers cannot reach it.
@@ -160,7 +164,8 @@ namespace cs
 
 		// A page in the CS Editor; an empty title adds none.
 		virtual std::string_view GetEditorTitle() const { return {}; }
-		virtual void DrawEditor() {}
+		// a_view holds the game picture while a window draws the page.
+		virtual void DrawEditor(const std::optional<host::WorldView>&) {}
 
 		// Pinned values Remote Control can set; the Debug section draws them.
 		virtual std::span<FeatureDebugOverride> GetDebugOverrides() noexcept { return {}; }
@@ -191,6 +196,8 @@ namespace cs
 
 		// A window apart from the shared overlay; read once at registration.
 		virtual const host::FeatureWindow* GetWindow() { return nullptr; }
+		// Besides the window's own; read once at registration.
+		virtual std::span<const host::FeatureHotkey> GetHotkeys() { return {}; }
 
 		// Warning toast posted once when the host UI is ready; empty posts none.
 		virtual std::string GetStartupNotice() const { return {}; }
@@ -368,6 +375,7 @@ namespace cs
 		void PrepareAll();
 		void ActivateAll();
 		void OnDataLoadedAll();
+		void OnBeforeSaveOrLoadAll();
 		void OnPostPostLoadAll();
 		void PrepassAll();
 

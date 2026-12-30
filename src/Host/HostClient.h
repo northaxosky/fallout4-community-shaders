@@ -3,6 +3,7 @@
 #include "Host/FeatureWindow.h"
 #include "Host/HostPageCatalog.h"
 #include "Host/ShaderCompileOverlay.h"
+#include "Host/WorldView.h"
 #include "LogThrottle.h"
 
 #include <DearModdingUI/Client.h>
@@ -53,7 +54,7 @@ namespace cs::host
 		void ResetWindow(const Feature& a_feature) noexcept;
 		void SelectPage(HostPageKind a_kind) noexcept;
 		// Inside another feature's page; a failure stops a_feature alone.
-		void DrawFeatureEditor(Feature& a_feature);
+		void DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view);
 		// Saves one on/off setting; a_key must outlive the frame.
 		static void PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on);
 

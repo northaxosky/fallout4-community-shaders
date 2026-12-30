@@ -21,8 +21,7 @@ namespace cs::forms
 {
 	class FormRecord;
 
-	// Writes the saved record edits into the game's forms, and puts each value
-	// back when its edit goes. Works without the CS Editor. Main thread only.
+	// Main thread only. Keeps the saved edits in the game's forms.
 	class FormEdits
 	{
 	public:
@@ -36,8 +35,7 @@ namespace cs::forms
 		// Any thread: writes every edit again at the next frame boundary.
 		void Reapply() noexcept { _reapply.store(true, std::memory_order_release); }
 
-		// Null for another type, a form that no plugin holds or one without values.
-		// Never store it.
+		// Null for a form without a plugin or values. Never store it.
 		std::optional<FormRecord> Open(const FormType& a_type, RE::TESForm& a_form);
 		// Saves what FormRecord::Preview changed as one undo step.
 		feature_config::WriteResult Commit(const FormType& a_type);
