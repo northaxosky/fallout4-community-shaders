@@ -21,6 +21,7 @@
 #	include "FO4/HairFilmConsumer.hlsli"
 #	include "FO4/HairSpecularConsumer.hlsli"
 #	include "FO4/LocalContactConsumer.hlsli"
+#	include "FO4/GrassLightingConsumer.hlsli"
 #	ifdef LIGHT_LIMIT_FIX
 #		include "FO4/LightLimitFixConsumer.hlsli"
 StructuredBuffer<LightLimitFix::Light> LightLimitFixLights : register(t8);
@@ -306,6 +307,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 
 		FO4_TRUE_PBR_PREPARE(pbr, normalView, viewDirection);
 		FO4_LOCAL_CONTACT_DECODE(contact, FO4_LOCAL_CONTACT_ANY_LIGHT, float2(pixel), depth, positionView.z, materialStored.w);
+		FO4_GRASS_CLUMP_DECODE(clump, float2(pixel), materialStored.w);
 		[loop] for (uint i = 0; i < lightCount; ++i)
 		{
 			TiledLight light = Lights[TileLists[tileIndex].Indices[i]];
@@ -339,6 +341,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 				[branch] if (!litFromBehind && normalDotLight <= 0.0) continue;
 #	endif
 				FO4_LOCAL_CONTACT_FACE(contact, lightData.lightFlags, lightDirection);
+				FO4_GRASS_CLUMP_SCALE(clump, lightDirection, light.Color);
 				float normalDotLightPositive = max(normalDotLight, 0.0);
 				float3 normalDotLightSaturated =
 					min(normalDotLightPositive.xxx, 1.0.xxx);
@@ -540,6 +543,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 				FO4_HAIR_FILM_LIGHT(hairFilm, FO4_HAIR_NATIVE_LOBES(hair), diffuse, specular, positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
 			} else {
 				specular = 0.0;
+				FO4_GRASS_CLUMP_SCALE(clump, toLight * rsqrt(distanceSquared), diffuse);
 				FO4_TRUE_PBR_OVERRIDE(pbr, diffuse, diffuse * pbr.material.BaseColor);
 			}
 

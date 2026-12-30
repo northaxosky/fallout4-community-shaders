@@ -11,7 +11,7 @@ namespace FO4GBufferViews
 	// Prepass MRT2: x reflection mask, y envmap slot, w rain scale or hair film.
 	Texture2D<float4> Environment : register(t43);
 
-	// Prepass aux: R parallax shadow, B material AO.
+	// Prepass aux: R parallax shadow, B material AO, A grass clump or PBR data.
 	Texture2D<float4> Aux : register(t66);
 	Texture2D<float4> F0 : register(t67);
 

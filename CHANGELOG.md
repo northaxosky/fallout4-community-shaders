@@ -119,7 +119,7 @@
 - Dynamic Cubemaps: reflections no longer pick up points floating between foreground and background at object edges.
 - Screen Space GI: with experimental HQ specular on, diffuse indirect lighting is no longer lost.
 - Screen Space GI: experimental HQ specular brightness changed; it no longer applies the surface's reflectance twice.
-- Grass Lighting: new feature ported from Skyrim CS. Grass darkens toward its roots (Canopy Occlusion), and each patch takes light as a rounded clump (Clump Shading). Brightness darkens vanilla grass that looks too bright.
+- Grass Lighting: new feature ported from Skyrim CS. Grass darkens toward its roots (Canopy Occlusion), and each patch takes light as a rounded clump, darker on the side facing away from the sun or a lamp (Clump Shading). Brightness darkens vanilla grass that looks too bright.
 
 ## 0.6.0
 

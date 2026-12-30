@@ -141,7 +141,7 @@ namespace cs::render
 	inline constexpr SlotBlock kWaterCausticsSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 14, { "SampColorSampler" } };
 
 	// Pixel and compute, host-owned.
-	// Prepass aux: R parallax shadow, G human skin, B material AO.
+	// Prepass aux: R parallax shadow, G human skin, B material AO, A grass clump.
 	inline constexpr SlotBlock kPrepassAuxSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 66, { "Aux" } };
 	// MRT0, MRT1, MRT3 (gloss, class), MRT4; contiguous for one bind.
 	inline constexpr SlotBlock kGBufferViewSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 69,

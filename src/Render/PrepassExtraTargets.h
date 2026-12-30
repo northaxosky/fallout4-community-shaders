@@ -64,6 +64,7 @@ namespace cs::engine
 		kParallaxShadow,  // R, neutral 1
 		kHumanSkin,       // G, neutral 0
 		kMaterialAO,      // B, written as 1 until a material source claims it
+		kGrassClump,      // A of vanilla grass, neutral 0; PBR lobes own theirs
 		kCount
 	};
 

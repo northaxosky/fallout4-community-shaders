@@ -164,8 +164,8 @@
 #		define FO4_PREPASS_VERTEX_AO 1
 #	endif
 
-// FO4: one shared target; R parallax shadow, G human skin, B material AO.
-#	if defined(EXTENDED_MATERIALS) || defined(SUBSURFACE_SCATTERING) || defined(FO4_TRUE_PBR)
+// FO4: shared target; R parallax shadow, G human skin, B AO, A grass clump.
+#	if defined(EXTENDED_MATERIALS) || defined(SUBSURFACE_SCATTERING) || defined(FO4_TRUE_PBR) || defined(GRASS_LIGHTING)
 #		define FO4_PREPASS_AUX
 #	endif
 
@@ -236,6 +236,8 @@
 #		endif
 #	endif
 #	if defined(GRASS_LIGHTING) && GRASS
+#		include "Common/Random.hlsli"
+#		include "FO4/GrassLightingConsumer.hlsli"
 #		include "GrassLighting/GrassLighting.hlsli"
 #	endif
 #	include "FO4/WetnessEffectsConsumer.hlsli"
@@ -1687,6 +1689,7 @@ struct PS_OUTPUT
 		const float canopyHeight = asfloat(PrepassFeatureLane.z);
 		const float canopyVisibility = GrassLighting::GetCanopyVisibility(canopyHeight > 0.0 ? saturate(input.canopyPosition.w / canopyHeight) : 1.0);
 		const float3 clumpNormal = normalize(input.canopyPosition.xyz + input.canopyUp * max(0.5 * abs(canopyHeight), 0.5));
+		float clumpCode = 0.0;
 #		if defined(FO4_TRUE_PBR_BRANCH)
 		// RunGrass.hlsl:678: authored sphere normals take no clump shading.
 		[branch] if (!pbrSphereNormals)
@@ -1696,6 +1699,7 @@ struct PS_OUTPUT
 			axisX = clumpAxes.x;
 			axisY = clumpAxes.y;
 			axisZ = clumpAxes.z;
+			clumpCode = FO4GrassLighting::EncodeClump(mul((float3x3)ViewToWorld, clumpNormal), Random::InterleavedGradientNoise(input.position.xy, SharedData::FrameCount));
 		}
 #	endif
 #	if defined(FO4_WETNESS)
@@ -2234,6 +2238,9 @@ struct PS_OUTPUT
 		const float auxCoverage = 0.0;
 #		endif
 		output.aux = float4(auxParallaxShadow, auxHumanSkin, 1, auxCoverage);
+#		if defined(GRASS_LIGHTING) && GRASS && !BLEND
+		output.aux.w = clumpCode;
+#		endif
 #	endif
 #	if defined(FO4_TRUE_PBR)
 		output.f0 = float4(0.04, 0.04, 0.04, auxCoverage);
@@ -2401,6 +2408,8 @@ struct PS_OUTPUT
 				TruePBRFeatureBytes::Samples features = TruePBRFeatures::Sample(pbrRow, PrepassFeatureLane.w, featureUv, pbrCoatSample, featureVertexColor, dryBaseColor, surface.roughness);
 #			if defined(GRASS_LIGHTING) && GRASS
 				features.features0.xyz *= TransferFunctions::LinearToGamma22(canopyVisibility.xxx);
+				// Grass reads no fuzz roughness map, so its byte is free.
+				features.features1.z = 1.0 - clumpCode;
 #			endif
 				[branch] if (TruePBRDebug::IsFeatureView())
 					TruePBRDebug::ApplyFeatures(features.features0.xyz, features.features1.xyz, output.albedo.xyz, output.specTint.xyz);

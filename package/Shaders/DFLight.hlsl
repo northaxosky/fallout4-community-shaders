@@ -20,6 +20,7 @@
 #include "FO4/TruePBRConsumer.hlsli"
 #include "FO4/WetnessEffectsConsumer.hlsli"
 
+#include "FO4/GrassLightingConsumer.hlsli"
 #include "FO4/LightLimitFixRaster.hlsli"
 #include "FO4/LocalContactConsumer.hlsli"
 #if defined(VANILLA_PBR)
@@ -577,6 +578,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float roughness01 = 1.0 - matSample.x;
 	FO4_HAIR_DECODE(hair, input.position.xy, matStored);
 	FO4_HAIR_FILM_DECODE(hairFilm, input.position.xy, matStored.w, normalView);
+	FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 	FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 	FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
 #	endif
@@ -1094,6 +1096,7 @@ diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm + diffuseAc
 		FO4_HAIR_FILM_LIGHT(hairFilm, FO4_HAIR_NATIVE_LOBES(hair), diffuseAccum, brdfSpecular, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
 #	else
 
+	FO4_GRASS_CLUMP_RASTER(input.position.xy, FO4_GRASS_CLUMP_CLASS(input.position.xy), lightDir);
 	float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz);
 	FO4_TRUE_PBR_TINT(input.position.xy, diffuseAccum);
 	float3 brdfSpecular = float3(0, 0, 0);
@@ -1306,6 +1309,7 @@ float2 goboUV = float2(omniUV.x,
 
 		FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, positionView.z, FO4_LOCAL_CONTACT_NO_CLASS);
 		FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
+		FO4_GRASS_CLUMP_RASTER(input.position.xy, FO4_GRASS_CLUMP_CLASS(input.position.xy), delta / distance);
 		output.diffuse = float4(FO4LocalLightColor(LightColor_row0.xyz), 0.0);
 		FO4_TRUE_PBR_TINT(input.position.xy, output.diffuse.xyz);
 		output.diffuse *= attenuation;
@@ -1724,6 +1728,7 @@ float2 goboUV = float2(omniUV.x,
 		FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 		FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
 		FO4_HAIR_DETAILED_SHADOW(hairShadow, shadow);
+		FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 		FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -2547,6 +2552,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 			FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
 			FO4_HAIR_DETAILED_SHADOW(hairShadow, shadow);
+			FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -3574,6 +3580,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 			FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
 			FO4_HAIR_DETAILED_SHADOW(hairShadow, shadow);
+			FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -4132,6 +4139,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample, normalView, posView);
 			FO4_HAIR_DECODE(hair, input.position.xy, matStored);
 			FO4_HAIR_FILM_DECODE(hairFilm, input.position.xy, matStored.w, normalView);
+			FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 			FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 			FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
 			FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
@@ -5298,6 +5306,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
 			FO4_HAIR_DECODE(hair, input.position.xy, matStored);
 			FO4_HAIR_FILM_DECODE(hairFilm, input.position.xy, matStored.w, normalView);
+			FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 			FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 			FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
 			FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
