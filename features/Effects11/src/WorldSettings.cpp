@@ -6,6 +6,7 @@
 
 #include "RE/B/BSTriShape.h"
 #include "RE/M/Moon.h"
+#include "RE/N/NVGodrays.h"
 #include "RE/S/Sky.h"
 #include "RE/S/Sun.h"
 #include "RE/T/TESWeather.h"
@@ -265,6 +266,27 @@ RE::NiColor WorldSettings::ColorGrade::Apply(const RE::NiColor& a_color, float a
 	const auto color = Desaturate({ power(a_color.r), power(a_color.g), power(a_color.b) }, desaturation);
 	const auto channel = [&](float v, float tint) { return std::lerp(v, 1.0f, filterAmount) * tint * intensity / a_scale; };
 	return { channel(color.r, filter.x), channel(color.g, filter.y), channel(color.b, filter.z) };
+}
+
+void WorldSettings::ApplyGodrays(RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_post) const noexcept
+{
+	if (!enableEffect || originalObjects)
+		return;
+	if (!interior || godrayIntensity > 0.0f)
+		a_post.intensity *= godrayIntensity;
+	if (!filterGodrays || interior)
+		return;
+	// FO4 applies the ray tint to all three atmospheric scattering coefficients.
+	const auto& data = perFrame;
+	const auto& tint = data.VolumetricRaysColorFilter;
+	const auto filter = [&](RE::NiPoint3& v) {
+		const float mean = (v.x + v.y + v.z) / 3.0f;
+		const auto channel = [&](float c, float t) { return std::max(0.0f, std::lerp(c, mean, data.VolumetricRaysDesaturation) * t); };
+		v = { channel(v.x, tint[0]), channel(v.y, tint[1]), channel(v.z, tint[2]) };
+	};
+	filter(a_medium.airScatter);
+	filter(a_medium.forwardScatter);
+	filter(a_medium.backScatter);
 }
 
 void WorldSettings::ApplySky(RE::Sky& a_sky, float a_sunlightScale, bool a_nightLight, float a_moonWeight) const noexcept

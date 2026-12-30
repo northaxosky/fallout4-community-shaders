@@ -11,6 +11,11 @@
 namespace RE
 {
 	class Sky;
+	namespace NVGodrays
+	{
+		struct MediumSettings;
+		struct PostprocessSettings;
+	}
 }
 
 /** @brief One frame's preset values for the world hooks and shaders. Never changes once published, so any thread can keep it. */
@@ -60,6 +65,7 @@ struct WorldSettings
 	E11Materials::Settings materials;
 
 	// FO4 can call UpdateColors on a worker. Only the render thread reads the editable settings.
+	void ApplyGodrays(RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_post) const noexcept;
 	void ApplySky(RE::Sky& a_sky, float a_sunlightScale, bool a_nightLight, float a_moonWeight) const noexcept;
 
 	uint32_t frame = 0;  ///< Engine frame the values belong to
