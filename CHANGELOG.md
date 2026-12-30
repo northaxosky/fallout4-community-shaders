@@ -24,6 +24,7 @@
 - Wetness Effects: the Debug section can force surface wetness, puddles and rain, indoors too. Nothing is saved.
 - Screen Space GI: the Debug section can also show bounce light, radiance, depth, normals and accumulated frames.
 - RenderDoc: each capture in the list has a Delete button.
+- Remote Control: the page shows the DevBench address with a copy button, and the last request with its age.
 - Remote Control: the `communityshaders.frames` tool records every frame's time, passes, shader compiles and cell loads, and names the slowest frames.
 - Menu: for shader authors, Advanced > Shader Cache > Reload shaders on save shows edited shader files in the running game. A file that fails to compile keeps the last working shader and names the error. Off at every start.
 - CS Editor: Scene Overrides change feature settings by time of day, in interiors and by place (worldspace, location type, region, location or cell), next to the weather overrides. Your own settings return when you leave.

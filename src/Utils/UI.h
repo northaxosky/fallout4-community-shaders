@@ -4,6 +4,8 @@
 #include <DearModdingUI/UI.h>
 
 #include <algorithm>
+#include <chrono>
+#include <format>
 #include <functional>
 #include <string>
 #include <vector>
@@ -14,6 +16,13 @@ namespace Util
 	inline float GetUIScale()
 	{
 		return dmui::ui::GetFontSize() / DearModdingUI::Theme::kBaselineFontSize;
+	}
+
+	inline std::string TimeAgoString(std::chrono::steady_clock::time_point a_time)
+	{
+		const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - a_time).count();
+		return seconds < 60 ? std::format("{}s ago", seconds) : seconds < 3600 ? std::format("{}m ago", seconds / 60) :
+		                                                                         std::format("{}h ago", seconds / 3600);
 	}
 
 	/** @brief Row comparator for one column of a sortable table: (a, b, ascending) -> a before b. */

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <exception>
+#include <mutex>
 #include <stdexcept>
 
 #include <DevBenchAPI.h>
@@ -30,10 +31,17 @@ namespace cs::features::remote_control
 			&kDevFlagsTool
 		};
 
+		std::mutex g_requestMutex;
+		std::optional<Request> g_lastRequest;
+
 		// No exception may cross the DLL boundary; write the result once.
 		void Dispatch(void* a_context, const char* a_argsJson, void* a_sink, DevBenchAPI::WriteFn a_write)
 		{
 			const auto& tool = *static_cast<const Tool*>(a_context);
+			{
+				const std::scoped_lock lock(g_requestMutex);
+				g_lastRequest = { tool.name, std::chrono::steady_clock::now() };
+			}
 			std::string text;
 			try {
 				Json result;
@@ -66,6 +74,12 @@ namespace cs::features::remote_control
 			names.emplace_back(tool->name);
 		}
 		return names;
+	}
+
+	std::optional<Request> LastRequest()
+	{
+		const std::scoped_lock lock(g_requestMutex);
+		return g_lastRequest;
 	}
 
 	Feature* FindFeature(std::string_view a_shortName, bool a_loadedOnly)

@@ -7,6 +7,7 @@
 #include "Menu/SettingWidgets.h"
 #include "Render/Annotation.h"
 #include "Render/FrameBoundary.h"
+#include "Utils/UI.h"
 
 #include <DearModdingUI/Client.h>
 #include <DevBenchAPI.h>
@@ -122,10 +123,18 @@ namespace cs::features
 		}
 
 		draw(std::format("DevBench host present (build {})", _hostBuild), dmui::TextTone::kStatusSuccess);
-		if (const auto port = ReadHostPort(); port > 0)
-			draw(std::format("Host bound on port {}", port), dmui::TextTone::kInherit);
-		else
+		if (const auto port = ReadHostPort(); port > 0) {
+			const auto endpoint = std::format("http://127.0.0.1:{}", port);
+			draw(std::format("Endpoint: {} (MCP clients add /mcp)", endpoint), dmui::TextTone::kInherit);
+			if (dmui::ui::Button("Copy endpoint"))
+				dmui::ui::SetClipboardText(endpoint.c_str());
+		} else
 			draw("Port unknown; DevBench writes it to %LOCALAPPDATA%\\devbench\\fo4\\runtime.json once it binds.", dmui::TextTone::kMuted);
+
+		if (const auto request = remote_control::LastRequest())
+			draw(std::format("Last request: {}, {}", request->tool, Util::TimeAgoString(request->time)), dmui::TextTone::kInherit);
+		else
+			draw("No requests yet this session.", dmui::TextTone::kMuted);
 
 		draw("Registered tools:", dmui::TextTone::kInherit);
 		for (const auto tool : _registeredTools) {
