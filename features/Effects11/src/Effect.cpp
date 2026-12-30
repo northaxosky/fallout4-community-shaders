@@ -8,7 +8,7 @@
 
 namespace cs::features::effects11
 {
-	bool Effect::LoadFXFile(ID3D11Device* a_device, std::span<const std::uint8_t> a_source, std::string& a_error)
+	bool Effect::LoadFXFile(ID3D11Device* a_device, std::span<const std::uint8_t> a_source, std::string& a_error, Stage a_stage)
 	{
 		winrt::com_ptr<ID3DBlob> code, errors;
 		a_error = "Empty effect.";
@@ -19,14 +19,16 @@ namespace cs::features::effects11
 			a_error = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "FX compilation failed.";
 			return false;
 		}
-		constexpr auto layoutError = "Expected one default technique and optionally ORIGINALPOSTPROCESS, each with one pixel pass.";
+		const bool post = a_stage == Stage::kPost;
+		const auto layoutError = post ? "Expected one post-pass technique with one pixel pass." :
+		                                "Expected one default technique and optionally ORIGINALPOSTPROCESS, each with one pixel pass.";
 		a_error = layoutError;
 		winrt::com_ptr<ID3DX11Effect> effect;
 		if (FAILED(D3DX11CreateEffectFromMemory(code->GetBufferPointer(), code->GetBufferSize(), 0, a_device, effect.put())))
 			return false;
 
 		D3DX11_EFFECT_DESC desc{};
-		if (FAILED(effect->GetDesc(&desc)) || !desc.Techniques || desc.Techniques > 2)
+		if (FAILED(effect->GetDesc(&desc)) || !desc.Techniques || desc.Techniques > (post ? 1u : 2u))
 			return false;
 
 		Technique custom, original;
@@ -36,17 +38,17 @@ namespace cs::features::effects11
 			D3DX11_TECHNIQUE_DESC technique{};
 			if (!selected->IsValid() || FAILED(selected->GetDesc(&technique)) || technique.Passes != 1)
 				return false;
-			const bool useOriginal = technique.Name && std::string_view(technique.Name) == "ORIGINALPOSTPROCESS";
+			const bool useOriginal = !post && technique.Name && std::string_view(technique.Name) == "ORIGINALPOSTPROCESS";
 			auto& output = useOriginal ? original : custom;
-			if (output.pass || !ReadTechnique(effect.get(), selected->GetPassByIndex(0), output, a_error))
+			if (output.pass || !ReadTechnique(effect.get(), selected->GetPassByIndex(0), output, a_error, a_stage))
 				return false;
 		}
 
 		// A single technique keeps its role as the default, whatever its name.
 		if (!custom.pass)
 			custom = original;
-		if (!custom.textures[0]) {
-			a_error = "The default technique must read TextureColor.";
+		if (!custom.textures[0] && !(post && custom.textures[1])) {
+			a_error = post ? "The post-pass must read TextureColor or TextureOriginal." : "The default technique must read TextureColor.";
 			return false;
 		}
 
@@ -57,7 +59,7 @@ namespace cs::features::effects11
 		return true;
 	}
 
-	bool Effect::ReadTechnique(ID3DX11Effect* a_effect, ID3DX11EffectPass* a_pass, Technique& a_result, std::string& a_error)
+	bool Effect::ReadTechnique(ID3DX11Effect* a_effect, ID3DX11EffectPass* a_pass, Technique& a_result, std::string& a_error, Stage a_stage)
 	{
 		D3DX11_STATE_BLOCK_MASK mask{};
 		if (!a_pass->IsValid() || FAILED(a_pass->ComputeStateBlockMask(&mask)) || !mask.PS ||
@@ -88,8 +90,14 @@ namespace cs::features::effects11
 				return false;
 		}
 
+		constexpr std::array sceneInputs{ "TextureColor", "TextureBloom", "TextureAdaptation" };
+		constexpr std::array postInputs{ "TextureColor", "TextureOriginal" };
+		std::span<const char* const> names = sceneInputs;
 		a_error = "Only TextureColor, TextureBloom and TextureAdaptation are supported as float Texture2D inputs.";
-		constexpr std::array names{ "TextureColor", "TextureBloom", "TextureAdaptation" };
+		if (a_stage == Stage::kPost) {
+			names = postInputs;
+			a_error = "Use TextureColor or TextureOriginal as float Texture2D inputs for the post-pass.";
+		}
 		for (UINT i = 0; i < ps.BoundResources; ++i) {
 			D3D11_SHADER_INPUT_BIND_DESC binding{};
 			if (FAILED(reflection->GetResourceBindingDesc(i, &binding)) || binding.Type != D3D_SIT_TEXTURE ||
@@ -108,7 +116,7 @@ namespace cs::features::effects11
 		return true;
 	}
 
-	Inputs Effect::Technique::ReadInputs(ID3D11DeviceContext* a_context, bool a_og, bool a_scaled, ID3D11Resource* a_output) const
+	Inputs Effect::Technique::ReadInputs(ID3D11DeviceContext* a_context, bool a_og, bool a_scaled, ID3D11Resource* a_output, ID3D11Resource* a_postOutput) const
 	{
 		// The game renders bloom into a subrectangle at reduced resolution.
 		if (!pass || (a_scaled && textures[1]))
@@ -131,7 +139,7 @@ namespace cs::features::effects11
 				return {};
 			winrt::com_ptr<ID3D11Resource> resource;
 			view->GetResource(resource.put());
-			if (resource.get() == a_output)
+			if (resource.get() == a_output || resource.get() == a_postOutput)
 				return {};
 			if (i == 0) {
 				D3D11_TEXTURE2D_DESC scene{};

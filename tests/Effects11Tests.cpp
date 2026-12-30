@@ -98,7 +98,21 @@ technique11 ORIGINALPOSTPROCESS
 		com_ptr<ID3D11Resource> output;
 		scene->GetResource(output.put());
 		CHECK(!custom.ReadInputs(context.get(), og, false, output.get()).size.IsValid());
+		CHECK(!custom.ReadInputs(context.get(), og, false, nullptr, output.get()).size.IsValid());
 	}
 	CHECK(load(kEffect) && custom.pass && !original.pass);
+	const auto loadPost = [&](std::string_view a_source) {
+		return effect.LoadFXFile(device.get(), { reinterpret_cast<const std::uint8_t*>(a_source.data()), a_source.size() }, error,
+			cs::features::effects11::Effect::Stage::kPost);
+	};
+	CHECK(!loadPost(kEffect));  // Bloom and luminance belong to the cinematic pass.
+	constexpr std::string_view post = R"(
+Texture2D<float4> TextureOriginal;
+float4 Grade() : SV_Target0 { return TextureOriginal.Load(int3(0, 0, 0)); }
+technique11 GradeScene { pass Draw { SetPixelShader(CompileShader(ps_5_0, Grade())); } }
+)";
+	CHECK(loadPost(post) && !custom.textures[0] && custom.textures[1]);
+	CHECK(!loadPost(std::string(post) + "technique11 Other { pass Draw { SetPixelShader(CompileShader(ps_5_0, Grade())); } }"));
+	CHECK(!load(post));
 	return cs::tests::failures != 0;
 }

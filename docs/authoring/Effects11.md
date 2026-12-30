@@ -1,9 +1,9 @@
 # Effects 11
 
 Set `load = true` under `[features.Effects11]` in `FO4CommunityShaders.toml` and restart the game.
-Leave imagespace shader ownership enabled. Install one file at
+Leave imagespace shader ownership enabled. Install the cinematic effect at
 `Data\Shaders\Effects11.fx`. The feature switch selects the file or the game's tone curve.
-Use **Reload Effects11.fx** after an edit. A failed reload keeps the last working effect.
+Use **Reload effects** after an edit. A failed reload keeps the last working effect.
 Without a working file, the game draws the frame.
 
 Use one pixel pass per `technique11`. The host supplies a fullscreen triangle and an RGB10A2 target.
@@ -37,6 +37,17 @@ Switching back restores the default without a reload.
 
 The default must read `TextureColor`. The optional technique can omit it. Each technique declares
 its own inputs. A bad pass in either technique rejects the whole edit and keeps the previous file.
+
+## Optional SDR post-pass
+
+Set `EnablePostPassShader = true` in the feature settings and put `Effects11PostPass.fx` beside
+`Effects11.fx`. The post-pass runs after the selected technique and before the game's fade.
+If the file is missing, the selected technique supplies the result directly. Reload checks both
+files together. An invalid edit keeps the previous pair.
+
+Use a single technique with one pixel pass. `TextureColor` and `TextureOriginal` both refer to
+the first pass's display-encoded RGB10A2 output. Read either or both. Return display-encoded RGB
+in [0, 1]. Leave gamma and the colour filter to the game.
 
 ## Color correction
 

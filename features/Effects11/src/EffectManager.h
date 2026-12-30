@@ -12,14 +12,26 @@ namespace cs::features::effects11
 		void Create(ID3D11Device* a_device);
 		[[nodiscard]] bool Ready() const noexcept { return _fullscreen.Ready(); }
 
-		bool LoadFXFile(ID3D11Device* a_device, std::span<const std::uint8_t> a_source, std::string& a_error)
+		bool LoadFXFile(ID3D11Device* a_device, std::span<const std::uint8_t> a_source, std::string& a_error,
+			std::span<const std::uint8_t> a_post = {})
 		{
-			return _effect.LoadFXFile(a_device, a_source, a_error);
+			Effect effect, post;
+			if (!effect.LoadFXFile(a_device, a_source, a_error))
+				return false;
+			if (!a_post.empty() && !post.LoadFXFile(a_device, a_post, a_error, Effect::Stage::kPost)) {
+				a_error = "Effects11PostPass.fx: " + a_error;
+				return false;
+			}
+			// A bad edit must never mix the previous pass with a new tone curve.
+			_effect = std::move(effect);
+			_post = std::move(post);
+			return true;
 		}
 
 		void ReleaseOutput()
 		{
 			_output = {};
+			_postOutput = {};
 			_corrected = {};
 		}
 
@@ -31,7 +43,7 @@ namespace cs::features::effects11
 			const auto& technique = _effect.Select(a_settings.UseOriginalPostProcessing);
 			if (!a_context || !Ready() || !technique.pass)
 				return nullptr;
-			auto inputs = technique.ReadInputs(a_context, a_og, a_scaled, _output.texture.get());
+			auto inputs = technique.ReadInputs(a_context, a_og, a_scaled, _output.texture.get(), _postOutput.texture.get());
 			if (!inputs.size.IsValid())
 				return nullptr;
 			if (_output.size != inputs.size) {
@@ -40,6 +52,19 @@ namespace cs::features::effects11
 				a_context->GetDevice(device.put());
 				if (!_output.Create(device.get(), inputs.size, DXGI_FORMAT_R10G10B10A2_UNORM))
 					return nullptr;
+			}
+
+			const auto& post = _post.Select(false);
+			const bool usePost = a_settings.EnablePostPassShader && post.pass;
+			if (!usePost) {
+				_postOutput = {};
+			} else if (!_postOutput.rtv) {
+				winrt::com_ptr<ID3D11Device> device;
+				a_context->GetDevice(device.put());
+				if (!_postOutput.Create(device.get(), inputs.size, DXGI_FORMAT_R10G10B10A2_UNORM)) {
+					_postOutput = {};
+					return nullptr;
+				}
 			}
 
 			if (technique.textures[0] && !ApplyColorCorrection(a_context, inputs, a_settings, a_frame))
@@ -51,10 +76,17 @@ namespace cs::features::effects11
 			// A discarded pixel must never expose the previous frame.
 			constexpr float clear[4]{};
 			a_context->ClearRenderTargetView(_output.rtv.get(), clear);
-			const bool drawn = technique.Draw(a_context, inputs);
+			bool drawn = technique.Draw(a_context, inputs);
+			if (drawn && usePost) {
+				auto* target = _postOutput.rtv.get();
+				a_context->OMSetRenderTargets(1, &target, nullptr);
+				a_context->ClearRenderTargetView(target, clear);
+				// The first SDR pass sees the same image under both names.
+				drawn = post.Draw(a_context, Inputs{ inputs.size, { _output.srv, _output.srv, {} } });
+			}
 			// Drop temporary views before Scope swaps back to the game.
 			a_context->ClearState();
-			return drawn ? _output.srv.get() : nullptr;
+			return drawn ? (usePost ? _postOutput : _output).srv.get() : nullptr;
 		}
 
 	private:
@@ -87,8 +119,10 @@ namespace cs::features::effects11
 		};
 
 		Effect _effect;
+		Effect _post;
 		render::FullscreenPass _fullscreen;
 		Output _output;
+		Output _postOutput;
 		Output _corrected;
 		winrt::com_ptr<ID3D11PixelShader> _correctionPS;
 		winrt::com_ptr<ID3D11ComputeShader> _correctionCS;
