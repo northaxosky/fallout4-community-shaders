@@ -115,7 +115,10 @@ namespace cs::render
 				const auto width = static_cast<float>(graphicsState->screenWidth);
 				const auto height = static_cast<float>(graphicsState->screenHeight);
 				data.BufferDim = { width, height, Reciprocal(width), Reciprocal(height) };
-				data.FrameCount = TemporalRenderer::GetSingleton()->IsTemporalActive() ? graphicsState->frameCount : 0;
+				// Vanilla TAA can be active with the Upscaling feature unloaded.
+				const bool temporal = TemporalRenderer::GetSingleton()->IsTemporalActive() ||
+				                      graphicsState->GetTAAState() == RE::BSGraphics::TAA_STATE::kEnabled;
+				data.FrameCount = temporal ? graphicsState->frameCount : 0;
 				data.FrameCountAlwaysActive = graphicsState->frameCount;
 			}
 

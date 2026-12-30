@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Rendering: shader sampling now advances each frame when vanilla TAA is on and Upscaling is unloaded.
 - Menu: the Home page and the log list shader files that are missing or differ from this release, for example after another mod overwrote them.
 - Menu: Undo and Redo, in every feature page's title row and on Ctrl+Z and Ctrl+Y, step through feature setting changes, Reset to Defaults and Scene Override edits. A value you had not set yourself goes back to the preset or default.
 - Menu: each feature page shows the GPU time its own passes take per frame, colored by cost.
