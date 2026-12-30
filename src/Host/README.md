@@ -22,7 +22,8 @@ descriptors before any page that references their stable IDs:
 - the managed Performance Overlay and Shader Compilation Overlay pages;
 - the Undo, Redo and Clear Shader Cache actions;
 - frame and page-activity observers;
-- the custom shaders toggle and contextual Performance Overlay, RenderDoc, and log-dump hotkeys;
+- the custom shaders toggle and contextual Performance Overlay, Weather Window,
+  RenderDoc, and log-dump hotkeys;
 - the undo and redo hotkeys, enabled only while a Community Shaders page is open;
 - the block previous and block next shader hotkeys, enabled only while Advanced > Shader Blocking is
   on.
@@ -121,7 +122,8 @@ the relevant dialog. Rejected submissions retain the text and show validation or
 errors in the host dialog. Notifications post directly to the any-thread host service;
 without a connected host, they are logged instead.
 
-Performance hotkeys are registered disabled unless their owning feature is healthy and enabled.
+Performance Overlay and Weather Window hotkeys are registered disabled unless their
+owning feature is healthy and enabled.
 RenderDoc capture hotkeys additionally require a loaded capture API. IDs use the
 `dearmodding.cs.*` namespace, and host overrides remain authoritative after registration.
 A rejected configured chord registers its hotkey unbound; a failed hotkey never disables the menu.

@@ -578,16 +578,6 @@ namespace cs::features
 		};
 	}
 
-	void PerformanceOverlay::ToggleOverlay()
-	{
-		render::PostToFrame([this] {
-			std::string error;
-			if (!FeatureManager::Get().CommitLiveSettings(*this, toml::table{ { "ShowInOverlay", !settings.ShowInOverlay } },
-					cs::settings::Scope::kImmediate, cs::settings::Persist::kNow, "PerformanceOverlay::ToggleOverlay", error))
-				L->warn("Could not toggle the overlay: {}", error);
-		});
-	}
-
 	void PerformanceOverlay::RestoreDefaultSettings()
 	{
 		_comparison.SetInterval(0);

@@ -37,6 +37,7 @@
 - CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering and Wetness Effects. IBL's saved weather profiles keep working.
 - CS Editor: weather changes ease in and out, and Weather Transition Length makes them up to 10 times shorter or longer.
 - CS Editor: the Development Conditions button sets a repeatable test scene: fast movement, AI off, time paused at noon and clear weather.
+- CS Editor: Show Weather Window keeps the weather status and details on screen while you play. Shift+F10 switches it.
 - CS Editor: Lightning Color opens a color popup with sliders, a hex box, 16 favorites that stay saved and the 16 colors used last.
 - CS Editor: the sky, sun and shadows follow the Game Time slider while you drag it.
 - Wind: new feature ported from Skyrim CS. Storm wind wanders, turns and lulls, gusts sweep across the grass, and grass, nearby trees and cables turn with the wind.

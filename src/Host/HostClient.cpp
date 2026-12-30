@@ -14,6 +14,7 @@
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
+#include "CSEditor.h"
 #include "PerformanceOverlay.h"
 #include "RenderDoc.h"
 
@@ -68,20 +69,24 @@ namespace cs::host
 			return settings::liveComparisonActive && a_feature.SharesLiveSettings();
 		}
 
+		void PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on)
+		{
+			render::PostToFrame([&a_feature, a_key, a_on] {
+				std::string error;
+				if (!FeatureManager::Get().CommitLiveSettings(
+						a_feature, toml::table{ { a_key, a_on } }, settings::Scope::kImmediate,
+						settings::Persist::kNow, "DearModdingUI::PostSwitch", error))
+					L->warn("{} {} switch failed: {}", a_feature.GetName(), a_key, error);
+			});
+		}
+
 		void DrawEnabledToggle(Feature& a_feature)
 		{
 			if (!a_feature.SupportsEnableToggle())
 				return;
 			bool enabled = a_feature.IsSwitchedOn();
-			if (ui::EditSetting({ "enabled", { .label = "Enabled" } }, enabled, a_feature.BaseEnabled()).changed) {
-				render::PostToFrame([&a_feature, enabled] {
-					std::string error;
-					if (!FeatureManager::Get().CommitLiveSettings(
-							a_feature, toml::table{ { "enabled", enabled } }, settings::Scope::kImmediate,
-							settings::Persist::kNow, "DearModdingUI::Enable", error))
-						L->warn("{} enable switch failed: {}", a_feature.GetName(), error);
-				});
-			}
+			if (ui::EditSetting({ "enabled", { .label = "Enabled" } }, enabled, a_feature.BaseEnabled()).changed)
+				PostSwitch(a_feature, "enabled", enabled);
 		}
 
 		void StepHistory(bool a_undo)
@@ -361,7 +366,12 @@ namespace cs::host
 				if (pressed &&
 					_registrationComplete.load(std::memory_order_acquire) &&
 					feature->IsHealthy())
-					feature->ToggleOverlay(); }, [performance] { return performance->IsHealthy(); });
+					PostSwitch(*feature, "ShowInOverlay", !feature->settings.ShowInOverlay); }, [performance] { return performance->IsHealthy(); });
+
+		auto* editor = features::CSEditor::GetSingleton();
+		RegisterHotkey(_hotkeys[kWeatherWindow], "dearmodding.cs.cs-editor.weather-window.toggle", "Toggle Weather Window", "Shift+F10", [this, editor](bool pressed) {
+				if (pressed && _registrationComplete.load(std::memory_order_acquire) && editor->IsHealthy())
+					PostSwitch(*editor, "showWeatherWindow", !editor->GetSettings().showWeatherWindow); }, [editor] { return editor->IsHealthy(); });
 
 		RegisterHotkey(_hotkeys[kCustomShaders], "dearmodding.cs.shaders.toggle", "Toggle Custom Shaders", "NumpadMultiply", [this](bool pressed) {
 				if (pressed && _registrationComplete.load(std::memory_order_acquire))

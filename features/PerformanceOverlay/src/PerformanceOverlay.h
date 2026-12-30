@@ -30,7 +30,6 @@ namespace cs::features
 		void DrawSettings() override;
 		void DrawOverlay() override;
 		bool IsOverlayActive() const override { return settings.ShowInOverlay; }
-		void ToggleOverlay();
 		void RestoreDefaultSettings() override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;

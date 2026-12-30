@@ -30,6 +30,8 @@ namespace cs::features
 		void OnDataLoaded() override;
 		void Prepass() override;
 		void DrawSettings() override;
+		void DrawOverlay() override;
+		bool IsOverlayActive() const override;
 
 		const cs_editor::Settings& GetSettings() const { return _live.Get(); }
 
@@ -40,7 +42,7 @@ namespace cs::features
 		// The feature whose page is picked; null for the controls drawn here.
 		Feature* PickEditor();
 
-		settings::LiveSettings<cs_editor::kSchema> _live{ { .finalize = [](const cs_editor::Settings&) { ApplyTransitions(); } } };
+		settings::LiveSettings<cs_editor::kSchema> _live{ { .finalize = [](const cs_editor::Settings&) { ApplyTransitions(); }, .notComparable = { "showWeatherWindow" } } };
 		cs_editor::WeatherPanel _weather;
 		cs_editor::SceneOverrideEditor _overrides;
 		Feature* _editor = nullptr;

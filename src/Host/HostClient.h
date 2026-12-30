@@ -102,6 +102,7 @@ namespace cs::host
 		enum Hotkey : std::size_t
 		{
 			kOverlay,
+			kWeatherWindow,
 			kCustomShaders,
 			kUndo,
 			kRedo,
@@ -165,6 +166,7 @@ namespace cs::host
 		ShaderCompileOverlay _shaderCompile;
 		std::array<HotkeyChannel, kHotkeyCount> _hotkeys{
 			HotkeyChannel{ "Performance Overlay" },
+			HotkeyChannel{ "Weather Window" },
 			HotkeyChannel{ "custom shaders" },
 			HotkeyChannel{ "undo" },
 			HotkeyChannel{ "redo" },

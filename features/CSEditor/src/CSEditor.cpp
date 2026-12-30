@@ -41,6 +41,19 @@ namespace cs::features
 		};
 	}
 
+	namespace
+	{
+		// Null, with the reason drawn, unless the weather panels can read it.
+		RE::Sky* DrawFullSky()
+		{
+			auto* sky = RE::Sky::GetSingleton();
+			if (sky && sky->mode.get() == RE::Sky::Mode::kFull)
+				return sky;
+			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", sky ? "Sky not in full mode" : "Sky not available");
+			return nullptr;
+		}
+	}
+
 	bool cs_editor::IsOpen() noexcept
 	{
 		return render::GetFrameState().engineFrame < openUntil.load(std::memory_order_relaxed);
@@ -105,27 +118,25 @@ namespace cs::features
 			return;
 		}
 
-		const auto showError = [](const char* a_message) {
-			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", a_message);
-		};
-
 		if (const ui::Section section{ "cs-editor-time", "Time" }; section) {
 			_weather.DrawTimeControls();
 			_weather.DrawDevelopmentConditions();
 		}
 
+		settings::SettingsEdit edit{ *this };
+		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "cs-editor-transitions", "Transitions" }; section) {
-			settings::SettingsEdit edit{ *this };
-			const auto field = edit.Bind(_live);
 			field(&cs_editor::Settings::weatherTransitionScale, { .format = "%.2fx", .flags = dmui::ui::SliderFlags::kLogarithmic });
 			field(&cs_editor::Settings::periodTransitionHours, { .format = "%.2f h" });
 			field(&cs_editor::Settings::locationTransitionSeconds, { .format = "%.1f s" });
 			field(&cs_editor::Settings::transitionEase, { .format = "%.2f" });
 		}
 
-		auto* sky = RE::Sky::GetSingleton();
-		if (!sky || sky->mode.get() != RE::Sky::Mode::kFull) {
-			showError(sky ? "Sky not in full mode" : "Sky not available");
+		if (const ui::Section section{ "cs-editor-window", "Weather Window" }; section)
+			field(&cs_editor::Settings::showWeatherWindow, { .label = "Show Weather Window" });
+
+		auto* sky = DrawFullSky();
+		if (!sky) {
 			_overrides.Draw(nullptr);
 			return;
 		}
@@ -137,8 +148,21 @@ namespace cs::features
 		if (const ui::Section section{ "cs-editor-controls", "Weather Controls" }; section)
 			_weather.DrawControls(*sky);
 		if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
-			_weather.DrawInformation(*sky);
+			_weather.DrawInformation(*sky, true);
 		_overrides.Draw(_weather.GetTargetWeather(*sky));
+	}
+
+	bool CSEditor::IsOverlayActive() const
+	{
+		return GetSettings().showWeatherWindow && !render::GetFrameState().mainOrLoading;
+	}
+
+	void CSEditor::DrawOverlay()
+	{
+		if (auto* sky = DrawFullSky()) {
+			_weather.DrawStatus(*sky);
+			_weather.DrawInformation(*sky, false);
+		}
 	}
 
 	namespace
