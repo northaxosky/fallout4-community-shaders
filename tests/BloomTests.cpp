@@ -1,10 +1,12 @@
 #include "Bloom.h"
+#include "CompositeTarget.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "ShaderPass.h"
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::filesystem::path& root, const std::filesystem::path& upstream)
 {
@@ -45,6 +47,29 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 	const auto values = image.Read<Pixel>(ctx);
 	if (values[8 * 16 + 8][0] != 1 || values[0][0] != .6875f * .6875f)
 		throw std::runtime_error("Bloom sampled outside the image without the zero border");
+	// A single invalid radiance must not spread over the whole pyramid. Compare
+	// each channel with a clean source, including its two valid neighbours.
+	constexpr auto file = "PostProcessing/CODBloom/bloom.ps.hlsl";
+	auto threshold = test.Pixel(root, "FO4/PostProcessing/BloomThreshold.ps.hlsl");
+	const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+	const std::array<Pixel, 8> chart{ {
+		{ inf, 4, 2, 1 }, { 0, 4, 2, 1 }, { 2, nan, 4, 1 }, { 2, 0, 4, 1 },
+		{ 4, 2, -inf, 1 }, { 4, 2, 0, 1 }, { -1, -2, -3, 1 }, { 65504, 4, 0, 1 }
+	} };
+	const D3D11_SUBRESOURCE_DATA initial{ chart.data(), UINT(sizeof(chart)) };
+	const Surface invalid(device, 8, 1, raw, 0, &initial), filtered(device, 8, 1, raw, rtv);
+	test.Constants(cs::render::kSharedDataSlot, cs::render::SharedDataCB{});
+	test.Constants(1, Pixel{ .125f, 1, 1, 1 });
+	test.Draw(threshold.Get(), filtered, invalid.srv.Get());
+	const auto clean = filtered.Read<Pixel>(ctx);
+	for (int i = 0; i < 6; i += 2)
+		if (clean[i] != clean[i + 1]) {
+			std::fprintf(stderr, "Threshold pixel %d: %.7g %.7g %.7g vs %.7g %.7g %.7g\n", i, clean[i][0], clean[i][1],
+				clean[i][2], clean[i + 1][0], clean[i + 1][1], clean[i + 1][2]);
+			throw std::runtime_error("Invalid scene channel contaminated bloom");
+		}
+	if (clean[6] != Pixel{ 0, 0, 0, 1 } || !std::isfinite(clean[7][0]) || clean[7][0] < 65000)
+		throw std::runtime_error("Bloom lost a finite HDR highlight or admitted negative light");
 	if (upstream.empty()) {
 		ctx->ClearState();
 		return;
@@ -71,14 +96,27 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 	ComPtr<ID3D11BlendState> accumulate;
 	Verify(device->CreateBlendState(&blend, &accumulate));
 
-	constexpr auto file = "PostProcessing/CODBloom/bloom.ps.hlsl";
 	Defines ll{ { "ENABLE_LL", "1" } }, first{ { "ENABLE_LL", "1" }, { "FIRST_MIP", "1" } };
 	BloomPass bloom;
 	Verify(bloom.CreateBlend(device));
-	bloom.threshold.copy_from(test.Pixel(root, file, "PS_Threshold", ll).Get());
-	bloom.first.copy_from(test.Pixel(root, file, "PS_Downsample", first).Get());
-	bloom.down.copy_from(test.Pixel(root, file, "PS_Downsample", ll).Get());
-	bloom.up.copy_from(test.Pixel(root, file, "PS_Upsample", ll).Get());
+	// Reject a resource description without exhausting video memory. The draw
+	// must fall back for that size, then recover on the next size change.
+	Verify(bloom.Resize(device, 13, 7, 3, DXGI_FORMAT_R16G16B16A16_FLOAT));
+	auto* previous = bloom.levels[1].view.get();
+	if (SUCCEEDED(bloom.Resize(device, 23, 17, 4, DXGI_FORMAT_UNKNOWN)) ||
+		!bloom.blocked || bloom.levels[1].view.get() != previous)
+		throw std::runtime_error("Failed bloom resize damaged the previous target or allowed another attempt");
+	bloom.ReleaseTargets();
+	if (bloom.blocked || bloom.levels[1].view || bloom.levels[0].target)
+		throw std::runtime_error("Bloom retained a disabled or rejected pyramid");
+	Verify(bloom.Resize(device, 13, 7, 3, DXGI_FORMAT_R16G16B16A16_FLOAT));
+	if (bloom.blocked || !bloom.levels[1].view)
+		throw std::runtime_error("Bloom could not recover after resizing");
+	std::puts("Bloom finite threshold, rejected allocation, release and recovery passed");
+	bloom.threshold.copy_from(threshold.Get());
+	bloom.first.copy_from(test.Pixel(root, file, "PS_Downsample", { { "FIRST_MIP", "1" } }).Get());
+	bloom.down.copy_from(test.Pixel(root, file, "PS_Downsample").Get());
+	bloom.up.copy_from(test.Pixel(root, file, "PS_Upsample").Get());
 	auto refThreshold = test.Pixel(upstream, file, "PS_Threshold", ll);
 	auto refInitial = test.Pixel(upstream, file, "PS_Downsample", first);
 	auto refDown = test.Pixel(upstream, file, "PS_Downsample", ll);
@@ -114,6 +152,12 @@ void CheckBloom(ID3D11Device* device, ID3D11DeviceContext* ctx, const std::files
 				const auto& level = bloom.levels[i];
 				D3D11_SHADER_RESOURCE_VIEW_DESC view{};
 				level.view->GetDesc(&view);
+				auto* output = level.target.get();
+				ctx->OMSetRenderTargets(1, &output, nullptr);
+				const auto extent = CompositeTarget(ctx);
+				ctx->OMSetRenderTargets(0, nullptr, nullptr);
+				if (extent != (UINT(level.viewport.Width) | (UINT(level.viewport.Height) << 16)))
+					throw std::runtime_error("Flare used the base texture size for a smaller target mip");
 				if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != UINT(i) ||
 					view.Texture2D.MipLevels != 1 || level.viewport.Width != float(std::max(1u, w >> i)) ||
 					level.viewport.Height != float(std::max(1u, h >> i)))

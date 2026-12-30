@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Bloom.h"
+#include "CompositeTarget.h"
 #include "DebugView.h"
 #include "DepthOfField.h"
 #include "FlareConvolution.h"
@@ -22,7 +23,8 @@ namespace cs::features::post_processing
 	public:
 		explicit SceneEffects(ID3D11Device* a_device);
 		// True only if this frame includes the custom depth-of-field result.
-		bool Bind(ID3D11DeviceContext* a_context, const Settings& a_settings);
+		bool Bind(ID3D11DeviceContext* a_context, const Settings& a_settings, render::Extent a_camera);
+		void RestoreTarget(ID3D11DeviceContext* a_context);
 		static void UseGameInputs(ID3D11DeviceContext* a_context) noexcept;
 		void CollectTelemetry(telemetry::Sink& a_sink) const;
 		enum class Buffer
@@ -101,10 +103,10 @@ namespace cs::features::post_processing
 			float purkinjeStart{}, purkinjeMax{}, purkinjeStrength{};
 			float target, radius, mix;
 			float strength, imageSpace;
-			UINT vignetteApplied{}, padding{};
+			UINT vignetteApplied{}, extent{};
 			DirectX::XMFLOAT4 flare;
 		};
-		static_assert(sizeof(Meter) == 80 && offsetof(Meter, flare) == 64 && offsetof(Meter, target) == 36 && offsetof(Meter, strength) == 48 && offsetof(Meter, imageSpace) == 52 && offsetof(Meter, vignetteApplied) == 56);
+		static_assert(sizeof(Meter) == 80 && offsetof(Meter, flare) == 64 && offsetof(Meter, target) == 36 && offsetof(Meter, strength) == 48 && offsetof(Meter, imageSpace) == 52 && offsetof(Meter, vignetteApplied) == 56 && offsetof(Meter, extent) == 60);
 
 		struct Flare
 		{
@@ -183,7 +185,7 @@ namespace cs::features::post_processing
 			float threshold, radius, coarse, current;
 		};
 
-		void Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, bool a_local, float a_deltaTime, const CameraOptics& a_optics);
+		void Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, const SceneHistory::Inputs& a_inputs, float a_deltaTime, const CameraOptics& a_optics);
 		void Measure(ID3D11DeviceContext* a_context, render::ComputePasses& a_passes, ID3D11ShaderResourceView* a_scene, bool a_reset);
 		void CreateBloom(ID3D11Device* a_device);
 		void Blur(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, UINT a_levels);
@@ -193,6 +195,7 @@ namespace cs::features::post_processing
 		winrt::com_ptr<ID3D11ComputeShader> _histogram, _average;
 		winrt::com_ptr<ID3D11VertexShader> _bloomVertex;
 		winrt::com_ptr<ID3DDeviceContextState> _bloomState;
+		Meter _currentMeter{};
 		buffer::CachedConstantBuffer<Meter> _meter;
 		buffer::CachedConstantBuffer<Bloom> _bloom, _coarsest;
 		winrt::com_ptr<ID3D11ComputeShader> _vignette;

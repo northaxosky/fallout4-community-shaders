@@ -35,6 +35,13 @@ namespace cs::features::post_processing
 		winrt::com_ptr<ID3D11PixelShader> threshold, first, down, up;
 		winrt::com_ptr<ID3D11BlendState> blend;
 		std::array<Level, 9> levels;
+		bool blocked{};
+
+		void ReleaseTargets() noexcept
+		{
+			levels = {};
+			blocked = false;
+		}
 
 		HRESULT CreateBlend(ID3D11Device* a_device)
 		{
@@ -49,6 +56,9 @@ namespace cs::features::post_processing
 		{
 			if (!a_width || !a_height || !a_count || a_count > levels.size())
 				return E_INVALIDARG;
+			// Suppress repeated allocation attempts at this size. Keep the old
+			// views intact until the last view of the replacement succeeds.
+			blocked = true;
 			D3D11_TEXTURE2D_DESC desc{ a_width, a_height, a_count, 1, a_format, { 1, 0 }, D3D11_USAGE_DEFAULT,
 				D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET };
 			winrt::com_ptr<ID3D11Texture2D> texture;
@@ -73,6 +83,7 @@ namespace cs::features::post_processing
 					return hr;
 			}
 			levels = std::move(next);
+			blocked = false;
 			return S_OK;
 		}
 
@@ -80,7 +91,7 @@ namespace cs::features::post_processing
 		HRESULT Draw(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_scene, ID3D11Buffer* a_common,
 			ID3D11Buffer* a_coarsest, const std::array<float, 8>& a_weights, UINT a_count) const noexcept
 		{
-			if (a_count < 2 || a_count > levels.size() || !levels[a_count - 1].target)
+			if (blocked || a_count < 2 || a_count > levels.size() || !levels[a_count - 1].target)
 				return E_INVALIDARG;
 			const auto draw = [&](UINT i, ID3D11PixelShader* shader, ID3D11ShaderResourceView* scene, ID3D11ShaderResourceView* source) {
 				const auto& level = levels[i];

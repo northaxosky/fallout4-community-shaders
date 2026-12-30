@@ -42,12 +42,17 @@ namespace cs::features::post_processing
 		constexpr auto histogram = L"Data\\Shaders\\PostProcessing\\HistogramAutoExposure\\histogram.cs.hlsl";
 		_histogram = Compile(a_device, histogram, "CS_Histogram", "PostProcessing/Histogram");
 		_average = Compile(a_device, histogram, "CS_Average", "PostProcessing/Average");
-		DX::ThrowIfFailed(a_device->CreateSamplerState(&kBloomSampler, _bloomSampler.put()));
 		try {
+			DX::ThrowIfFailed(a_device->CreateSamplerState(&kBloomSampler, _bloomSampler.put()));
 			CreateBloom(a_device);
 		} catch (const std::exception& e) {
 			cs::log::Get("cs.feature.postprocessing")->error("Custom bloom unavailable. {}", e.what());
 			_bloomState = nullptr;
+			// The lens also needs this border sampler when used on its own.
+			if (!_bloomSampler) {
+				_lensUnavailable = true;
+				cs::log::Get("cs.feature.postprocessing")->warn("Physical lens needs the missing border sampler.");
+			}
 		}
 		try {
 			_local = std::make_unique<LocalExposure>(a_device);
@@ -93,11 +98,11 @@ namespace cs::features::post_processing
 			throw std::runtime_error("Bloom vertex shader compilation failed. " + error);
 		DX::ThrowIfFailed(a_device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), nullptr, _bloomVertex.put()));
 		render::annotation::SetName(_bloomVertex.get(), "PostProcessing/BloomVertex");
-		const auto pixel = [&](const char* entry, const char* name, bool first = false) {
+		const auto pixel = [&](const wchar_t* path, const char* entry, const char* name, bool first = false) {
 			std::vector<std::pair<const char*, const char*>> defines;
 			if (first)
 				defines.emplace_back("FIRST_MIP", "1");
-			const auto blob = util::CompileShaderToBlob(L"Data\\Shaders\\PostProcessing\\CODBloom\\bloom.ps.hlsl", defines, "ps_5_0", entry, &error);
+			const auto blob = util::CompileShaderToBlob(path, defines, "ps_5_0", entry, &error);
 			if (!blob)
 				throw std::runtime_error(std::format("{} compilation failed. {}", name, error));
 			winrt::com_ptr<ID3D11PixelShader> shader;
@@ -105,10 +110,11 @@ namespace cs::features::post_processing
 			render::annotation::SetName(shader.get(), name);
 			return shader;
 		};
-		_pyramid.threshold = pixel("PS_Threshold", "PostProcessing/Threshold");
-		_pyramid.first = pixel("PS_Downsample", "PostProcessing/FirstMip", true);
-		_pyramid.down = pixel("PS_Downsample", "PostProcessing/Downsample");
-		_pyramid.up = pixel("PS_Upsample", "PostProcessing/Upsample");
+		constexpr auto bloom = L"Data\\Shaders\\PostProcessing\\CODBloom\\bloom.ps.hlsl";
+		_pyramid.threshold = pixel(L"Data\\Shaders\\FO4\\PostProcessing\\BloomThreshold.ps.hlsl", "main", "PostProcessing/Threshold");
+		_pyramid.first = pixel(bloom, "PS_Downsample", "PostProcessing/FirstMip", true);
+		_pyramid.down = pixel(bloom, "PS_Downsample", "PostProcessing/Downsample");
+		_pyramid.up = pixel(bloom, "PS_Upsample", "PostProcessing/Upsample");
 		_bloom.Create("PostProcessing/Bloom");
 		_coarsest.Create("PostProcessing/BloomCoarsest");
 
@@ -129,7 +135,7 @@ namespace cs::features::post_processing
 		engine::BindInjectionConstantBuffers(a_context, render::kPostCompositeSlot, 1, &constants);
 	}
 
-	bool SceneEffects::Bind(ID3D11DeviceContext* a_context, const Settings& a_settings)
+	bool SceneEffects::Bind(ID3D11DeviceContext* a_context, const Settings& a_settings, render::Extent a_camera)
 	{
 		const auto frame = render::GetFrameState();
 		if (!a_settings.camera_exposure && _exposure.load().mode)
@@ -182,9 +188,15 @@ namespace cs::features::post_processing
 			_history.rendered.reset();
 			_vignetted.reset();
 		}
-		const bool motion = _motion && a_settings.motion_blur;
-		if (!focus && !lens && !glare && !flare && !motion && !a_settings.UsesHistogram() && !(_bloomState && a_settings.custom_bloom) && !local) {
-			_history = {};
+		const bool motion = _motion && a_settings.motion_blur && !frame.mainOrLoading;
+		const bool customBloom = _bloomState && a_settings.custom_bloom;
+		if (!customBloom && (_pyramid.levels[0].view || _pyramid.blocked)) {
+			_inputs[0] = nullptr;
+			_pyramid.ReleaseTargets();
+			_history.rendered.reset();
+		}
+		if (!focus && !lens && !glare && !flare && !motion && !a_settings.UsesHistogram() && !customBloom && !local) {
+			_history.Invalidate(frame.engineFrame, false);
 			UseGameInputs(a_context);
 			return false;
 		}
@@ -193,32 +205,36 @@ namespace cs::features::post_processing
 		winrt::com_ptr<ID3D11Buffer> shared;
 		a_context->PSGetConstantBuffers(render::kSharedDataSlot, 1, shared.put());
 		if (!shared) {
-			_history = {};
+			_history.Invalidate(frame.engineFrame, a_settings.UsesHistogram());
 			_localActive = false;
 			UseGameInputs(a_context);
 			return false;
 		}
-		if (!_history.Cached(frame.engineFrame, a_settings.UsesHistogram())) {
-			_localReady = false;
-			winrt::com_ptr<ID3D11ShaderResourceView> scene;
-			a_context->PSGetShaderResources(REX::FModule::IsRuntimeOG() ? 1 : 0, 1, scene.put());
-			winrt::com_ptr<ID3D11Resource> resource;
-			if (scene)
-				scene->GetResource(resource.put());
-			const auto texture = resource ? resource.try_as<ID3D11Texture2D>() : nullptr;
-			D3D11_SHADER_RESOURCE_VIEW_DESC view{};
-			if (scene)
-				scene->GetDesc(&view);
-			if (!texture || view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0) {
-				_history = {};
-				_localActive = false;
-				UseGameInputs(a_context);
-				return false;
-			}
+		winrt::com_ptr<ID3D11ShaderResourceView> scene;
+		a_context->PSGetShaderResources(REX::FModule::IsRuntimeOG() ? 1 : 0, 1, scene.put());
+		winrt::com_ptr<ID3D11Resource> resource;
+		if (scene)
+			scene->GetResource(resource.put());
+		const auto texture = resource ? resource.try_as<ID3D11Texture2D>() : nullptr;
+		D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+		if (scene)
+			scene->GetDesc(&view);
+		if (!texture || view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0) {
+			_history.Invalidate(frame.engineFrame, a_settings.UsesHistogram());
+			_localActive = false;
+			UseGameInputs(a_context);
+			return false;
+		}
 
-			D3D11_TEXTURE2D_DESC desc{};
-			texture->GetDesc(&desc);
-			const bool resized = _width != desc.Width || _height != desc.Height;
+		D3D11_TEXTURE2D_DESC desc{};
+		texture->GetDesc(&desc);
+		const bool resized = _width != desc.Width || _height != desc.Height;
+		const SceneHistory::Inputs inputs{
+			reinterpret_cast<std::uintptr_t>(scene.get()), flare ? CompositeTarget(a_context, a_camera) : 0,
+			local, customBloom, motion, focus, lens, glare, flare
+		};
+		if (!_history.Cached(frame.engineFrame, a_settings.UsesHistogram(), resized, inputs)) {
+			_localReady = false;
 			const auto meterStep = _history.Next(frame.engineFrame, a_settings.UsesHistogram(), resized, frame.HasReset());
 			// Remove the previous PS reads before writing these textures again.
 			BindLocal(a_context, nullptr);
@@ -230,14 +246,14 @@ namespace cs::features::post_processing
 			if (resized) {
 				_lens.reset();
 				_vignetted.reset();
-				_pyramid.levels = {};
+				_pyramid.ReleaseTargets();
 				_width = desc.Width;
 				_height = desc.Height;
 			}
 			_focusApplied = false;
 			_targetActive = false;
 			const auto* timer = RE::BSTimer::GetSingleton();
-			const float dt = timer ? std::max(0.0f, timer->realTimeDelta) : 0.0f;
+			const float dt = _history.Delta(frame.engineFrame, timer ? timer->realTimeDelta : 0.f);
 			auto camera = Camera::ReadOptics(a_settings);
 			auto* input = scene.get();
 			float distance = a_settings.FollowGameCamera ? a_settings.ManualFocusPlane : a_settings.FocusDistanceM;
@@ -277,7 +293,7 @@ namespace cs::features::post_processing
 					_focusUnavailable = true;
 				}
 			}
-			Update(a_context, shared.get(), input, a_settings, meterStep, local, dt, camera);
+			Update(a_context, shared.get(), input, a_settings, meterStep, inputs, dt, camera);
 			_lensMetres = lens ? distance : 0.f;
 			if (lens) {
 				try {
@@ -316,7 +332,7 @@ namespace cs::features::post_processing
 				}
 			}
 			_localActive = _localReady && _local->hasBase;
-			_history.Complete(frame.engineFrame, meterStep);
+			_history.Complete(frame.engineFrame, meterStep, inputs);
 		}
 		if (_lens)
 			_lens->Bind(a_context);
@@ -338,18 +354,31 @@ namespace cs::features::post_processing
 		return _focusApplied;
 	}
 
-	void SceneEffects::Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, bool a_local, float dt, const CameraOptics& a_optics)
+	void SceneEffects::RestoreTarget(ID3D11DeviceContext* a_context)
+	{
+		// Camera::Draw normally grades off-screen. If the camera failed, ISHDR
+		// runs on the native RTV instead. Only the flare coordinates change.
+		if (_sceneViews[1] && _history.Retarget(CompositeTarget(a_context))) {
+			_currentMeter.extent = _history.inputs.target;
+			_meter.Update(_currentMeter);
+		}
+	}
+
+	void SceneEffects::Update(ID3D11DeviceContext* a_context, ID3D11Buffer* a_shared, ID3D11ShaderResourceView* a_scene, const Settings& a_settings, SceneHistory::MeterStep a_meterStep, const SceneHistory::Inputs& a_inputs, float dt, const CameraOptics& a_optics)
 	{
 		const UINT levels = BloomLevels(render::MipChainLength(_width, _height, 9), a_settings.MipBlendFactor);
-		const bool customBloom = _bloomState && a_settings.custom_bloom;
+		const bool customBloom = a_inputs.bloom && !_pyramid.blocked;
 		const bool blur = customBloom && levels > 1 && a_settings.BlendFactor > 0 && a_settings.bloom_scale > 0;
-		const bool flare = _flare && a_settings.lens_flare && a_settings.Intensity > 0;
+		if (!blur && _pyramid.levels[0].view)
+			_pyramid.ReleaseTargets();
+		const bool flare = a_inputs.flare;
 		const bool camera = a_settings.camera_exposure != 0;
 		const bool interior = !camera && a_settings.UsesHistogram() && engine::IsInterior();
 		const auto range = camera ? a_settings.CameraRange(a_optics.fNumber) : a_settings.MeterRange(interior);
 		const float compensation = camera ? (a_settings.camera_exposure == 1 ? a_settings.ExposureCompensationEV : 0.f) : a_settings.ExposureCompensation;
 		const bool imageSpace = a_settings.UsesImageSpaceMeter(interior);
-		Meter params{
+		auto& params = _currentMeter;
+		params = {
 			.area = camera && (a_settings.AdaptArea[0] == 0 || a_settings.AdaptArea[1] == 0) ? std::array{ 1.f, 1.f } : a_settings.AdaptArea,
 			.range = { Luminance(range[0]), Luminance(range[1]) },
 			.lerp = a_meterStep == SceneHistory::MeterStep::Reset ? 1.0f : 1.0f - std::exp(-dt * a_settings.AdaptSpeed),
@@ -363,12 +392,13 @@ namespace cs::features::post_processing
 			.mix = blur ? a_settings.BlendFactor : 0.0f,
 			.strength = camera ? 1.f : a_settings.histogram_strength,
 			.imageSpace = imageSpace ? 1.0f : 0.0f,
+			.extent = a_inputs.target,
 			.flare = { a_settings.Tint[0], a_settings.Tint[1], a_settings.Tint[2], flare ? a_settings.Intensity : 0.0f }
 		};
-		const bool motion = _motion && a_settings.motion_blur && !render::GetFrameState().mainOrLoading;
+		const bool motion = a_inputs.motion;
 		const bool vignette = _vignette && a_settings.vignette && a_settings.Power > 0.0f &&
-		                      (blur || flare || a_settings.UsesHistogram() || a_local || motion || a_settings.physical_lens || a_settings.physical_glare);
-		if (!blur && !flare && !a_settings.UsesHistogram() && !a_local && !motion && !vignette) {
+		                      (blur || flare || a_settings.UsesHistogram() || a_inputs.local || motion || a_settings.physical_lens || a_settings.physical_glare);
+		if (!blur && !flare && !a_settings.UsesHistogram() && !a_inputs.local && !motion && !vignette) {
 			_meter.Update(params);
 			return;
 		}
@@ -394,7 +424,7 @@ namespace cs::features::post_processing
 			}
 		}
 		_meter.Update(params);
-		if (a_local) {
+		if (a_inputs.local) {
 			try {
 				_local->Draw(a_context, passes, a_scene, a_settings, _width, _height);
 				_localReady = true;
@@ -439,9 +469,13 @@ namespace cs::features::post_processing
 			try {
 				Blur(a_context, a_shared, a_scene, a_settings, levels);
 			} catch (const std::exception& e) {
-				cs::log::Get("cs.feature.postprocessing")->error("Disabling custom bloom for this session. {}", e.what());
-				_bloomState = nullptr;
-				_pyramid.levels = {};
+				if (_pyramid.blocked) {
+					cs::log::Get("cs.feature.postprocessing")->warn("Bloom allocation failed at {}x{}. Using game bloom until resize or re-enable. {}", _width, _height, e.what());
+				} else {
+					cs::log::Get("cs.feature.postprocessing")->error("Disabling custom bloom for this session. {}", e.what());
+					_bloomState = nullptr;
+					_pyramid.ReleaseTargets();
+				}
 				// A zero radius selects the game's bloom in ISHDR, including this frame.
 				params.radius = params.mix = 0;
 				_meter.Update(params);
