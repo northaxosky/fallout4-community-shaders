@@ -28,6 +28,10 @@
 
 .PARAMETER PathTracing
 	Load Path Tracing. Without it the feature stays off, whatever the TOML says.
+
+.PARAMETER ShadersOnly
+	Copy only changed shader files, also while the game runs. The DLL, TOML and shader cache stay.
+	Switch on Advanced > Reload shaders on save in the game first.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -36,7 +40,8 @@ param(
 	[string]$Preset = 'taa-all',
 	[string]$ModsRoot = $env:XSE_FO4_MODS_PATH,
 	[switch]$NoRenderDoc,
-	[switch]$PathTracing
+	[switch]$PathTracing,
+	[switch]$ShadersOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,6 +59,20 @@ if (-not $Toml) { $Toml = Join-Path $PSScriptRoot "dev-presets\$Preset.toml" }
 if (-not (Test-Path -LiteralPath $Toml -PathType Leaf)) { throw "Settings TOML not found: $Toml" }
 $modPath = (Test-Path -LiteralPath $Mod -PathType Container) ? (Resolve-Path -LiteralPath $Mod).Path : ($ModsRoot ? (Join-Path $ModsRoot $Mod) : $Mod)
 if (-not (Test-Path -LiteralPath $modPath -PathType Container)) { throw "Mod folder not found: $modPath" }
+
+if ($ShadersOnly) {
+	$shaders = Join-Path $modPath 'Shaders'
+	if (-not (Test-Path -LiteralPath $shaders -PathType Container)) { throw "No deployed shaders in $modPath. Run a full deploy first." }
+	if ($PSCmdlet.ShouldProcess($shaders, 'stage and copy changed shader files')) {
+		& xmake build -P $root -y ShaderStage
+		if ($LASTEXITCODE -ne 0) { throw "xmake build ShaderStage failed (exit $LASTEXITCODE)." }
+		robocopy (Join-Path $root 'build\ShaderStage\Shaders') $shaders *.hlsl *.hlsli /E /NJH /NJS /NP /NDL
+		if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit $LASTEXITCODE)." }
+		$global:LASTEXITCODE = 0
+		"Deployed changed shaders -> $shaders"
+	}
+	return
+}
 
 if (Get-Process Fallout4, f4se_loader -ErrorAction SilentlyContinue) { throw 'Close Fallout 4 before deploying.' }
 

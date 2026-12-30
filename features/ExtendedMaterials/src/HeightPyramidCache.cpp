@@ -6,6 +6,7 @@
 #include "Render/Engine.h"
 #include "Render/FrameBindings.h"
 #include "Utils/CSUtil.h"
+#include "Utils/ReleaseWatcher.h"
 
 #include <mutex>
 #include <unordered_map>
@@ -92,48 +93,6 @@ namespace cs::features::extended_materials
 			return slice;
 		}
 	};
-
-	namespace
-	{
-		// View private data: forgets its pyramids before the address is reused.
-		class ReleaseWatcher final : public ::IUnknown
-		{
-		public:
-			ReleaseWatcher(std::weak_ptr<HeightPyramidCache::Registry> a_registry, std::uintptr_t a_source) :
-				_registry(std::move(a_registry)), _source(a_source) {}
-
-			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID a_iid, void** a_object) override
-			{
-				if (!a_object)
-					return E_POINTER;
-				if (a_iid == __uuidof(::IUnknown)) {
-					*a_object = static_cast<::IUnknown*>(this);
-					AddRef();
-					return S_OK;
-				}
-				*a_object = nullptr;
-				return E_NOINTERFACE;
-			}
-
-			ULONG STDMETHODCALLTYPE AddRef() override { return ++_references; }
-
-			ULONG STDMETHODCALLTYPE Release() override
-			{
-				const ULONG remaining = --_references;
-				if (remaining == 0) {
-					if (const auto registry = _registry.lock())
-						registry->Forget(_source);
-					delete this;
-				}
-				return remaining;
-			}
-
-		private:
-			std::atomic<ULONG> _references = 1;
-			std::weak_ptr<HeightPyramidCache::Registry> _registry;
-			std::uintptr_t _source;
-		};
-	}
 
 	void HeightPyramidCache::CompileShaders()
 	{
@@ -233,9 +192,11 @@ namespace cs::features::extended_materials
 			if (_registry->watched.contains(key))
 				return true;
 		}
-		winrt::com_ptr<::IUnknown> watcher;
-		watcher.attach(new ReleaseWatcher(_registry, key));
-		if (FAILED(a_source->SetPrivateDataInterface(kReleaseWatcherGuid, watcher.get())))
+		// Forgets the view's pyramids before its address is reused.
+		if (!util::ReleaseWatcher::Attach(*a_source, kReleaseWatcherGuid, [registry = std::weak_ptr(_registry), key] {
+				if (const auto live = registry.lock())
+					live->Forget(key);
+			}))
 			return false;
 		const std::scoped_lock lock(_registry->mutex);
 		_registry->watched.insert(key);

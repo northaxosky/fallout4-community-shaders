@@ -1,6 +1,7 @@
 #include "Utils/CSUtil.h"
 #include "Render/Annotation.h"
 #include "Render/ShaderInjection.h"
+#include "Render/ShaderReload.h"
 #include "Utils/ShaderCache/ShaderCache.h"
 #include "Utils/ShaderCompile.h"
 
@@ -155,6 +156,12 @@ namespace cs::util
 				_keys.insert(std::move(a_key));
 			}
 
+			void Clear()
+			{
+				std::scoped_lock lock(_mutex);
+				_keys.clear();
+			}
+
 		private:
 			std::mutex _mutex;
 			std::unordered_set<std::string> _keys;
@@ -165,6 +172,11 @@ namespace cs::util
 			static FailedRecipes recipes;
 			return recipes;
 		}
+	}
+
+	void ForgetFailedShaders()
+	{
+		GetFailedRecipes().Clear();
 	}
 
 	ShaderCompilationBatch::ShaderCompilationBatch() noexcept :
@@ -269,6 +281,7 @@ namespace cs::util
 			narrow,
 			outcome.bytecode.size(),
 			shader_cache::DescribeCacheOutcome(outcome));
+		engine::TrackCompiledShader(*shader, *recipe, outcome.contentDigest);
 		return shader;
 	}
 }

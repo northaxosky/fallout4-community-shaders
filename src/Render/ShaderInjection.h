@@ -318,6 +318,16 @@ namespace cs::engine
 
 	// Cache clear: drops all variants and compiles, re-queues loaded techniques.
 	void ResetShaderInjectionVariants();
+	struct ShaderVariantReload
+	{
+		std::size_t replaced = 0;
+		std::size_t failed = 0;
+		std::string error;
+	};
+	// Frame thread: recompiles variants of edited sources; live ones keep drawing.
+	void BeginShaderVariantReload(const std::function<bool(const std::filesystem::path&)>& a_edited);
+	// Frame thread: swaps in what compiled; empty while a compile is pending.
+	[[nodiscard]] std::optional<ShaderVariantReload> FinishShaderVariantReload();
 	// Drops queued compiles and joins the workers; later requests fail fast.
 	void StopNativeShaderVariantCompilations() noexcept;
 	void SetNativeShaderCompileConcurrency(std::size_t a_limit);

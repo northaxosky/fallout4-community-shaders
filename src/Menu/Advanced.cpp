@@ -10,6 +10,7 @@
 #include "Render/FrameAnnotations.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/ShaderInjection.h"
+#include "Render/ShaderReload.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/LiveSettings.h"
 #include "Settings/SettingsRegistry.h"
@@ -157,6 +158,15 @@ namespace cs
 						if (dmui::ui::IsItemDeactivatedAfterEdit())
 							SaveShaderCache("max_size_mb", static_cast<std::int64_t>(edited.maxSizeMb));
 						return restartHint(edited.maxSizeMb != startup.maxSizeMb);
+					}))
+				return false;
+
+			if (!ui::DrawRow(a_client, "reload-shaders", "Reload shaders on save",
+					"For shader authors. Edited files under Data\\Shaders replace the running shaders. Turns off when the game closes.", [&](auto&) {
+						bool reload = engine::ReloadsShadersOnSave();
+						if (dmui::ui::Checkbox("##reload-shaders", &reload))
+							engine::SetReloadShadersOnSave(reload);
+						return true;
 					}))
 				return false;
 

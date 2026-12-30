@@ -66,6 +66,8 @@ namespace cs::shader_cache
 		CompileOrigin origin = CompileOrigin::kFreshCompile;
 		CacheDisposition disposition = CacheDisposition::kAbsent;
 		std::vector<std::uint8_t> bytecode;
+		// Names the source text and recipe; zero while the cache is unavailable.
+		sha256::Sha256Result contentDigest{};
 		// Reflected with the slot check; empty when reflection failed.
 		std::optional<util::ShaderResourceUse> samplers;
 		std::filesystem::path recordPath;

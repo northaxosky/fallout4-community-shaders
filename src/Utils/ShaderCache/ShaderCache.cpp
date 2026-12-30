@@ -346,8 +346,10 @@ namespace cs::shader_cache
 					outcome.disposition = lookup.disposition;
 					outcome.cacheNote = std::move(lookup.note);
 					CountDisposition(outcome.disposition);
-					if (outcome.succeeded)
+					if (outcome.succeeded) {
+						outcome.contentDigest = lookup.contentDigest;
 						return outcome;
+					}
 				} else {
 					outcome.disposition = CacheDisposition::kBypassed;
 				}
@@ -360,7 +362,7 @@ namespace cs::shader_cache
 			}
 			sha256::Sha256Result contentDigest{};
 			if (cacheAvailable) {
-				contentDigest = ComputeContentDigest(a_recipe, source, identity);
+				contentDigest = outcome.contentDigest = ComputeContentDigest(a_recipe, source, identity);
 				if (sha256::Sha256IsZero(contentDigest)) {
 					cacheAvailable = false;
 					outcome.cacheNote = "content digest unavailable";

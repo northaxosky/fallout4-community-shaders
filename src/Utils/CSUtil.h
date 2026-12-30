@@ -55,6 +55,9 @@ namespace cs::util
 		const char* a_programType,
 		const char* a_program = "main");
 
+	// Lets shaders whose sources changed compile again after a failure.
+	void ForgetFailedShaders();
+
 	using ShaderDefines = std::vector<std::pair<const char*, const char*>>;
 
 	namespace detail
