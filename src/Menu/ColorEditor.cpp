@@ -35,6 +35,8 @@ namespace cs::ui
 			// The open popup already holds the newest recent color.
 			bool tracked = false;
 			bool removing = false;
+			// The control whose popup holds an edit that is not finished.
+			std::string editing;
 
 			static Palette& Get()
 			{
@@ -176,20 +178,29 @@ namespace cs::ui
 	EditResult EditColor(const char* a_id, util::Rgb& a_rgb)
 	{
 		EditResult result;
+		auto& palette = Palette::Get();
 		dmui::ui::PushID(a_id);
 		if (DrawSwatch("##color", a_rgb, { -1.0f, 0.0f })) {
-			auto& palette = Palette::Get();
 			palette.tracked = palette.removing = false;
 			dmui::ui::OpenPopup("popup");
 		}
 		if (const dmui::ui::PopupScope popup{ "popup" }; popup) {
 			result = EditChannels(a_rgb);
 			if (result.completed)
-				Palette::Get().Track(a_rgb);
+				palette.Track(a_rgb);
 			if (const auto picked = DrawPalette(a_rgb); picked && *picked != a_rgb) {
 				a_rgb = *picked;
 				result.changed = result.completed = true;
 			}
+			if (result.completed)
+				palette.editing.clear();
+			else if (result.changed)
+				palette.editing = a_id;
+		} else if (palette.editing == a_id) {
+			// A click outside closes the popup before its control can report.
+			palette.editing.clear();
+			palette.Track(a_rgb);
+			result.completed = true;
 		}
 		dmui::ui::PopID();
 		return result;

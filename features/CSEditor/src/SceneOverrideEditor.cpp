@@ -1,59 +1,21 @@
 #include "SceneOverrideEditor.h"
 
+#include "EditSession.h"
 #include "Feature.h"
-#include "Menu/Menu.h"
 #include "Menu/Section.h"
-#include "Menu/SettingWidgets.h"
+#include "World/EditorIDs.h"
 #include "World/FormKey.h"
 #include "World/Location.h"
-#include "World/Weather.h"
 
 #include <DearModdingUI/UI.h>
-#include <DearModdingUI/UI/Colors.h>
 
-#include "RE/T/TESForm.h"
+#include "RE/T/TESWeather.h"
 
 #include <algorithm>
 #include <format>
-#include <variant>
 
 namespace cs::features::cs_editor
 {
-	namespace
-	{
-		template <class T>
-		settings::Range<T> EditRange(const settings::FieldView& a_field)
-		{
-			const auto& min = a_field.editMinimum ? a_field.editMinimum : a_field.minimum;
-			const auto& max = a_field.editMaximum ? a_field.editMaximum : a_field.maximum;
-			settings::Range<T> range;
-			if (min && std::holds_alternative<T>(*min))
-				range.min = std::get<T>(*min);
-			if (max && std::holds_alternative<T>(*max))
-				range.max = std::get<T>(*max);
-			return range;
-		}
-
-		// The variable's control; returns the edit and the possibly changed value.
-		ui::EditResult EditValue(const settings::FieldView& a_field, settings::Value& a_value)
-		{
-			const ui::FieldSpec spec{ a_field.key };
-			const std::string hidden = "##" + a_field.key;
-			return std::visit([&](auto& a_v) -> ui::EditResult {
-				using T = std::remove_cvref_t<decltype(a_v)>;
-				if constexpr (std::same_as<T, std::string> || std::same_as<T, settings::Float2> || std::same_as<T, settings::Float8> || std::same_as<T, settings::StringList>) {
-					dmui::ui::TextDisabled("Not editable here");
-					return {};
-				} else if constexpr (std::same_as<T, settings::Float3> || std::same_as<T, settings::Color4>) {
-					return ui::EditControl(hidden.c_str(), spec, a_v, settings::Range<T>{});
-				} else {
-					return ui::EditControl(hidden.c_str(), spec, a_v, EditRange<T>(a_field));
-				}
-			},
-				a_value);
-		}
-	}
-
 	std::string SceneOverrideEditor::DrawLocationPicker()
 	{
 		std::vector<dmui::ChoiceOption<std::string>> options;
@@ -102,7 +64,7 @@ namespace cs::features::cs_editor
 				dmui::ui::TextDisabled("No weather selected, or the weather has no source plugin.");
 				return {};
 			}
-			dmui::ui::Text("Editing: %s", engine::DescribeWeather(a_weather).c_str());
+			dmui::ui::Text("Editing: %s", engine::DescribeForm(a_weather).c_str());
 		} else if (_layer == Layer::kLocation) {
 			target = DrawLocationPicker();
 			if (target.empty()) {
@@ -124,7 +86,7 @@ namespace cs::features::cs_editor
 		return scene::EntryKey(target, _period);
 	}
 
-	void SceneOverrideEditor::Draw(const RE::TESWeather* a_weather)
+	void SceneOverrideEditor::Draw(const RE::TESWeather* a_weather, EditSession& a_edits)
 	{
 		const ui::Section section{ "cs-editor-overrides", "Scene Overrides" };
 		if (!section)
@@ -133,9 +95,6 @@ namespace cs::features::cs_editor
 		if (key.empty())
 			return;
 		const bool periodic = _layer != scene::Layer::kInterior && !_period.empty();
-		if (!_error.empty()) {
-			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", _error.c_str());
-		}
 
 		for (auto* feature : FeatureManager::Get().GetAll()) {
 			auto* live = feature->GetLiveSettings();
@@ -158,22 +117,27 @@ namespace cs::features::cs_editor
 				ui::Collapsible{ .count = overridden, .framed = false } };
 			if (!featureSection)
 				continue;
-			bool changed = false, completed = false;
+			const auto apply = [&](std::string_view a_part, ui::EditResult a_edit, const toml::table* a_profile) {
+				a_edits.Update(
+					std::format("{}-{}-{}", id, key, a_part), a_edit,
+					[&](std::string& a_error) { return overrides.Set(_layer, key, a_profile, a_error); },
+					[feature, &overrides, layer = _layer] {
+						feature_config::WriteResult saved;
+						FeatureManager::Get().RecordChange(*feature, [&] { saved = overrides.Save(layer); });
+						return saved;
+					});
+			};
 			bool enabled = profile[scene::kEnabledKey].value_or(false);
-			if (ui::EditSetting({ id + "-enabled", { .label = "Enable these overrides" } }, enabled, false).changed) {
+			const auto switched = ui::EditSetting({ id + "-enabled", { .label = "Enable these overrides" } }, enabled, false);
+			if (switched.changed)
 				profile.insert_or_assign(scene::kEnabledKey, enabled);
-				changed = completed = true;
-			}
-			bool clear = false;
+			apply(scene::kEnabledKey, switched, &profile);
 			{
 				const dmui::DisabledScope disabled{ !overrides.IsOwn(_layer, key) };
-				clear = ui::DrawActionField(
-					{ id + "-clear", { .label = "Clear overrides", .help = "Removes your overrides of this feature here. Overrides from an enabled preset come back." } },
-					[](const char* a_label) {
-						const bool pressed = dmui::ui::Button(std::format("Clear{}", a_label).c_str());
-						return ui::EditResult{ pressed, pressed };
-					})
-				            .changed;
+				if (ui::DrawButtonField({ id + "-clear", { .label = "Clear overrides", .help = "Removes your overrides of this feature here. Overrides from an enabled preset come back." } }, "Clear")) {
+					apply("clear", { true, true }, nullptr);
+					continue;
+				}
 			}
 
 			const auto base = live->SceneBase();
@@ -184,12 +148,13 @@ namespace cs::features::cs_editor
 					if (auto parsed = variable.read(*profile.get(variable.key)))
 						value = *parsed;
 				}
-				bool toggled = false;
+				bool drawn = false, toggled = false;
 				// Reset drops the override.
-				const auto edit = ui::DrawField(
+				auto edit = ui::DrawField(
 					{ id + "-" + variable.key, { .label = variable.description.empty() ? variable.key : variable.description, .help = variable.help } },
 					active,
 					[&](const char*) {
+						drawn = true;
 						toggled = dmui::ui::Checkbox(("##override-" + variable.key).c_str(), &active);
 						ui::Tooltip("Override %s here", variable.key.c_str());
 						dmui::ui::SameLine();
@@ -197,38 +162,15 @@ namespace cs::features::cs_editor
 						return EditValue(variable, value);
 					},
 					[&] { active = false; });
-				if (!active && profile.contains(variable.key)) {
-					profile.erase(variable.key);
-					changed = completed = true;
-				}
-				if (toggled)
-					changed = completed = true;
-				if (active && (edit.changed || !profile.contains(variable.key))) {
+				edit.changed |= toggled;
+				edit.completed |= toggled;
+				if (edit.changed && active)
 					settings::WriteValue(profile, variable.key, value);
-					changed = true;
-				}
-				completed |= edit.completed;
+				else if (edit.changed)
+					profile.erase(variable.key);
+				if (drawn)
+					apply(variable.key, edit, &profile);
 			}
-
-			const auto name = feature->GetName();
-			if (changed || clear) {
-				std::string error;
-				if (!overrides.Set(_layer, key, clear ? nullptr : &profile, error)) {
-					_error = std::format("{}: {}", feature->GetDisplayName(), error);
-					continue;
-				}
-				_error.clear();
-				_unsaved.emplace(name);
-			}
-			// A released slider completes on a later frame than its last change.
-			if (!(completed || clear) || !_unsaved.contains(name))
-				continue;
-			feature_config::WriteResult saved;
-			FeatureManager::Get().RecordChange(*feature, [&] { saved = overrides.Save(_layer); });
-			if (saved)
-				_unsaved.erase(_unsaved.find(name));
-			else
-				Menu::ShowToast(saved.error, 6.0, DMUI_STATUS_SEVERITY_ERROR, std::string(feature->GetDisplayName()));
 		}
 	}
 }

@@ -1,7 +1,7 @@
 #include "EditorWindow.h"
 #include "WorldView.h"
 
-#include "Menu/SettingField.h"
+#include "Menu/SettingWidgets.h"
 #include "Render/Engine.h"
 #include "Render/FrameBoundary.h"
 #include "Render/FrameDispatcher.h"
@@ -130,27 +130,21 @@ namespace cs::features::cs_editor
 
 	void EditorWindow::DrawButtons()
 	{
-		const auto button = [](const char* a_text, const char* a_label) {
-			return dmui::ui::Button(std::format("{}{}", a_text, a_label).c_str());
-		};
 		if (drawing) {
 			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "Fly moves the camera with the game's controls while this window stays open. The hotkey of this window, Ctrl+F10 at first, returns the mouse. Closing the window returns the camera." } }, [&](const char* a_label) {
-				if (button("Fly", a_label))
+				if (dmui::ui::Button(std::format("Fly{}", a_label).c_str()))
 					Fly();
 				dmui::ui::SameLine();
-				if (button("Close Window", a_label))
+				if (dmui::ui::Button(std::format("Close Window{}", a_label).c_str()))
 					Close();
 				return ui::EditResult{};
 			});
 			return;
 		}
-		ui::DrawActionField({ "cs-editor-open", { .label = "Editor Window", .help = "Shows this page over the game. It appears once you close the menu. The hotkey, Ctrl+F10 at first, opens it too." } }, [&](const char* a_label) {
-			const dmui::DisabledScope disabled{ render::GetFrameState().mainOrLoading };
-			const bool closed = _state.load() == State::kClosed;
-			if (button(closed ? "Open After Menu" : "Do Not Open", a_label))
-				_state.store(closed ? State::kEditing : State::kClosed);
-			return ui::EditResult{};
-		});
+		const dmui::DisabledScope disabled{ render::GetFrameState().mainOrLoading };
+		const bool closed = _state.load() == State::kClosed;
+		if (ui::DrawButtonField({ "cs-editor-open", { .label = "Editor Window", .help = "Shows this page over the game. It appears once you close the menu. The hotkey, Ctrl+F10 at first, opens it too." } }, closed ? "Open After Menu" : "Do Not Open"))
+			_state.store(closed ? State::kEditing : State::kClosed);
 	}
 
 	void EditorWindow::Toggle() noexcept

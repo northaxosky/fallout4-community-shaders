@@ -166,13 +166,7 @@ namespace cs::features::true_pbr
 			a_records.Edit(_selected, material);
 
 		const dmui::DisabledScope disabled{ material == record->material };
-		const auto save = ui::DrawActionField(
-			{ "true-pbr-save", { .label = "Save material", .help = "Writes the changed values to the material file. A material from an archive is saved as a loose file." } },
-			[](const char* a_label) {
-				const bool pressed = dmui::ui::Button(std::format("Save{}", a_label).c_str());
-				return ui::EditResult{ pressed, pressed };
-			});
-		if (save.changed)
+		if (ui::DrawButtonField({ "true-pbr-save", { .label = "Save material", .help = "Writes the changed values to the material file. A material from an archive is saved as a loose file." } }, "Save"))
 			Save(*record, material);
 	}
 

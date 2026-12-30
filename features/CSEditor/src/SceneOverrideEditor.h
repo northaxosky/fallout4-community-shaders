@@ -2,7 +2,6 @@
 
 #include "Settings/SceneOverrides.h"
 
-#include <set>
 #include <string>
 
 namespace RE
@@ -12,11 +11,13 @@ namespace RE
 
 namespace cs::features::cs_editor
 {
+	class EditSession;
+
 	// Edits and persists each feature's overrides for one part of the scene.
 	class SceneOverrideEditor
 	{
 	public:
-		void Draw(const RE::TESWeather* a_weather);
+		void Draw(const RE::TESWeather* a_weather, EditSession& a_edits);
 
 	private:
 		// Draws the pickers; the picked entry's key, empty for none.
@@ -27,8 +28,5 @@ namespace cs::features::cs_editor
 		// Empty for an entry that holds all day.
 		std::string _period;
 		std::string _location;
-		std::string _error;
-		// Features with live overrides not yet written to the TOML.
-		std::set<std::string, std::less<>> _unsaved;
 	};
 }

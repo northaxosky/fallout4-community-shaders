@@ -48,6 +48,8 @@ namespace cs::forms
 		std::string group;
 		Look look = Look::kNumber;
 		bool byTime = false;
+		// While on, the game ignores the rest of the group.
+		bool coversGroup = false;
 		Refresh refresh = Refresh::kNone;
 		// The record type that a link takes.
 		RE::ENUM_FORM_ID linkType{};

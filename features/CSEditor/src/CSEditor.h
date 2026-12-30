@@ -1,9 +1,11 @@
 #pragma once
 
 #include "CSEditorSettings.h"
+#include "EditSession.h"
 #include "EditorWindow.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
+#include "RecordEditor.h"
 #include "SceneOverrideEditor.h"
 #include "WeatherPanel.h"
 
@@ -23,7 +25,7 @@ namespace cs::features
 
 		std::string_view GetName() const override { return "CSEditor"; }
 		std::string_view GetDisplayName() const override { return "CS Editor"; }
-		std::string GetFeatureSummary() const override { return "Weather picker, time controls and feature overrides by weather, time and place."; }
+		std::string GetFeatureSummary() const override { return "Weather picker, time controls, record edits and feature overrides by weather, time and place."; }
 		bool SupportsEnableToggle() const override { return false; }
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
 
@@ -50,6 +52,8 @@ namespace cs::features
 		settings::LiveSettings<cs_editor::kSchema> _live{ { .finalize = [](const cs_editor::Settings&) { ApplyTransitions(); }, .notComparable = { "showWeatherWindow" } } };
 		cs_editor::EditorWindow _window;
 		cs_editor::WeatherPanel _weather;
+		cs_editor::EditSession _edits;
+		cs_editor::RecordEditor _records;
 		cs_editor::SceneOverrideEditor _overrides;
 		Feature* _editor = nullptr;
 	};

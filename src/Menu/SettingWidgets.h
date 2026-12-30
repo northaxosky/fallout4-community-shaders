@@ -200,6 +200,15 @@ namespace cs::ui
 		return picked;
 	}
 
+	// A button as a field row; true when it is pressed.
+	inline bool DrawButtonField(const FieldSpec& a_spec, const char* a_text)
+	{
+		return DrawActionField(a_spec, [&](const char* a_label) {
+			const bool pressed = dmui::ui::Button((std::string(a_text) + a_label).c_str());
+			return EditResult{ pressed, pressed };
+		}).changed;
+	}
+
 	template <class Field>
 	FieldSpec SpecFor(const Field& a_field, const FieldOptions& a_options)
 	{

@@ -83,18 +83,28 @@ namespace cs::forms
 		Reapply();
 	}
 
-	std::vector<const FormType*> FormEdits::GetTypes() const
+	FormEdits::Store* FormEdits::FindStore(const FormType& a_type)
 	{
-		return _stores | std::views::transform([](const Store& a_store) { return &a_store.type; }) | std::ranges::to<std::vector>();
+		const auto store = std::ranges::find(_stores, &a_type, [](const Store& a_store) { return &a_store.type; });
+		return store != _stores.end() ? &*store : nullptr;
 	}
 
 	std::optional<FormRecord> FormEdits::Open(const FormType& a_type, RE::TESForm& a_form)
 	{
-		const auto store = std::ranges::find(_stores, &a_type, [](const Store& a_store) { return &a_store.type; });
+		auto* store = FindStore(a_type);
 		auto key = engine::FormKey(&a_form);
-		if (store == _stores.end() || key.empty() || !Holds(a_type, &a_form))
+		if (!store || key.empty() || !Holds(a_type, &a_form))
 			return std::nullopt;
 		return FormRecord{ *this, *store, a_form, std::move(key) };
+	}
+
+	feature_config::WriteResult FormEdits::Commit(const FormType& a_type)
+	{
+		_preview.reset();
+		feature_config::WriteResult saved;
+		if (const auto* store = FindStore(a_type))
+			FeatureManager::Get().RecordChange(*_feature, [&] { saved = store->section.Save(); });
+		return saved;
 	}
 
 	bool FormEdits::Holds(const FormType& a_type, const RE::TESForm* a_form)
@@ -224,33 +234,18 @@ namespace cs::forms
 		return true;
 	}
 
-	feature_config::WriteResult FormRecord::Commit()
-	{
-		_edits._preview.reset();
-		feature_config::WriteResult saved;
-		FeatureManager::Get().RecordChange(*_edits._feature, [&] { saved = _store.section.Save(); });
-		return saved;
-	}
-
 	feature_config::WriteResult FormRecord::Save(const toml::table* a_entry)
 	{
 		std::string error;
 		if (!_store.section.Set(_key, a_entry, error))
 			return { false, std::move(error) };
-		return Commit();
+		return _edits.Commit(_store.type);
 	}
 
 	feature_config::WriteResult FormRecord::SetEnabled(bool a_enabled)
 	{
 		auto entry = Entry();
 		entry.insert_or_assign(settings::kEnabledKey, a_enabled);
-		return Save(&entry);
-	}
-
-	feature_config::WriteResult FormRecord::Reset(const FormField& a_field)
-	{
-		auto entry = Entry();
-		entry.erase(a_field.view.key);
 		return Save(&entry);
 	}
 

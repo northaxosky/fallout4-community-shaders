@@ -663,13 +663,7 @@ namespace cs::host
 			return;
 		const auto comparing = IsComparing(a_feature);
 		const dmui::DisabledScope disabled{ comparing || !resetState.modified };
-		const auto restore = ui::DrawActionField(
-			{ "feature-reset", { .label = "Restore defaults", .help = "Resets every setting on this page to its default, or to the value of an enabled preset." } },
-			[](const char* a_label) {
-				const bool pressed = dmui::ui::Button(std::format("Restore{}", a_label).c_str());
-				return ui::EditResult{ pressed, pressed };
-			});
-		if (restore.changed) {
+		if (ui::DrawButtonField({ "feature-reset", { .label = "Restore defaults", .help = "Resets every setting on this page to its default, or to the value of an enabled preset." } }, "Restore")) {
 			render::PostToFrame([&a_feature, guard] {
 				guard("DearModdingUI::RestoreDefaultSettings", "Feature reset callback failed", [&] {
 					std::string error;

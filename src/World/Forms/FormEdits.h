@@ -11,7 +11,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace cs
 {
@@ -37,10 +36,11 @@ namespace cs::forms
 		// Any thread: writes every edit again at the next frame boundary.
 		void Reapply() noexcept { _reapply.store(true, std::memory_order_release); }
 
-		std::vector<const FormType*> GetTypes() const;
 		// Null for another type, a form that no plugin holds or one without values.
 		// Never store it.
 		std::optional<FormRecord> Open(const FormType& a_type, RE::TESForm& a_form);
+		// Saves what FormRecord::Preview changed as one undo step.
+		feature_config::WriteResult Commit(const FormType& a_type);
 
 	private:
 		friend class FormRecord;
@@ -58,6 +58,7 @@ namespace cs::forms
 			std::map<std::string, Applied, std::less<>> records;
 		};
 
+		Store* FindStore(const FormType& a_type);
 		void Update();
 		static bool Holds(const FormType& a_type, const RE::TESForm* a_form);
 		bool ApplyAll(Store& a_store, bool a_force);
@@ -90,17 +91,16 @@ namespace cs::forms
 		// The player edited the row, or anything in the record.
 		bool IsOwn(const FormField& a_field) const { return _store.section.IsOwn(_key, a_field.view.key); }
 		bool IsOwn() const { return _store.section.IsOwn(_key); }
+		// The player or an enabled preset edits the record.
+		bool HasEdits() const { return _store.section.Read()->contains(_key); }
 		// Off shows the record without its edits.
 		bool IsEnabled() const;
 
-		// Shows at the next frame without saving; Commit ends the edit.
+		// Shows at the next frame without saving; FormEdits::Commit ends it.
 		bool Preview(const FormField& a_field, const settings::Value& a_value, std::string& a_error);
-		// Saves what Preview changed as one undo step.
-		feature_config::WriteResult Commit();
 
 		// Each saves at once, as one undo step.
 		feature_config::WriteResult SetEnabled(bool a_enabled);
-		feature_config::WriteResult Reset(const FormField& a_field);
 		feature_config::WriteResult Reset();
 		// Takes every row of another record of the type.
 		feature_config::WriteResult CopyFrom(const RE::TESForm& a_source);

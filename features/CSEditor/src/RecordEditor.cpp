@@ -1,0 +1,254 @@
+#include "RecordEditor.h"
+
+#include "Menu/Section.h"
+#include "RecordPicker.h"
+#include "World/EditorIDs.h"
+#include "World/Forms/FormEdits.h"
+#include "World/Location.h"
+
+#include "RE/B/BGSLightingTemplate.h"
+#include "RE/S/Sky.h"
+#include "RE/T/TESObjectCELL.h"
+#include "RE/T/TESWeather.h"
+
+#include <DearModdingUI/UI.h>
+
+#include <algorithm>
+#include <array>
+#include <format>
+#include <ranges>
+
+namespace cs::features::cs_editor
+{
+	namespace
+	{
+		struct Target
+		{
+			const char* key;
+			const char* label;
+			const forms::FormType& (*type)();
+			// The record in use now; without it the player picks one.
+			RE::TESForm* (*current)() = nullptr;
+		};
+
+		RE::TESForm* CurrentWeather()
+		{
+			const auto* sky = RE::Sky::GetSingleton();
+			return sky ? sky->currentWeather : nullptr;
+		}
+
+		RE::TESForm* CurrentCell()
+		{
+			return engine::GetWhereabouts().cell;
+		}
+
+		RE::TESForm* CurrentCellTemplate()
+		{
+			const auto* cell = engine::GetWhereabouts().cell;
+			return cell ? cell->lightingTemplate : nullptr;
+		}
+
+		constexpr std::array kTargets{
+			Target{ "current-weather", "Current Weather", &forms::Weathers, &CurrentWeather },
+			Target{ "weather", "Any Weather", &forms::Weathers },
+			Target{ "current-cell", "Current Cell", &forms::Cells, &CurrentCell },
+			Target{ "cell-template", "Lighting Template of the Current Cell", &forms::LightingTemplates, &CurrentCellTemplate },
+			Target{ "template", "Any Lighting Template", &forms::LightingTemplates },
+			Target{ "effect", "Visual Effect", &forms::VisualEffects },
+			Target{ "precipitation", "Precipitation", &forms::Precipitation }
+		};
+
+		// Every record of the type that has values, with a mark on edited ones.
+		RecordChoices ChoicesOf(const forms::FormType& a_type)
+		{
+			return {
+				.records = [&a_type] {
+					auto records = GetRecords(a_type.formType);
+					std::erase_if(records, [&](RE::TESForm* a_form) { return !forms::FormEdits::Get().Open(a_type, *a_form); });
+					return records; },
+				.placeholder = "Pick a record",
+				.label = [&a_type](const RE::TESForm& a_form) {
+					const auto record = forms::FormEdits::Get().Open(a_type, const_cast<RE::TESForm&>(a_form));
+					return engine::DescribeForm(&a_form) + (record && record->HasEdits() ? " [edited]" : ""); }
+			};
+		}
+
+		// How many weathers use the record, for a type that weathers link to.
+		void DrawSharing(const forms::FormType& a_type, const std::string& a_key)
+		{
+			const auto& fields = forms::Weathers().fields;
+			const auto link = std::ranges::find(fields, a_type.formType, &forms::FormField::linkType);
+			if (link == fields.end())
+				return;
+			const auto count = std::ranges::count_if(GetRecords(forms::Weathers().formType), [&](const RE::TESForm* a_weather) {
+				return std::get<std::string>(link->get(*a_weather)) == a_key;
+			});
+			dmui::ui::TextDisabled("%s", count == 1 ? "Used by 1 weather." : std::format("Used by {} weathers. An edit changes all of them.", count).c_str());
+		}
+
+		ui::EditResult DrawColor(const std::string& a_id, std::string& a_text)
+		{
+			auto color = util::ParseHexColor(a_text).value_or(util::Rgb{});
+			const auto edit = ui::EditColor(a_id.c_str(), color);
+			if (edit.changed)
+				a_text = util::FormatHexColor(color);
+			return edit;
+		}
+
+		// One column per time of day; a_draw edits the value at an index.
+		template <class Draw>
+		ui::EditResult DrawTimes(const char* a_label, bool a_header, Draw a_draw)
+		{
+			ui::EditResult result;
+			if (!dmui::ui::BeginTable(a_label, static_cast<std::int32_t>(settings::kTimes), dmui::ui::TableFlags::kSizingStretchSame))
+				return result;
+			for (const auto name : forms::kTimeNames)
+				dmui::ui::TableSetupColumn(name.data());
+			if (a_header)
+				dmui::ui::TableHeadersRow();
+			dmui::ui::TableNextRow();
+			for (std::size_t i = 0; i < settings::kTimes; ++i) {
+				static_cast<void>(dmui::ui::TableNextColumn());
+				dmui::ui::SetNextItemWidth(-1.0f);
+				const auto edit = a_draw(std::format("{}-{}", a_label, i), i);
+				result.changed |= edit.changed;
+				result.completed |= edit.completed;
+			}
+			dmui::ui::EndTable();
+			return result;
+		}
+
+		ui::EditResult DrawValue(const char* a_label, const forms::FormField& a_field, settings::Value& a_value, bool a_header)
+		{
+			if (a_field.look == forms::Look::kColor) {
+				if (!a_field.byTime)
+					return DrawColor(a_label, std::get<std::string>(a_value));
+				return DrawTimes(a_label, a_header, [&](const std::string& a_id, std::size_t a_time) { return DrawColor(a_id, std::get<settings::StringList>(a_value)[a_time]); });
+			}
+			if (!a_field.byTime)
+				return EditValue(a_field.view, a_value);
+			return DrawTimes(a_label, a_header, [&](const std::string& a_id, std::size_t a_time) {
+				return ui::EditControl(a_id.c_str(), { a_id }, std::get<settings::Float8>(a_value)[a_time], EditRange<float>(a_field.view));
+			});
+		}
+	}
+
+	RE::TESForm* RecordEditor::DrawTarget()
+	{
+		std::vector<dmui::ChoiceOption<std::size_t>> options;
+		for (std::size_t i = 0; i < kTargets.size(); ++i)
+			options.push_back({ i, kTargets[i].label, kTargets[i].key, true });
+		if (const auto pick = ui::PickChoice<std::size_t>({ "cs-editor-records-target", { .label = "Edit" } }, _target, options))
+			_target = *pick;
+
+		const auto& target = kTargets[_target];
+		if (target.current) {
+			auto* form = target.current();
+			if (form)
+				dmui::ui::Text("Editing: %s", engine::DescribeForm(form).c_str());
+			return form;
+		}
+		auto& picked = _picked[_target];
+		ui::DrawActionField({ "cs-editor-records-record", { .label = "Record" } }, [&](const char* a_label) {
+			if (const auto pick = PickRecord(a_label, engine::LookupFormKey(picked), ChoicesOf(target.type())))
+				picked = engine::FormKey(*pick);
+			return ui::EditResult{};
+		});
+		return engine::LookupFormKey(picked);
+	}
+
+	ui::EditResult RecordEditor::DrawLink(const char* a_label, const forms::FormField& a_field, std::string& a_key)
+	{
+		auto* linked = engine::LookupFormKey(a_key);
+		const auto target = std::ranges::find_if(kTargets, [&](const Target& a_target) { return !a_target.current && a_target.type().formType == a_field.linkType; });
+		if (target != kTargets.end())
+			dmui::ui::SetNextItemWidth(dmui::ui::GetContentRegionAvail().x - dmui::ui::CalcTextSize("Edit").x - dmui::ui::GetFrameHeight());
+		const auto pick = PickRecord(a_label, linked,
+			{ .records = [&] { return GetRecords(a_field.linkType); }, .placeholder = a_key.empty() || linked ? "None" : a_key + " (missing)", .optional = true });
+		if (pick)
+			a_key = engine::FormKey(*pick);
+		if (target != kTargets.end()) {
+			dmui::ui::SameLine();
+			const dmui::DisabledScope disabled{ !linked };
+			if (dmui::ui::Button(std::format("Edit{}", a_label).c_str())) {
+				_target = static_cast<std::size_t>(target - kTargets.begin());
+				_picked[_target] = a_key;
+			}
+		}
+		return { pick.has_value(), pick.has_value() };
+	}
+
+	bool RecordEditor::DrawRow(const forms::FormType& a_type, forms::FormRecord& a_record, const forms::FormField& a_field, bool a_covered, bool a_header, EditSession& a_edits)
+	{
+		const auto id = std::format("cs-editor-records-{}-{}", a_record.GetKey(), a_field.view.key);
+		auto value = a_record.Get(a_field);
+		bool drawn = false;
+		const auto draw = [&](const char* a_label) {
+			drawn = true;
+			const dmui::DisabledScope disabled{ a_covered };
+			return a_field.look == forms::Look::kLink ? DrawLink(a_label, a_field, std::get<std::string>(value)) : DrawValue(a_label, a_field, value, a_header);
+		};
+		const ui::FieldSpec spec{ id, { .label = a_field.view.description, .help = a_field.view.help } };
+		const auto edit = ui::DrawField(spec, a_record.IsOwn(a_field), draw, [&] { value = a_record.GetInherited(a_field); });
+		if (drawn) {
+			a_edits.Update(
+				id, edit, [&](std::string& a_error) { return a_record.Preview(a_field, value, a_error); },
+				[&a_type] { return forms::FormEdits::Get().Commit(a_type); });
+		}
+		return drawn;
+	}
+
+	void RecordEditor::DrawRecord(const forms::FormType& a_type, forms::FormRecord& a_record, RE::TESForm& a_form, EditSession& a_edits)
+	{
+		DrawSharing(a_type, a_record.GetKey());
+		{
+			const dmui::DisabledScope disabled{ !a_record.HasEdits() };
+			bool enabled = a_record.IsEnabled();
+			if (ui::EditSetting({ "cs-editor-records-enabled", { .label = "Use the edits", .help = "Off shows the record without its edits and keeps them saved." } }, enabled, true).changed)
+				EditSession::Report(a_record.SetEnabled(enabled));
+		}
+		ui::DrawActionField({ "cs-editor-records-copy", { .label = "Copy from", .help = "Takes every value below from another record of this type. Undo brings yours back." } }, [&](const char* a_label) {
+			if (const auto source = PickRecord(a_label, nullptr, ChoicesOf(a_type)); source && *source != &a_form)
+				EditSession::Report(a_record.CopyFrom(**source));
+			return ui::EditResult{};
+		});
+		{
+			const dmui::DisabledScope disabled{ !a_record.IsOwn() };
+			if (ui::DrawButtonField({ "cs-editor-records-reset", { .label = "Reset record", .help = "Removes all your edits of this record. Edits from an enabled preset come back." } }, "Reset"))
+				EditSession::Report(a_record.Reset());
+		}
+
+		for (const auto rows : a_type.fields | std::views::chunk_by([](const forms::FormField& a_a, const forms::FormField& a_b) { return a_a.group == a_b.group; })) {
+			const auto& first = rows.front();
+			const auto own = std::ranges::count_if(rows, [&](const forms::FormField& a_field) { return a_record.IsOwn(a_field); });
+			const auto& title = first.group.empty() ? a_type.name : first.group;
+			const ui::Section section{ std::format("cs-editor-records-{}-{}", a_type.section, title).c_str(), title.c_str(),
+				ui::Collapsible{ .count = static_cast<std::size_t>(own), .expandedByDefault = first.group.empty(), .framed = false } };
+			if (!section)
+				continue;
+			const bool covered = first.coversGroup && std::get<bool>(a_record.Get(first));
+			bool header = true;
+			for (const auto& field : rows) {
+				const bool drawn = DrawRow(a_type, a_record, field, covered && !field.coversGroup, header && field.byTime, a_edits);
+				header &= !(drawn && field.byTime);
+				if (covered && field.coversGroup)
+					dmui::ui::TextDisabled("The template sets the values below, so they have no effect.");
+			}
+		}
+	}
+
+	void RecordEditor::Draw(EditSession& a_edits)
+	{
+		const ui::Section section{ "cs-editor-records", "Records" };
+		if (!section)
+			return;
+		auto* form = DrawTarget();
+		// DrawTarget can change the target.
+		const auto& type = kTargets[_target].type();
+		auto record = form ? forms::FormEdits::Get().Open(type, *form) : std::nullopt;
+		if (record)
+			DrawRecord(type, *record, *form, a_edits);
+		else
+			dmui::ui::TextDisabled("Nothing to edit here. Weathers are outdoors, cells and their templates indoors.");
+	}
+}

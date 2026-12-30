@@ -1,9 +1,9 @@
 #include "WeatherPanel.h"
 
 #include "Feature.h"
-#include "Host/HostClient.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
+#include "RecordPicker.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/FrameState.h"
 #include "World/CelestialTransition.h"
@@ -26,10 +26,10 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <numbers>
 #include <string_view>
 
@@ -120,13 +120,7 @@ namespace cs::features::cs_editor
 		{
 			if (!a_weather)
 				return "None";
-			return std::format("{} [{}]", engine::DescribeWeather(a_weather), FlagNames(*a_weather));
-		}
-
-		bool MatchesSearch(std::string_view a_text, std::string_view a_search)
-		{
-			const auto lower = [](char a_c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a_c))); };
-			return std::ranges::search(a_text, a_search, {}, lower, lower).begin() != a_text.end() || a_search.empty();
+			return std::format("{} [{}]", engine::DescribeForm(a_weather), FlagNames(*a_weather));
 		}
 
 		void Bullet(const char* a_format, auto... a_args)
@@ -349,13 +343,13 @@ namespace cs::features::cs_editor
 		} else {
 			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusDisable), "Using Default Settings");
 		}
-		dmui::ui::Text("Current Weather: %s", engine::DescribeWeather(current).c_str());
+		dmui::ui::Text("Current Weather: %s", engine::DescribeForm(current).c_str());
 
 		const float pct = std::clamp(a_sky.currentWeatherPct, 0.0f, 1.0f);
 		const bool transitioning = a_sky.lastWeather && pct < 1.0f;
 		// Always reserve space for transition info to prevent UI shifting.
 		if (transitioning)
-			dmui::ui::Text("Transitioning From: %s", engine::DescribeWeather(a_sky.lastWeather).c_str());
+			dmui::ui::Text("Transitioning From: %s", engine::DescribeForm(a_sky.lastWeather).c_str());
 		else
 			dmui::ui::Text("Transitioning From: No Transition");
 
@@ -366,20 +360,6 @@ namespace cs::features::cs_editor
 		dmui::ui::ProgressBar(transitioning ? pct : 1.0f, { -1.0f, 0.0f }, overlay.c_str());
 		if (!transitioning)
 			dmui::ui::PopStyleColor();
-	}
-
-	void WeatherPanel::UpdateFilteredWeathers()
-	{
-		_filtered.clear();
-		for (auto* weather : engine::GetAllWeathers()) {
-			const auto flags = Flags(*weather);
-			// Unclassified includes weathers with no flags or only untracked flags.
-			const bool include = _flagFilter == kAllWeatherFlags ||
-			                     (flags & _flagFilter & kTrackedFlags) != 0 ||
-			                     ((_flagFilter & kUnclassifiedFlag) && (flags & kTrackedFlags) == 0);
-			if (include)
-				_filtered.push_back(weather);
-		}
 	}
 
 	void WeatherPanel::DrawControls(RE::Sky& a_sky)
@@ -410,13 +390,6 @@ namespace cs::features::cs_editor
 					"Shows weathers that are not classified under any specific category.\n"
 					"Includes weathers with no flags or only untracked flags.\n"
 					"Categories tracked: Pleasant, Cloudy, Rainy, Dusty, Radstorm, Radstorm Sun");
-		}
-
-		// Update filtered weathers when the filter or the weather list changes.
-		if (_lastFlagFilter != _flagFilter || _loadedCount != engine::GetAllWeathers().size()) {
-			UpdateFilteredWeathers();
-			_lastFlagFilter = _flagFilter;
-			_loadedCount = engine::GetAllWeathers().size();
 		}
 
 		static_cast<void>(dmui::ui::Checkbox("Accelerate Weather Change", &_instantChange));
@@ -450,37 +423,25 @@ namespace cs::features::cs_editor
 
 	void WeatherPanel::DrawWeatherCombo()
 	{
-		const auto preview = _selected ? FormatWeather(_selected) : std::string("Select Weather");
-		if (!dmui::ui::BeginCombo("Weather", preview.c_str())) {
-			_search.clear();
-			return;
+		const auto shown = [this](const RE::TESForm* a_form) {
+			const auto flags = Flags(static_cast<const RE::TESWeather&>(*a_form));
+			// Unclassified includes weathers with no flags or only untracked flags.
+			return _flagFilter == kAllWeatherFlags ||
+			       (flags & _flagFilter & kTrackedFlags) != 0 ||
+			       ((_flagFilter & kUnclassifiedFlag) && (flags & kTrackedFlags) == 0);
+		};
+		const auto picked = PickRecord("Weather", _selected,
+			{ .records = [&] {
+				 auto weathers = GetRecords(RE::TESWeather::FORM_ID);
+				 std::erase_if(weathers, std::not_fn(shown));
+				 return weathers; },
+				.placeholder = "Select Weather",
+				.label = [](const RE::TESForm& a_form) { return FormatWeather(static_cast<const RE::TESWeather*>(&a_form)); },
+				.color = [](const RE::TESForm& a_form) { return WeatherColor(static_cast<const RE::TESWeather*>(&a_form)); } });
+		if (picked) {
+			_selected = static_cast<RE::TESWeather*>(*picked);
+			engine::ApplyWeather(_selected, _instantChange);
 		}
-		static_cast<void>(host::HostClient::Get().Client().DrawSearchInput("##cs-editor-weather-search", "Search", _search));
-		for (auto* weather : _filtered) {
-			const auto label = FormatWeather(weather);
-			// Filter by editor ID and form ID only, not classification tags.
-			if (!MatchesSearch(engine::DescribeWeather(weather), _search) &&
-				!MatchesSearch(std::format("{:08X}", weather->GetFormID()), _search))
-				continue;
-			const bool isSelected = weather == _selected;
-			dmui::ui::PushStyleColor(dmui::ui::Color::kText, WeatherColor(weather));
-			const bool picked = dmui::ui::Selectable(std::format("{}##{:08X}", label, weather->GetFormID()).c_str(), isSelected);
-			dmui::ui::PopStyleColor();
-			if (picked) {
-				_selected = weather;
-				engine::ApplyWeather(weather, _instantChange);
-				_search.clear();
-				break;
-			}
-			ui::Tooltip([&] {
-				const auto editorID = engine::GetEditorID(weather);
-				return std::format("Editor ID: {}\nForm ID: 0x{:08X}",
-					editorID.empty() ? "None" : std::string(editorID), weather->GetFormID());
-			});
-			if (isSelected)
-				dmui::ui::SetItemDefaultFocus();
-		}
-		dmui::ui::EndCombo();
 	}
 
 	void WeatherPanel::DrawInformation(RE::Sky& a_sky, bool a_editable)

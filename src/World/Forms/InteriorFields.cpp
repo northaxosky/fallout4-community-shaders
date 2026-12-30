@@ -32,8 +32,11 @@ namespace cs::forms
 			std::vector<FormField> fields;
 			// Each group is what one inheritance bit of a cell covers.
 			const auto add = [&](std::string_view a_group, [[maybe_unused]] const std::string& a_key, [[maybe_unused]] std::uint32_t a_inheritBit, std::vector<FormField> a_rows) {
-				if constexpr (std::same_as<Form, Cell>)
-					a_rows.insert(a_rows.begin(), Row::Toggle({ a_key + "_from_template", "From Template", "Takes this group from the cell's lighting template." }, [](Form& a_form) -> auto& { return DataOf(a_form).lightingTemplateInheritanceFlags; }, 1u << a_inheritBit));
+				if constexpr (std::same_as<Form, Cell>) {
+					auto inherit = Row::Toggle({ a_key + "_from_template", "From Template", "Takes this group from the cell's lighting template." }, [](Form& a_form) -> auto& { return DataOf(a_form).lightingTemplateInheritanceFlags; }, 1u << a_inheritBit);
+					inherit.coversGroup = true;
+					a_rows.insert(a_rows.begin(), std::move(inherit));
+				}
 				AddGroup(fields, a_group, std::move(a_rows));
 			};
 			const auto color = [](std::string a_key, std::string a_label, std::uint32_t Data::* a_member) {

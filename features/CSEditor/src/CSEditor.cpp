@@ -3,13 +3,13 @@
 #include "Host/HostClient.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Render/FrameBoundary.h"
 #include "Render/FrameState.h"
 #include "Render/HookRegistry.h"
 #include "WeatherTransition.h"
 #include "World/EditorIDs.h"
 #include "World/GameTime.h"
 #include "World/SceneResolver.h"
-#include "World/Weather.h"
 #include "World/WeatherControl.h"
 
 #include "RE/S/Sky.h"
@@ -77,6 +77,8 @@ namespace cs::features
 		// Editor IDs are recorded as forms load, so the cache must precede game data.
 		engine::InstallEditorIDCache();
 		engine::InstallWeatherLockHooks();
+		// The page draws inside Main::Swap, on the same thread.
+		render::RegisterPostSwap(*this, [this] { _edits.SaveUndrawn(); });
 		static bool updateInstalled = false;
 		if (!engine::EnsureDetourInstalled<Sky_UpdateWeather>(updateInstalled, RE::ID::Sky::UpdateWeather, "Sky::UpdateWeather"))
 			FailLoad("CS Editor weather transition hook failed to install.");
@@ -139,20 +141,19 @@ namespace cs::features
 			field(&cs_editor::Settings::showWeatherWindow, { .label = "Show Weather Window" });
 
 		auto* sky = DrawFullSky();
-		if (!sky) {
-			_overrides.Draw(nullptr);
-			return;
+		if (sky) {
+			if (const ui::Section section{ "cs-editor-status", "Weather Status" }; section)
+				_weather.DrawStatus(*sky);
+			if (const ui::Section section{ "cs-editor-controls", "Weather Controls" }; section)
+				_weather.DrawControls(*sky);
+			if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
+				_weather.DrawInformation(*sky, true);
 		}
-		if (engine::GetAllWeathers().empty())
-			engine::LoadWeatherList();
-
-		if (const ui::Section section{ "cs-editor-status", "Weather Status" }; section)
-			_weather.DrawStatus(*sky);
-		if (const ui::Section section{ "cs-editor-controls", "Weather Controls" }; section)
-			_weather.DrawControls(*sky);
-		if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
-			_weather.DrawInformation(*sky, true);
-		_overrides.Draw(_weather.GetTargetWeather(*sky));
+		// FO4: another thread presents loading screens.
+		if (render::IsAnyMenuOpen({ render::TrackedMenu::kLoading }))
+			return;
+		_records.Draw(_edits);
+		_overrides.Draw(sky ? _weather.GetTargetWeather(*sky) : nullptr, _edits);
 	}
 
 	const host::FeatureWindow* CSEditor::GetWindow()

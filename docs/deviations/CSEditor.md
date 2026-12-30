@@ -17,8 +17,11 @@
 | Divergence | Preset packs are folders with a JSON manifest: Baseline packs hold settings, CS packs hold scene layers | One TOML file per preset holds settings and scene overrides, with the details in `[meta]` | One stack; files saved by earlier versions stay valid |
 | Divergence | New Baseline packs enable themselves; a startup message names the ones that conflict | Only the player enables a preset; the page lists every conflict | A file the player exported must not change the game by itself |
 | Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
+| Divergence | Weather, cell, lighting template and visual effect widgets in their own windows, one JSON file per record | One Records section on the CS Editor page; only the edited rows are saved, in `[features.CSEditor.<type>."0xID~Plugin"]` | Presets, undo and Reset work on them like on every setting |
+| Forced | Weather values for 4 times of day | 8 times of day | FO4 weathers store 8 |
+| Pending | Weather parents with inherit flags | Copy from takes the values of another record once | |
 | Pending | Preset logo, cover and screenshots, search and tag filter | Not ported | |
 | Superseded | Godray, imagespace, lens flare and precipitation editors; the weather editor's sky, sunlight, fog, cloud and effect lighting settings | Not ported; rain density and box size stay | Physical Sky, Post Processing and Real Rain replace them |
 | Divergence | A docked editor window draws a copy of the frame in a viewport and pauses time itself | One window over the live game with the same content as the menu page; the menu library pauses the game while the window has the mouse, unless FallSouls mode is on | The menu library has no docking, and the live game needs no copy |
 | Divergence | Free camera and play mode previews with a lock key | Fly starts the free camera; the window hotkey returns the mouse, and closing the window, dying, saving or loading returns the camera | A save made in the free camera loads in the free camera |
-| Pending | Fly speed on the mouse wheel, form widgets, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |
+| Pending | Fly speed on the mouse wheel, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |

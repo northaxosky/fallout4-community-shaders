@@ -32,20 +32,9 @@ namespace cs::features::light_limit_fix
 		constexpr std::array kSourceNames{ "Native", "Derived", "TOML" };
 		constexpr float kTableRows = 12.0f;
 
-		std::string DescribeForm(RE::TESFormID a_form)
-		{
-			const auto name = engine::GetEditorID(RE::TESForm::GetFormByID(a_form));
-			return name.empty() ? std::format("Light {:08X}", a_form) : std::string(name);
-		}
-
 		const char* SourceName(const RuntimeLightData& a_data)
 		{
 			return kSourceNames[static_cast<std::size_t>(a_data.source)];
-		}
-
-		bool IsInverseSquare(const RuntimeLightData& a_data)
-		{
-			return (a_data.shaderData.lightFlags & static_cast<std::uint32_t>(LightFlags::kInverseSquare)) != 0;
 		}
 
 		// Empty for a form without a plugin, such as a light built in a settlement.
@@ -146,7 +135,7 @@ namespace cs::features::light_limit_fix
 		std::vector<Row> rows;
 		rows.reserve(a_lights.size());
 		for (const auto& light : a_lights)
-			rows.push_back({ &light, DescribeForm(light.data.formID), origin.GetDistance(light.position) });
+			rows.push_back({ &light, engine::DescribeForm(RE::TESForm::GetFormByID(light.data.formID)), origin.GetDistance(light.position) });
 		const auto by = [](auto a_key) {
 			return Util::TableRowSortFunc<Row>([a_key](const Row& a_a, const Row& a_b, bool a_ascending) {
 				return a_ascending ? a_key(a_a) < a_key(a_b) : a_key(a_b) < a_key(a_a);
@@ -267,7 +256,7 @@ namespace cs::features::light_limit_fix
 	void LightEditor::DrawSelected(const TrackedLight& a_light)
 	{
 		const auto& data = a_light.data;
-		const auto name = DescribeForm(data.formID);
+		const auto name = engine::DescribeForm(RE::TESForm::GetFormByID(data.formID));
 		dmui::ui::Text("%s", name.c_str());
 		dmui::ui::TextDisabled("Form %08X, reference %08X, %s", data.formID, data.referenceID, SourceName(data));
 		auto target = DrawScope(a_light);

@@ -36,6 +36,13 @@ namespace cs
 				a_preset.error = "It holds no settings that this version can use.";
 		}
 
+		// The feature's own defaults, without the enabled presets.
+		bool HasDefaultValues(const settings::LiveSettingsAccess& a_live)
+		{
+			const auto values = a_live.SceneBase();
+			return std::ranges::all_of(a_live.SceneSchema(), [&](const settings::FieldView& a_field) { return values.at(a_field.key) == a_field.defaultValue; });
+		}
+
 		void Scan(std::string_view a_root, bool a_builtin, std::vector<Preset>& a_out)
 		{
 			const std::filesystem::path root(a_root);
@@ -256,20 +263,26 @@ namespace cs
 			auto values = a_export.features.contains(key) ? FeatureManager::Get().SnapshotLiveSettings(*feature) : std::nullopt;
 			if (!values || values->empty())
 				continue;
-			if (feature->IsSwitchedOn())
-				manifest.requiredFeatures.push_back(key);
 			toml::table held;
 			if (feature->SupportsEnableToggle()) {
 				held.insert("enabled", feature->IsSwitchedOn());
 				values->erase("enabled");
 			}
 			held.insert("settings", std::move(*values));
+			// Record edits apply without the feature; anything else needs it.
+			const auto* live = feature->GetLiveSettings();
+			bool records = false, others = feature->SupportsEnableToggle() || !HasDefaultValues(*live);
 			if (a_export.sceneOverrides) {
-				for (const auto* section : feature->KeyedSections()) {
-					if (auto entries = section->Snapshot(); !entries.empty())
-						held.insert(section->Name(), std::move(entries));
+				for (auto* section : feature->KeyedSections()) {
+					auto entries = section->Snapshot();
+					if (entries.empty())
+						continue;
+					(std::ranges::contains(live->overrides.Sections(), section) ? others : records) = true;
+					held.insert(section->Name(), std::move(entries));
 				}
 			}
+			if (feature->IsSwitchedOn() && (others || !records))
+				manifest.requiredFeatures.push_back(key);
 			features.insert(key, std::move(held));
 		}
 		if (features.empty()) {
