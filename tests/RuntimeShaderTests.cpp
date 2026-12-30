@@ -107,6 +107,7 @@ namespace
 			{ "ScreenSpaceShadows/RaymarchCS.hlsl", "cs_5_0", { { "TERRAIN_BLENDING", "" } }, { { { { "SAMPLE_COUNT", "8" } }, { { "SAMPLE_COUNT", "480" } } } } },
 			{ "ScreenSpaceShadows/LocalContactCS.hlsl", "cs_5_0", { { "TERRAIN_BLENDING", "" } }, { Toggle("BLUR") } },
 
+			{ "RealRain/Curtains.hlsl", "ps_5_0", {}, { { { { "CURTAINS_TRACE", "" } }, { { "CURTAINS_COMPOSITE", "" } } } } },
 			{ "RealRain/DropSkyLight.hlsl", "ps_5_0", { { "RAIN_SKY_CUBE_REGISTER", "t0" } } },
 			{ "RealRain/Layers.hlsl", "ps_5_0", {}, { Toggle("SHELL_FIELDS") } },
 			{ "RealRain/Layers.hlsl", "vs_5_0" },

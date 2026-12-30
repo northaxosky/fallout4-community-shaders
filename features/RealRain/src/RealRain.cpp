@@ -65,6 +65,8 @@ namespace cs::features
 		// Winds, on upstream's scale, where gusts start and reach full strength.
 		constexpr float kCalmWind = 0.08f;
 		constexpr float kGustyWind = 0.23f;
+		// Share of the gust sheets that are curtains at Curtain Amount 1.
+		constexpr float kCurtainChance = 0.08f;
 
 		constexpr float kMinLightSoftening = 49.0f;
 		// FO4: puts a native light's half brightness where its curve has it.
@@ -192,13 +194,13 @@ namespace cs::features
 			FailLoad("Real Rain shader contribution registration failed.");
 			return;
 		}
+		rain_pass::Install(*this, [](ID3D11DeviceContext* a_context, const RE::BSParticleShaderCubeEmitter& a_emitter) {
+			GetSingleton()->DrawLayers(a_context, a_emitter);
+		});
 		if (!engine::RegisterSkyReflectionCubeConsumer(*this, "RealRain", [this] { return IsDrawing(); })) {
 			FailLoad("Real Rain needs the sky reflection cube.");
 			return;
 		}
-		rain_pass::Install(*this, [](ID3D11DeviceContext* a_context, const RE::BSParticleShaderCubeEmitter& a_emitter) {
-			GetSingleton()->DrawLayers(a_context, a_emitter);
-		});
 		static bool installed = false;
 		if (!engine::EnsureDetourInstalled<UpdateShaderGeometry>(installed, RE::ID::BGSShaderParticleGeometryData::UpdateShaderGeometry,
 				"BGSShaderParticleGeometryData::UpdateShaderGeometry"))
@@ -385,6 +387,7 @@ namespace cs::features
 			.RainRate = rainRate,
 			.ShellDensity = _settings.ShellDensity,
 			.Storminess = weather.storm,
+			.CurtainChance = kCurtainChance * _settings.CurtainAmount,
 			.Gust = { static_cast<float>(_gusts.drift[0]), static_cast<float>(_gusts.drift[1]), static_cast<float>(_gusts.time), _gustiness },
 			.Wind = { _wind.direction.x, _wind.direction.y, _wind.speed, _gusts.atCamera },
 			.GustPush = { static_cast<float>(_gusts.push[0]) * kMetersToUnits, static_cast<float>(_gusts.push[1]) * kMetersToUnits,
@@ -392,6 +395,8 @@ namespace cs::features
 			.WindSwing = { _wind.mean.x, _wind.mean.y, _wind.veer, 0.0f },
 			.CameraVelocity = { _camera.velocity.x * kMetersToUnits, _camera.velocity.y * kMetersToUnits, 0.0f, 0.0f },
 			.MotionHistory = { _motionHistory.Age(), RainModel::MotionHistory::kRate, static_cast<float>(_motionHistory.Count()), 0.0f },
+			// Only thunderstorms have curtains; a weather change fades them.
+			.CurtainStrength = _settings.CurtainStrength * weather.storm,
 			.ShellOverlap = static_cast<float>(_settings.ShellQuality + 1),
 			.RainContrast = _settings.RainContrast,
 			.ShellRain = { sizes.slope, sizes.crossSection, 0.0f, 0.0f }
@@ -403,6 +408,7 @@ namespace cs::features
 		_readout.rainRate = rainRate;
 		_readout.storminess = weather.storm;
 		_readout.lights = data.LightCount;
+		_curtainsVisible = _settings.Curtains && _gustiness > 0.0f && data.CurtainStrength > 0.0f;
 	}
 
 	void RealRain::RecordMotion(bool a_teleported)
@@ -422,14 +428,15 @@ namespace cs::features
 	void RealRain::DrawLayers(ID3D11DeviceContext* a_context, const RE::BSParticleShaderCubeEmitter& a_emitter)
 	{
 		const auto* water = RE::TESWaterSystem::GetSingleton();
-		if (!_settings.Layers || !IsDrawing() || (water && water->underwater))
+		if ((!_settings.Layers && !_curtainsVisible) || !IsDrawing() || (water && water->underwater))
 			return;
 		_layers.Draw(a_context, { .emitter = a_emitter,
 									.history = _motionHistory,
 									.dropMotion = { _dropVelocity.x + (_gusts.pushVelocity.x - _camera.velocity.x) * kMetersToUnits,
 										_dropVelocity.y + (_gusts.pushVelocity.y - _camera.velocity.y) * kMetersToUnits },
 									.zenithDepth = Skylighting::GetSingleton()->GetZenithDepthSRV(),
-									.shells = _settings.Layers });
+									.shells = _settings.Layers,
+									.curtains = _curtainsVisible });
 	}
 
 	void RealRain::Prepass()
@@ -502,6 +509,10 @@ namespace cs::features
 			field(&Settings::Gusts);
 			const dmui::DisabledScope disabled{ !field.Values().Gusts };
 			field(&Settings::WindGusts, { .format = "%.2f" });
+			field(&Settings::Curtains);
+			const dmui::DisabledScope noCurtains{ !field.Values().Curtains };
+			field(&Settings::CurtainAmount, { .format = "%.2f" });
+			field(&Settings::CurtainStrength, { .format = "%.1f", .flags = kLogarithmic });
 		}
 		if (const ui::Section section{ "real-rain-shells", "Rain Shells" }; section) {
 			field(&Settings::Layers);

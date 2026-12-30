@@ -25,6 +25,9 @@ namespace cs::features::real_rain
 		float ShellVisibility = 2.0f;
 		float ShellDensity = 0.25f;
 		std::int32_t ShellQuality = 2;
+		bool Curtains = false;
+		float CurtainAmount = 1.0f;
+		float CurtainStrength = 10.0f;
 	};
 
 	inline constexpr settings::Schema kSchema{
@@ -42,6 +45,9 @@ namespace cs::features::real_rain
 			settings::Field{ "Layers", "Enable Shells (Intensive)", &Settings::Layers }.Help("Fills the air with the drops real rain holds, which the game's rain is far too sparse to show: faint streaks nearby and a grey veil further out. Costs noticeable GPU time, most at high resolutions."),
 			settings::Field{ "ShellVisibility", "Shell Visibility", &Settings::ShellVisibility, settings::Range{ 1.0f, 6.0f } }.Help("How visible each streak in the rain shells is. 1 is physical. Like Rain Visibility, it wants more by day than at night: a night override can lower it."),
 			settings::Field{ "ShellDensity", "Shell Density", &Settings::ShellDensity, settings::Range{ 0.05f, 1.0f } }.Help("Share of real rain's drops the rain shells draw. Lower is sparser and less grainy."),
-			settings::Field{ "ShellQuality", "Shell Quality", &Settings::ShellQuality, settings::Range{ 0, 2 } }.Help("How many streaks the rain shells draw in each pixel before the rest blend into an even haze. Lower is faster, with fewer distinct streaks and more haze.") }
+			settings::Field{ "ShellQuality", "Shell Quality", &Settings::ShellQuality, settings::Range{ 0, 2 } }.Help("How many streaks the rain shells draw in each pixel before the rest blend into an even haze. Lower is faster, with fewer distinct streaks and more haze."),
+			settings::Field{ "Curtains", "Rain Curtains", &Settings::Curtains }.Help("Curtains of rain that gusts sweep across the land in the distance, hanging from the clouds. Only in thunderstorms' downpours."),
+			settings::Field{ "CurtainAmount", "Curtain Amount", &Settings::CurtainAmount, settings::Range{ 0.25f, 2.6f } }.Help("How many of the gusts gather into curtains. 1 is the default, a few distinct curtains in view."),
+			settings::Field{ "CurtainStrength", "Curtain Strength", &Settings::CurtainStrength, settings::Range{ 2.0f, 60.0f } }.Help("How dense each curtain is: how many times the weather's rain gathers in its core. High values give solid, dark curtains.") }
 	};
 }

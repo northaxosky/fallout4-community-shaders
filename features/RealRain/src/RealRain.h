@@ -104,6 +104,7 @@ namespace cs::features
 		RainModel::LightList _lights;
 
 		RainLayers _layers;
+		bool _curtainsVisible = false;
 
 		std::atomic_bool _drawing{ false };
 		std::atomic_uint32_t _boundFrame{ 0 };
