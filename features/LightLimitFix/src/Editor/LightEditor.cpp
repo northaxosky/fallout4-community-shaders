@@ -74,9 +74,9 @@ namespace cs::features::light_limit_fix
 	void LightEditor::DrawView(bool a_inWindow)
 	{
 		if (a_inWindow)
-			ui::EditSetting({ "llf-editor-markers", { .label = "Show Light Markers", .help = "Marks every loaded light on screen, also behind walls. Click the game to pick the nearest one." } }, _showMarkers, true);
-		ui::EditSetting({ "llf-editor-hide-regular", { .label = "Hide Regular Lights", .help = "Turns off every light without inverse square falloff until you quit or switch this off." } }, _view.hideRegular, false);
-		ui::EditSetting({ "llf-editor-hide-isl", { .label = "Hide Inverse Square Lights", .help = "Turns off every light with inverse square falloff until you quit or switch this off." } }, _view.hideInverseSquare, false);
+			ui::EditSetting({ "llf-editor-markers", { .label = "Show Light Markers", .help = "Click the game to pick the nearest light." } }, _showMarkers, true);
+		ui::EditSetting({ "llf-editor-hide-regular", { .label = "Hide Regular Lights", .help = "Only until you quit." } }, _view.hideRegular, false);
+		ui::EditSetting({ "llf-editor-hide-isl", { .label = "Hide Inverse Square Lights", .help = "Only until you quit." } }, _view.hideInverseSquare, false);
 	}
 
 	void LightEditor::DrawMarkers(const host::WorldView& a_view, const std::vector<TrackedLight>& a_lights)
@@ -185,7 +185,7 @@ namespace cs::features::light_limit_fix
 		const auto placed = Identify(a_light.data.referenceID);
 		const auto form = Identify(a_light.data.formID);
 		if (placed.plugin.empty() && form.plugin.empty()) {
-			dmui::ui::TextDisabled("This light comes from no plugin, so nothing can name it in a file.");
+			dmui::ui::TextDisabled("This light has no plugin, so it cannot be saved.");
 			return {};
 		}
 		const std::array options{
@@ -193,7 +193,7 @@ namespace cs::features::light_limit_fix
 			dmui::ChoiceOption<bool>{ true, "Every light of this form", "form", !form.plugin.empty() }
 		};
 		const bool wholeForm = placed.plugin.empty() || (_wholeForm && !form.plugin.empty());
-		if (const auto pick = ui::PickChoice<bool>({ "llf-editor-scope", { .label = "Applies to", .help = "Values of a placed light win over the values of its form. A light built in a settlement has no plugin, so it offers only the form." } }, wholeForm, options))
+		if (const auto pick = ui::PickChoice<bool>({ "llf-editor-scope", { .label = "Applies to", .help = "One light, or every light of its kind." } }, wholeForm, options))
 			_wholeForm = *pick;
 		return { wholeForm ? form : placed, !wholeForm, {} };
 	}
@@ -226,19 +226,19 @@ namespace cs::features::light_limit_fix
 
 		row({ "llf-editor-color", { .label = "Color" } }, a_own.color, a_shown.color.value_or(ToRgb(data.native.color)),
 			[](const char* a_label, util::Rgb& a_edited) { return ui::EditColor(a_label, a_edited); });
-		slider({ "llf-editor-fade", { .label = "Intensity", .help = "Replaces the light's fade. A flickering light flickers around this value.", .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic } },
+		slider({ "llf-editor-fade", { .label = "Intensity", .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic } },
 			a_own.fade, a_shown.fade.value_or(data.created.fade), { 0.0f, 20.0f });
-		slider({ "llf-editor-radius", { .label = "Radius", .help = "In game units. An inverse square light computes its radius from intensity, size and cutoff.", .format = "%.0f" } },
+		slider({ "llf-editor-radius", { .label = "Radius", .help = "Set by intensity, size and cutoff with Inverse Square.", .format = "%.0f" } },
 			a_own.radius, inverse ? data.shaderData.radius : a_shown.radius.value_or(data.native.radius), { 1.0f, 4096.0f }, !inverse);
 		if (a_placed) {
-			const ui::FieldSpec spec{ "llf-editor-offset", { .label = "Position Offset", .help = "Moves the light, in game units along its own axes. The placed object stays where it is." } };
+			const ui::FieldSpec spec{ "llf-editor-offset", { .label = "Position Offset", .help = "Moves the light, not the lamp." } };
 			row(spec, a_own.offset, a_shown.offset.value_or(settings::Float3{}),
 				[&](const char* a_label, settings::Float3& a_edited) { return ui::EditControl(a_label, spec, a_edited, {}); });
 		}
 		toggle({ "llf-editor-inverse-square", { .label = "Inverse Square" } }, a_own.inverseSquare, inverse);
-		slider({ "llf-editor-size", { .label = "Source Size", .help = "In meters. A larger source is softer close up.", .format = "%.2f" } },
+		slider({ "llf-editor-size", { .label = "Source Size", .help = "In meters. Larger is softer up close.", .format = "%.2f" } },
 			a_own.size, falloff.size.value_or(kDefaultSize), { 0.01f, 10.0f }, inverse);
-		slider({ "llf-editor-cutoff", { .label = "Cutoff", .help = "The light ends where its intensity falls to this. 1 uses 0.05, or 0.022 for a shadow light.", .format = "%.3f" } },
+		slider({ "llf-editor-cutoff", { .label = "Cutoff", .help = "The light ends at this brightness. 1 uses 0.05, shadow lights 0.022.", .format = "%.3f" } },
 			a_own.cutoff, falloff.cutoff.value_or(1.0f), { kMinCutoff, 1.0f }, inverse);
 		toggle({ "llf-editor-linear", { .label = "Linear Color" } }, a_own.linear, falloff.linear.value_or(false));
 
@@ -252,10 +252,10 @@ namespace cs::features::light_limit_fix
 				return edit;
 			});
 		};
-		flag({ "llf-editor-negative", { .label = "Negative", .help = "The light darkens. Reset returns all four flags of the light." } }, kNegativeFlag);
-		flag({ "llf-editor-flicker", { .label = "Flicker", .help = "Uses the period and amplitudes of the light's form, so a form without them shows no change." } }, kAuthoredFlags[1].bit);
-		flag({ "llf-editor-pulse", { .label = "Pulse", .help = "As flicker, but smooth. Flicker wins when both are on." } }, kAuthoredFlags[2].bit);
-		flag({ "llf-editor-pulse-slow", { .label = "Slow Pulse", .help = "The engine draws it as Pulse; the period of the form sets the speed." } }, kAuthoredFlags[3].bit);
+		flag({ "llf-editor-negative", { .label = "Negative", .help = "Darkens. Reset also resets the three below." } }, kNegativeFlag);
+		flag({ "llf-editor-flicker", { .label = "Flicker", .help = "Only for lights made to flicker." } }, kAuthoredFlags[1].bit);
+		flag({ "llf-editor-pulse", { .label = "Pulse", .help = "A smooth flicker. Flicker wins over it." } }, kAuthoredFlags[2].bit);
+		flag({ "llf-editor-pulse-slow", { .label = "Slow Pulse", .help = "Looks the same as Pulse." } }, kAuthoredFlags[3].bit);
 		return completed;
 	}
 
@@ -327,7 +327,7 @@ namespace cs::features::light_limit_fix
 				DrawSelected(*selected);
 				dmui::ui::PopID();
 			} else
-				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "Fix or delete this file, then restart: %s", _edits.Error().c_str());
+				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "Fix this file, then restart: %s", _edits.Error().c_str());
 		}
 	}
 }

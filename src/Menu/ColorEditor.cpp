@@ -156,10 +156,10 @@ namespace cs::ui
 					palette.Save();
 				}
 			}
-			Tooltip("Adds this color to the favorites, up to %u", static_cast<unsigned>(kPaletteSize));
+			Tooltip("Save this color (up to %u)", static_cast<unsigned>(kPaletteSize));
 			dmui::ui::SameLine();
 			static_cast<void>(dmui::ui::Checkbox("Remove", &palette.removing));
-			Tooltip("While on, a click on a favorite removes it");
+			Tooltip("Click a favorite to remove it");
 
 			if (!palette.recents.empty()) {
 				dmui::ui::Text("Recent");

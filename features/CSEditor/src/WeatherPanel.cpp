@@ -160,11 +160,7 @@ namespace cs::features::cs_editor
 			const auto end = engine::GetWeatherByte(*a_weather, Data::kEndPrecip);
 			Bullet("Precip Begin Fade-In: {:.3f} (raw {})", begin / 255.0f, begin);
 			Bullet("Precip End Fade-Out: {:.3f} (raw {})", end / 255.0f, end);
-			ui::Tooltip(
-				"Precipitation fade transition parameters:\n"
-				"Begin Fade-In: Point where precipitation starts appearing\n"
-				"End Fade-Out: Point where precipitation fully disappears\n"
-				"Raw values: 0-255 (uint8), Normalized: 0.0-1.0");
+			ui::Tooltip("When precipitation starts and stops in a transition.");
 		}
 
 		void DisplayLightningInfo(const RE::TESWeather* a_weather)
@@ -174,16 +170,7 @@ namespace cs::features::cs_editor
 			const util::Rgb color{ engine::GetWeatherByte(*a_weather, Data::kLightningR), engine::GetWeatherByte(*a_weather, Data::kLightningG), engine::GetWeatherByte(*a_weather, Data::kLightningB) };
 			Bullet("Lightning Color: {}", util::FormatHexColor(color));
 			Bullet("Thunder Frequency: {}", engine::GetWeatherByte(*a_weather, Data::kThunderFreq));
-			ui::Tooltip(
-				"Thunder frequency raw value (0-255):\n\n"
-				"Known data points from Creation Kit slider:\n"
-				"- Raw 15 = ~100% frequency (highest thunder)\n"
-				"- Raw 76 = ~75% frequency\n"
-				"- Raw 203 = ~20% frequency\n"
-				"- Raw 246 = ~5% frequency\n"
-				"- Raw 255 = ~0% frequency (lowest thunder)\n\n"
-				"Range: 0-255 (unsigned 8-bit integer)\n"
-				"Note: Creation Kit interprets this value non-linearly");
+			ui::Tooltip("Lower is more often.");
 			const auto begin = engine::GetWeatherByte(*a_weather, Data::kBeginThunder);
 			const auto end = engine::GetWeatherByte(*a_weather, Data::kEndThunder);
 			Bullet("Lightning Begin Fade-In: {:.3f} (raw {})", begin / 255.0f, begin);
@@ -196,9 +183,9 @@ namespace cs::features::cs_editor
 			if (!a_weather || (speed == 0 && a_sky.windSpeed <= 0.0f))
 				return;
 			Bullet("Weather Wind Speed: {:.2f} (raw {})", speed / 255.0f, speed);
-			ui::Tooltip("Wind speed from weather definition");
+			ui::Tooltip("The wind this weather sets.");
 			Bullet("Sky Wind Speed: {:.2f}", a_sky.windSpeed);
-			ui::Tooltip("Current active wind speed from the sky system\nThis affects particle behavior and wind-based effects");
+			ui::Tooltip("The wind right now.");
 			const auto direction = engine::GetWeatherByte(*a_weather, Data::kWindDir);
 			const auto range = engine::GetWeatherByte(*a_weather, Data::kWindDirRange);
 			Bullet("Wind Direction: {:.1f}\xc2\xb0 (raw {})", direction * (360.0f / 256.0f), direction);
@@ -258,14 +245,14 @@ namespace cs::features::cs_editor
 			render::PostToFrame(&ApplyDevelopmentConditions);
 		dmui::ui::EndDisabled();
 		ui::Tooltip(
-			"Freezes the world for testing, without moving the player:\n"
-			"- player.setav speedmult 500: move fast\n"
-			"- tai: AI off. Run tai again to turn it on\n"
-			"- Time paused at noon. Resume Time undoes the pause\n"
-			"- Weather locked to CommonwealthClear outdoors. Unlock Weather undoes it\n"
-			"- No idle camera spin until the game closes\n"
-			"A later save keeps the speed and the stopped time. Normal is speedmult 100 and timescale 20.\n"
-			"Collision stays on. Run tcl in the console to fly.");
+			"A calm scene for testing:\n"
+			"- Fast movement\n"
+			"- AI off (run tai to undo)\n"
+			"- Time paused at noon\n"
+			"- Clear weather, locked outdoors\n"
+			"- No idle camera\n"
+			"Saving keeps the speed and the stopped time.\n"
+			"Normal is speedmult 100 and timescale 20.");
 	}
 
 	void WeatherPanel::DrawTimeControls()
@@ -376,14 +363,11 @@ namespace cs::features::cs_editor
 				_flagFilter = checked ? (_flagFilter | bit) : (_flagFilter & ~bit);
 			dmui::ui::PopStyleColor();
 			if (unclassified)
-				ui::Tooltip(
-					"Shows weathers that are not classified under any specific category.\n"
-					"Includes weathers with no flags or only untracked flags.\n"
-					"Categories tracked: Pleasant, Cloudy, Rainy, Dusty, Radstorm, Radstorm Sun");
+				ui::Tooltip("Weathers without any of these types.");
 		}
 
 		static_cast<void>(dmui::ui::Checkbox("Accelerate Weather Change", &_instantChange));
-		ui::Tooltip("When enabled, weather changes instantly");
+		ui::Tooltip("Changes weather at once.");
 		if (dmui::ui::Button("Reset Weather")) {
 			engine::ResetWeather();
 			// Update the selection to reflect the reset weather without double-applying.
@@ -404,9 +388,9 @@ namespace cs::features::cs_editor
 		if (locked)
 			dmui::ui::PopStyleColor();
 		if (!engine::AreWeatherLockHooksInstalled())
-			ui::Tooltip("Weather-lock hooks failed to install; the lock still works but weather may briefly flash before correcting");
+			ui::Tooltip("The lock works, but the weather may flash briefly.");
 		else
-			ui::Tooltip(locked ? "Unlock weather to allow natural changes" : "Lock current weather to prevent changes");
+			ui::Tooltip(locked ? "Lets the weather change again." : "Keeps this weather.");
 
 		DrawWeatherCombo();
 	}

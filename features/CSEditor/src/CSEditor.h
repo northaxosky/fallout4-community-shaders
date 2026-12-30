@@ -19,7 +19,7 @@ namespace cs::features
 
 		std::string_view GetName() const override { return "CSEditor"; }
 		std::string_view GetDisplayName() const override { return "CS Editor"; }
-		std::string GetFeatureSummary() const override { return "Weather picker, time controls, record edits and feature overrides by weather, time and place."; }
+		std::string GetFeatureSummary() const override { return "Edit weather, time, lighting and lights while you play."; }
 		bool SupportsEnableToggle() const override { return false; }
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
 

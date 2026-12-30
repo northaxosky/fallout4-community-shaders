@@ -37,11 +37,11 @@
 - CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering and Wetness Effects. IBL's saved weather profiles keep working.
 - CS Editor: weather changes ease in and out, and Weather Transition Length makes them up to 10 times shorter or longer.
 - CS Editor: the Development Conditions button sets a repeatable test scene: fast movement, AI off, time paused at noon and clear weather.
-- CS Editor: Show Weather Window keeps the weather status and details on screen while you play. Shift+F10 switches it.
-- CS Editor: with Light Limit Fix on, the Lights page lists the loaded lights and edits color, intensity, radius, position, inverse square falloff, flicker, pulse and negative live, for one placed light or every light of its form. Edits save to `Lights\CSEditor.toml` and can be undone.
-- CS Editor: the page opens as a window over the running game, with a button or Ctrl+F10. Fly moves a free camera while the window stays open. With the Lights page, markers show the loaded lights and a click picks one.
-- CS Editor: colors open a popup with sliders, a hex box, 16 favorites that stay saved and the 16 colors used last.
-- CS Editor: the Records page edits weathers, interior cells, lighting templates, visual effects and precipitation, with undo. Presets can ship the edits.
+- CS Editor: Show Weather Window keeps weather details on screen while you play (Shift+F10).
+- CS Editor: the Lights page edits loaded lights live, one at a time or every light of a form. It needs Light Limit Fix and saves to `Lights\CSEditor.toml`.
+- CS Editor: the page also opens as a window over the running game (Ctrl+F10), with a free camera and light markers you can click.
+- CS Editor: colors open a popup with sliders, a hex box, favorites and recent colors.
+- CS Editor: the Records page edits weathers, interior lighting, visual effects and precipitation. Presets can include the edits.
 - CS Editor: the sky, sun and shadows follow the Game Time slider while you drag it.
 - CS Editor: with Accelerate Weather Change on, a picked weather shows while the menu is open. The sky turned magenta until the menu closed.
 - Wind: new feature ported from Skyrim CS. Storm wind wanders, turns and lulls, gusts sweep across the grass, and grass, nearby trees and cables turn with the wind.

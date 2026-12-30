@@ -39,7 +39,7 @@ namespace cs::features::cs_editor
 				add(target, engine::LookupFormKey(target));
 			}
 		}
-		if (const auto pick = ui::PickChoice<std::string>({ "cs-editor-overrides-place", { .label = "Place", .help = "Where you are now, from the widest place to the cell, then every other place that has overrides. A narrower place wins." } }, _location, options))
+		if (const auto pick = ui::PickChoice<std::string>({ "cs-editor-overrides-place", { .label = "Place", .help = "Smaller places win over larger ones." } }, _location, options))
 			_location = *pick;
 		return _location;
 	}
@@ -53,7 +53,7 @@ namespace cs::features::cs_editor
 			dmui::ChoiceOption<Layer>{ Layer::kInterior, "Interior", "interior" },
 			dmui::ChoiceOption<Layer>{ Layer::kLocation, "Location", "location" }
 		};
-		if (const auto pick = ui::PickChoice<Layer>({ "cs-editor-overrides-layer", { .label = "Applies to", .help = "Outdoors, weather overrides win over time of day. Indoors, neither applies and the interior overrides do. Location overrides win over all of them." } }, _layer, layers))
+		if (const auto pick = ui::PickChoice<Layer>({ "cs-editor-overrides-layer", { .label = "Applies to", .help = "Location wins, then weather, then time of day. Interiors have their own." } }, _layer, layers))
 			_layer = *pick;
 		if (_layer == Layer::kInterior)
 			return std::string(scene::kInteriorKey);
@@ -62,7 +62,7 @@ namespace cs::features::cs_editor
 		if (_layer == Layer::kWeather) {
 			target = engine::FormKey(a_weather);
 			if (target.empty()) {
-				dmui::ui::TextDisabled("No weather selected, or the weather has no source plugin.");
+				dmui::ui::TextDisabled("No weather here, or it has no plugin.");
 				return {};
 			}
 			dmui::ui::Text("Editing: %s", engine::DescribeForm(a_weather).c_str());
@@ -81,7 +81,7 @@ namespace cs::features::cs_editor
 		};
 		if (periodOnly && _period.empty())
 			_period = "day";
-		if (const auto pick = ui::PickChoice<std::string>({ "cs-editor-overrides-period", { .label = "Period", .help = "A period's value replaces the all-day value and blends into the next period." } }, _period,
+		if (const auto pick = ui::PickChoice<std::string>({ "cs-editor-overrides-period", { .label = "Period", .help = "Replaces the all-day value in its period." } }, _period,
 				std::span{ periods }.subspan(periodOnly ? 1 : 0)))
 			_period = *pick;
 		return scene::EntryKey(target, _period);
@@ -135,7 +135,7 @@ namespace cs::features::cs_editor
 			apply(scene::kEnabledKey, switched, &profile);
 			{
 				const dmui::DisabledScope disabled{ !overrides.IsOwn(_layer, key) };
-				if (ui::DrawButtonField({ id + "-clear", { .label = "Clear overrides", .help = "Removes your overrides of this feature here. Overrides from an enabled preset come back." } }, "Clear")) {
+				if (ui::DrawButtonField({ id + "-clear", { .label = "Clear overrides", .help = "Removes your overrides here. Preset overrides stay." } }, "Clear")) {
 					apply("clear", { true, true }, nullptr);
 					continue;
 				}

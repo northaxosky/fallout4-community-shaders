@@ -42,7 +42,7 @@ namespace cs::forms
 			return {
 				// The game loads at least 1 and draws at most 40 passes.
 				Row::Number({ "density", "Particle Density" }, [](Data& a_form) -> auto& { return a_form.data[Data::kParticleDensity].f; }, { 1.0f, 40.0f }, { 1.0f }),
-				Row::Integer<std::uint32_t>({ "box_size", "Box Size", "The space around the camera that the particles fill." }, [](Data& a_form) -> auto& { return a_form.data[Data::kBoxSize].u; }, { 1, 10000 }, { 1, kMaxBox })
+				Row::Integer<std::uint32_t>({ "box_size", "Box Size", "The area around you that it fills." }, [](Data& a_form) -> auto& { return a_form.data[Data::kBoxSize].u; }, { 1, 10000 }, { 1, kMaxBox })
 			};
 		}
 	}

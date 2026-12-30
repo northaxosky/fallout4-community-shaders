@@ -92,7 +92,7 @@ namespace cs::features::cs_editor
 			const auto count = std::ranges::count_if(GetRecords(forms::Weathers().formType), [&](const RE::TESForm* a_weather) {
 				return std::get<std::string>(link->get(*a_weather)) == a_key;
 			});
-			dmui::ui::TextDisabled("%s", count == 1 ? "Used by 1 weather." : std::format("Used by {} weathers. An edit changes all of them.", count).c_str());
+			dmui::ui::TextDisabled("%s", count == 1 ? "Used by 1 weather." : std::format("Shared by {} weathers.", count).c_str());
 		}
 
 		ui::EditResult DrawColor(const std::string& a_id, std::string& a_text)
@@ -150,10 +150,10 @@ namespace cs::features::cs_editor
 			if (form && target.type != &forms::Weathers) {
 				// FO4: some interiors take their lighting from the weather.
 				if (engine::IsFullSky())
-					dmui::ui::TextDisabled("The weather lights this cell, so edits here do not show. Edit the current weather.");
+					dmui::ui::TextDisabled("The weather lights this cell. Edit Current Weather instead.");
 				// FO4: a room's own template replaces the lighting of its cell.
 				else if (const auto* room = CurrentRoomTemplate(); room && form != room)
-					dmui::ui::TextDisabled("This room has its own template, so edits here show only in other rooms.");
+					dmui::ui::TextDisabled("This room uses its own template. Edit Current Room Template.");
 			}
 			return form;
 		}
@@ -213,17 +213,17 @@ namespace cs::features::cs_editor
 		{
 			const dmui::DisabledScope disabled{ !a_record.HasEdits() };
 			bool enabled = a_record.IsEnabled();
-			if (ui::EditSetting({ "cs-editor-records-enabled", { .label = "Use the edits", .help = "Off shows the record without its edits and keeps them saved." } }, enabled, true).changed)
+			if (ui::EditSetting({ "cs-editor-records-enabled", { .label = "Use the edits", .help = "Turn off to compare. Your edits stay saved." } }, enabled, true).changed)
 				ui::EditSession::Report(a_record.SetEnabled(enabled));
 		}
-		ui::DrawActionField({ "cs-editor-records-copy", { .label = "Copy from", .help = "Takes every value below from another record of this type. Undo brings yours back." } }, [&](const char* a_label) {
+		ui::DrawActionField({ "cs-editor-records-copy", { .label = "Copy from", .help = "Copies all values from another record." } }, [&](const char* a_label) {
 			if (const auto source = PickRecord(a_label, nullptr, ChoicesOf(a_type)); source && *source != &a_form)
 				ui::EditSession::Report(a_record.CopyFrom(**source));
 			return ui::EditResult{};
 		});
 		{
 			const dmui::DisabledScope disabled{ !a_record.IsOwn() };
-			if (ui::DrawButtonField({ "cs-editor-records-reset", { .label = "Reset record", .help = "Removes all your edits of this record. Edits from an enabled preset come back." } }, "Reset"))
+			if (ui::DrawButtonField({ "cs-editor-records-reset", { .label = "Reset record", .help = "Removes your edits. Preset edits stay." } }, "Reset"))
 				ui::EditSession::Report(a_record.Reset());
 		}
 
@@ -241,7 +241,7 @@ namespace cs::features::cs_editor
 				const bool drawn = DrawRow(a_type, a_record, field, covered && !field.coversGroup, header && field.byTime, a_edits);
 				header &= !(drawn && field.byTime);
 				if (covered && field.coversGroup)
-					dmui::ui::TextDisabled("The template sets the values below, so they have no effect.");
+					dmui::ui::TextDisabled("The template sets these values.");
 			}
 		}
 	}
@@ -258,6 +258,6 @@ namespace cs::features::cs_editor
 		if (record)
 			DrawRecord(type, *record, *form, a_edits);
 		else
-			dmui::ui::TextDisabled("The game uses no such record here.");
+			dmui::ui::TextDisabled("Nothing to edit here.");
 	}
 }

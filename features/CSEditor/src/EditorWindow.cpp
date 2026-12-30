@@ -110,7 +110,7 @@ namespace cs::features::cs_editor
 	void EditorWindow::DrawButtons()
 	{
 		if (_drawing) {
-			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "Fly moves the camera with the game's controls while this window stays open. The hotkey of this window, Ctrl+F10 at first, returns the mouse. Closing the window returns the camera." } }, [&](const char* a_label) {
+			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "Fly with the game's controls. Ctrl+F10 (default) returns the mouse." } }, [&](const char* a_label) {
 				if (dmui::ui::Button(std::format("Fly{}", a_label).c_str()))
 					Fly();
 				dmui::ui::SameLine();
@@ -122,7 +122,7 @@ namespace cs::features::cs_editor
 		}
 		const dmui::DisabledScope disabled{ render::GetFrameState().mainOrLoading };
 		const bool closed = _state.load() == State::kClosed;
-		if (ui::DrawButtonField({ "cs-editor-open", { .label = "Editor Window", .help = "Shows this page over the game. It appears once you close the menu. The hotkey, Ctrl+F10 at first, opens it too." } }, closed ? "Open After Menu" : "Do Not Open"))
+		if (ui::DrawButtonField({ "cs-editor-open", { .label = "Editor Window", .help = "Shows this page over the game. Hotkey: Ctrl+F10 (default)." } }, closed ? "Open After Menu" : "Do Not Open"))
 			_state.store(closed ? State::kEditing : State::kClosed);
 	}
 

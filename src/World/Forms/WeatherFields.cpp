@@ -47,8 +47,8 @@ namespace cs::forms
 		}
 
 		constexpr auto kShareHelp = "0 to 255 for 0 to 100%.";
-		constexpr auto kBeginHelp = "The point in the transition where it starts, 0 to 255.";
-		constexpr auto kEndHelp = "The point in the transition where it ends, 0 to 255.";
+		constexpr auto kBeginHelp = "When it starts, 0 to 255.";
+		constexpr auto kEndHelp = "When it ends, 0 to 255.";
 
 		Group WindRows()
 		{
@@ -62,7 +62,7 @@ namespace cs::forms
 
 		Group TransitionRows()
 		{
-			return { Byte("transition", "Transition", Data::kTransDelta, "Picks a point between the game's shortest and longest transition, 0 to 255.") };
+			return { Byte("transition", "Transition", Data::kTransDelta, "Blend time, 0 to 255.") };
 		}
 
 		Group PrecipitationRows()
