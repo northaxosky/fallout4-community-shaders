@@ -350,7 +350,9 @@ target("FeatureConfigTests", function()
         "features/TruePBR/src/Format/PbrValidation.cpp",
         "features/TruePBR/src/MaterialRegistry.cpp",
         "src/Settings/FeatureConfig.cpp",
+        "src/Settings/KeyedSection.cpp",
         "src/Settings/PresetFile.cpp",
+        "src/Settings/RowFields.cpp",
         "src/Settings/SceneOverrides.cpp"
     )
     add_headerfiles(

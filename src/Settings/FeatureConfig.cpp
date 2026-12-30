@@ -18,7 +18,7 @@ namespace cs::settings
 	{
 		return std::visit([](const auto& value) -> std::string {
 			using T = std::remove_cvref_t<decltype(value)>;
-			if constexpr (std::same_as<T, Float2> || std::same_as<T, Float3> || std::same_as<T, Color4>) {
+			if constexpr (FloatArray<T>) {
 				std::string text = "[";
 				for (float component : value) {
 					if (text.size() > 1)
@@ -57,7 +57,7 @@ namespace cs::settings
 	{
 		std::visit([&](const auto& value) {
 			using T = std::remove_cvref_t<decltype(value)>;
-			if constexpr (std::same_as<T, Float2> || std::same_as<T, Float3> || std::same_as<T, Color4>) {
+			if constexpr (FloatArray<T>) {
 				toml::array components;
 				for (float component : value)
 					components.push_back(static_cast<double>(component));
@@ -210,9 +210,17 @@ namespace cs::feature_config
 			});
 		}
 
-		// a_visit(feature, table in a_first, key, equal); a scene entry is one key.
+		bool MergesRows(const settings::Registry& a_registry, std::string_view a_feature, std::string_view a_section)
+		{
+			const std::array<std::string, 3> path{ "features", std::string(a_feature), std::string(a_section) };
+			const auto* section = FindSection(a_registry, path);
+			return section && section->mergeRows;
+		}
+
+		// a_visit(feature, table in a_first, key, equal).
+		// An entry is one key, unless its section merges rows.
 		template <class Table, class Visit>
-		void ForEachShared(Table& a_first, const toml::table& a_second, Visit&& a_visit)
+		void ForEachShared(const settings::Registry& a_registry, Table& a_first, const toml::table& a_second, Visit&& a_visit)
 		{
 			auto* first = a_first["features"].as_table();
 			const auto* second = a_second["features"].as_table();
@@ -232,8 +240,17 @@ namespace cs::feature_config
 					if (!section) {
 						visit(*own, key.str(), value);
 					} else if (auto* ownSection = own->template get_as<toml::table>(key)) {
-						for (const auto& [name, held] : *section)
-							visit(*ownSection, name.str(), held);
+						const bool merges = MergesRows(a_registry, feature.str(), key.str());
+						for (const auto& [name, held] : *section) {
+							const auto* rows = merges ? held.as_table() : nullptr;
+							auto* ownRows = rows ? ownSection->template get_as<toml::table>(name) : nullptr;
+							if (!ownRows) {
+								visit(*ownSection, name.str(), held);
+								continue;
+							}
+							for (const auto& [row, rowValue] : *rows)
+								visit(*ownRows, row.str(), rowValue);
+						}
 					}
 				}
 			}
@@ -327,7 +344,19 @@ namespace cs::feature_config
 			output += "\n[" + FormatPath(section.path) + "]\n";
 			if (!section.description.empty())
 				output += "# " + section.description + "\n";
-			if (table && section.openMap) {
+			if (table && section.mergeRows) {
+				for (const auto& [key, value] : *table) {
+					const auto* entry = value.as_table();
+					if (!entry || entry->empty())
+						continue;
+					output += "\n[" + FormatPath(section.path) + "." + FormatKey(key.str()) + "]\n";
+					for (const auto& field : section.entry) {
+						const auto* row = entry->get(field.key);
+						if (const auto typed = row ? field.read(*row) : std::unexpected(std::string{}))
+							output += FormatKey(field.key) + " = " + settings::FormatValue(*typed) + "\n";
+					}
+				}
+			} else if (table && section.openMap) {
 				for (const auto& [key, value] : *table) {
 					if (std::ranges::find(section.fields, key.str(), &settings::FieldView::key) == section.fields.end())
 						output += FormatKey(key.str()) + " = " + FormatNode(value) + "\n";
@@ -566,6 +595,15 @@ namespace cs::feature_config
 		return std::nullopt;
 	}
 
+	bool IsKeyedSection(std::string_view a_feature, std::string_view a_name)
+	{
+		auto& store = Config();
+		std::scoped_lock lock(store.mutex);
+		const std::array<std::string, 3> path{ "features", std::string(a_feature), std::string(a_name) };
+		const auto* section = FindSection(store.registry, path);
+		return section && !section->entry.empty();
+	}
+
 	void SetBase(toml::table a_base)
 	{
 		auto& store = Config();
@@ -628,6 +666,8 @@ namespace cs::feature_config
 		const auto child = [](toml::table& a_table, std::string_view a_key) -> toml::table& {
 			return *a_table.emplace<toml::table>(a_key).first->second.as_table();
 		};
+		auto& store = Config();
+		std::scoped_lock lock(store.mutex);
 		auto& features = child(a_layer, "features");
 		for (const auto& [name, node] : *over) {
 			const auto* values = node.as_table();
@@ -637,8 +677,17 @@ namespace cs::feature_config
 			for (const auto& [key, value] : *values) {
 				if (const auto* section = value.as_table()) {
 					auto& target = child(feature, key.str());
-					for (const auto& [entry, held] : *section)
-						target.insert_or_assign(entry, held);
+					const bool merges = MergesRows(store.registry, name.str(), key.str());
+					for (const auto& [entry, held] : *section) {
+						const auto* rows = merges ? held.as_table() : nullptr;
+						auto* below = rows ? target.get_as<toml::table>(entry) : nullptr;
+						if (!below) {
+							target.insert_or_assign(entry, held);
+							continue;
+						}
+						for (const auto& [row, rowValue] : *rows)
+							below->insert_or_assign(row, rowValue);
+					}
 				} else {
 					feature.insert_or_assign(key, value);
 				}
@@ -646,24 +695,34 @@ namespace cs::feature_config
 		}
 	}
 
+	namespace
+	{
+		Overlap CompareLayers(const settings::Registry& a_registry, const toml::table& a_first, const toml::table& a_second)
+		{
+			Overlap result;
+			ForEachShared(a_registry, a_first, a_second, [&](std::string_view a_feature, const toml::table&, std::string_view, bool a_same) {
+				if (a_same)
+					return;
+				++result.settings;
+				if (result.features.empty() || result.features.back() != a_feature)
+					result.features.emplace_back(a_feature);
+			});
+			return result;
+		}
+	}
+
 	Overlap Compare(const toml::table& a_first, const toml::table& a_second)
 	{
-		Overlap result;
-		ForEachShared(a_first, a_second, [&](std::string_view a_feature, const toml::table&, std::string_view, bool a_same) {
-			if (a_same)
-				return;
-			++result.settings;
-			if (result.features.empty() || result.features.back() != a_feature)
-				result.features.emplace_back(a_feature);
-		});
-		return result;
+		auto& store = Config();
+		std::scoped_lock lock(store.mutex);
+		return CompareLayers(store.registry, a_first, a_second);
 	}
 
 	Overlap CompareEdits(const toml::table& a_layer)
 	{
 		auto& store = Config();
 		std::scoped_lock lock(store.mutex);
-		return Compare(store.root, a_layer);
+		return CompareLayers(store.registry, store.root, a_layer);
 	}
 
 	bool LoadsAtStartup(std::string_view a_key)
@@ -727,8 +786,8 @@ namespace cs::feature_config
 
 	WriteResult DropEdits(const toml::table& a_layer)
 	{
-		return EditDocument([&](const Store&, toml::table& a_root, std::string&) {
-			ForEachShared(a_root, a_layer, [](std::string_view, toml::table& a_table, std::string_view a_key, bool) { a_table.erase(a_key); });
+		return EditDocument([&](const Store& a_store, toml::table& a_root, std::string&) {
+			ForEachShared(a_store.registry, a_root, a_layer, [](std::string_view, toml::table& a_table, std::string_view a_key, bool) { a_table.erase(a_key); });
 			return true;
 		});
 	}
@@ -736,7 +795,7 @@ namespace cs::feature_config
 	WriteResult DropBaseEdits()
 	{
 		return EditDocument([](const Store& a_store, toml::table& a_root, std::string&) {
-			ForEachShared(a_root, a_store.base, [](std::string_view, toml::table& a_table, std::string_view a_key, bool a_same) {
+			ForEachShared(a_store.registry, a_root, a_store.base, [](std::string_view, toml::table& a_table, std::string_view a_key, bool a_same) {
 				if (a_same)
 					a_table.erase(a_key);
 			});

@@ -22,6 +22,7 @@
 #include "Settings/FeatureKeys.h"
 #include "Settings/LiveSettings.h"
 #include "Settings/PresetFile.h"
+#include "Settings/RowFields.h"
 #include "Settings/SettingsRegistry.h"
 #include "SkinSettings.h"
 #include "SkySyncSettings.h"
@@ -33,11 +34,13 @@
 #include "WaterEffectsSettings.h"
 #include "WetnessEffectsSettings.h"
 #include "WindSettings.h"
+#include "World/FormKey.h"
 
 #include "Check.h"
 #include <filesystem>
 #include <fstream>
 
+#include <algorithm>
 #include <iostream>
 #include <set>
 #include <sstream>
@@ -49,6 +52,21 @@ namespace
 
 	using namespace cs::settings;
 	using namespace cs::feature_config;
+
+	// Entries whose rows merge, as the CS Editor keeps its records.
+	void BindWeathers(KeyedSection& a_section)
+	{
+		a_section.Bind({ .path = { "features", "CSEditor", "weathers" },
+			.entry = {
+				ColorRow({ "ambient" }, true),
+				NumberRow({ "ambient_fresnel" }, true),
+				IntegerRow({ "wind_speed" }, { 0, 255 }, { 0, 255 }),
+				IntegerRow({ "transition" }, { 0, 255 }, { 0, 255 }),
+				LinkRow({ "precipitation" }),
+				LinkRow({ "visual_effect" }) },
+			.entryName = cs::engine::NormalizeFormKey,
+			.mergeRows = true });
+	}
 
 	Registry BuildFullRegistry()
 	{
@@ -103,10 +121,15 @@ namespace
 			return a_key != "ImageBasedLighting";
 		};
 		for (const auto& [key, schema] : features) {
-			AddFeatureSections(
-				registry, key, schema, std::string_view(key) == "ShaderFixes",
-				std::string_view(key) == "ImageBasedLighting" ? MakeSchemaView(image_based_lighting::kSceneSchema) : schema,
-				enabledDefault(key));
+			cs::scene::Overrides overrides;
+			overrides.Bind(key, std::string_view(key) == "ImageBasedLighting" ? MakeSchemaView(image_based_lighting::kSceneSchema) : schema);
+			std::vector<KeyedSection*> sections(overrides.Sections().begin(), overrides.Sections().end());
+			KeyedSection weathers;
+			if (std::string_view(key) == "CSEditor") {
+				BindWeathers(weathers);
+				sections.push_back(&weathers);
+			}
+			AddFeatureSections(registry, key, schema, std::string_view(key) == "ShaderFixes", sections, enabledDefault(key));
 		}
 		return registry;
 	}
@@ -248,7 +271,8 @@ namespace
 			std::string error;
 			CHECK(a_binding.Configure(feature, error));
 			std::vector<std::string> warnings;
-			a_binding.overrides.Configure(feature, warnings);
+			for (auto* section : a_binding.overrides.Sections())
+				section->Configure(feature, warnings);
 			return warnings.size();
 		};
 		// A bad value, key or entry drops alone instead of failing the feature.
@@ -406,7 +430,8 @@ SkyIBLScale = 5.0
 			std::string error;
 			CHECK(a_binding.Configure(feature, error));
 			std::vector<std::string> warnings;
-			a_binding.overrides.Configure(feature, warnings, base);
+			for (auto* section : a_binding.overrides.Sections())
+				section->Configure(feature, warnings, base);
 			CHECK(warnings.empty());
 		};
 		const auto stored = [&] { return LoadFile(file).table["features"]["ImageBasedLighting"]["settings"]["SkyIBLScale"].value<double>(); };
@@ -480,6 +505,109 @@ FogAmount = 0.25
 		WriteFile(a_directory / "Copy.toml", cs::WritePreset("Copy", newPreset.manifest, stack));
 		const auto copy = cs::ReadPreset(a_directory / "Copy.toml", false);
 		CHECK(copy.error.empty() && copy.warnings.empty() && copy.layer == stack && copy.manifest.version == "2.1.0");
+	}
+
+	// A record's rows merge: presets under the player, each row on its own.
+	void TestMergedRows(const Registry& a_registry, const std::filesystem::path& a_directory)
+	{
+		constexpr std::string_view kShared = "0x1~fallout4.esm";
+		const auto file = a_directory / "merged.toml";
+		WriteFile(a_directory / "Fog.toml", R"([meta]
+schema_version = 1
+[features.CSEditor.weathers."0x1~Fallout4.esm"]
+transition = 100
+wind_speed = 40
+[features.CSEditor.weathers."0x2~DLCCoast.esm"]
+__enabled = false
+precipitation = "0x9~DLCNukaWorld.esm"
+)");
+		WriteFile(a_directory / "Wind.toml", R"([meta]
+schema_version = 1
+[features.CSEditor.weathers."0x1~Fallout4.esm"]
+wind_speed = 80
+visual_effect = "0x07~OTHER.esp"
+ambient = ["#8DA0B1", "#9fb4c6", "#8A7C6E", "#1A2230", "#5B6472", "#97AABC", "#94938F", "#4A4C55"]
+ambient_fresnel = [1, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 0.5]
+)");
+		WriteFile(file, R"([features.CSEditor.weathers."0x1~FALLOUT4.esm"]
+transition = 250
+wind_speed = 80
+)");
+		CHECK(InitializeAt(file, a_registry).warnings.empty());
+		const auto fog = cs::ReadPreset(a_directory / "Fog.toml", false);
+		const auto wind = cs::ReadPreset(a_directory / "Wind.toml", false);
+		CHECK(fog.error.empty() && fog.warnings.empty() && wind.error.empty() && wind.warnings.empty());
+		CHECK(Compare(fog.layer, wind.layer).settings == 1);
+		CHECK(CompareEdits(wind.layer).settings == 0 && CompareEdits(fog.layer).settings == 2);
+
+		// Rows read back canonical; a malformed one drops alone.
+		const auto text = ParseColor("#9FB4C6");
+		CHECK(text == 0xC6B49Fu && FormatColor(0xFF000000 | *text) == "#9FB4C6");
+		CHECK(wind.layer.at_path("features.CSEditor.weathers")["0x1~fallout4.esm"]["ambient"][1].value<std::string>() == "#9FB4C6");
+		auto invalid = toml::parse("[features.CSEditor.weathers.\"0x3~Fallout4.esm\"]\nwind_speed = 300\nambient = [\"#8DA0B1\"]\nprecipitation = \"Rain\"\nambient_fresnel = 1.0\n");
+		std::vector<std::string> dropped;
+		const auto valid = ReadLayer(std::move(invalid), dropped);
+		const toml::table clamped{ { "wind_speed", 255 } };
+		CHECK(dropped.size() == 3 && valid.at_path("features.CSEditor.weathers")["0x3~fallout4.esm"].ref<toml::table>() == clamped);
+
+		KeyedSection weathers;
+		BindWeathers(weathers);
+		const auto load = [&](const std::vector<const cs::Preset*>& a_stack) {
+			SetBase(cs::StackPresets(a_stack));
+			std::vector<std::string> warnings;
+			weathers.Configure(*GetFeature("CSEditor"), warnings, GetBaseFeature("CSEditor").value_or(toml::table{}));
+			CHECK(warnings.empty());
+		};
+		const auto row = [&](std::string_view a_key, std::string_view a_row) {
+			const auto entry = weathers.Get(a_key);
+			return entry ? (*entry)[a_row].value<double>() : std::nullopt;
+		};
+		const auto enabled = [&](std::string_view a_key) { return KeyedSection::IsEnabled(*weathers.Read()->find(a_key)->second); };
+		const auto edit = [&](std::string_view a_key, const auto& a_change) {
+			auto entry = weathers.Get(a_key).value_or(toml::table{});
+			a_change(entry);
+			std::string error;
+			CHECK(weathers.Set(a_key, &entry, error) && weathers.Save());
+		};
+
+		load({ &wind, &fog });
+		CHECK(row(kShared, "wind_speed") == 80.0);
+		load({ &fog, &wind });
+		CHECK(DropBaseEdits());
+		load({ &fog, &wind });
+		CHECK(row(kShared, "transition") == 250.0 && row(kShared, "wind_speed") == 80.0);
+		CHECK(weathers.IsOwn(kShared, "transition") && !weathers.IsOwn(kShared, "wind_speed"));
+		const auto written = ReadFile(file);
+		CHECK(written.contains("\n[features.CSEditor.weathers.'0x1~fallout4.esm']\ntransition = 250\n") && !written.contains("wind_speed"));
+
+		// Presets off: the player's row stays alone and still applies.
+		load({});
+		CHECK(!row(kShared, "wind_speed") && row(kShared, "transition") == 250.0 && weathers.HasEnabled());
+		load({ &fog, &wind });
+
+		// An own row follows the preset's switch until the player sets it.
+		edit("0x2~dlccoast.esm", [](toml::table& a_entry) { a_entry.insert("wind_speed", 9); });
+		CHECK(!enabled("0x2~dlccoast.esm"));
+		const auto before = *GetFeature("CSEditor");
+		edit(kShared, [](toml::table& a_entry) { a_entry.insert_or_assign("__enabled", false); a_entry.erase("transition"); });
+		CHECK(!enabled(kShared));
+		CHECK(row(kShared, "transition") == 100.0 && !weathers.IsOwn(kShared, "transition"));
+
+		CHECK(RestoreFeature("CSEditor", before));
+		load({ &fog, &wind });
+		CHECK(enabled(kShared) && row(kShared, "transition") == 250.0);
+		CHECK(row("0x2~dlccoast.esm", "wind_speed") == 9.0);
+
+		// An export holds the whole result and names the plugins it needs.
+		const toml::table features{ { "CSEditor", toml::table{ { "weathers", weathers.Snapshot() } } } };
+		cs::PresetManifest manifest{ .requiredPlugins = { "Fallout4.esm" } };
+		cs::AddRequiredPlugins(manifest, features);
+		std::ranges::sort(manifest.requiredPlugins);
+		const StringList plugins{ "Fallout4.esm", "dlccoast.esm", "dlcnukaworld.esm", "other.esp" };
+		CHECK(manifest.requiredPlugins == plugins);
+		WriteFile(a_directory / "Pack.toml", cs::WritePreset("Pack", manifest, toml::table{ { "features", features } }));
+		const auto pack = cs::ReadPreset(a_directory / "Pack.toml", false);
+		CHECK(pack.warnings.empty() && *pack.layer["features"].as_table() == features);
 	}
 
 	// Commits go through the binding onto a real store file.
@@ -654,6 +782,7 @@ int main()
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestSceneOverrides(registry, directory / "weather.toml");
 		TestPresetStack(registry, directory / "Presets");
+		TestMergedRows(registry, directory / "Presets");
 		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
 		RunTruePbrTests(std::filesystem::path(FO4CS_TRUEPBR_TEST_DATA));

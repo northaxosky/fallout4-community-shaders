@@ -58,6 +58,8 @@ namespace cs
 
 	// Needs the settings store, which knows what each feature accepts.
 	Preset ReadPreset(const std::filesystem::path& a_path, bool a_builtin);
+	// Names every plugin that an entry's key or value points into.
+	void AddRequiredPlugins(PresetManifest& a_manifest, const toml::table& a_features);
 	// The file's text; a_layer holds the features to write.
 	std::string WritePreset(std::string_view a_name, const PresetManifest& a_manifest, const toml::table& a_layer);
 

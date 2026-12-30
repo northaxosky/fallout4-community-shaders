@@ -18,6 +18,7 @@ namespace cs
 		PresetManifest manifest;
 		// Config keys.
 		std::set<std::string, std::less<>> features;
+		// Every keyed section of those features.
 		bool sceneOverrides = true;
 	};
 

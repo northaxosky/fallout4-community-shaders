@@ -1,8 +1,8 @@
 #include "Settings/PresetFile.h"
 
-#include "Settings/SceneOverrides.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/StringCompare.h"
+#include "World/FormKey.h"
 
 #include <algorithm>
 #include <charconv>
@@ -14,8 +14,6 @@ namespace cs
 {
 	namespace
 	{
-		bool IsSection(std::string_view a_key) { return std::ranges::contains(scene::kSections, a_key); }
-
 		// Files keep a feature's settings beside its switch, without `settings`.
 		toml::table Nest(const toml::table& a_features)
 		{
@@ -26,7 +24,7 @@ namespace cs
 					continue;
 				toml::table feature, held;
 				for (const auto& [key, value] : *values)
-					(key.str() == "enabled" || IsSection(key.str()) ? feature : held).insert(key, value);
+					(key.str() == "enabled" || feature_config::IsKeyedSection(name.str(), key.str()) ? feature : held).insert(key, value);
 				feature.insert("settings", std::move(held));
 				features.insert(name, std::move(feature));
 			}
@@ -84,6 +82,32 @@ namespace cs
 		if (const auto* features = loaded.table["features"].as_table())
 			preset.layer = feature_config::ReadLayer(Nest(*features), preset.warnings);
 		return preset;
+	}
+
+	void AddRequiredPlugins(PresetManifest& a_manifest, const toml::table& a_features)
+	{
+		const auto add = [&](std::string_view a_key) {
+			// A scene entry can end in "@<period>".
+			const auto parsed = engine::ParseFormKey(a_key.substr(0, a_key.find('@')));
+			if (!parsed)
+				return;
+			const auto plugin = util::ToLowerAscii(parsed->second);
+			if (!std::ranges::contains(a_manifest.requiredPlugins, plugin, [](const std::string& a_name) { return util::ToLowerAscii(a_name); }))
+				a_manifest.requiredPlugins.push_back(plugin);
+		};
+		for (const auto& [name, feature] : a_features) {
+			for (const auto& [key, section] : *feature.as_table()) {
+				if (!feature_config::IsKeyedSection(name.str(), key.str()))
+					continue;
+				for (const auto& [entry, values] : *section.as_table()) {
+					add(entry.str());
+					for (const auto& [field, value] : *values.as_table()) {
+						if (const auto* text = value.as_string())
+							add(text->get());
+					}
+				}
+			}
+		}
 	}
 
 	std::string WritePreset(std::string_view a_name, const PresetManifest& a_manifest, const toml::table& a_layer)

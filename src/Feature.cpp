@@ -41,10 +41,12 @@ namespace
 		}
 	}
 
-	void ConfigureOverrides(cs::settings::LiveSettingsAccess& a_live, const toml::table& a_feature)
+	void ConfigureSections(const cs::Feature& a_feature, const toml::table& a_stored)
 	{
 		std::vector<std::string> warnings;
-		a_live.overrides.Configure(a_feature, warnings, cs::feature_config::GetBaseFeature(a_live.section[1]).value_or(toml::table{}));
+		const auto base = cs::feature_config::GetBaseFeature(a_feature.GetConfigKey()).value_or(toml::table{});
+		for (auto* section : a_feature.KeyedSections())
+			section->Configure(a_stored, warnings, base);
 		for (const auto& warning : warnings)
 			L->warn("{}", warning);
 	}
@@ -52,12 +54,10 @@ namespace
 	// Restart-only values become pending, never live.
 	void ReloadStored(cs::Feature& a_feature)
 	{
-		auto* live = a_feature.GetLiveSettings();
-		if (!live)
-			return;
 		const auto stored = cs::feature_config::GetFeature(a_feature.GetConfigKey());
-		live->ReloadNext(stored ? &*stored : nullptr);
-		ConfigureOverrides(*live, stored.value_or(toml::table{}));
+		if (auto* live = a_feature.GetLiveSettings())
+			live->ReloadNext(stored ? &*stored : nullptr);
+		ConfigureSections(a_feature, stored.value_or(toml::table{}));
 	}
 
 	bool PersistEnabled(cs::Feature& a_feature)
@@ -558,6 +558,25 @@ namespace cs
 		return true;
 	}
 
+	settings::Registry FeatureManager::BuildRegistry()
+	{
+		auto registry = settings::BuildCoreRegistry();
+		for (auto* feature : _registeredFeatures) {
+			const auto key = feature->GetConfigKey();
+			if (auto* live = feature->GetLiveSettings()) {
+				live->section = { "features", key, "settings" };
+				live->log = feature->Log();
+				live->overrides.Bind(key, live->SceneSchema());
+				for (auto* section : live->overrides.Sections())
+					feature->AddKeyedSection(*section);
+			}
+			settings::AddFeatureSections(
+				registry, key, feature->GetSettingsSchema(), feature->DefaultLoaded(), feature->KeyedSections(),
+				feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
+		}
+		return registry;
+	}
+
 	void FeatureManager::PrepareAll()
 	{
 		_loadedFeatures.clear();
@@ -581,11 +600,6 @@ namespace cs
 
 		for (auto* feature : _registeredFeatures) {
 			const auto key = feature->GetConfigKey();
-			if (auto* live = feature->GetLiveSettings()) {
-				live->section = { "features", key, "settings" };
-				live->log = feature->Log();
-				live->overrides.Bind(key, live->SceneSchema());
-			}
 			const auto* featureTable = features->get(key)->as_table();
 
 			std::string error;
@@ -594,8 +608,7 @@ namespace cs
 					failConfiguration(feature, std::move(error));
 					continue;
 				}
-				if (auto* live = feature->GetLiveSettings())
-					ConfigureOverrides(*live, *featureTable);
+				ConfigureSections(*feature, *featureTable);
 
 				feature->_enabled.store((*featureTable)["enabled"].value_or(feature->BaseEnabled()), std::memory_order_release);
 

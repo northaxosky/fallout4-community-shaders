@@ -264,9 +264,11 @@ namespace cs
 				values->erase("enabled");
 			}
 			held.insert("settings", std::move(*values));
-			if (const auto* live = feature->GetLiveSettings(); live && a_export.sceneOverrides) {
-				for (const auto& [section, entries] : live->overrides.Snapshot())
-					held.insert(section, entries);
+			if (a_export.sceneOverrides) {
+				for (const auto* section : feature->KeyedSections()) {
+					if (auto entries = section->Snapshot(); !entries.empty())
+						held.insert(section->Name(), std::move(entries));
+				}
 			}
 			features.insert(key, std::move(held));
 		}
@@ -286,6 +288,8 @@ namespace cs
 				}
 			}
 		}
+
+		AddRequiredPlugins(manifest, features);
 
 		const auto path = std::filesystem::path(kUserRoot) / util::PathFromUtf8(a_export.name + ".toml");
 		std::error_code ec;

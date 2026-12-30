@@ -1,15 +1,13 @@
 #pragma once
 
-#include "Settings/FeatureConfig.h"
-#include "Settings/SettingsMetadata.h"
+#include "Settings/KeyedSection.h"
 
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,7 +16,8 @@
 
 namespace cs::scene
 {
-	inline constexpr std::string_view kEnabledKey = "__enabled";
+	using settings::kEnabledKey;
+	using settings::Values;
 
 	// The parts of a scene that can hold their own setting values.
 	enum class Layer : std::uint8_t
@@ -42,18 +41,8 @@ namespace cs::scene
 	// Floats and vectors of them; anything else switches.
 	bool CanBlend(const settings::Value& a_value);
 
-	using Values = std::map<std::string, settings::Value, std::less<>>;
-
 	// Values that cannot blend switch halfway.
 	settings::Value Blend(const settings::Value& a_from, const settings::Value& a_to, float a_factor);
-
-	// The settings a layer may change, by upstream's SceneSettingsPolicy.
-	settings::SchemaView Variables(Layer a_layer, std::string_view a_feature, const settings::SchemaView& a_schema);
-	// The fields one entry of a TOML section may hold; empty for none.
-	settings::SchemaView EntryFields(std::string_view a_section, std::string_view a_feature, const settings::SchemaView& a_schema);
-
-	// The canonical spelling of an entry's name; empty when it names nothing.
-	std::string CanonicalEntry(std::string_view a_section, std::string_view a_name);
 
 	// What the player is in now, as the entry keys that name it.
 	struct State
@@ -83,10 +72,11 @@ namespace cs::scene
 	{
 	public:
 		void Bind(std::string_view a_feature, const settings::SchemaView& a_schema);
-		// Drops malformed entries; the player's replace those of a_base.
-		void Configure(const toml::table& a_feature, std::vector<std::string>& a_warnings, const toml::table& a_base = {});
+		// The sections that hold a setting of this feature; empty before Bind.
+		std::span<settings::KeyedSection* const> Sections() const noexcept { return _bound; }
 
-		const settings::SchemaView& GetVariables(Layer a_layer) const { return _layers[static_cast<std::size_t>(a_layer)].variables; }
+		// The settings a layer may change, by upstream's SceneSettingsPolicy.
+		const settings::SchemaView& GetVariables(Layer a_layer) const { return _variables[static_cast<std::size_t>(a_layer)]; }
 		// Every key that holds an entry.
 		std::vector<std::string> Keys(Layer a_layer) const;
 		// An entry as written to the TOML, with its `__enabled` flag.
@@ -95,40 +85,22 @@ namespace cs::scene
 		bool IsEnabled(Layer a_layer, std::string_view a_target) const;
 		// False for a preset's entry.
 		bool IsOwn(Layer a_layer, std::string_view a_key) const;
-		// Every entry, as the sections of `[features.X]`.
-		toml::table Snapshot() const;
 		// Applies live; a null entry removes the player's.
 		bool Set(Layer a_layer, std::string_view a_key, const toml::table* a_entry, std::string& a_error);
 		// Writes the section that holds the layer.
 		feature_config::WriteResult Save(Layer a_layer) const;
 
 		// Changes with every edit.
-		std::uint32_t Revision() const noexcept { return _revision.load(std::memory_order_acquire); }
-		bool HasEnabled() const noexcept { return _hasEnabled.load(std::memory_order_acquire); }
+		std::uint32_t Revision() const noexcept { return _sections[0].Revision() + _sections[1].Revision(); }
+		bool HasEnabled() const noexcept { return _sections[0].HasEnabled() || _sections[1].HasEnabled(); }
 		// The values the scene lays over a_base; empty without an override.
 		Resolved Resolve(const State& a_state, const Values& a_base) const;
 
 	private:
-		struct Entry
-		{
-			bool enabled = false;
-			Values values;
-		};
-		struct LayerEntries
-		{
-			settings::SchemaView variables;
-			std::map<std::string, Entry, std::less<>> entries;
-			std::map<std::string, Entry, std::less<>> base;
+		using Entries = settings::KeyedSection::Entries;
 
-			// The player's entry, else the presets'.
-			const Entry* At(std::string_view a_key) const;
-		};
-
-		static toml::table Serialize(const Entry& a_entry);
-		std::optional<Entry> Parse(Layer a_layer, std::string_view a_key, const toml::table& a_entry, std::string& a_error) const;
-		void OnEdited();
-		// The enabled entry's values, or null.
-		const Values* Find(Layer a_layer, std::string_view a_key) const;
+		settings::KeyedSection& SectionOf(Layer a_layer) { return _sections[a_layer == Layer::kWeather ? 0 : 1]; }
+		const settings::KeyedSection& SectionOf(Layer a_layer) const { return const_cast<Overrides*>(this)->SectionOf(a_layer); }
 
 		// One target's enabled entries for the current period or two.
 		struct Source
@@ -137,14 +109,14 @@ namespace cs::scene
 			std::array<const Values*, 2> periods{};
 			float second = 0.0f;
 		};
-		Source FindSource(Layer a_layer, std::string_view a_target, const State& a_state) const;
+		static Source FindSource(const Entries& a_entries, std::string_view a_target, const State& a_state);
 		// The target's value, unset periods taking a_lower; null without one.
 		static std::optional<settings::Value> Pick(const Source& a_source, std::string_view a_key, const settings::Value& a_lower);
 
 		std::string _feature;
-		mutable std::mutex _mutex;
-		std::array<LayerEntries, static_cast<std::size_t>(Layer::kCount)> _layers;
-		std::atomic<std::uint32_t> _revision{ 0 };
-		std::atomic_bool _hasEnabled{ false };
+		std::array<settings::SchemaView, static_cast<std::size_t>(Layer::kCount)> _variables;
+		// The order of kSections.
+		std::array<settings::KeyedSection, kSections.size()> _sections;
+		std::vector<settings::KeyedSection*> _bound;
 	};
 }

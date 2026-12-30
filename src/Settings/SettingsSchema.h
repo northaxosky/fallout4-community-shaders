@@ -379,7 +379,7 @@ namespace cs::settings
 	{
 		if constexpr (std::is_enum_v<T>)
 			return EncodeValue(static_cast<std::underlying_type_t<T>>(a_value));
-		else if constexpr (std::same_as<T, bool> || std::floating_point<T> || std::same_as<T, std::string> || std::same_as<T, Float2> || std::same_as<T, Float3> || std::same_as<T, Color4> || std::same_as<T, StringList>)
+		else if constexpr (std::same_as<T, bool> || std::floating_point<T> || std::same_as<T, std::string> || FloatArray<T> || std::same_as<T, StringList>)
 			return a_value;
 		else if constexpr (std::is_signed_v<T>)
 			return static_cast<std::int64_t>(a_value);

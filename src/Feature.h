@@ -128,6 +128,10 @@ namespace cs
 		// Settings transaction; null without schema fields.
 		virtual settings::LiveSettingsAccess* GetLiveSettings() { return nullptr; }
 		settings::LiveSettingsAccess* GetLiveSettings() const { return const_cast<Feature*>(this)->GetLiveSettings(); }
+		// Sections under `[features.X]` whose entries are keyed by a form or place.
+		std::span<settings::KeyedSection* const> KeyedSections() const noexcept { return _keyedSections; }
+		// Before FeatureManager::BuildRegistry; a_section stays bound for good.
+		void AddKeyedSection(settings::KeyedSection& a_section) { _keyedSections.push_back(&a_section); }
 		settings::SchemaView GetSettingsSchema() const
 		{
 			auto* live = GetLiveSettings();
@@ -268,6 +272,7 @@ namespace cs
 		bool _loaded = false;
 		std::atomic_bool _enabled{ true };
 		std::optional<bool> _baseEnabled;
+		std::vector<settings::KeyedSection*> _keyedSections;
 		std::atomic_bool _suspended{ false };
 		std::atomic_uint32_t _debugView{ 0 };
 		std::string _loadFailureReason;
@@ -360,6 +365,8 @@ namespace cs
 
 		void Register(Feature* a_feature);
 
+		// Binds each feature's stored sections and describes them to the store.
+		settings::Registry BuildRegistry();
 		void PrepareAll();
 		void ActivateAll();
 		void OnDataLoadedAll();

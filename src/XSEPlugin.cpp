@@ -20,7 +20,6 @@
 #include "Render/TemporalPipeline.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/PresetManager.h"
-#include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
 #include "World/CelestialTransition.h"
 #include "World/SceneResolver.h"
@@ -86,15 +85,8 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	F4SE::Init(a_f4se, initInfo);
 
 	cs::log::AttachToDefaultLogger();
-	auto registry = cs::settings::BuildCoreRegistry();
+	auto registry = cs::FeatureManager::Get().BuildRegistry();
 	registry.push_back(cs::ui::ColorPaletteSection());
-	for (auto* feature : cs::FeatureManager::Get().GetRegisteredFeatures()) {
-		const auto* live = feature->GetLiveSettings();
-		cs::settings::AddFeatureSections(
-			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->DefaultLoaded(),
-			live ? live->SceneSchema() : cs::settings::SchemaView{},
-			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
-	}
 	const auto config = cs::feature_config::Initialize(std::move(registry));
 	if (!config.error.empty())
 		L->error("Settings initialization: {}", config.error);
