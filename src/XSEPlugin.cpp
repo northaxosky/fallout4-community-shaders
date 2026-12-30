@@ -22,6 +22,7 @@
 #include "Settings/PresetManager.h"
 #include "Telemetry/Telemetry.h"
 #include "World/CelestialTransition.h"
+#include "World/Forms/FormEdits.h"
 #include "World/SceneResolver.h"
 
 namespace
@@ -67,6 +68,10 @@ static void OnMessage(F4SE::MessagingInterface::Message* a_msg)
 		cs::FeatureManager::Get().OnDataLoadedAll();
 		cs::render::frame_annotations::OnDataLoaded();
 		cs::render::TemporalPipeline::Get().OnDataLoaded();
+		cs::forms::FormEdits::Get().OnDataLoaded();
+		break;
+	case F4SE::MessagingInterface::kNewGame:
+		cs::forms::FormEdits::Get().Reapply();
 		break;
 	case F4SE::MessagingInterface::kPreSaveGame:
 	case F4SE::MessagingInterface::kPreLoadGame:
@@ -85,6 +90,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	F4SE::Init(a_f4se, initInfo);
 
 	cs::log::AttachToDefaultLogger();
+	cs::forms::FormEdits::Get().Bind();
 	auto registry = cs::FeatureManager::Get().BuildRegistry();
 	registry.push_back(cs::ui::ColorPaletteSection());
 	const auto config = cs::feature_config::Initialize(std::move(registry));
@@ -126,6 +132,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::render::frame_annotations::Install();
 	// Registration closes once the boundary installs.
 	cs::scene::InstallResolver();
+	cs::forms::FormEdits::Get().Install();
 	cs::render::RegisterPostSwap(&cs::engine::StopShaderCompileOnQuit);
 	cs::render::InstallFrameBoundary();
 	if (!cs::render::InstallSwapChainHook()) {

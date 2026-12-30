@@ -37,7 +37,9 @@ namespace cs::engine
 	const RE::BSSkyShaderProperty* GetSkyShaderProperty(const RE::BSGeometry* a_geometry);
 
 	// Redraws the sky after an edit; menus and frozen time stop its own update.
-	void RefreshFrozenSky();
+	// a_parts also rebuilds clouds, precipitation and effects, frozen or not. Only
+	// IsFullSky() handles that; an interior would keep the request.
+	void RefreshFrozenSky(bool a_parts = false);
 
 	// Sky::Flags::kHideSky: the sky is not rendered this frame.
 	bool IsSkyHidden() noexcept;

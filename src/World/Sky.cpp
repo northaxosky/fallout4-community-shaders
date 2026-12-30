@@ -124,14 +124,18 @@ namespace cs::engine
 		return glare;
 	}
 
-	void RefreshFrozenSky()
+	void RefreshFrozenSky(bool a_parts)
 	{
-		render::PostToFrame([] {
+		render::PostToFrame([a_parts] {
 			const auto* main = RE::Main::GetSingleton();
 			auto* sky = RE::Sky::GetSingleton();
 			// Main::OnIdle_UpdateSky returns on this test, then runs these steps.
 			const bool skipped = main && ((main->inMenuMode && !main->inDialog) || main->freezeTime);
-			if (!skipped || !sky || render::GetFrameState().mainOrLoading)
+			if (!sky || render::GetFrameState().mainOrLoading)
+				return;
+			if (a_parts)
+				sky->flags.set(RE::Sky::Flags::kWeatherForced);
+			if (!skipped)
 				return;
 			sky->Update(0.0f);
 			if (!RE::NVGodrays::IsEnabled())
