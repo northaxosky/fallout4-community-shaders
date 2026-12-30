@@ -279,7 +279,8 @@ float4 main(PS_INPUT input) : SV_Target0
 	// The presenter converts the combined image to BT.2020 for PQ encoding.
 	if (enableHDR)
 		toned = Color::BT2020ToBT709(toned);
-	toned = Saturation(toned, controls.x);
+	if (controls.x != 1.0)
+		toned = Saturation(toned, controls.x);
 	if (controls.y != 1.0)
 		toned = pow(max(toned, 0.0), controls.y);
 #		endif
@@ -293,19 +294,25 @@ float4 main(PS_INPUT input) : SV_Target0
 	float3 cinematic = Cinematic.xwz;
 #		ifdef FO4_POST_PROCESSING
 	cinematic = lerp(1.0, cinematic, PostGameBlend);
-#		endif
+	float4 saturated = cinematic.x == 1.0 ? float4(toned, 0.0) : lerp(luminance, float4(toned, 0.0), cinematic.x);
+#		else
 	float4 saturated = lerp(luminance, float4(toned, 0.0), cinematic.x);
+#		endif
 	float tintWeight = Tint.w;
 #		ifdef FO4_POST_PROCESSING
 	tintWeight *= controls.w;
 #		endif
 	float4 tinted = lerp(saturated, luminance * Tint, tintWeight);
-	float4 graded = lerp(adaptedLuminance, cinematic.y * tinted, cinematic.z);
 #		ifdef FO4_POST_PROCESSING
+	// At full scene weight the game average is unused. Subtracting a bright
+	// average and adding it back can discard several stops of shadow detail.
+	float4 graded = cinematic.z == 1.0 ? cinematic.y * tinted : lerp(adaptedLuminance, cinematic.y * tinted, cinematic.z);
 	[branch] if (PostLutType >= 0)
 		graded.rgb = ExternalGrade(graded.rgb, BloomSampler);
 	if (PostAutoHDR)
 		graded.rgb = ExpandCinematic(graded.rgb);
+#		else
+	float4 graded = lerp(adaptedLuminance, cinematic.y * tinted, cinematic.z);
 #		endif
 #		ifdef FADE
 #			ifdef FO4_POST_PROCESSING
