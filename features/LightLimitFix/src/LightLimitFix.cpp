@@ -6,7 +6,7 @@
 #include "Clustered/StrictLights.h"
 #include "Contact/ContactLights.h"
 #include "Deferred/DeferredLights.h"
-#include "Editor/LightEdits.h"
+#include "Editor/LightEditor.h"
 #include "Flicker/FlickerTracker.h"
 #include "LocalShadow/LocalShadows.h"
 #include "RE/B/BSDFTiledLighting.h"
@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <format>
 #include <limits>
 #include <mutex>
@@ -28,6 +29,7 @@
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ForwardDraw.h"
+#include "Render/FrameState.h"
 #include "Render/LocalLights.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderFamilyDescriptor.h"
@@ -54,6 +56,8 @@ namespace cs::features
 			std::mutex mutex;
 			LightSidecar sidecar;
 			LightStore store;
+			LightView view;
+			std::uint32_t blinkUntil = 0;
 			DeferredLights deferred;
 			LightGather gather;
 			ClusterGrid grid;
@@ -143,6 +147,23 @@ namespace cs::features
 			LightSidecar::Author(a_data, authored, derived);
 		}
 
+		bool IsHidden(const RE::NiLight& a_light, const RuntimeLightData& a_data)
+		{
+			const auto& view = g_state.view;
+			if (&a_light == view.blinking && render::GetFrameState().engineFrame < g_state.blinkUntil) {
+				using namespace std::chrono;
+				constexpr auto kHalfPeriod = 250ms;
+				return (steady_clock::now().time_since_epoch() / kHalfPeriod) % 2 != 0;
+			}
+			return IsInverseSquare(a_data.shaderData) ? view.hideInverseSquare : view.hideRegular;
+		}
+		// Puts the authored values and the editor's view on a light; callers hold the mutex.
+		const RuntimeLightData* ApplyAuthoring(const RE::NiLight& a_light, std::optional<bool> a_shadowCaster = {})
+		{
+			const auto* data = g_state.sidecar.Find(a_light);
+			return data ? g_state.sidecar.Apply(a_light, IsHidden(a_light, *data), a_shadowCaster) : nullptr;
+		}
+
 		// FO4: GenDynamic and AddLight jointly identify the form, NiLight and shadow wrapper.
 		struct CreateLight
 		{
@@ -172,7 +193,7 @@ namespace cs::features
 					++g_state.keptNative;
 				// While suspended the light stays native; CullLight writes on resume.
 				if (Enabled())
-					g_state.sidecar.Apply(*light);
+					ApplyAuthoring(*light);
 				++g_state.created;
 				return light;
 			}
@@ -231,7 +252,7 @@ namespace cs::features
 				if (!a_light || !Enabled())
 					return;
 				std::scoped_lock lock(g_state.mutex);
-				const auto* data = g_state.sidecar.Apply(*a_light);
+				const auto* data = ApplyAuthoring(*a_light);
 				const auto offset = data ? data->authored.offset.value_or(std::array{ 0.0f, 0.0f, 0.0f }) : std::array{ 0.0f, 0.0f, 0.0f };
 				g_state.flicker.Note(*a_light, *a_form, { offset[0], offset[1], offset[2] });
 			}
@@ -245,7 +266,7 @@ namespace cs::features
 				if (auto* light = a_light->GetSourceLight()) {
 					std::scoped_lock lock(g_state.mutex);
 					if (Enabled())
-						g_state.sidecar.Apply(*light, a_light->IsShadowLight());
+						ApplyAuthoring(*light, a_light->IsShadowLight());
 					if (g_state.sidecar.UpdateCullRadius(*light))
 						a_light->InvalidateSpotCone();
 				}
@@ -435,10 +456,11 @@ namespace cs::features
 			g_state.sidecar.ForEach([](RE::NiLight& a_light, RuntimeLightData& a_data) {
 				ResolveAuthoring(a_data);
 				if (Enabled())
-					g_state.sidecar.Apply(a_light);
+					ApplyAuthoring(a_light);
 			});
 		}
 		LightEdits g_edits{ kDirectory, &ApplyEdits };
+		LightEditor g_editor{ g_edits };
 
 		template <class T>
 		void InstallHook(REL::VariantID a_id)
@@ -447,6 +469,28 @@ namespace cs::features
 			if (!T::func.address())
 				throw std::runtime_error("Unable to install LLF native hook");
 		}
+	}
+
+	std::vector<TrackedLight> light_limit_fix::GetTrackedLights()
+	{
+		std::vector<TrackedLight> lights;
+		std::scoped_lock lock(g_state.mutex);
+		g_state.sidecar.ForEach([&](const RE::NiLight& a_light, const RuntimeLightData& a_data) {
+			lights.push_back({ &a_light, a_data, a_light.world.translate });
+		});
+		return lights;
+	}
+	AuthoredLight light_limit_fix::GetAuthoredLight(RE::TESFormID a_form, RE::TESFormID a_reference)
+	{
+		std::scoped_lock lock(g_state.mutex);
+		return g_state.store.Find(a_form, a_reference);
+	}
+	void light_limit_fix::SetLightView(const LightView& a_view)
+	{
+		std::scoped_lock lock(g_state.mutex);
+		g_state.view = a_view;
+		// The next frame still counts, until the page draws again.
+		g_state.blinkUntil = render::GetFrameState().engineFrame + 2;
 	}
 
 	LightLimitFix* LightLimitFix::GetSingleton()
@@ -705,6 +749,10 @@ namespace cs::features
 			field.Choice(&Settings::localShadowSamples, { .label = "Shadow Filter Samples" });
 			field(&Settings::localShadowFilterScale, { .label = "Shadow Filter Scale" });
 		}
+	}
+	void LightLimitFix::DrawEditor()
+	{
+		g_editor.Draw();
 	}
 	std::string LightLimitFix::GetStartupNotice() const
 	{

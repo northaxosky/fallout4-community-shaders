@@ -1,0 +1,43 @@
+#pragma once
+
+#include "LightAccess.h"
+#include "LightEdits.h"
+
+#include <string>
+#include <vector>
+
+namespace cs::features::light_limit_fix
+{
+	// The Lights page of the CS Editor.
+	class LightEditor
+	{
+	public:
+		explicit LightEditor(LightEdits& a_edits) :
+			_edits(a_edits) {}
+
+		void Draw();
+
+	private:
+		// Outlives the NiLight, which is new after each cell load.
+		struct Selection
+		{
+			RE::TESFormID form = 0;
+			RE::TESFormID reference = 0;
+
+			bool operator==(const Selection&) const = default;
+		};
+
+		void DrawView();
+		void DrawTable(const std::vector<TrackedLight>& a_lights);
+		void DrawSelected(const TrackedLight& a_light);
+		// The entry the edits go to; empty identity when neither can be saved.
+		LightDefinition DrawScope(const TrackedLight& a_light);
+		// Draws every row; true once an edit is finished.
+		bool DrawFields(const TrackedLight& a_light, bool a_placed, const AuthoredLight& a_shown, AuthoredLight& a_own);
+
+		LightEdits& _edits;
+		LightView _view;
+		Selection _selected;
+		bool _wholeForm = false;
+	};
+}

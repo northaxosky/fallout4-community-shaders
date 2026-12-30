@@ -26,4 +26,8 @@
 | Forced | `BSLight_GetLuminance` | Same attenuation on mean preconversion diffuse x dimmer x 4; render-only `currentFade` excluded | |
 | Divergence | Lights are inverse-square only when authored | `derive_unauthored_lights` (default off, restart) fits `inverse_square`, `size` and an intensity scale per instance to the native falloff and radius; native radius kept; a TOML entry that sets the falloff is authoritative | Gives every light inverse-square falloff without authoring |
 | Divergence | Authored radius recomputed from the animated dimmer | Derived lights keep the native radius and the dimmer scales only fade | `LIGH::Update` writes only the dimmer for flicker/pulse; recomputing reach would slide the fade window |
-| Pending | CSEditor per-light overrides, hide-regular/hide-ISL diagnostics, Light Placer override API | TOML supplies authored semantics; authoring is restart-only | |
+| Divergence | CS Editor light edits last for the session or go to a Light Placer entry | Edits save to `Lights\CSEditor.toml`, per placed light or per form, with undo; the file loads last | FO4 has no Light Placer |
+| Forced | Position edit moves the reference | An authored offset moves the light alone | Moving a reference writes it to the save |
+| Pending | Shadow depth bias and external emittance in the light editor | Not editable; an authored color replaces external emittance | |
+| Pending | Shadow type, light picking and markers in the light editor | Not editable; lights are picked from the table | They come with the editor window |
+| N/A | Light Placer override API | | FO4 has no Light Placer |

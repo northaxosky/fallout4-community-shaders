@@ -235,14 +235,17 @@ namespace cs::features::light_limit_fix
 			flags |= static_cast<std::uint32_t>(LightFlags::kLinear);
 	}
 
-	const RuntimeLightData* LightSidecar::Apply(const RE::NiLight& a_light, std::optional<bool> a_shadowCaster)
+	const RuntimeLightData* LightSidecar::Apply(const RE::NiLight& a_light, bool a_hidden, std::optional<bool> a_shadowCaster)
 	{
 		const auto it = _lights.find(&a_light);
 		if (it == _lights.end())
 			return nullptr;
 		auto& entry = it->second;
 		entry.Observe();
-		entry.Write(AuthoredState(entry.data));
+		auto state = AuthoredState(entry.data);
+		if (a_hidden)
+			state.dimmer = 0.0f;
+		entry.Write(state);
 		const auto* data = Refresh(a_light, a_shadowCaster);
 		entry.SetRadius(data->shaderData.radius);
 		return data;

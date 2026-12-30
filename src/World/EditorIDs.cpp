@@ -1,6 +1,7 @@
 #include "World/EditorIDs.h"
 
 #include "RE/B/BGSTextureSet.h"
+#include "RE/T/TESObjectLIGH.h"
 #include "RE/T/TESRegion.h"
 #include "RE/T/TESWeather.h"
 
@@ -49,6 +50,7 @@ namespace cs::engine
 			stl::write_vfunc<RE::TESWeather, SetFormEditorID<RE::TESWeather>>();
 			stl::write_vfunc<RE::TESRegion, SetFormEditorID<RE::TESRegion>>();
 			stl::write_vfunc<RE::BGSTextureSet, SetFormEditorID<RE::BGSTextureSet>>();
+			stl::write_vfunc<RE::TESObjectLIGH, SetFormEditorID<RE::TESObjectLIGH>>();
 		});
 	}
 

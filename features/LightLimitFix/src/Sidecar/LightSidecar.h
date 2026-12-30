@@ -70,7 +70,7 @@ namespace cs::features::light_limit_fix
 		static void Author(RuntimeLightData& a_data, const AuthoredLight& a_authored,
 			const std::optional<DerivedLight>& a_derived);
 		// Writes the authored values over whatever the engine wrote last.
-		const RuntimeLightData* Apply(const RE::NiLight& a_light, std::optional<bool> a_shadowCaster = {});
+		const RuntimeLightData* Apply(const RE::NiLight& a_light, bool a_hidden, std::optional<bool> a_shadowCaster = {});
 
 		template <class Visitor>
 		void ForEach(Visitor&& a_visit)

@@ -34,6 +34,8 @@ namespace cs::features
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
 		void DrawSettings() override;
+		std::string_view GetEditorTitle() const override { return "Lights"; }
+		void DrawEditor() override;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		// Applies at the next launch: the boot value gates light creation.
 		bool DeriveUnauthoredLights() const noexcept { return _settings.deriveUnauthoredLights; }

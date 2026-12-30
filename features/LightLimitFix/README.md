@@ -47,7 +47,8 @@ offset = [0.0, 0.0, 12.0]
 `lights` identifies a LIGH base form; `references` identifies a placed reference.
 `form_id` is a nonzero plugin-local ID, not a load-order-prefixed runtime ID.
 Files merge in filename order; later supplied fields override earlier fields.
-`CSEditor.toml` always loads last. The CS Editor writes only that file.
+`CSEditor.toml` always loads last. The Lights page of the CS Editor writes only that file, and
+its edits show at once.
 Reference fields override their base form and inherit omitted fields.
 Invalid types, unknown fields and nonfinite numbers reject the document.
 Missing plugins and wrong-type forms are logged and ignored. A change made outside
