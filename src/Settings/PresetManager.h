@@ -19,7 +19,7 @@ namespace cs
 		// Config keys.
 		std::set<std::string, std::less<>> features;
 		// Every keyed section of those features.
-		bool sceneOverrides = true;
+		bool keyedSections = true;
 	};
 
 	// Everything that takes a_err runs at the frame boundary.

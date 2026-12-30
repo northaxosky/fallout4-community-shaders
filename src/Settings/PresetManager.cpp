@@ -272,7 +272,7 @@ namespace cs
 			// Record edits apply without the feature; anything else needs it.
 			const auto* live = feature->GetLiveSettings();
 			bool records = false, others = feature->SupportsEnableToggle() || !HasDefaultValues(*live);
-			if (a_export.sceneOverrides) {
+			if (a_export.keyedSections) {
 				for (auto* section : feature->KeyedSections()) {
 					auto entries = section->Snapshot();
 					if (entries.empty())

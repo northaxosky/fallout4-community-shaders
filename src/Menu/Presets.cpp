@@ -292,7 +292,7 @@ namespace cs
 				...);
 		},
 			kPresetManifest.fields);
-		ui::EditSetting({ "preset-export-scene", { .label = "Scene overrides", .help = "Adds these features' overrides by weather, time of day, interior and location." } }, form.sceneOverrides, true);
+		ui::EditSetting({ "preset-export-entries", { .label = "Scene overrides and record edits", .help = "Adds these features' overrides by weather, time of day, interior and location. CS Editor also adds your edits of weathers, cells, lighting templates, visual effects and precipitation." } }, form.keyedSections, true);
 		for (const auto* feature : features) {
 			const auto key = feature->GetConfigKey();
 			const std::string name(feature->GetDisplayName());
