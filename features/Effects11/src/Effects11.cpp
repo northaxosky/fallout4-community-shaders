@@ -77,7 +77,7 @@ namespace
 	float MoonVisibility(const RE::Moon* moon)
 	{
 		if (!moon || !moon->root || !moon->moonNode || !moon->moonMesh ||
-		    moon->root->GetAppCulled() || moon->moonNode->GetAppCulled())
+			moon->root->GetAppCulled() || moon->moonNode->GetAppCulled())
 			return 0.0f;
 		const auto* property = cs::engine::GetSkyShaderProperty(moon->moonMesh.get());
 		return property ? property->kBlendColor.a : 0.0f;
@@ -123,7 +123,8 @@ namespace
 			const auto& phase = sync.GetMoonSettings();
 			const auto& base = masser ? cs::engine::moon::kMasserBaseColor : cs::engine::moon::kSecundaBaseColor;
 			const auto color = cs::engine::moon::GetLightColor(sky, moon, base,
-				phase.NewMoonIntensity, phase.CrescentMoonIntensity, phase.FullMoonIntensity).GetColor();
+				phase.NewMoonIntensity, phase.CrescentMoonIntensity, phase.FullMoonIntensity)
+			                       .GetColor();
 			auto dir = moon->root->world.translate - sky.root->world.translate;
 			if (dir.SqrLength() <= 1e-8f)
 				dir = cs::engine::moon::GetDirection(*moon);
@@ -237,24 +238,8 @@ void Effects11::Load()
 		L->warn("Could not follow the sky color update.");
 
 	const auto godrays = [](RE::Sky*, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_post) {
-		const auto settings = WorldSettings::Get();
-		if (!GetSingleton()->IsEnabled() || !GetSingleton()->IsInjectionOperational() || !settings->enableEffect || settings->originalObjects)
-			return;
-		if (!settings->interior || settings->godrayIntensity > 0.0f)
-			a_post.intensity *= settings->godrayIntensity;
-		if (!settings->filterGodrays || settings->interior)
-			return;
-		// The FO4 atmospheric pass takes three scattering coefficients rather than Skyrim's ray colour.
-		const auto& data = settings->perFrame;
-		const auto& tint = data.VolumetricRaysColorFilter;
-		const auto filter = [&](RE::NiPoint3& v) {
-			const float mean = (v.x + v.y + v.z) / 3.0f;
-			const auto channel = [&](float c, float t) { return std::max(0.0f, std::lerp(c, mean, data.VolumetricRaysDesaturation) * t); };
-			v = { channel(v.x, tint[0]), channel(v.y, tint[1]), channel(v.z, tint[2]) };
-		};
-		filter(a_medium.airScatter);
-		filter(a_medium.forwardScatter);
-		filter(a_medium.backScatter);
+		if (GetSingleton()->IsEnabled() && GetSingleton()->IsInjectionOperational())
+			WorldSettings::Get()->ApplyGodrays(a_medium, a_post);
 	};
 	if (!cs::engine::RegisterPostGodraySettings(*this, godrays))
 		L->warn("Could not follow the godray settings update.");
@@ -552,9 +537,9 @@ try {
 	}
 	const auto state = cs::render::GetFrameState();
 	if (rayFrame == state.engineFrame || settings->frame != state.engineFrame || state.mainOrLoading ||
-	    !IsEnabled() || !IsInjectionOperational() || !IsPresetActive() || settings->interior ||
-	    cs::engine::IsInterior() || cs::engine::IsSkyHidden() ||
-	    cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kPostProcessing))
+		!IsEnabled() || !IsInjectionOperational() || !IsPresetActive() || settings->interior ||
+		cs::engine::IsInterior() || cs::engine::IsSkyHidden() ||
+		cs::engine::IsCinematicTonemapEnabled(cs::engine::TonemapMode::kPostProcessing))
 		return;
 	const auto* sky = RE::Sky::GetSingleton();
 	if (!sky || !sky->root)

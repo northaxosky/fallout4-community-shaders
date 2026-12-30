@@ -34,6 +34,7 @@
 #include "World/Sky.h"
 #include "World/Weather.h"
 
+#include <DirectXTex.h>
 #include <REX/TScopeExit.h>
 #include <chrono>
 #include <d3dcompiler.h>
@@ -58,13 +59,30 @@ namespace
 		"RenderTarget64", "RenderTarget32", "RenderTarget16"
 	};
 
+	// FX samples the scene, bloom and meter through floating-point Texture2D variables.
+	bool IsFloatView(const D3D11_SHADER_RESOURCE_VIEW_DESC& a_view)
+	{
+		const auto type = DirectX::FormatDataType(a_view.Format);
+		return a_view.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D &&
+		       (type == DirectX::FORMAT_TYPE_FLOAT || type == DirectX::FORMAT_TYPE_UNORM || type == DirectX::FORMAT_TYPE_SNORM);
+	}
+
+	bool CanSample(ID3D11ShaderResourceView* a_view)
+	{
+		if (!a_view)
+			return false;
+		D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+		a_view->GetDesc(&desc);
+		return IsFloatView(desc);
+	}
+
 	// FO4: compare the actual views on the cinematic draw. A resize can invalidate just one of the inputs.
 	winrt::com_ptr<ID3D11Texture2D> ReadCinematicTexture(ID3D11ShaderResourceView* a_view, D3D11_TEXTURE2D_DESC& a_desc,
 		DXGI_FORMAT a_format = DXGI_FORMAT_UNKNOWN)
 	{
 		D3D11_SHADER_RESOURCE_VIEW_DESC view{};
 		a_view->GetDesc(&view);
-		if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip != 0 ||
+		if (!IsFloatView(view) || view.Texture2D.MostDetailedMip != 0 ||
 			(a_format != DXGI_FORMAT_UNKNOWN && view.Format != a_format))
 			return {};
 
@@ -550,6 +568,8 @@ void EffectManager::RegisterSettings()
 	settingManager.SetCategoryDependency("VOLUMETRICRAYS", "EnableVolumetricRays", "EFFECT");
 
 	settingManager.SetSettingDependency("ProceduralGradientWeightCurve", "SKY", "UseProceduralGradientWeights", "SKY");
+	settingManager.SetSettingDependency("Desaturation", "GAMEVOLUMETRICRAYS", "ApplyFilter", "GAMEVOLUMETRICRAYS");
+	settingManager.SetSettingDependency("ColorFilter", "GAMEVOLUMETRICRAYS", "ApplyFilter", "GAMEVOLUMETRICRAYS");
 	settingManager.SetSettingDependency("StarsAnimationTime", "SKY", "EnableAnimatedStars", "SKY");
 	settingManager.SetSettingDependency("StarsAnimationDensity", "SKY", "EnableAnimatedStars", "SKY");
 	settingManager.SetSettingDependency("StarsAnimationIntensity", "SKY", "EnableAnimatedStars", "SKY");
@@ -601,7 +621,15 @@ bool EffectManager::ExecuteEffect(EffectBase& a_effect)
 	UpdateCommonVariablesForEffect(a_effect);
 	a_effect.UpdateExternBindings();
 	a_effect.UpdateEffectVariables();
-	return a_effect.ExecuteChecked();
+	const bool drawn = a_effect.ExecuteChecked();
+	// A write mask or a scissor in one FX file must not affect the next.
+	if (a_effect.ChangesRenderState()) {
+		auto* context = cs::engine::GetImmediateContext();
+		context->RSSetState(rasterizerState.get());
+		context->OMSetBlendState(blendState.get(), nullptr, UINT_MAX);
+		context->OMSetDepthStencilState(nullptr, 0);
+	}
+	return drawn;
 }
 
 bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11ShaderResourceView* a_depth, ID3D11ShaderResourceView* a_bloom, ID3D11ShaderResourceView* a_adaptation)
@@ -638,7 +666,7 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	const bool originalBloom = settingManager.GetValue<bool>(ids.useOriginalBloom);
 	const bool originalAdaptation = settingManager.GetValue<bool>(ids.useOriginalAdaptation);
 	if ((!a_depth && NeedsDepth()) || (NeedsCamera() && !cs::engine::GetCapturedWorldCameraRecord(cs::engine::GetFrameCount())) ||
-		(originalBloom && !a_bloom) || (originalAdaptation && !a_adaptation))
+		(originalBloom && !CanSample(a_bloom)) || (originalAdaptation && !CanSample(a_adaptation)))
 		return false;
 
 	bool resized = false;
@@ -650,15 +678,10 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	if (!resized && lastFrame == frameState.engineFrame)
 		return true;
 
-	D3D11FullStateBackup stateBackup;
-	stateBackup.Save(context);
-
-	// FO4: the game still draws its own pass after the chain, and after a chain that threw, so its state is put back on every way out.
-	const REX::TScopeExit restoreState{ [&] {
-		textureDepth = textureGameBloom = textureGameAdaptation = nullptr;
-		stateBackup.Restore(context);
-		stateBackup.Release();
-	} };
+	const D3D11FullStateBackup stateBackup{ context, cinematicState.get() };
+	if (!stateBackup.IsActive())
+		return false;
+	const REX::TScopeExit clearInputs{ [&] { textureDepth = textureGameBloom = textureGameAdaptation = nullptr; } };
 
 	// FO4: a resize, a game reset, the first frame and a skipped frame all leave histories that describe another image.
 	const bool historyReset = resized || frameState.HasReset() || !lastFrame || *lastFrame + 1 != frameState.engineFrame;
@@ -673,12 +696,21 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 		}
 	}
 
-	// FO4: both correction paths read the same FP16 scene. The pixel path borrows the
-	// prepass scratch before its first use so the scene never aliases the output RTV.
+	// FO4: fixed-amplitude noise in linear HDR is visible in dark scenes after tonemapping.
+	// Copy a neutral unsigned input unchanged. Apply manual settings on that same copy.
+	const bool unsignedScene = sceneDesc.Format == DXGI_FORMAT_R11G11B10_FLOAT;
+	const bool correctScene = !unsignedScene || settingManager.GetValue<float>(ids.brightness) != 1.0f ||
+	                          settingManager.GetValue<float>(ids.gammaCurve) != 1.0f;
 	auto& textureManager = TextureManager::GetSingleton();
-	auto* scene = colorCorrectionComputeShader ? &textureOriginal : textureManager.GetCommonTexture("TextureHDRTemp");
-	if (!scene || !CopyToTarget(sceneTexture.get(), a_input, scene->texture.get(), scene->rtv.get()))
-		return false;
+	auto* correctionInput = a_input;
+	const bool correctOnCopy = unsignedScene && correctScene && colorCorrectionPixelShader;
+	if (!correctOnCopy) {
+		// The FP16 pixel fallback needs a distinct input to avoid reading its own target.
+		auto* scene = correctScene && !colorCorrectionComputeShader ? textureManager.GetCommonTexture("TextureHDRTemp") : &textureOriginal;
+		if (!scene || !CopyToTarget(sceneTexture.get(), a_input, scene->texture.get(), scene->rtv.get()))
+			return false;
+		correctionInput = scene->srv.get();
+	}
 
 	// Set our render state
 	context->RSSetState(rasterizerState.get());
@@ -692,16 +724,22 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	context->IASetInputLayout(inputLayout.get());
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
 
-	// FO4: passes go through the nest-aware frame profiler, which reports whether it opened one.
-	bool profiled = cs::render::profiling::BeginPass("Effects11::ColorCorrection");
-	const bool corrected = ApplyColorCorrection(scene->srv.get());
-	if (profiled)
-		cs::render::profiling::EndPass();
-	if (!corrected)
-		return false;
+	constexpr std::string_view correctionPass = "Effects11::ColorCorrection";
+	if (correctScene) {
+		const bool profiled = cs::render::profiling::BeginPass(correctionPass);
+		const bool corrected = ApplyColorCorrection(correctionInput, unsignedScene);
+		if (profiled)
+			cs::render::profiling::EndPass();
+		if (!corrected)
+			return false;
+	} else {
+		cs::render::profiling::GetProfiler().MarkPassSkipped(correctionPass);
+	}
 
 	textureDepth = a_depth;
 	textureGameBloom = originalBloom ? PadGameBloom(a_bloom) : nullptr;
+	if (originalBloom && !textureGameBloom)
+		return false;
 	textureGameAdaptation = originalAdaptation ? a_adaptation : nullptr;
 
 	if (historyReset)
@@ -741,7 +779,7 @@ bool EffectManager::ExecuteEffects(ID3D11ShaderResourceView* a_input, ID3D11Shad
 	auto* textureSDRTemp = textureManager.GetCommonTexture("TextureSDRTemp");
 	bool wroteOutput = false;
 	if (textureSDRTemp && textureOutput.rtv) {
-		profiled = cs::render::profiling::BeginPass("Effects11::CopyToOutput");
+		const bool profiled = cs::render::profiling::BeginPass("Effects11::CopyToOutput");
 		// FO4: ENB for Fallout 4 dithers the output only for a preset that sets EnableDithering.
 		wroteOutput = CopyTexture(textureSDRTemp->srv.get(), textureOutput.rtv.get(), settingManager.GetValue<bool>(ids.enableDithering));
 		if (profiled)
@@ -820,6 +858,7 @@ std::string EffectManager::LoadShaderFile(const char* path)
 
 void EffectManager::CreateCommonResources()
 {
+	cinematicState = cs::render::CreateContextState(cs::engine::GetDevice());
 	CreateQuadGeometry();
 	CreateRenderStates();
 	CreateCopyShaders();
@@ -986,7 +1025,7 @@ void EffectManager::CreateColorCorrectionShader()
 	constexpr UINT required = D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD | D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
 	if (SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) &&
 		(support.OutFormatSupport2 & required) == required)
-		colorCorrectionComputeShader = cs::util::CompileComputeShader("EffectManager::ColorCorrectionCS", L"Data\\Shaders\\Effects11\\ColorCorrectionCS.hlsl");
+		colorCorrectionComputeShader = cs::util::CompileComputeShader("EffectManager::ColorCorrectionCS", L"Data\\Shaders\\FO4\\Effects11\\ColorCorrection.cs.hlsl");
 
 	// Keep the fallback available if resource creation fails at a later resize.
 	colorCorrectionPixelShader = cs::util::CompilePixelShader("EffectManager::ColorCorrectionPS", L"Data\\Shaders\\FO4\\Effects11\\ColorCorrection.ps.hlsl");
@@ -996,7 +1035,7 @@ void EffectManager::CreateColorCorrectionShader()
 	// Create constant buffer
 	D3D11_BUFFER_DESC cbDesc = {};
 	cbDesc.Usage = D3D11_USAGE_DYNAMIC;
-	cbDesc.ByteWidth = sizeof(float) * 4;  // Brightness, gamma, frame count and padding
+	cbDesc.ByteWidth = sizeof(float) * 4;  // Brightness, gamma, frame count and the dither switch
 	cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
 	cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 
@@ -1462,14 +1501,11 @@ ID3D11ShaderResourceView* EffectManager::PadGameBloom(ID3D11ShaderResourceView* 
 
 	D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
 	a_bloom->GetDesc(&viewDesc);
-	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
-		return a_bloom;
-
 	winrt::com_ptr<ID3D11Resource> resource;
 	a_bloom->GetResource(resource.put());
 	const auto texture = resource.try_as<ID3D11Texture2D>();
 	if (!texture)
-		return a_bloom;
+		return nullptr;
 
 	D3D11_TEXTURE2D_DESC desc{};
 	texture->GetDesc(&desc);
@@ -1477,8 +1513,10 @@ ID3D11ShaderResourceView* EffectManager::PadGameBloom(ID3D11ShaderResourceView* 
 	const uint32_t height = std::max(1u, desc.Height >> viewDesc.Texture2D.MostDetailedMip);
 	const uint32_t x = cs::render::ScaledExtent(width, resolution.widthRatio);
 	const uint32_t y = cs::render::ScaledExtent(height, resolution.heightRatio);
-	if (!x || !y || (x == width && y == height))
+	if (x == width && y == height)
 		return a_bloom;
+	if (!x || !y || !padBloomPixelShader || !padBloomConstantBuffer)
+		return nullptr;
 
 	if (texturePaddedBloom.texture) {
 		D3D11_TEXTURE2D_DESC paddedDesc{};
@@ -1499,7 +1537,7 @@ ID3D11ShaderResourceView* EffectManager::PadGameBloom(ID3D11ShaderResourceView* 
 	context->PSSetConstantBuffers(1, 1, cbs);
 
 	if (!CopyTexture(a_bloom, texturePaddedBloom.rtv.get(), false, padBloomPixelShader.get()))
-		return a_bloom;
+		return nullptr;
 
 	ID3D11RenderTargetView* nullRTV = nullptr;
 	context->OMSetRenderTargets(1, &nullRTV, nullptr);
@@ -1696,9 +1734,13 @@ bool EffectManager::CopyTexture(ID3D11ShaderResourceView* a_source, ID3D11Render
 	return true;
 }
 
-bool EffectManager::ApplyColorCorrection(ID3D11ShaderResourceView* a_input)
+bool EffectManager::ApplyColorCorrection(ID3D11ShaderResourceView* a_input, bool a_unsignedScene)
 {
-	if (!a_input || !colorCorrectionConstantBuffer || (colorCorrectionComputeShader ? !textureOriginalUAV : !colorCorrectionPixelShader))
+	if (!a_input || !colorCorrectionConstantBuffer)
+		return false;
+
+	const bool compute = colorCorrectionComputeShader && (!a_unsignedScene || !colorCorrectionPixelShader);
+	if (compute ? !textureOriginalUAV : !colorCorrectionPixelShader)
 		return false;
 
 	auto& settingManager = SettingManager::GetSingleton();
@@ -1721,23 +1763,21 @@ bool EffectManager::ApplyColorCorrection(ID3D11ShaderResourceView* a_input)
 			float brightness;
 			float gammaCurve;
 			uint32_t frameCount;
-			uint32_t pad;
+			uint32_t skipDither;
 		};
 		auto* cbData = static_cast<ColorCorrectionCB*>(mapped.pData);
 		cbData->brightness = brightness;
 		cbData->gammaCurve = gammaCurve;
 		cbData->frameCount = frameCount;
-		cbData->pad = 0;
+		cbData->skipDither = a_unsignedScene ? 1u : 0u;
 		context->Unmap(colorCorrectionConstantBuffer.get(), 0);
 	}
 
 	ID3D11Buffer* constants = colorCorrectionConstantBuffer.get();
 	ID3D11Buffer* nullCB = nullptr;
-	if (!colorCorrectionComputeShader) {
-		// CopyTexture owns b0. The fallback reads the same correction constants at b1.
-		context->PSSetConstantBuffers(1, 1, &constants);
-		const bool drawn = CopyTexture(a_input, textureOriginal.rtv.get(), false, colorCorrectionPixelShader.get());
-		context->PSSetConstantBuffers(1, 1, &nullCB);
+	if (!compute) {
+		const bool drawn = CopyTexture(a_input, textureOriginal.rtv.get(), false, colorCorrectionPixelShader.get(), constants);
+		context->PSSetConstantBuffers(0, 1, &nullCB);
 		context->OMSetRenderTargets(0, nullptr, nullptr);
 		return drawn;
 	}

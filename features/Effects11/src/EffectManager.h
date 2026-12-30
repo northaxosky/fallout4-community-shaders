@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include <DearModdingUI/UI.h>
+#include <d3d11_1.h>
 
 #include "Effects/ENBAdaptation.h"
 #include "Effects/ENBBloom.h"
@@ -99,6 +100,7 @@ public:
 	void CreateCommonResources();
 
 	// Shared D3D resources
+	winrt::com_ptr<ID3DDeviceContextState> cinematicState;
 	winrt::com_ptr<ID3D11Buffer> quadVertexBuffer;
 	winrt::com_ptr<ID3D11InputLayout> inputLayout;
 	winrt::com_ptr<ID3D11RasterizerState> rasterizerState;
@@ -226,8 +228,8 @@ public:
 	/** @brief Copies source into distinct destination with CopyResource when full layouts match, else via CopyTexture, leaving no RTV bound. */
 	bool CopyToTarget(ID3D11Texture2D* source, ID3D11ShaderResourceView* sourceSRV, ID3D11Texture2D* destination, ID3D11RenderTargetView* destinationRTV);
 
-	/** @brief Corrects the FP16 scene in place or from prepass scratch into textureOriginal. */
-	bool ApplyColorCorrection(ID3D11ShaderResourceView* a_input);
+	/** @brief Correct the unsigned scene on copy, or process an FP16 input in place or from prepass scratch. */
+	bool ApplyColorCorrection(ID3D11ShaderResourceView* a_input, bool a_unsignedScene);
 
 	// FO4: the cursor comes from DearModdingUI on the UI thread.
 	void SetPointer(const DMUI_PointerState& a_pointer);
