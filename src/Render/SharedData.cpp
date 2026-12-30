@@ -13,7 +13,6 @@
 #include "Render/RendererContext.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedDataLayout.h"
-#include "Render/TemporalRenderer.h"
 #include "Utils/CSBuffer.h"
 #include "Utils/SphericalHarmonics.h"
 #include "World/Sky.h"
@@ -115,10 +114,8 @@ namespace cs::render
 				const auto width = static_cast<float>(graphicsState->screenWidth);
 				const auto height = static_cast<float>(graphicsState->screenHeight);
 				data.BufferDim = { width, height, Reciprocal(width), Reciprocal(height) };
-				// Vanilla TAA can be active with the Upscaling feature unloaded.
-				const bool temporal = TemporalRenderer::GetSingleton()->IsTemporalActive() ||
-				                      graphicsState->GetTAAState() == RE::BSGraphics::TAA_STATE::kEnabled;
-				data.FrameCount = temporal ? graphicsState->frameCount : 0;
+				// Upscaling drives this same engine flag.
+				data.FrameCount = graphicsState->GetTAAState() == RE::BSGraphics::TAA_STATE::kEnabled ? graphicsState->frameCount : 0;
 				data.FrameCountAlwaysActive = graphicsState->frameCount;
 			}
 

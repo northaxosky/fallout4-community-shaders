@@ -112,7 +112,6 @@ namespace cs::render
 		[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> GetRenderSize() const noexcept;
 		[[nodiscard]] float2 GetAppliedJitter() const noexcept { return jitter; }
 		[[nodiscard]] float GetMipBias() const;
-		[[nodiscard]] bool IsTemporalActive() const;
 		// Passes writing an engine target that a render-resolution proxy may cache.
 		void InvalidateProxy(RE::BSGraphics::RenderTargetID a_target) noexcept { dynamicResolution.InvalidateProxy(a_target); }
 		std::pair<float, bool> GetReadiness() const noexcept
