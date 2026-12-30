@@ -64,6 +64,7 @@ the game requires a restart.
 | `fade` | native | Intensity, at least 0; flicker and pulse stay around it |
 | `radius` | native | Game units, at least 0.1; ignored while the light is inverse-square |
 | `offset` | none | `[x, y, z]` in game units along the light's own axes; `references` only |
+| `flags` | native | Any of `"negative"`, `"flicker"`, `"pulse"`, `"pulse_slow"`; replaces all four, `[]` clears them. Period and amplitudes come from the form |
 
 `[features.LightLimitFix.settings] enable_local_shadows` (default `false`, applies live) lets
 shadow-casting lights light effects and water with their own shadow. Each light's map is copied into

@@ -17,7 +17,7 @@ namespace cs::features::light_limit_fix
 	namespace
 	{
 		using feature_config::ScalarReadStatus;
-		using Offset = std::array<float, 3>;
+		using settings::Float3;
 
 		template <class T>
 		struct Field
@@ -37,7 +37,8 @@ namespace cs::features::light_limit_fix
 			Field<util::Rgb>{ "color", &AuthoredLight::color },
 			Field<float>{ "fade", &AuthoredLight::fade, 0.0f },
 			Field<float>{ "radius", &AuthoredLight::radius, 0.1f },
-			Field<Offset>{ "offset", &AuthoredLight::offset, std::numeric_limits<float>::lowest(), true }
+			Field<Float3>{ "offset", &AuthoredLight::offset, std::numeric_limits<float>::lowest(), true },
+			Field<std::uint32_t>{ "flags", &AuthoredLight::flags }
 		};
 
 		template <class Visitor>
@@ -63,10 +64,10 @@ namespace cs::features::light_limit_fix
 			return text ? util::ParseHexColor(*text) : std::nullopt;
 		}
 
-		std::optional<Offset> ReadValue(const toml::node& a_node, const Field<Offset>& a_field)
+		std::optional<Float3> ReadValue(const toml::node& a_node, const Field<Float3>& a_field)
 		{
 			const auto* array = a_node.as_array();
-			Offset value{};
+			Float3 value{};
 			if (!array || array->size() != value.size())
 				return std::nullopt;
 			for (std::size_t i = 0; i < value.size(); ++i) {
@@ -76,6 +77,31 @@ namespace cs::features::light_limit_fix
 			return value;
 		}
 
+		std::optional<std::uint32_t> ReadValue(const toml::node& a_node, const Field<std::uint32_t>&)
+		{
+			const auto* array = a_node.as_array();
+			if (!array)
+				return std::nullopt;
+			std::uint32_t flags = 0;
+			for (const auto& name : *array) {
+				const auto found = std::ranges::find(kAuthoredFlags, name.value_exact<std::string_view>(),
+					[](const LightFlag& a_flag) { return std::optional{ a_flag.name }; });
+				if (found == kAuthoredFlags.end())
+					return std::nullopt;
+				flags |= found->bit;
+			}
+			return flags;
+		}
+
+		settings::Value ToSetting(std::uint32_t a_flags)
+		{
+			settings::StringList names;
+			for (const auto& [name, bit] : kAuthoredFlags) {
+				if (a_flags & bit)
+					names.emplace_back(name);
+			}
+			return names;
+		}
 		settings::Value ToSetting(const util::Rgb& a_value) { return util::FormatHexColor(a_value); }
 		template <class T>
 		settings::Value ToSetting(const T& a_value)

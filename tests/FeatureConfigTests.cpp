@@ -573,6 +573,7 @@ color = "#FF8000"
 fade = 1.5
 radius = 300
 offset = [0, 0.1, -12]
+flags = ["negative", "pulse_slow"]
 )"),
 			definitions, error));
 		CHECK(definitions.size() == 2);
@@ -603,6 +604,11 @@ offset = [0, 0, 1]
 plugin = "Test.esm"
 form_id = 0x800
 color = "orange"
+)",
+				 R"([[lights]]
+plugin = "Test.esm"
+form_id = 0x800
+flags = ["blink"]
 )" }) {
 			CHECK(!ParseLightDefinitions(toml::parse(invalid), definitions, error));
 			CHECK(definitions.size() == 2);
@@ -619,7 +625,7 @@ color = "orange"
 		CHECK(documents.definitions.size() == 2);
 		CHECK(documents.rejected.size() == 2);
 
-		// The editor's file round-trips apart from the author files, which stay as they are.
+		// The editor's file round-trips and leaves the author files alone.
 		const auto author = LoadFile(a_directory / "a.toml").table;
 		CHECK(SaveEditorLights(a_directory, definitions, error));
 		CHECK(LoadLightDefinitions(a_directory, documents, error));

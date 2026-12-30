@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <toml++/toml.hpp>
@@ -25,6 +26,22 @@ namespace cs::features::light_limit_fix
 		bool operator==(const FormIdentity&) const = default;
 	};
 
+	struct LightFlag
+	{
+		std::string_view name;
+		std::uint32_t bit;
+	};
+	// FO4: OBJ_LIGH bits an entry may replace.
+	inline constexpr std::array kAuthoredFlags{
+		LightFlag{ "negative", 1 << 2 },
+		LightFlag{ "flicker", 1 << 3 },
+		LightFlag{ "pulse", 1 << 7 },
+		LightFlag{ "pulse_slow", 1 << 8 }
+	};
+	inline constexpr std::uint32_t kNegativeFlag = kAuthoredFlags[0].bit;
+	// The only flags whose lights LIGH::Update dims and moves.
+	inline constexpr std::uint32_t kAnimatedFlags = kAuthoredFlags[1].bit | kAuthoredFlags[2].bit | kAuthoredFlags[3].bit;
+
 	struct AuthoredLight
 	{
 		std::optional<bool> inverseSquare;
@@ -36,6 +53,8 @@ namespace cs::features::light_limit_fix
 		std::optional<float> radius;
 		// Placed lights only, in the light's own axes.
 		std::optional<std::array<float, 3>> offset;
+		// Replaces all of kAuthoredFlags; 0 clears them.
+		std::optional<std::uint32_t> flags;
 
 		void Apply(const AuthoredLight& a_override);
 		// True when the entry replaces the falloff, which stops the derivation.

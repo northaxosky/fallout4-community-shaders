@@ -19,6 +19,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
+#include <cstring>
 #include <format>
 #include <limits>
 #include <mutex>
@@ -29,6 +31,7 @@
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ForwardDraw.h"
+#include "Render/FrameDispatcher.h"
 #include "Render/FrameState.h"
 #include "Render/LocalLights.h"
 #include "Render/RuntimeCallback.h"
@@ -164,6 +167,25 @@ namespace cs::features
 			return data ? g_state.sidecar.Apply(a_light, IsHidden(a_light, *data), a_shadowCaster) : nullptr;
 		}
 
+		std::optional<std::uint32_t> AuthoredFlags(const RE::NiLight& a_light)
+		{
+			std::scoped_lock lock(g_state.mutex);
+			const auto* data = g_state.sidecar.Find(a_light);
+			return data && data->authored.flags ? std::optional{ data->flags } : std::nullopt;
+		}
+		// FO4: a cell updates only the lights whose form animates when they attach.
+		void StartUpdates(RE::TESFormID a_reference)
+		{
+			auto* reference = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_reference);
+			auto* cell = reference ? reference->GetParentCell() : nullptr;
+			if (!cell || !cell->loadedData)
+				return;
+			auto& lights = cell->loadedData->flickeringLights;
+			const auto handle = reference->GetHandle();
+			if (std::ranges::find(lights, handle) == lights.end())
+				lights.push_back(handle);
+		}
+
 		// FO4: GenDynamic and AddLight jointly identify the form, NiLight and shadow wrapper.
 		struct CreateLight
 		{
@@ -248,13 +270,21 @@ namespace cs::features
 			static void thunk(RE::TESObjectLIGH* a_form, RE::NiPointer<RE::NiLight>& a_light,
 				RE::TESObjectREFR* a_reference, float a_delta)
 			{
-				func(a_form, a_light, a_reference, a_delta);
-				if (!a_light || !Enabled())
+				if (!a_light || !Enabled()) {
+					func(a_form, a_light, a_reference, a_delta);
 					return;
+				}
+				// The form is shared, so authored flags go on a copy that only this call reads.
+				alignas(RE::TESObjectLIGH) std::array<std::byte, sizeof(RE::TESObjectLIGH)> copy;
+				if (const auto flags = AuthoredFlags(*a_light)) {
+					std::memcpy(copy.data(), a_form, copy.size());
+					a_form = reinterpret_cast<RE::TESObjectLIGH*>(copy.data());
+					a_form->data.flags = static_cast<Flag>(*flags);
+				}
+				func(a_form, a_light, a_reference, a_delta);
 				std::scoped_lock lock(g_state.mutex);
 				const auto* data = ApplyAuthoring(*a_light);
-				const auto offset = data ? data->authored.offset.value_or(std::array{ 0.0f, 0.0f, 0.0f }) : std::array{ 0.0f, 0.0f, 0.0f };
-				g_state.flicker.Note(*a_light, *a_form, { offset[0], offset[1], offset[2] });
+				g_state.flicker.Note(*a_light, *a_form, data ? data->RestPosition() : RE::NiPoint3{});
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -265,8 +295,11 @@ namespace cs::features
 			{
 				if (auto* light = a_light->GetSourceLight()) {
 					std::scoped_lock lock(g_state.mutex);
-					if (Enabled())
-						ApplyAuthoring(*light, a_light->IsShadowLight());
+					if (Enabled()) {
+						const auto* data = ApplyAuthoring(*light, a_light->IsShadowLight());
+						if (data && g_state.sidecar.QueueUpdates(*light))
+							render::PostToFrame([id = data->referenceID] { StartUpdates(id); });
+					}
 					if (g_state.sidecar.UpdateCullRadius(*light))
 						a_light->InvalidateSpotCone();
 				}
@@ -737,8 +770,8 @@ namespace cs::features
 		if (const ui::Section section{ "llf-general", "General" }; section) {
 			const auto help = std::format(
 				"Off: only lights authored in {}\\*.toml are inverse-square. On: lights "
-				"without an entry convert from their native falloff; an entry is "
-				"authoritative and never merged. Changes require a restart.",
+				"without authored falloff convert from their native falloff. "
+				"Changes require a restart.",
 				kDirectory);
 			field(&Settings::deriveUnauthoredLights, { .help = help });
 		}

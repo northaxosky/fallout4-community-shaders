@@ -213,6 +213,21 @@ namespace cs::features::light_limit_fix
 		slider({ "llf-editor-cutoff", { .label = "Cutoff", .help = "The light ends where its intensity falls to this. 1 uses 0.05, or 0.022 for a shadow light.", .format = "%.3f" } },
 			a_own.cutoff, falloff.cutoff.value_or(1.0f), { kMinCutoff, 1.0f }, inverse);
 		toggle({ "llf-editor-linear", { .label = "Linear Color" } }, a_own.linear, falloff.linear.value_or(false));
+
+		const auto current = a_shown.flags.value_or(data.formFlags & (kNegativeFlag | kAnimatedFlags));
+		const auto flag = [&](const ui::FieldSpec& a_spec, std::uint32_t a_bit) {
+			row(a_spec, a_own.flags, current, [&](const char* a_label, std::uint32_t& a_edited) {
+				bool on = (a_edited & a_bit) != 0;
+				const auto edit = ui::EditControl(a_label, a_spec, on, {});
+				if (edit.changed)
+					a_edited ^= a_bit;
+				return edit;
+			});
+		};
+		flag({ "llf-editor-negative", { .label = "Negative", .help = "The light darkens. Reset returns all four flags of the light." } }, kNegativeFlag);
+		flag({ "llf-editor-flicker", { .label = "Flicker", .help = "Uses the period and amplitudes of the light's form, so a form without them shows no change." } }, kAuthoredFlags[1].bit);
+		flag({ "llf-editor-pulse", { .label = "Pulse", .help = "As flicker, but smooth. Flicker wins when both are on." } }, kAuthoredFlags[2].bit);
+		flag({ "llf-editor-pulse-slow", { .label = "Slow Pulse", .help = "The engine draws it as Pulse; the period of the form sets the speed." } }, kAuthoredFlags[3].bit);
 		return completed;
 	}
 

@@ -40,6 +40,12 @@ namespace cs::features::light_limit_fix
 		NativeLight created;
 		// The engine's latest values, and what we last wrote over them.
 		LightState native, applied;
+		// The form's flags, and those the light follows.
+		std::uint32_t formFlags = 0, flags = 0;
+		// Where the light sits when nothing animates it, before any offset.
+		RE::NiPoint3 rest;
+		// Set once the cell updates a light its form does not animate.
+		bool updateQueued = false;
 		float cutoffOverride = 1;
 		float size = 0;
 		float intensityScale = 1;
@@ -47,6 +53,11 @@ namespace cs::features::light_limit_fix
 		float cullRadius = 0;
 		bool derived = false;
 
+		bool IsAnimated() const noexcept { return (flags & kAnimatedFlags) != 0; }
+		bool NeedsUpdates() const noexcept { return IsAnimated() && (formFlags & kAnimatedFlags) == 0; }
+		bool SuppressesUpdates() const noexcept { return !IsAnimated() && (formFlags & kAnimatedFlags) != 0; }
+		// The authored rest position in the parent's space.
+		RE::NiPoint3 RestPosition() const;
 		bool HasFalloff() const noexcept { return shaderData.lightFlags != 0; }
 	};
 
@@ -59,6 +70,8 @@ namespace cs::features::light_limit_fix
 		const RuntimeLightData* Find(const RE::NiLight& a_light) const;
 		const RuntimeLightData* Refresh(const RE::NiLight& a_light,
 			std::optional<bool> a_shadowCaster = {});
+		// True once for a light that nothing in its cell animates yet.
+		bool QueueUpdates(const RE::NiLight& a_light);
 		bool UpdateCullRadius(const RE::NiLight& a_light);
 		void RestoreNative();
 		void RemoveReference(RE::TESFormID a_reference);
