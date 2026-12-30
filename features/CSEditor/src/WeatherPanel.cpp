@@ -178,19 +178,17 @@ namespace cs::features::cs_editor
 			if (!a_weather || engine::GetWeatherByte(*a_weather, Data::kThunderFreq) == 0)
 				return;
 			dmui::ui::Text("Lightning Color:");
-			// The forwarding ABI has no color editor, so channels edit as 0-255 sliders.
-			constexpr std::array<std::pair<Data, const char*>, 3> channels{
-				std::pair{ Data::kLightningR, "R" }, std::pair{ Data::kLightningG, "G" }, std::pair{ Data::kLightningB, "B" }
-			};
-			dmui::ui::BeginDisabled(!a_interactive);
-			for (const auto& [index, name] : channels) {
-				int value = engine::GetWeatherByte(*a_weather, index);
-				constexpr int min = 0, max = 255;
-				const auto label = std::format("{}##lightning-{:08X}", name, a_weather->GetFormID());
-				if (dmui::ui::SliderScalar(label.c_str(), &value, &min, &max))
-					a_weather->weatherData[static_cast<std::size_t>(index)] = static_cast<std::int8_t>(static_cast<std::uint8_t>(value));
+			dmui::ui::SameLine();
+			constexpr std::array channels{ Data::kLightningR, Data::kLightningG, Data::kLightningB };
+			util::Rgb color;
+			std::ranges::transform(channels, color.begin(), [&](Data a_index) { return engine::GetWeatherByte(*a_weather, a_index); });
+			{
+				const dmui::DisabledScope disabled{ !a_interactive };
+				if (ui::EditColor(std::format("lightning-{:08X}", a_weather->GetFormID()).c_str(), color).changed) {
+					for (std::size_t i = 0; i < channels.size(); ++i)
+						a_weather->weatherData[static_cast<std::size_t>(channels[i])] = static_cast<std::int8_t>(color[i]);
+				}
 			}
-			dmui::ui::EndDisabled();
 			Bullet("Thunder Frequency: {}", engine::GetWeatherByte(*a_weather, Data::kThunderFreq));
 			ui::Tooltip(
 				"Thunder frequency raw value (0-255):\n\n"

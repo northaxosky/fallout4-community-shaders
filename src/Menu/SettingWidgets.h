@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "Menu/SettingField.h"
 #include "Settings/SettingsSchema.h"
+#include "Utils/HexColor.h"
 
 #include <DearModdingUI/Client.h>
 #include <DearModdingUI/Presentation.h>
@@ -143,6 +144,11 @@ namespace cs::ui
 		}
 		return result;
 	}
+
+	// Opens the color popup; fills the width left, so it fits a table cell.
+	EditResult EditColor(const char* a_id, util::Rgb& a_rgb);
+	// Where the popup's favorites are saved.
+	settings::Section ColorPaletteSection();
 
 	// One value as a field row with a Reset to a_default; a_edit bounds sliders.
 	template <class T>

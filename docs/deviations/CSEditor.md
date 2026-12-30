@@ -9,7 +9,8 @@
 | Divergence | Time of day, interior and location overrides in Scene Manager's own files and window | On the CS Editor page, in each feature's `[features.<key>.scene]` map: `interior`, `night`, `"0xID~Plugin"`, `"0xID~Plugin@night"` | Same store and checks as the weather overrides |
 | Divergence | Weather overrides take settings that blend; IBL has no switches there | IBL also takes `EnableIBL`, `DALCMode` and its fallback switches, which flip halfway through the transition | Weather profiles saved by earlier versions hold them |
 | Divergence | Development Conditions sits on the Advanced and Remote Control pages, runs `tcl` and forces weather `81a` | On the CS Editor page, without `tcl`; it locks CommonwealthClear outdoors | The time and weather locks work only while CS Editor is loaded, and losing collision surprises the user |
-| Divergence | Lightning color uses a color editor | Three 0-255 sliders | The forwarding UI has no color editor |
+| Divergence | Colors use the ImGui color editor with a picker | A popup with three 0-255 sliders and a hex box | The forwarding UI has no color picker |
+| Divergence | Palette window with favorites, recent colors and used-color counts, which color rows accept by drag and drop | 16 favorites and 16 recent colors in every color popup | A click in the popup replaces the window and the drag |
 | Divergence | Wind panel shows wind relative to the player using a 30.5 degree offset | Player heading only | The offset is Skyrim-calibrated |
 | Divergence | Transition length and easing always run | They run while CS Editor is loaded | Upstream's editor is core code; FO4 loads each feature from the TOML |
 | Divergence | Preset packs are folders with a JSON manifest: Baseline packs hold settings, CS packs hold scene layers | One TOML file per preset holds settings and scene overrides, with the details in `[meta]` | One stack; files saved by earlier versions stay valid |
@@ -17,4 +18,4 @@
 | Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
 | Pending | Preset logo, cover and screenshots, search and tag filter | Not ported | |
 | Superseded | Godray, imagespace, lens flare and precipitation editors; the weather editor's sky, sunlight, fog, cloud and effect lighting settings | Not ported; rain density and box size stay | Physical Sky, Post Processing and Real Rain replace them |
-| Pending | Weather detail overlay, editor window shell, weather, cell lighting, lighting template and visual effect editors, light editor, palette, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |
+| Pending | Weather detail overlay, editor window shell, form widgets, light editor, interior-only panel, picking a place you are not in, a transition length per location | Not ported | |
