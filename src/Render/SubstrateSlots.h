@@ -83,7 +83,7 @@ namespace cs::render
 	inline constexpr SlotBlock kGrassCollisionFieldSlot{ SlotKind::kTexture, kSlotVertex, true, 100, { "Collision" } };
 	// Stock Effect VS binds IndexedTextureData at b11.
 	inline constexpr SlotBlock kGrassCollisionConstantsSlot{ SlotKind::kConstantBuffer, kSlotVertex, false, 11, { "GrassCollisionPerFrame" } };
-	inline constexpr SlotBlock kGrassWindSlot{ SlotKind::kConstantBuffer, kSlotVertex, false, 3, { "GrassWindParams" } };
+	inline constexpr SlotBlock kGrassWindSlot{ SlotKind::kConstantBuffer, kSlotVertex, true, 3, { "GrassWindParams" } };
 
 	// Pixel, host-owned.
 	// Engine owns s0-s15; ShaderInjection binds this per draw, never per frame.
@@ -210,6 +210,17 @@ namespace cs::render
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot,
 		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot, &kGrassWindSlot
 	};
+
+	// Shader reflection sees one shader, never two owners of one binding.
+	static_assert([] {
+		for (const auto* block : kSlotTable)
+			for (const auto* other : kSlotTable)
+				if (block != other && block->exclusive && block->kind == SlotKind::kConstantBuffer && other->kind == block->kind &&
+					(block->stages & other->stages) != 0 && block->first <= other->last() && other->first <= block->last())
+					return false;
+		return true;
+	}(),
+		"An exclusive constant buffer slot has a second owner");
 
 	// Position in kSlotTable; kSlotTable.size() for an unlisted block.
 	[[nodiscard]] constexpr std::size_t SlotTableIndex(const SlotBlock& a_block) noexcept
