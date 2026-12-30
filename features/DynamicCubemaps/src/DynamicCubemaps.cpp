@@ -1,6 +1,5 @@
 #include "DynamicCubemaps.h"
 
-#include <DDSTextureLoader.h>
 #include <DearModdingUI/Client.h>
 #include <d3d11.h>
 
@@ -37,6 +36,7 @@
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSBuffer.h"
 #include "Utils/CSUtil.h"
+#include "Utils/DDSTexture.h"
 #include "World/Sky.h"
 
 namespace cs::features
@@ -514,13 +514,7 @@ namespace cs::features
 		cs::render::annotation::SetName(
 			_filterBuffer.get(), "DynamicCubemaps/Filter.Buffer");
 
-		DX::ThrowIfFailed(DirectX::CreateDDSTextureFromFile(
-			a_device,
-			kDefaultCubemapPath,
-			_defaultCubemapResource.put(),
-			_defaultCubemap.put()));
-		cs::render::annotation::SetName(
-			_defaultCubemap.get(), "DynamicCubemaps/Default.SRV");
+		_defaultCubemap = cs::util::LoadDDSTexture(a_device, kDefaultCubemapPath, "DynamicCubemaps/Default.SRV");
 		return true;
 	}
 

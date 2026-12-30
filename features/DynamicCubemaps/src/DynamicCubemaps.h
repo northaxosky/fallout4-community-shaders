@@ -208,7 +208,6 @@ namespace cs::features
 		winrt::com_ptr<ID3D11UnorderedAccessView> _lightingStateUAV;
 		cs::render::RgbaPreview _preview;
 
-		winrt::com_ptr<ID3D11Resource> _defaultCubemapResource;
 		winrt::com_ptr<ID3D11ShaderResourceView> _defaultCubemap;
 		winrt::com_ptr<ID3D11SamplerState> _computeSampler;
 		winrt::com_ptr<ID3D11Buffer> _updateBuffer;

@@ -53,10 +53,7 @@ namespace cs::features
 
 	void HairSpecular::BindTangentShift(ID3D11DeviceContext* a_context) const
 	{
-		constexpr auto kTarget = cs::engine::ShaderInjectionTarget::kDeferredPrepass;
-		// Only opaque hair stores a strand direction.
-		if (!cs::engine::ActiveShaderInjectionVariantHasDefine(kTarget, "HAIR") ||
-			cs::engine::ActiveShaderInjectionVariantHasDefine(kTarget, "BLEND"))
+		if (!cs::engine::ActiveShaderInjectionVariantBinds(cs::engine::ShaderInjectionTarget::kDeferredPrepass, cs::render::kHairTangentShiftSlot))
 			return;
 		auto* view = _tangentShift.get();
 		cs::engine::BindInjectionShaderResources(a_context, cs::render::kHairTangentShiftSlot.first, 1, &view);
