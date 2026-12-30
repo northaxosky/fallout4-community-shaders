@@ -17,6 +17,7 @@
 #include "Render/FrameProfiler.h"
 #include "Utils/CSUtil.h"
 #include "Utils/F4SEUserDirectory.h"
+#include "Utils/ShaderCompile.h"
 #include "World/GameTime.h"
 #include "World/Sky.h"
 #include "World/Weather.h"
@@ -372,8 +373,19 @@ namespace cs::render
 	namespace annotation
 	{
 		void SetName(ID3D11DeviceChild*, std::string_view) noexcept {}
-		ScopedEvent::ScopedEvent(std::string_view, bool) noexcept {}
-		ScopedEvent::~ScopedEvent() noexcept = default;
+		ScopedEvent::ScopedEvent(std::string_view a_name, bool) noexcept
+		{
+			auto& observer = GetWorld().observePass;
+			_sink = observer && a_name.starts_with("Effects11::") && a_name.contains(" Pass ");
+			if (_sink)
+				observer(a_name);
+		}
+
+		ScopedEvent::~ScopedEvent() noexcept
+		{
+			if (_sink)
+				GetWorld().observePass({});
+		}
 	}
 
 	namespace profiling
@@ -398,14 +410,10 @@ namespace cs::util
 	// The plugin compiles through its shader cache; here the staged file is compiled directly.
 	ID3D11DeviceChild* CompileShader(const wchar_t* a_filePath, const std::vector<std::pair<const char*, const char*>>& a_defines, const char* a_programType, const char* a_program)
 	{
-		std::vector<D3D_SHADER_MACRO> macros;
-		for (const auto& [name, value] : a_defines)
-			macros.push_back({ name, value });
-		macros.push_back({ nullptr, nullptr });
-		winrt::com_ptr<ID3DBlob> code, errors;
-		if (FAILED(D3DCompileFromFile(a_filePath, macros.data(), D3D_COMPILE_STANDARD_FILE_INCLUDE, a_program, a_programType, 0, 0, code.put(), errors.put()))) {
-			log::Get("")->error("Shader {} did not compile. {}", std::filesystem::path(a_filePath).string(),
-				errors ? static_cast<const char*>(errors->GetBufferPointer()) : "");
+		std::string error;
+		auto code = CompileShaderToBlob(a_filePath, a_defines, a_programType, a_program, &error);
+		if (!code) {
+			log::Get("")->error("Shader {} did not compile. {}", std::filesystem::path(a_filePath).string(), error);
 			return nullptr;
 		}
 		auto* device = GetWorld().device.get();

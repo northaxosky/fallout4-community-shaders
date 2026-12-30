@@ -9,10 +9,13 @@
 #include "MaterialSettings.h"
 #include "Overlays/PresetOverlays.h"
 #include "PresetManager.h"
+#include "RE/N/NVGodrays.h"
 #include "SceneHandoff.h"
 #include "SettingManager.h"
 #include "TextureManager.h"
+#include "Utils/BCryptHash.h"
 #include "Utils/CSBuffer.h"
+#include "Utils/CSSha256.h"
 #include "Utils/FileSystem.h"
 #include "WeatherManager.h"
 #include "WorldSettings.h"
@@ -20,15 +23,20 @@
 #include <DirectXTex.h>
 #include <REX/TScopeExit.h>
 #include <RenderDoc/include/renderdoc_app.h>
+#include <d3d11_1.h>
 #include <winioctl.h>
 
+#include <bit>
 #include <chrono>
 #include <cstdlib>
+#include <d3d11shader.h>
+#include <d3dcompiler.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
+#include <sstream>
 
 namespace
 {
@@ -449,7 +457,7 @@ Texture2D TextureAdaptation;
 				std::cout << "    warning: " << warning << '\n';
 			CHECK_MSG(count == draws[i], "REACTOR technique or follow-up draw mismatch.");
 
-			// The state backup covers the vertex, pixel and compute stages; a preset pass with another stage would leak state into the game's draw.
+			// The preset host accepts fullscreen vertex and pixel shaders.
 			for (const auto& [name, infos] : effect->techniques)
 				for (const auto& info : infos) {
 					D3DX11_TECHNIQUE_DESC desc{};
@@ -1338,6 +1346,12 @@ technique11 Draw { PASS(Shade) }
 			std::cout << "  bloom " << width << " wide, scaled: " << Text(First(frame)) << '\n';
 			CHECK_MSG(frame.drawn && Near(First(frame).r, 0.25f, 0.002f) && Near(First(frame).g, 0.5f, 0.002f) && Near(First(frame).b, 0.75f, 0.002f),
 				"Scaled bloom sampled the unused texture border.");
+			const auto shader = effects.padBloomPixelShader;
+			effects.padBloomPixelShader = nullptr;
+			const auto unpadded = Render(&scene, nullptr, &bloom);
+			effects.padBloomPixelShader = shader;
+			CHECK_MSG(!unpadded.threw && !unpadded.drawn, "Missing edge shader exposed stale bloom pixels.");
+			CHECK(Render(&scene, nullptr, &bloom, nullptr, true).output == frame.output);
 			world.resolution = {};
 			frame = Render(&scene, nullptr, &bloom);
 			std::cout << "  bloom " << width << " wide, full: " << Text(First(frame)) << '\n';
@@ -1676,6 +1690,19 @@ technique11 Draw { PASS(P) }
 		CHECK_MSG(frame.drawn && Near(First(frame).r, .75f) && Near(First(frame).g, .375f) && Near(First(frame).b, .625f),
 			"Reload did not use the new shader and both game inputs.");
 		CHECK(!Render(&scene).drawn);
+		// A valid SRV can still be incompatible with an FX Texture2D<float4>.
+		const auto integer = MakeTexture(4, 4, DXGI_FORMAT_R32_UINT, [](auto, auto) { return Pixel{ 1, 0, 0, 1 }; });
+		Texture layers;
+		const D3D11_TEXTURE2D_DESC desc{ 4, 4, 1, 2, DXGI_FORMAT_R16G16B16A16_FLOAT, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE };
+		auto* device = GetWorld().device.get();
+		winrt::check_hresult(device->CreateTexture2D(&desc, nullptr, layers.texture.put()));
+		winrt::check_hresult(device->CreateShaderResourceView(layers.texture.get(), nullptr, layers.view.put()));
+		for (const auto* invalid : { &integer, static_cast<const Texture*>(&layers) }) {
+			CHECK_MSG(!Render(invalid, nullptr, &bloom, &adaptation).drawn, "Invalid scene reached a float shader.");
+			CHECK_MSG(!Render(&scene, nullptr, invalid, &adaptation).drawn, "Invalid bloom replaced the game output.");
+			CHECK_MSG(!Render(&scene, nullptr, &bloom, invalid).drawn, "Invalid luminance replaced the game output.");
+			CHECK(Render(&scene, nullptr, &bloom, &adaptation, true).output == frame.output);
+		}
 		auto& settings = SettingManager::GetSingleton();
 		for (const auto id : { effects.ids.useOriginalBloom, effects.ids.useOriginalAdaptation }) {
 			settings.SetValue<bool>(id, false);
@@ -1698,6 +1725,7 @@ technique11 Draw { PASS(P) }
 		CHECK(presets.ReloadActive() && effects.enbBloom.IsCompiled() && effects.enbAdaptation.IsCompiled());
 		const auto custom = Render(&scene);
 		CHECK(custom.drawn && Near(First(custom).g, .5f) && Near(First(custom).b, .5f));
+		CHECK(Render(&scene, nullptr, &layers, &integer).drawn);
 
 		// A disabled helper and an absent optional file are not compile failures.
 		Write(root / "enbseries.ini", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnableBloom=false\nEnableAdaptation=true\n");
@@ -1840,6 +1868,14 @@ technique11 Draw { PASS(Result) }
 			Render(&bright, &close);
 			Render(&bright, &close);
 		}
+		auto& focusInput = effects.enbDepthOfField.effectTextureCache.at("TextureReadFocus");
+		auto saved = std::move(focusInput.rtv);
+		CHECK_MSG(!Render(&dark, &distant).drawn, "Missing focus input advanced the meter.");
+		focusInput.rtv = std::move(saved);
+		const auto retried = Render(&dark, &distant, nullptr, nullptr, true);
+		CHECK_MSG(retried.drawn && Near(First(retried).r, .125f) && Near(First(retried).g, 0.f) &&
+					  Near(Variable(effects.enbAdaptation, "AdaptationParameters")[3], 1.f),
+			"A failed stage left live history on retry.");
 		timer = FixedTimer;
 		RemovePreset("StageHistory");
 		ResetWorld();
@@ -3578,6 +3614,25 @@ Amount=0.75
 					"[SKY]\nCloudsEdgeIntensityDay=8\nCloudsEdgeIntensityInteriorDay=9\n" },
 				{ "dry.ini", "[SUBSURFACESCATTERING]\nEpidermalMix=0.5\n[SKY]\nCloudsEdgeIntensityDay=nan\n" } });
 		CHECK(Activate("Lighting"));
+		const auto offers = [&](const char* key, const char* section, float value) {
+			const auto* setting = settings.GetSettingInfo(key, section);
+			CHECK(setting && setting->type == SettingType::Float);
+			return setting && value >= setting->minValue && value <= setting->maxValue &&
+			       Effects11UI::SupportsValue(Effects11UI::GetOptions(*setting), value);
+		};
+		CHECK(!offers("SamplingQuality", "SSAO_SSIL", 3));
+		CHECK(!offers("FilterBluriness", "SSAO_SSIL", 2.5f));
+		CHECK(!offers("DetailedShadowQuality", "SHADOW", 3));
+		CHECK(!offers("Quality", "REFLECTIONS", 3));
+		CHECK(!offers("Quality", "COMPLEXPARALLAX", 3));
+		CHECK(!offers("DisplacementQuality", "WATER", 1.5f));
+		CHECK(offers("SamplingQuality", "SSAO_SSIL", -1) && offers("SamplingQuality", "SSAO_SSIL", 2));
+		CHECK(offers("ResolutionScale", "SSAO_SSIL", 0.75f) && !offers("ResolutionScale", "SSAO_SSIL", 2));
+		CHECK(offers("SourceTexturesScale", "SSAO_SSIL", 0.25f) && !offers("SourceTexturesScale", "SSAO_SSIL", 0.75f));
+		CHECK(offers("AOMixingType", "SSAO_SSIL", 2) && !offers("AOMixingTypeInterior", "SSAO_SSIL", 1));
+		CHECK(offers("Quality", "VOLUMETRICRAYS", 2) && offers("SamplingRange", "SSAO_SSIL", 0.3f));
+		CHECK(settings.GetValue<float>("SamplingQuality", "SSAO_SSIL") == 3);
+		CHECK(settings.GetValue<float>("DisplacementQuality", "WATER") == 1.5f);
 		auto& world = GetWorld();
 		world.currentWeather = 0xAA;
 		world.previousWeather = 0xBB;
@@ -3848,7 +3903,8 @@ Amount=0.75
 			"[GLOBAL]\nUseEffect=true\n[WEATHER]\nEnableMultipleWeathers=true\n[EFFECT]\nEnableVolumetricRays=true\nEnableWater=true\n"
 			"[ENVIRONMENT]\nColorPow=2\nDirectLightingCurve=2\nDirectLightingIntensityNight=3\nFogColorMultiplier=0.5\nPointLightingCurve=1.5\nPointLightingDesaturation=0.25\nPointLightingIntensitySunrise=2\n"
 			"PointLightingIntensityDay=4\nPointLightingIntensityInteriorDay=8\nPointLightingIntensityInteriorNight=4\n"
-			"[SKY]\nGradientIntensity=3\nStarsCurve=2.5\nCloudsEdgeFadeRange=0.5\nCloudsColorFilter=0.5,0.25,1\n"
+			"[GAMEVOLUMETRICRAYS]\nRangeFactor=2.5\nDisableGameDithering=true\nIntensity=2.25\nDesaturation=0.5\nColorFilter=0.5,1,0.25\n"
+			"[SKY]\nAuroraBorealisCurve=2\nAuroraBorealisIntensity=3\nGradientIntensity=3\nStarsCurve=2.5\nCloudsEdgeFadeRange=0.5\nCloudsColorFilter=0.5,0.25,1\n"
 			"[SKYSCATTERING]\nScatteringColor=1,0.5,0.25\nDustDensity=0.5\nAmount=0.5\nDustVolume=0.5\nHorizonRange=0.5\nAtmosphereThickness=2\n"
 			"[VOLUMETRICRAYS]\nQuality=2\n[PROCEDURALSUN]\nSize=5\nEdgeSoftness=0.5\nGlowCurve=10\nGlowIntensity=0.5\n",
 			{ { "enbeffect.fx", std::string(CommonFxh) + "float4 P() : SV_Target { return 0.5; }\ntechnique11 Draw { PASS(P) }\n" },
@@ -3856,6 +3912,26 @@ Amount=0.75
 				{ "wet.ini", "[ENVIRONMENT]\nPointLightingIntensityDay=6\n" }, { "dry.ini", "[ENVIRONMENT]\nPointLightingIntensityDay=2\n" } });
 		CHECK(Activate("World"));
 		PrintLog("  load: ");
+
+		auto& settings = SettingManager::GetSingleton();
+		const auto editable = [&](const char* category, const char* key) {
+			const auto* setting = settings.GetSettingInfo(key, category);
+			CHECK(setting);
+			return setting && Effects11UI::GetSettingAccess(*setting).editable;
+		};
+		CHECK(!editable("SKY", "AuroraBorealisCurve"));
+		CHECK(!editable("SKY", "AuroraBorealisIntensity"));
+		CHECK(!editable("SKY", "DisableWrongSkyMath"));
+		CHECK(!editable("GAMEVOLUMETRICRAYS", "RangeFactor"));
+		CHECK(!editable("GAMEVOLUMETRICRAYS", "DisableGameDithering"));
+		CHECK(editable("SKY", "GradientIntensity"));
+		CHECK(editable("GAMEVOLUMETRICRAYS", "Intensity"));
+		CHECK(editable("GAMEVOLUMETRICRAYS", "Desaturation") && editable("GAMEVOLUMETRICRAYS", "ColorFilter"));
+		const auto filter = settings.GetSettingID("ApplyFilter", "GAMEVOLUMETRICRAYS");
+		settings.SetValue<bool>(filter, false);
+		CHECK(!editable("GAMEVOLUMETRICRAYS", "Desaturation") && !editable("GAMEVOLUMETRICRAYS", "ColorFilter"));
+		CHECK(editable("GAMEVOLUMETRICRAYS", "Intensity"));
+		settings.SetValue<bool>(filter, true);
 
 		auto& world = GetWorld();
 		world.currentWeather = 0xAA;
@@ -3874,6 +3950,35 @@ Amount=0.75
 
 		// Halfway from sunrise to day, day weighs 0.5^0.6. A quarter into the change from dry to wet, the day value is 3; sunrise keeps the base 2.
 		const auto exterior = publish(true);
+		CHECK(Near(exterior->perFrame.AuroraCurve, 2.0f) && Near(exterior->perFrame.AuroraIntensity, 3.0f));
+		CHECK(exterior->perFrame.GameVolumetricRaysDisableDithering == 1);
+		// Exercise the same typed medium and intensity the engine callback receives.
+		const auto checkRays = [&](const WorldSettings& state, float intensity, bool filtered) {
+			RE::NVGodrays::MediumSettings medium{ { 1, 2, 3 }, { 3, 1, 2 }, { 2, 3, 1 }, .5f, -.25f };
+			RE::NVGodrays::PostprocessSettings post{ 2 };
+			state.ApplyGodrays(medium, post);
+			const auto same = [](const RE::NiPoint3& v, float x, float y, float z) {
+				return Near(v.x, x, 1e-5f) && Near(v.y, y, 1e-5f) && Near(v.z, z, 1e-5f);
+			};
+			CHECK(Near(post.intensity, intensity) && medium.phaseForward == .5f && medium.phaseBackward == -.25f);
+			CHECK(filtered ? same(medium.airScatter, .75f, 2, .625f) : same(medium.airScatter, 1, 2, 3));
+			CHECK(filtered ? same(medium.forwardScatter, 1.25f, 1.5f, .5f) : same(medium.forwardScatter, 3, 1, 2));
+			CHECK(filtered ? same(medium.backScatter, 1, 2.5f, .375f) : same(medium.backScatter, 2, 3, 1));
+		};
+		checkRays(*exterior, 4.5f, true);
+		auto rays = *exterior;
+		rays.originalObjects = true;
+		checkRays(rays, 2, false);
+		rays.originalObjects = false;
+		rays.interior = true;
+		checkRays(rays, 4.5f, false);
+		rays.godrayIntensity = 0;
+		checkRays(rays, 2, false);
+		rays.interior = false;
+		rays.filterGodrays = false;
+		checkRays(rays, 0, false);
+		checkRays(WorldSettings{}, 2, false);
+		CHECK(Near(settings.GetInterpolatedTimeOfDayValue("RangeFactor", "GAMEVOLUMETRICRAYS"), 2.5f));
 		std::cout << "  exterior: sunrise " << exterior->timeOfDay1[1] << ", day " << exterior->timeOfDay1[2] << ", point light " << exterior->pointLighting.intensity << '\n';
 		CHECK(exterior->enableEffect && exterior->frame == frameNumber);
 		CHECK_MSG(Near({ exterior->timeOfDay1[0], exterior->timeOfDay1[1], exterior->timeOfDay1[2], exterior->timeOfDay1[3] }, Vector{ 0, 0.340246f, 0.659754f, 0 }), "Wrong exterior time of day.");
@@ -3945,7 +4050,6 @@ Amount=0.75
 		horizonColor = { 0.1f, 0.2f, 0.3f };
 
 		// Native Candy keeps the sky gradient when object processing is left to the game.
-		auto& settings = SettingManager::GetSingleton();
 		const auto original = settings.GetSettingID("UseOriginalObjectsProcessing", "EFFECT");
 		const auto enabled = settings.GetSettingID("Enable", "SKY");
 		settings.SetValue<bool>(original, true);
@@ -4092,6 +4196,69 @@ technique11 Blur22 { PASS(Add) }
 			else
 				CHECK_MSG(frame.drawn && high - low > 2.0f / 1023, "EnableDithering did not dither the output copy.");
 		}
+		// FO4's cinematic scene is unsigned. A neutral correction must leave the
+		// dark HDR values intact even when the final copy adds display dither.
+		auto& effects = EffectManager::GetSingleton();
+		auto& settings = SettingManager::GetSingleton();
+		const auto dark = MakeTexture(33, 29, DXGI_FORMAT_R11G11B10_FLOAT, [](auto, auto) { return Pixel{ 0, .5f, 1.0f / 1024, 1 }; });
+		const auto bright = MakeTexture(33, 29, DXGI_FORMAT_R11G11B10_FLOAT, [](auto, auto) { return Pixel{ 4, .25f, 1, 1 }; });
+		const auto resized = MakeTexture(49, 31, DXGI_FORMAT_R11G11B10_FLOAT, [](auto, auto) { return Pixel{ .125f, .5f, 0, 1 }; });
+		const auto signedScene = MakeTexture(49, 31, DXGI_FORMAT_R16G16B16A16_FLOAT, [](auto, auto) { return Pixel{ -.5f, .25f, -.125f, .75f }; });
+
+		const auto checkScene = [&](const Texture& a_scene, Pixel a_expected, float a_tolerance = 0) {
+			const auto frame = Render(&a_scene);
+			const auto hdr = Read(&effects.textureOriginal);
+			CHECK_MSG(frame.drawn && !hdr.pixels.empty() && std::ranges::all_of(hdr.pixels, [&](const Pixel& a_pixel) {
+				return Near(a_pixel.r, a_expected.r, a_tolerance) && Near(a_pixel.g, a_expected.g, a_tolerance) &&
+				       Near(a_pixel.b, a_expected.b, a_tolerance) && a_pixel.a == a_expected.a;
+			}),
+				"Cinematic colour correction changed the HDR scene.");
+			return frame.output;
+		};
+		const auto checkPath = [&] {
+			for (bool enabled : { false, true }) {
+				settings.SetValue<bool>(effects.ids.enableDithering, enabled);
+				const auto output = checkScene(dark, { 0, .5f, 1.0f / 1024, 1 });
+				CHECK(output.width == 33 && output.height == 29);
+				if (!output.pixels.empty()) {
+					const auto [low, high] = std::ranges::minmax_element(output.pixels, {}, &Pixel::g);
+					CHECK_MSG(enabled ? high->g - low->g > 2.0f / 1023 : high->g == low->g, "Cinematic output ignored EnableDithering.");
+				}
+				checkScene(bright, { 4, .25f, 1, 1 });
+			}
+			checkScene(resized, { .125f, .5f, 0, 1 });
+			checkScene(signedScene, { .5f, .25f, .125f, .75f }, .0012f);
+			// One step in either direction must not put a colour pattern back into black.
+			for (float brightness : { .99f, 1.01f, 0.0f, 1.0f }) {
+				settings.SetValue<float>(effects.ids.brightness, brightness);
+				checkScene(dark, { 0, .5f * brightness, brightness / 1024, 1 }, brightness == 0.0f ? 0.0f : .00025f);
+			}
+			settings.SetValue<float>(effects.ids.gammaCurve, 1.01f);
+			checkScene(dark, { 0, std::pow(.5f, 1.01f), std::pow(1.0f / 1024, 1.01f), 1 }, .00025f);
+			settings.SetValue<float>(effects.ids.gammaCurve, 1.0f);
+			checkScene(dark, { 0, .5f, 1.0f / 1024, 1 });
+			settings.SetValue<float>(effects.ids.gammaCurve, 2.0f);
+			checkScene(resized, { .015625f, .25f, 0, 1 }, .0012f);
+			settings.SetValue<float>(effects.ids.gammaCurve, 1.0f);
+			settings.SetValue<float>(effects.ids.brightness, 1.5f);
+			checkScene(resized, { .1875f, .75f, 0, 1 }, .0012f);
+			settings.SetValue<float>(effects.ids.brightness, 1.0f);
+			checkScene(resized, { .125f, .5f, 0, 1 });
+		};
+		checkPath();
+		if (effects.colorCorrectionComputeShader) {
+			// A failed fallback shader must not disable manual correction on typed hardware.
+			auto pixel = std::move(effects.colorCorrectionPixelShader);
+			const REX::TScopeExit restore{ [&] { effects.colorCorrectionPixelShader = std::move(pixel); } };
+			checkPath();
+		}
+		{
+			auto compute = std::move(effects.colorCorrectionComputeShader);
+			const REX::TScopeExit restore{ [&] { effects.colorCorrectionComputeShader = std::move(compute); } };
+			CHECK(effects.colorCorrectionPixelShader);
+			checkPath();
+		}
+
 		RemovePreset("Dither");
 		ResetWorld();
 	}

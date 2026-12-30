@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Effects11Trace.h"
+
 // Included beside the synthetic preset helpers in Effects11Tests.cpp.
 void TestPassOutputs()
 {
@@ -10,6 +12,8 @@ void TestPassOutputs()
 	const std::string common = std::string(CommonFxh) + R"(
 float4 Colour() : SV_Target0 { return .75; }
 float4 Other() : SV_Target1 { return .5; }
+[numthreads(1,1,1)] void Compute() {}
+void Multiple(out float4 a : SV_Target0, out float4 b : SV_Target1) { a = .25; b = .5; }
 struct VertexOut { float4 p : SV_Position; };
 [maxvertexcount(3)]
 void Hide(triangle VertexOut v[3], inout TriangleStream<VertexOut> outStream)
@@ -34,7 +38,9 @@ technique11 Draw1 { pass Next { SetVertexShader(CompileShader(vs_5_0, Vertex()))
 	for (const auto* shader : {
 			 "SetPixelShader(NULL);",
 			 "SetPixelShader(CompileShader(ps_5_0, Other()));",
+			 "SetPixelShader(CompileShader(ps_5_0, Multiple()));",
 			 "SetGeometryShader(CompileShader(gs_5_0, Hide())); SetPixelShader(CompileShader(ps_5_0, Colour()));",
+			 "SetComputeShader(CompileShader(cs_5_0, Compute())); SetPixelShader(CompileShader(ps_5_0, Colour()));",
 			 "" }) {
 		Write(file, common + "technique11 Draw { pass Bad { SetVertexShader(CompileShader(vs_5_0, Vertex())); " + shader + " } }");
 		const bool accepted = presets.ReloadActive();
@@ -57,6 +63,123 @@ technique11 Draw1 { pass Next { SetVertexShader(CompileShader(vs_5_0, Vertex()))
 		Write(file, valid);
 		CHECK(presets.ReloadActive());
 		CHECK(Near(First(Render(&scene)).r, .75f));
+	}
+
+	// An engine GS can discard the fullscreen quad. Preserve its bindings
+	// and the exact constant buffer window even on a failed final copy.
+	{
+		auto* device = GetWorld().device.get();
+		auto ctx = GetWorld().context.as<ID3D11DeviceContext1>();
+		winrt::com_ptr<ID3DBlob> code;
+		winrt::check_hresult(D3DCompile(common.data(), common.size(), nullptr, nullptr, nullptr, "Hide", "gs_5_0", 0, 0, code.put(), nullptr));
+		winrt::com_ptr<ID3D11GeometryShader> geometry;
+		winrt::check_hresult(device->CreateGeometryShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, geometry.put()));
+
+		D3D11_BUFFER_DESC desc{};
+		desc.ByteWidth = 512;
+		desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		winrt::com_ptr<ID3D11Buffer> constants;
+		winrt::check_hresult(device->CreateBuffer(&desc, nullptr, constants.put()));
+		auto* cb = constants.get();
+		const UINT offset = 16, length = 16;
+
+		D3D11_TEXTURE2D_DESC image{ 8, 8, 1, 1, DXGI_FORMAT_R32_UINT, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS };
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		winrt::com_ptr<ID3D11UnorderedAccessView> view;
+		winrt::check_hresult(device->CreateTexture2D(&image, nullptr, texture.put()));
+		winrt::check_hresult(device->CreateUnorderedAccessView(texture.get(), nullptr, view.put()));
+		auto* uav = view.get();
+
+		auto& effects = EffectManager::GetSingleton();
+		const auto dither = effects.ditherConstantBuffer;
+		const REX::TScopeExit restore{ [&] {
+			context->ClearState();
+			effects.ditherConstantBuffer = dither;
+		} };
+		for (const bool draw : { true, false, true }) {
+			const float black[4]{};
+			context->ClearRenderTargetView(effects.textureOutput.rtv.get(), black);
+			context->GSSetShader(geometry.get(), nullptr, 0);
+			ctx->PSSetConstantBuffers1(0, 1, &cb, &offset, &length);
+			context->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 1, 1, &uav, nullptr);
+			effects.ditherConstantBuffer = draw ? dither : nullptr;
+			const auto result = Render(&scene);
+			CHECK_MSG(!result.threw && result.drawn == draw && (!draw || Near(First(result).r, .75f)), "The incoming GS clipped the preset output.");
+			winrt::com_ptr<ID3D11GeometryShader> gs;
+			context->GSGetShader(gs.put(), nullptr, nullptr);
+			CHECK(gs == geometry);
+			winrt::com_ptr<ID3D11Buffer> bound;
+			UINT first{}, count{};
+			ctx->PSGetConstantBuffers1(0, 1, bound.put(), &first, &count);
+			CHECK_MSG(bound == constants && first == offset && count == length, "Lost the engine constant buffer range.");
+			winrt::com_ptr<ID3D11UnorderedAccessView> output;
+			context->OMGetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 1, 1, output.put());
+			CHECK_MSG(output == view, "Lost the engine pixel UAV.");
+		}
+	}
+
+	// Clearing an unused stage is a normal FX fullscreen pass.
+	Write(file, common + R"(
+technique11 Draw {
+	pass Explicit {
+		SetVertexShader(CompileShader(vs_5_0, Vertex()));
+		SetGeometryShader(NULL);
+		SetHullShader(NULL);
+		SetDomainShader(NULL);
+		SetComputeShader(NULL);
+		SetPixelShader(CompileShader(ps_5_0, Colour()));
+	}
+}
+)");
+	CHECK_MSG(presets.ReloadActive() && Near(First(Render(&scene)).r, .75f), "Clearing unused stages rejected a valid FX pass.");
+
+	// A rasterizer with scissoring enabled still needs a full target rectangle.
+	Write(file, common + R"(
+RasterizerState Clip { ScissorEnable = TRUE; CullMode = NONE; };
+float4 Quad() : SV_Target0 { return .625; }
+technique11 Draw {
+	pass Explicit {
+		SetVertexShader(CompileShader(vs_5_0, Vertex()));
+		SetPixelShader(CompileShader(ps_5_0, Quad()));
+		SetRasterizerState(Clip);
+	}
+}
+)");
+	CHECK(presets.ReloadActive());
+	const D3D11_RECT incoming{ 1, 2, 3, 4 };
+	context->RSSetScissorRects(1, &incoming);
+	for (const auto width : { 8u, 23u, 7u }) {
+		const auto input = Flat(width, .1f, 1, width + 1);
+		const auto clipped = Render(&input);
+		CHECK(clipped.drawn && Near(First(clipped).r, .625f) && Near(clipped.output.pixels.back().r, .625f));
+		D3D11_RECT restored{};
+		UINT count = 1;
+		context->RSGetScissorRects(&count, &restored);
+		CHECK(count == 1 && std::memcmp(&incoming, &restored, sizeof(restored)) == 0);
+	}
+
+	// UIBinding changes which preceding shader a numbered technique inherits.
+	Write(file, common + R"(
+bool Extra <string UIName="Extra";> = false;
+float4 Advance() : SV_Target { return TextureColor.Load(int3(0,0,0)).r + .125; }
+float4 Twice() : SV_Target { return TextureColor.Load(int3(0,0,0)).r * 2; }
+technique11 Draw { PASS(Advance) }
+technique11 Draw1 <string UIBinding0="Extra";> { PASS(Twice) }
+technique11 Draw2 { pass Next { SetVertexShader(CompileShader(vs_5_0, Vertex())); } }
+)");
+	CHECK(presets.ReloadActive());
+	if (auto* toggle = Control(EffectManager::GetSingleton().enbEffect, "Extra")) {
+		for (const bool active : { false, true, false }) {
+			toggle->boolValue = active;
+			DrawTrace trace;
+			GetWorld().observePass = [&](std::string_view name) noexcept { trace.Observe(name); };
+			const auto frame = Render(&scene);
+			GetWorld().observePass = {};
+			CHECK(!trace.error && trace.draws.size() == (active ? 3 : 2));
+			CHECK_MSG(frame.drawn && Near(First(frame).r, active ? 1.0f : .375f, .003f), "An inherited pixel shader read an earlier TextureColor.");
+		}
+	} else {
+		FAIL("Missing inherited shader switch.");
 	}
 
 	// Inheritance belongs to the current sequence, even after a binding changes.
@@ -126,6 +249,58 @@ technique11 Draw {
 		else
 			CHECK(frame.drawn && Near(First(frame).r, .75f));
 	}
+	// Dual-source blending consumes SV_Target1 on the first and only RTV.
+	Write(file, common + R"(
+BlendState Dual {
+	BlendEnable[0] = true;
+	SrcBlend = SRC1_COLOR;
+	DestBlend = ZERO;
+	BlendOp = ADD;
+	SrcBlendAlpha = ONE;
+	DestBlendAlpha = ZERO;
+	BlendOpAlpha = ADD;
+	RenderTargetWriteMask[0] = 15;
+};
+technique11 Draw {
+	pass Blend {
+		SetVertexShader(CompileShader(vs_5_0, Vertex()));
+		SetPixelShader(CompileShader(ps_5_0, Multiple()));
+		SetBlendState(Dual, float4(1,1,1,1), 0xffffffff);
+	}
+}
+)");
+	const bool dual = presets.ReloadActive();
+	CHECK_MSG(dual && Near(First(Render(&scene)).r, .125f), "A dual-source blend must keep its second colour on the same target.");
+	if (!dual)
+		std::cout << "  Dual-source blend " << presets.GetSwitchError() << '\n';
+
+	// Independent FX files cannot rely on each other's final blend state.
+	Write(file, common + R"(
+BlendState RedOnly { RenderTargetWriteMask[0] = 1; };
+technique11 Draw {
+	pass First {
+		SetVertexShader(CompileShader(vs_5_0, Vertex()));
+		SetPixelShader(CompileShader(ps_5_0, Colour()));
+		SetBlendState(RedOnly, float4(1,1,1,1), 0xffffffff);
+	}
+}
+)");
+	Write(file.parent_path() / "enbeffectpostpass.fx", common + R"(
+float4 Finish() : SV_Target { return float4(.125, .5, .875, 1); }
+technique11 Draw { PASS(Finish) }
+)");
+	Write(PresetRoot("PassOutputs") / "enbseries.ini", "[GLOBAL]\nUseEffect=true\n[EFFECT]\nEnablePostPassShader=true\n");
+	CHECK(presets.ReloadActive());
+	const auto post = Render(&scene);
+	CHECK_MSG(post.drawn && Near(First(post).r, .125f) && Near(First(post).g, .5f) && Near(First(post).b, .875f),
+		"The main effect's red-only write mask leaked into the postpass.");
+	auto& targets = EffectManager::GetSingleton().enbEffectPostPass.effectTextureCache;
+	auto scratch = targets.extract("TextureScratch");
+	CHECK(!scratch.empty());
+	CHECK_MSG(!Render(&scene).drawn, "Missing postpass scratch silently bypassed the stage.");
+	targets.insert(std::move(scratch));
+	const auto retry = Render(&scene, nullptr, nullptr, nullptr, true);
+	CHECK_MSG(retry.drawn && Near(First(retry).g, .5f), "A postpass retry reused an incomplete frame.");
 	RemovePreset("PassOutputs");
 	ResetWorld();
 }
@@ -316,6 +491,15 @@ technique11 Draw2 { PASS(Show) }
 	CHECK_MSG(second.drawn && Near(First(second).r, .5f) && !effects.textureOriginalUAV, "The fallback required a UAV after resize.");
 	const auto half = Read(&effects.textureOriginal);
 	CHECK_MSG(half.width == 9 && half.height == 7 && !half.pixels.empty() && half.pixels.front().a == .25f, "FP16 alpha was lost.");
+	// Reuse the shader without restating its inputs. A fresh target copy
+	// must reach the inherited PS and VS as well as explicitly assigned stages.
+	auto inherited = effect;
+	inherited.insert(inherited.find("pass VertexRead"), "pass RepeatPixel { SetVertexShader(CompileShader(vs_5_0, Vertex())); }\n");
+	inherited.insert(inherited.find("}\ntechnique11 Draw2"), "pass RepeatVertex { SetPixelShader(CompileShader(ps_5_0, AddVertex())); }\n");
+	Write(PresetRoot("PassInputs") / "enbseries/enbeffect.fx", inherited);
+	CHECK(PresetManager::GetSingleton().ReloadActive());
+	const auto accumulated = Render(&resized);
+	CHECK_MSG(accumulated.drawn && Near(First(accumulated).r, .75f), "Inherited passes sampled an outdated side target.");
 	RemovePreset("PassInputs");
 	ResetWorld();
 }

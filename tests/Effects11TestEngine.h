@@ -9,6 +9,7 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -23,6 +24,7 @@ namespace cs::tests::effects11
 		winrt::com_ptr<ID3D11DeviceContext> context;
 
 		std::filesystem::path userDirectory;
+		std::function<void(std::string_view)> observePass;
 
 		std::optional<engine::WorldCameraRecord> camera;
 		render::FrameState frame;
