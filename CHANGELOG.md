@@ -19,6 +19,7 @@
 - Shader Fixes: distant ground no longer sags by up to 230 units along the edge of the loaded area.
 - Wetness Effects: character hair shines in the rain instead of only getting darker, as in Skyrim CS. The Skin Wetness slider sets how much.
 - Wetness Effects: raindrops draw rings on rivers, lakes and the sea. With Skylighting on, the rings fade out under cover. They replace the game's ripple meshes; Enable Vanilla Ripples brings those back.
+- Wetness Effects: the Debug section can force surface wetness, puddles and rain, indoors too. Nothing is saved.
 - CS Editor: Scene Overrides change feature settings by time of day, in interiors and by place (worldspace, location type, region, location or cell), next to the weather overrides. Your own settings return when you leave.
 - CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering and Wetness Effects. IBL's saved weather profiles keep working.
 - CS Editor: weather changes ease in and out, and Weather Transition Length makes them up to 10 times shorter or longer.

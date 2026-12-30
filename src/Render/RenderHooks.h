@@ -95,6 +95,9 @@ namespace cs::engine
 	// After a spot or parabolic Render; that light's map is still bound.
 	CS_DECLARE_HOOK(LocalShadowLightCallback, RegisterPostLocalShadowLightRender);
 
+	// After Render_PreUI returns, before the job threads may update the sky.
+	CS_DECLARE_RENDER_HOOK(RegisterPostWorldRender);
+
 	// Start of Render_UI, before the ImageSpace chain.
 	CS_DECLARE_RENDER_HOOK(RegisterPreImagespace);
 

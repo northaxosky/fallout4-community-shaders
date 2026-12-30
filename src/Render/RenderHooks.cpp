@@ -53,6 +53,7 @@ namespace cs::engine
 		bool EnsureForwardSkyInstalled();
 		bool EnsureSecondCompositeInstalled();
 		bool EnsurePrecipitationOcclusionInstalled();
+		bool EnsureWorldRenderInstalled();
 		bool EnsureImagespaceInstalled();
 		bool EnsurePreInterfaceInstalled();
 		bool EnsureSunShadowRenderInstalled();
@@ -84,6 +85,7 @@ namespace cs::engine
 		HookPoint g_postDeferredComposite{ "PostDeferredComposite", {}, EnsureDeferredCompositeInstalled };
 		HookPoint g_preSecondDeferredComposite{ "PreSecondDeferredComposite", {}, EnsureSecondCompositeInstalled };
 		HookPoint g_postForwardSky{ "PostForwardSky", {}, EnsureForwardSkyInstalled };
+		HookPoint g_postWorldRender{ "PostWorldRender", {}, EnsureWorldRenderInstalled };
 		HookPoint g_preImagespace{ "PreImagespace", {}, EnsureImagespaceInstalled };
 		HookPoint g_preInterface{ "PreInterface", {}, EnsurePreInterfaceInstalled };
 		HookPoint g_sceneFinal{ "SceneFinal", {}, [] { return EnsureImagespaceInstalled() && EnsurePreInterfaceInstalled(); } };
@@ -148,6 +150,7 @@ namespace cs::engine
 		bool g_forwardSkyInstalled = false;
 		bool g_secondCompositeInstalled = false;
 		bool g_precipitationOcclusionInstalled = false;
+		bool g_worldRenderInstalled = false;
 		bool g_imagespaceInstalled = false;
 		bool g_preInterfaceInstalled = false;
 		bool g_sunShadowRenderInstalled = false;
@@ -430,6 +433,17 @@ namespace cs::engine
 				Dispatch(g_sceneFinal, "Scene final");
 		}
 
+		struct WorldRender_Hook
+		{
+			static void thunk()
+			{
+				MarkRegistrationClosed();
+				func();
+				Dispatch(g_postWorldRender, "World render post");
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		struct Imagespace_Hook
 		{
 			static void thunk()
@@ -658,6 +672,14 @@ namespace cs::engine
 					RE::ID::DrawWorld::DeferredComposite, { 0x7E4, 0x812, 0x812 },
 					RE::ID::BSGraphics::RenderTargetManager::SetTextureRenderTarget } },
 				"DrawWorld::DeferredComposite t15 bind (pre-second-composite boundary)");
+		}
+
+		bool EnsureWorldRenderInstalled()
+		{
+			return EnsureCallSitesInstalled<WorldRender_Hook>(g_worldRenderInstalled,
+				std::array{ CallSiteAnchor{ "Main::DrawWorld_And_UI -> Render_PreUI", RE::ID::Main::DrawWorld_And_UI,
+					{ 0xDA, 0xDA, 0xDA }, RE::ID::DrawWorld::Render_PreUI } },
+				"Render_PreUI call site (post-world boundary)");
 		}
 
 		// Call-site wraps keep Render_UI's entry free for other mods' detours.
@@ -1054,6 +1076,7 @@ namespace cs::engine
 	CS_DEFINE_RENDER_HOOK(RegisterPostShadowLightRender, g_postShadowLightRender[static_cast<std::size_t>(a_kind)], ShadowLightKind a_kind, )
 	CS_DEFINE_RENDER_HOOK(RegisterPostResetState, g_postResetState)
 	CS_DEFINE_RENDER_HOOK(RegisterPostForwardSky, g_postForwardSky)
+	CS_DEFINE_RENDER_HOOK(RegisterPostWorldRender, g_postWorldRender)
 	CS_DEFINE_RENDER_HOOK(RegisterPreImagespace, g_preImagespace)
 	CS_DEFINE_RENDER_HOOK(RegisterPreInterface, g_preInterface)
 	CS_DEFINE_RENDER_HOOK(RegisterSceneFinal, g_sceneFinal)

@@ -24,7 +24,15 @@ namespace cs::features::remote_control
 			return ids;
 		}
 
-		Json FeatureEntry(const Feature& a_feature)
+		Json DebugOverrides(Feature& a_feature)
+		{
+			Json overrides = Json::object();
+			for (const auto& value : a_feature.GetDebugOverrides())
+				overrides[std::string(value.id)] = value.Get() ? Json(*value.Get()) : Json();
+			return overrides;
+		}
+
+		Json FeatureEntry(Feature& a_feature)
 		{
 			Json entry{
 				{ "name", std::string(a_feature.GetDisplayName()) },
@@ -49,13 +57,15 @@ namespace cs::features::remote_control
 				entry["restartFields"] = std::move(restartFields);
 			if (const auto views = DebugViewIds(a_feature); !views.empty())
 				entry["debugViews"] = views;
+			if (auto overrides = DebugOverrides(a_feature); !overrides.empty())
+				entry["debugOverrides"] = std::move(overrides);
 			return entry;
 		}
 
 		Json List()
 		{
 			auto features = Json::array();
-			for (const auto* feature : FeatureManager::Get().GetRegisteredFeatures())
+			for (auto* feature : FeatureManager::Get().GetRegisteredFeatures())
 				features.push_back(FeatureEntry(*feature));
 			return features;
 		}
@@ -148,14 +158,33 @@ namespace cs::features::remote_control
 			return { { "action", "debugView" }, { "shortName", a_shortName }, { "view", a_view } };
 		}
 
+		Json DebugOverride(const std::string& a_shortName, const Json& a_values)
+		{
+			auto* feature = FindFeature(a_shortName, true);
+			if (!feature)
+				return Error("feature not found or not loaded", { { "shortName", a_shortName } });
+			const auto overrides = feature->GetDebugOverrides();
+			for (const auto& [id, value] : a_values.items()) {
+				const auto found = std::ranges::find(overrides, id, &FeatureDebugOverride::id);
+				if (found == overrides.end())
+					return Error("unknown debug override", { { "shortName", a_shortName }, { "override", id }, { "debugOverrides", DebugOverrides(*feature) } });
+				if (!value.is_null() && (!value.is_number() || value.get<float>() < 0.0f || value.get<float>() > found->maximum))
+					return Error("a debug override must be null or a number in range", { { "override", id }, { "maximum", found->maximum } });
+			}
+			for (auto& entry : overrides)
+				if (const auto value = a_values.find(entry.id); value != a_values.end())
+					entry.Set(value->is_null() ? std::nullopt : std::optional{ value->get<float>() });
+			return { { "action", "debugOverride" }, { "shortName", a_shortName }, { "debugOverrides", DebugOverrides(*feature) } };
+		}
+
 		Json Handle(const Json& a_args)
 		{
 			const auto action = a_args.value("action", std::string("list"));
 			if (action == "list")
 				return OnFrame([] { return List(); });
 
-			if (action != "get" && action != "set" && action != "reset" && action != "toggle" && action != "debugView")
-				return Error("unknown action (list|get|set|reset|toggle|debugView)", { { "action", action } });
+			if (action != "get" && action != "set" && action != "reset" && action != "toggle" && action != "debugView" && action != "debugOverride")
+				return Error("unknown action (list|get|set|reset|toggle|debugView|debugOverride)", { { "action", action } });
 			const auto shortName = a_args.value("shortName", std::string{});
 			if (shortName.empty())
 				return Error("missing required parameter 'shortName'", { { "action", action } });
@@ -169,6 +198,12 @@ namespace cs::features::remote_control
 				if (!view.is_null() && !view.is_string())
 					return Error("'view' must be a string");
 				return OnFrame([shortName, view = view.is_string() ? view.get<std::string>() : std::string{}] { return DebugView(shortName, view); });
+			}
+			if (action == "debugOverride") {
+				const auto overrides = a_args.value("overrides", Json::object());
+				if (!overrides.is_object())
+					return Error("'overrides' must be an object");
+				return OnFrame([shortName, overrides] { return DebugOverride(shortName, overrides); });
 			}
 			if (action == "toggle") {
 				const auto enabled = a_args.value("enabled", Json());
@@ -209,7 +244,7 @@ namespace cs::features::remote_control
 
 	const Tool kFeatureTool{
 		"communityshaders.feature",
-		R"({"description":"Community Shaders feature operations. Action-dispatched. list (default): every registered feature as {name,shortName,loaded,enabled,toggleable,version,category,inMenu}; features with next-launch settings add restartFields:[{key,label,pending}]; features with debug views add debugViews:[id]. get: params shortName; returns the live settings and the framework 'enabled' switch of a loaded feature as an object (settings that apply only at restart are omitted). set: params shortName, settings (object); applies live to a loaded feature and does NOT persist (use communityshaders.settings save); unknown keys and restart-only keys are refused with restartOnly/unknown lists and nothing is applied. reset: params shortName; the framework restore-defaults including 'enabled', which also saves. toggle: params shortName, enabled (boolean, optional; omit to flip); flips the framework 'enabled' switch of a loaded feature that supports it, live and not persisted; emits communityshaders.feature.changed. debugView: params shortName, view (string, optional; empty or omitted clears); selects one of the debug view ids that list reports as debugViews for a loaded feature, live and not persisted; a fullscreen view replaces any other feature's fullscreen view; unknown ids are refused with validViews.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["list","get","set","reset","toggle","debugView"]},"shortName":{"type":"string"},"view":{"type":"string"},"settings":{"type":"object"},"enabled":{"type":"boolean"}}}})",
+		R"({"description":"Community Shaders feature operations. Action-dispatched. list (default): every registered feature as {name,shortName,loaded,enabled,toggleable,version,category,inMenu}; features with next-launch settings add restartFields:[{key,label,pending}]; features with debug views add debugViews:[id]; features with debug overrides add debugOverrides:{id:number|null}. get: params shortName; returns the live settings and the framework 'enabled' switch of a loaded feature as an object (settings that apply only at restart are omitted). set: params shortName, settings (object); applies live to a loaded feature and does NOT persist (use communityshaders.settings save); unknown keys and restart-only keys are refused with restartOnly/unknown lists and nothing is applied. reset: params shortName; the framework restore-defaults including 'enabled', which also saves. toggle: params shortName, enabled (boolean, optional; omit to flip); flips the framework 'enabled' switch of a loaded feature that supports it, live and not persisted; emits communityshaders.feature.changed. debugView: params shortName, view (string, optional; empty or omitted clears); selects one of the debug view ids that list reports as debugViews for a loaded feature, live and not persisted; a fullscreen view replaces any other feature's fullscreen view; unknown ids are refused with validViews. debugOverride: params shortName, overrides (object of id -> number from 0, or null to clear); pins values such as WetnessEffects wetness, puddleWetness and rain for this session, never persisted; all are validated before any is applied; returns {debugOverrides:{id:number|null}}.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["list","get","set","reset","toggle","debugView","debugOverride"]},"shortName":{"type":"string"},"view":{"type":"string"},"settings":{"type":"object"},"overrides":{"type":"object","additionalProperties":{"type":["number","null"]}},"enabled":{"type":"boolean"}}}})",
 		&Handle
 	};
 }

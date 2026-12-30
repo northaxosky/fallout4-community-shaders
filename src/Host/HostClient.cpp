@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -91,21 +93,38 @@ namespace cs::host
 			});
 		}
 
-		// One collapsed Debug section: views, feature tooling, then profiling.
+		void DrawDebugOverrides(std::span<FeatureDebugOverride> a_overrides)
+		{
+			for (auto& value : a_overrides) {
+				const std::string id(value.id);
+				bool enabled = value.Get().has_value();
+				if (ui::EditSetting({ id + "-override", { .label = std::format("Enable {} Override", value.label) } }, enabled, false).changed)
+					value.Set(enabled ? std::optional{ 1.0f } : std::nullopt);
+				if (!enabled)
+					continue;
+				float amount = value.Get().value_or(1.0f);
+				if (ui::EditSetting({ id, { .label = value.label, .format = "%.2f" } }, amount, 1.0f, { 0.0f, value.maximum }).changed)
+					value.Set(amount);
+			}
+		}
+
+		// One collapsed Debug section: views, overrides, tooling, then profiling.
 		void DrawFeatureDebugSection(Feature& a_feature)
 		{
 			const std::string name{ a_feature.GetName() };
 			const bool views = !a_feature.GetDebugViews().empty();
+			const auto overrides = a_feature.GetDebugOverrides();
 			const bool tooling = a_feature.HasDebugUI();
 			const bool timers = ProfilingRenderer::HasFeatureTimers(name);
-			if (!views && !tooling && !timers)
+			if (!views && overrides.empty() && !tooling && !timers)
 				return;
 			const auto id = std::format("feature-debug-{}", name);
-			const ui::Section section{ id.c_str(), "Debug", ui::Collapsible{ std::size_t{ views } + tooling + timers } };
+			const ui::Section section{ id.c_str(), "Debug", ui::Collapsible{ std::size_t{ views } + !overrides.empty() + tooling + timers } };
 			if (!section)
 				return;
 			if (views)
 				Menu::Get().DrawDebugViewSelector(a_feature);
+			DrawDebugOverrides(overrides);
 			if (tooling) {
 				CS_FEATURE_ZONE(&a_feature, "DrawDebug");
 				a_feature.DrawDebug();

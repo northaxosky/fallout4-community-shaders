@@ -3,9 +3,12 @@
 #include "Feature.h"
 #include "FeatureCategories.h"
 #include "ShaderDefines.h"
+#include "Utils/CSUtil.h"
 #include "WetnessEffectsSettings.h"
 
+#include <array>
 #include <atomic>
+#include <optional>
 #include <string>
 
 namespace cs::features
@@ -26,6 +29,7 @@ namespace cs::features
 		void Load() override;
 		void Prepass() override;
 		void DrawSettings() override;
+		std::span<FeatureDebugOverride> GetDebugOverrides() noexcept override { return _overrides; }
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
 
@@ -65,8 +69,16 @@ namespace cs::features
 		// Render thread; telemetry reads the atomics.
 		double _time = 0.0;
 		PuddleCurve _puddleCurve;
+		// Overrides of the game's own values, from Prepass until the world is drawn.
+		std::optional<util::ScopedValue<float>> _nativeWetness, _nativeRain;
 		std::atomic<float> _wetness{ 0.0f };
 		std::atomic<float> _raining{ 0.0f };
 		std::atomic<float> _puddleWetness{ 0.0f };
+
+		std::array<FeatureDebugOverride, 3> _overrides{ {
+			{ "wetness", "Wetness", 2.0f },
+			{ "puddleWetness", "Puddle Wetness", 2.0f },
+			{ "rain", "Rain", 1.0f },
+		} };
 	};
 }

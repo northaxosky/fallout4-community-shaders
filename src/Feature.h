@@ -149,6 +149,9 @@ namespace cs
 		virtual bool HasDebugUI() const { return false; }
 		virtual void DrawDebug() {}
 
+		// Pinned values Remote Control can set; the Debug section draws them.
+		virtual std::span<FeatureDebugOverride> GetDebugOverrides() noexcept { return {}; }
+
 		virtual std::span<const FeatureDebugView> GetDebugViews() const noexcept { return {}; }
 		// Selected GetDebugViews() index plus one; zero while none is selected.
 		std::uint32_t GetDebugView() const noexcept { return _debugView.load(std::memory_order_acquire); }

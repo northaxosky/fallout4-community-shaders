@@ -21,7 +21,8 @@ Upstream's surface wetness drives FO4's native wet response per pixel instead of
 | Forced | Raining is precipitation density over 3.0 | Raining is min(1, density / 7) times FO4's rain transition; base-game rain density 7 is full rain and Nuka-World's 15 clamps; snow is dry | FO4 rain densities |
 | Forced | Skinned ripples and rain flow follow the model position | Tessellated skinned meshes use world position with rain flow off | FO4 hull and domain stages cannot be replaced, so the bind pose cannot reach their pixels |
 | Forced | Instanced meshes get wet like any other | Instanced draws keep their dry gloss plus the film | FO4 instancing never applies global wetness |
-| Pending | Debug overrides and weather analysis | Not ported | |
+| Divergence | Debug overrides hold separate interior and exterior values and change only the feature's own wetness | Debug holds one value each for wetness, puddle wetness and rain, everywhere; wetness and rain also replace the game's own values until switched off | Distant land and native wet draws read the game's values, so near and far ground would disagree |
+| Pending | Weather analysis in Debug | Not ported | |
 | N/A | Climate presets | Defaults are upstream's default (Nordic) preset | FO4 has no climate tiers |
 | N/A | Weather transition speed | | FO4 accumulates wetness natively at fWetSpeed and fDrySpeed |
 | Forced | Vanilla ripples off passes a cleared flag to the engine | The ripple meshes are hidden every frame and the engine keeps its flag | FO4 reads the same flag for native surface wetness, and sets it only when rain starts or stops |

@@ -15,6 +15,7 @@
 #include "Render/GBufferViews.h"
 #include "Render/HookRegistry.h"
 #include "Render/PrepassExtraTargets.h"
+#include "Render/RenderHooks.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 #include "World/LoadedCells.h"
@@ -105,6 +106,12 @@ namespace cs::features
 			}) ||
 			!cs::engine::RegisterPrepassHairFilm())
 			FailLoad("Wetness Effects shader contribution registration failed.");
+		// Unowned: the game's values return even if this feature stops running.
+		if (!cs::engine::RegisterPostWorldRender([this] {
+				_nativeWetness.reset();
+				_nativeRain.reset();
+			}))
+			FailLoad("Wetness Effects world render registration failed.");
 		static bool ripplesInstalled = false;
 		if (!cs::engine::EnsureDetourInstalled<TESWaterSystem_UpdateWaterSystem>(ripplesInstalled, RE::ID::TESWaterSystem::UpdateWaterSystem, "TESWaterSystem::UpdateWaterSystem"))
 			FailLoad("Wetness Effects water ripple hook failed to install.");
@@ -135,9 +142,16 @@ namespace cs::features
 		if (!IsEnabled())
 			return;
 		const auto weather = SampleWeather();
-		_wetness.store(weather.wetness, std::memory_order_relaxed);
-		_raining.store(weather.raining, std::memory_order_relaxed);
-		_puddleWetness.store(_puddleCurve.Update(weather.wetness), std::memory_order_relaxed);
+		const auto& [wetness, puddle, rain] = _overrides;
+		_wetness.store(wetness.Get().value_or(weather.wetness), std::memory_order_relaxed);
+		_raining.store(rain.Get().value_or(weather.raining), std::memory_order_relaxed);
+		_puddleWetness.store(puddle.Get().value_or(_puddleCurve.Update(weather.wetness)), std::memory_order_relaxed);
+		// FO4: distant land and native wet draws read these after this callback.
+		auto* scene = engine::GetWorldShadowSceneNode();
+		if (scene && wetness.Get())
+			_nativeWetness.emplace(scene->wetness, std::min(*wetness.Get(), 1.0f));
+		if (scene && rain.Get())
+			_nativeRain.emplace(scene->rainTransition, *rain.Get());
 	}
 
 	void WetnessEffects::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&)
