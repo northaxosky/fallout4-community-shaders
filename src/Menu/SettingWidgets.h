@@ -167,7 +167,7 @@ namespace cs::ui
 		const std::string hidden = "##" + a_field.key;
 		return std::visit([&](auto& a_v) -> EditResult {
 			using T = std::remove_cvref_t<decltype(a_v)>;
-			if constexpr (std::same_as<T, std::string> || std::same_as<T, settings::Float2> || std::same_as<T, settings::Float8> || std::same_as<T, settings::StringList>) {
+			if constexpr (std::same_as<T, std::string> || std::same_as<T, settings::Float2> || std::same_as<T, settings::StringList>) {
 				dmui::ui::TextDisabled("Not editable here");
 				return {};
 			} else {

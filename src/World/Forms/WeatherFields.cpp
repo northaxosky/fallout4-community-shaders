@@ -24,15 +24,12 @@ namespace cs::forms
 				return Row::Color({ std::move(a_key), std::move(a_label) }, [a_index](TESWeather& a_weather, std::size_t a_time) -> auto& { return a_weather.directionalAmbientLightingColors[a_time].colorValues[std::to_underlying(a_index)]; });
 			};
 			return {
-				Color("ambient", "Ambient", TESWeather::kAmbient),
 				direction("ambient_x_pos", "Ambient X+", Index::kXPos),
 				direction("ambient_x_neg", "Ambient X-", Index::kXNeg),
 				direction("ambient_y_pos", "Ambient Y+", Index::kYPos),
 				direction("ambient_y_neg", "Ambient Y-", Index::kYNeg),
 				direction("ambient_z_pos", "Ambient Z+", Index::kZPos),
-				direction("ambient_z_neg", "Ambient Z-", Index::kZNeg),
-				direction("ambient_specular", "Ambient Specular", Index::kSpecularTint),
-				Row::Number({ "ambient_fresnel", "Fresnel Power" }, [](TESWeather& a_weather, std::size_t a_time) -> auto& { return a_weather.directionalAmbientLightingColors[a_time].fresnelPower; }, { 0.0f, 10.0f }, { 0.0f })
+				direction("ambient_z_neg", "Ambient Z-", Index::kZNeg)
 			};
 		}
 

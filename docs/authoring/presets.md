@@ -14,11 +14,11 @@ required_plugins = ["Fallout4.esm"]
 
 [features.CSEditor.weathers."0x2b52a~fallout4.esm"]
 wind_speed = 40
-ambient = ["#8DA0B1", "#9FB4C6", "#8A7C6E", "#1A2230", "#5B6472", "#97AABC", "#94938F", "#4A4C55"]
+ambient_z_neg = ["#8DA0B1", "#9FB4C6", "#8A7C6E", "#1A2230", "#5B6472", "#97AABC", "#94938F", "#4A4C55"]
 
 [features.CSEditor.cells."0x1fa4b~fallout4.esm"]
 ambient_from_template = false
-ambient = "#2B2F33"
+ambient_z_neg = "#2B2F33"
 ```
 
 - The key is the form ID without the load order digits, then the plugin.
@@ -26,6 +26,8 @@ ambient = "#2B2F33"
 - A row by time of day holds 8 values: sunrise, day, sunset, night, early sunrise, late sunrise, early
   sunset, late sunset.
 - A link to another record is a key such as `precipitation = "0x1f2a3~fallout4.esm"`. `""` means none.
+- An interior room can have its own lighting template, which replaces the lighting of its cell. Edit it as
+  "Lighting Template of the Current Room".
 - Rows that the file leaves out keep the value of a lower preset or of the record. `__enabled = false`
   keeps an entry without applying it.
 - The player's own edit of a row wins over the preset.

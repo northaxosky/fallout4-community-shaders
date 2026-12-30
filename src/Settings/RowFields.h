@@ -11,7 +11,7 @@
 namespace cs::settings
 {
 	// One value per time of day.
-	inline constexpr std::size_t kTimes = std::tuple_size_v<Float8>;
+	inline constexpr std::size_t kTimes = 8;
 
 	// util::HexColor for packed bytes, red lowest; the top byte is dropped.
 	std::string FormatColor(std::uint32_t a_packed);
@@ -24,9 +24,8 @@ namespace cs::settings
 		std::string help;
 	};
 
-	// Descriptions of a record's rows. A row by time is an array of kTimes, and
-	// its bounds are those of one value.
-	FieldView NumberRow(const RowText& a_text, bool a_byTime, const Range<float>& a_edit = {}, const Range<float>& a_accepted = {});
+	// Descriptions of a record's rows. A row by time is an array of kTimes.
+	FieldView NumberRow(const RowText& a_text, const Range<float>& a_edit = {}, const Range<float>& a_accepted = {});
 	FieldView IntegerRow(const RowText& a_text, const Range<std::int64_t>& a_edit, const Range<std::int64_t>& a_accepted);
 	FieldView ToggleRow(const RowText& a_text);
 	FieldView ColorRow(const RowText& a_text, bool a_byTime);

@@ -49,11 +49,18 @@ namespace cs::features::cs_editor
 			return cell ? cell->lightingTemplate : nullptr;
 		}
 
+		RE::TESForm* CurrentRoomTemplate()
+		{
+			auto* sky = RE::Sky::GetSingleton();
+			return sky ? sky->GetCurrentRoomLightingTemplate() : nullptr;
+		}
+
 		constexpr std::array kTargets{
 			Target{ "current-weather", "Current Weather", &forms::Weathers, &CurrentWeather },
 			Target{ "weather", "Any Weather", &forms::Weathers },
 			Target{ "current-cell", "Current Cell", &forms::Cells, &CurrentCell },
 			Target{ "cell-template", "Lighting Template of the Current Cell", &forms::LightingTemplates, &CurrentCellTemplate },
+			Target{ "room-template", "Lighting Template of the Current Room", &forms::LightingTemplates, &CurrentRoomTemplate },
 			Target{ "template", "Any Lighting Template", &forms::LightingTemplates },
 			Target{ "effect", "Visual Effect", &forms::VisualEffects },
 			Target{ "precipitation", "Precipitation", &forms::Precipitation }
@@ -96,9 +103,8 @@ namespace cs::features::cs_editor
 			return edit;
 		}
 
-		// One column per time of day; a_draw edits the value at an index.
-		template <class Draw>
-		ui::EditResult DrawTimes(const char* a_label, bool a_header, Draw a_draw)
+		// One column per time of day.
+		ui::EditResult DrawTimes(const char* a_label, bool a_header, settings::StringList& a_colors)
 		{
 			ui::EditResult result;
 			if (!dmui::ui::BeginTable(a_label, static_cast<std::int32_t>(settings::kTimes), dmui::ui::TableFlags::kSizingStretchSame))
@@ -111,7 +117,7 @@ namespace cs::features::cs_editor
 			for (std::size_t i = 0; i < settings::kTimes; ++i) {
 				static_cast<void>(dmui::ui::TableNextColumn());
 				dmui::ui::SetNextItemWidth(-1.0f);
-				const auto edit = a_draw(std::format("{}-{}", a_label, i), i);
+				const auto edit = DrawColor(std::format("{}-{}", a_label, i), a_colors[i]);
 				result.changed |= edit.changed;
 				result.completed |= edit.completed;
 			}
@@ -121,16 +127,9 @@ namespace cs::features::cs_editor
 
 		ui::EditResult DrawValue(const char* a_label, const forms::FormField& a_field, settings::Value& a_value, bool a_header)
 		{
-			if (a_field.look == forms::Look::kColor) {
-				if (!a_field.byTime)
-					return DrawColor(a_label, std::get<std::string>(a_value));
-				return DrawTimes(a_label, a_header, [&](const std::string& a_id, std::size_t a_time) { return DrawColor(a_id, std::get<settings::StringList>(a_value)[a_time]); });
-			}
-			if (!a_field.byTime)
-				return ui::EditValue(a_field.view, a_value);
-			return DrawTimes(a_label, a_header, [&](const std::string& a_id, std::size_t a_time) {
-				return ui::EditControl(a_id.c_str(), { a_id }, std::get<settings::Float8>(a_value)[a_time], ui::EditRange<float>(a_field.view));
-			});
+			if (a_field.byTime)
+				return DrawTimes(a_label, a_header, std::get<settings::StringList>(a_value));
+			return a_field.look == forms::Look::kColor ? DrawColor(a_label, std::get<std::string>(a_value)) : ui::EditValue(a_field.view, a_value);
 		}
 	}
 
@@ -147,6 +146,9 @@ namespace cs::features::cs_editor
 			auto* form = target.current();
 			if (form)
 				dmui::ui::Text("Editing: %s", engine::DescribeForm(form).c_str());
+			// FO4: a room's own template replaces the lighting of its cell.
+			if (const auto* room = CurrentRoomTemplate(); room && form && form != room && target.type != &forms::Weathers)
+				dmui::ui::TextDisabled("This room has its own lighting template, so edits here show only in other rooms.");
 			return form;
 		}
 		auto& picked = _picked[_target];

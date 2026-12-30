@@ -41,7 +41,7 @@
 - CS Editor: with Light Limit Fix on, the Lights page lists the loaded lights and edits color, intensity, radius, position, inverse square falloff, flicker, pulse and negative live, for one placed light or every light of its form. Edits save to `Lights\CSEditor.toml` and can be undone.
 - CS Editor: the page opens as a window over the running game, with a button or Ctrl+F10. Fly moves a free camera while the window stays open. With the Lights page, markers show the loaded lights and a click picks one.
 - CS Editor: colors open a popup with sliders, a hex box, 16 favorites that stay saved and the 16 colors used last.
-- CS Editor: the Records section edits weathers, interior cells, lighting templates, visual effects and precipitation, with undo. Presets can ship the edits.
+- CS Editor: the Records page edits weathers, interior cells, lighting templates, visual effects and precipitation, with undo. Presets can ship the edits.
 - CS Editor: the sky, sun and shadows follow the Game Time slider while you drag it.
 - Wind: new feature ported from Skyrim CS. Storm wind wanders, turns and lulls, gusts sweep across the grass, and grass, nearby trees and cables turn with the wind.
 - CS Editor: with Accelerate Weather Change on, a picked weather shows while the menu is open. The sky turned magenta until the menu closed.

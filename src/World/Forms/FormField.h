@@ -78,7 +78,7 @@ namespace cs::forms
 	}
 
 	// Builds the rows of one record type. An access returns a reference to the
-	// value in a Form&; one that also takes a time makes a row by time.
+	// value in a Form&; a color that also takes a time makes a row by time.
 	template <class Form>
 	struct Rows
 	{
@@ -90,7 +90,8 @@ namespace cs::forms
 		template <class Access>
 		static FormField Number(const Text& a_text, Access a_access, const settings::Range<float>& a_edit, const settings::Range<float>& a_accepted = {})
 		{
-			FormField field{ .view = settings::NumberRow(a_text, kByTime<Access>, a_edit, a_accepted) };
+			static_assert(!kByTime<Access>);
+			FormField field{ .view = settings::NumberRow(a_text, a_edit, a_accepted) };
 			Bind<float>(
 				field, a_access, [](float a_held) { return a_held; }, [](float a_value) { return std::optional{ a_value }; },
 				[](float& a_held, float a_value) { a_held = a_value; });
@@ -166,14 +167,11 @@ namespace cs::forms
 		template <class T, class Access, class Encode, class Decode, class Store>
 		static void Bind(FormField& a_field, Access a_access, Encode a_encode, Decode a_decode, Store a_store)
 		{
-			using Values = std::conditional_t<std::same_as<T, float>, settings::Float8, settings::StringList>;
 			a_field.byTime = kByTime<Access>;
 			a_field.get = [=](const RE::TESForm& a_form) -> settings::Value {
 				auto& form = const_cast<Form&>(static_cast<const Form&>(a_form));
 				if constexpr (kByTime<Access>) {
-					Values row;
-					if constexpr (std::same_as<Values, settings::StringList>)
-						row.resize(settings::kTimes);
+					settings::StringList row(settings::kTimes);
 					for (std::size_t i = 0; i < settings::kTimes; ++i)
 						row[i] = a_encode(At(a_access, form, i));
 					return row;
@@ -184,7 +182,7 @@ namespace cs::forms
 			a_field.set = [=](RE::TESForm& a_form, const settings::Value& a_value) {
 				auto& form = static_cast<Form&>(a_form);
 				if constexpr (kByTime<Access>) {
-					const auto& row = std::get<Values>(a_value);
+					const auto& row = std::get<settings::StringList>(a_value);
 					// The row's reader checked every value.
 					for (std::size_t i = 0; i < settings::kTimes; ++i)
 						a_store(At(a_access, form, i), *a_decode(row[i]));

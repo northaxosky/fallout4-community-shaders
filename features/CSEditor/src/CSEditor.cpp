@@ -93,21 +93,19 @@ namespace cs::features
 		engine::MaintainWeatherLock();
 	}
 
-	Feature* CSEditor::PickEditor()
+	CSEditor::Page CSEditor::PickPage()
 	{
-		using Option = dmui::ChoiceOption<Feature*>;
-		std::vector<Option> options{ { nullptr, "Weather and Scenes", "weather", true } };
+		using Option = dmui::ChoiceOption<Page>;
+		std::vector<Option> options{ { {}, "Weather and Scenes", "weather", true }, { { .records = true }, "Records", "records", true } };
 		for (auto* feature : FeatureManager::Get().GetAll()) {
 			if (const auto title = feature->GetEditorTitle(); !title.empty())
-				options.push_back({ feature, std::string(title), std::string(feature->GetName()), true });
+				options.push_back({ { feature }, std::string(title), std::string(feature->GetName()), true });
 		}
-		if (!std::ranges::contains(options, _editor, &Option::value))
-			_editor = nullptr;
-		if (options.size() > 1) {
-			if (const auto pick = ui::PickChoice<Feature*>({ "cs-editor-page", { .label = "Editor" } }, _editor, options))
-				_editor = *pick;
-		}
-		return _editor;
+		if (!std::ranges::contains(options, _page, &Option::value))
+			_page = {};
+		if (const auto pick = ui::PickChoice<Page>({ "cs-editor-page", { .label = "Editor" } }, _page, options))
+			_page = *pick;
+		return _page;
 	}
 
 	void CSEditor::DrawSettings()
@@ -117,9 +115,11 @@ namespace cs::features
 		_window.DrawButtons();
 		// FO4: another thread presents loading screens; edits need the main one.
 		const bool editable = !render::IsAnyMenuOpen({ render::TrackedMenu::kLoading });
-		if (auto* editor = PickEditor()) {
-			if (editable)
-				host::HostClient::Get().DrawFeatureEditor(*editor);
+		if (const auto page = PickPage(); page.feature || page.records) {
+			if (editable && page.feature)
+				host::HostClient::Get().DrawFeatureEditor(*page.feature);
+			else if (editable)
+				_records.Draw(_edits);
 			return;
 		}
 
@@ -149,10 +149,8 @@ namespace cs::features
 			if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
 				_weather.DrawInformation(*sky);
 		}
-		if (!editable)
-			return;
-		_records.Draw(_edits);
-		_overrides.Draw(sky ? _weather.GetTargetWeather(*sky) : nullptr, _edits);
+		if (editable)
+			_overrides.Draw(sky ? _weather.GetTargetWeather(*sky) : nullptr, _edits);
 	}
 
 	const host::FeatureWindow* CSEditor::GetWindow()

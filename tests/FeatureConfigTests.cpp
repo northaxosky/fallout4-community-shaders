@@ -59,7 +59,7 @@ namespace
 		a_section.Bind({ .path = { "features", "CSEditor", "weathers" },
 			.entry = {
 				ColorRow({ "ambient" }, true),
-				NumberRow({ "ambient_fresnel" }, true),
+				NumberRow({ "density" }),
 				IntegerRow({ "wind_speed" }, { 0, 255 }, { 0, 255 }),
 				IntegerRow({ "transition" }, { 0, 255 }, { 0, 255 }),
 				LinkRow({ "precipitation" }),
@@ -527,7 +527,7 @@ schema_version = 1
 wind_speed = 80
 visual_effect = "0x07~OTHER.esp"
 ambient = ["#8DA0B1", "#9fb4c6", "#8A7C6E", "#1A2230", "#5B6472", "#97AABC", "#94938F", "#4A4C55"]
-ambient_fresnel = [1, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 0.5]
+density = 2.5
 )");
 		WriteFile(file, R"([features.CSEditor.weathers."0x1~FALLOUT4.esm"]
 transition = 250
@@ -544,7 +544,7 @@ wind_speed = 80
 		const auto text = ParseColor("#9FB4C6");
 		CHECK(text == 0xC6B49Fu && FormatColor(0xFF000000 | *text) == "#9FB4C6");
 		CHECK(wind.layer.at_path("features.CSEditor.weathers")["0x1~fallout4.esm"]["ambient"][1].value<std::string>() == "#9FB4C6");
-		auto invalid = toml::parse("[features.CSEditor.weathers.\"0x3~Fallout4.esm\"]\nwind_speed = 300\nambient = [\"#8DA0B1\"]\nprecipitation = \"Rain\"\nambient_fresnel = 1.0\n");
+		auto invalid = toml::parse("[features.CSEditor.weathers.\"0x3~Fallout4.esm\"]\nwind_speed = 300\nambient = [\"#8DA0B1\"]\nprecipitation = \"Rain\"\ndensity = \"high\"\n");
 		std::vector<std::string> dropped;
 		const auto valid = ReadLayer(std::move(invalid), dropped);
 		const toml::table clamped{ { "wind_speed", 255 } };

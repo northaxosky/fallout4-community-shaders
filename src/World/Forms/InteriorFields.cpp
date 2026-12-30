@@ -53,15 +53,12 @@ namespace cs::forms
 			};
 
 			add("Ambient", "ambient", 0,
-				{ color("ambient", "Ambient", &Data::ambient),
-					direction("ambient_x_pos", "Ambient X+", Directions::ColorIndex::kXPos),
+				{ direction("ambient_x_pos", "Ambient X+", Directions::ColorIndex::kXPos),
 					direction("ambient_x_neg", "Ambient X-", Directions::ColorIndex::kXNeg),
 					direction("ambient_y_pos", "Ambient Y+", Directions::ColorIndex::kYPos),
 					direction("ambient_y_neg", "Ambient Y-", Directions::ColorIndex::kYNeg),
 					direction("ambient_z_pos", "Ambient Z+", Directions::ColorIndex::kZPos),
-					direction("ambient_z_neg", "Ambient Z-", Directions::ColorIndex::kZNeg),
-					direction("ambient_specular", "Ambient Specular", Directions::ColorIndex::kSpecularTint),
-					Row::Number({ "ambient_fresnel", "Fresnel Power" }, [](Form& a_form) -> auto& { return DirectionsOf(a_form).fresnelPower; }, kFactor, kPositive) });
+					direction("ambient_z_neg", "Ambient Z-", Directions::ColorIndex::kZNeg) });
 			add("Directional Color", "directional", 1, { color("directional", "Directional", &Data::directional) });
 			add("Directional Rotation", "directional_rotation", 5,
 				{ angle("directional_rotation_xy", "XY Rotation", &Data::directionalXY),

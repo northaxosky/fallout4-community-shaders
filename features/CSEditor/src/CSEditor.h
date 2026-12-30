@@ -46,8 +46,15 @@ namespace cs::features
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
 		static void ApplyTransitions();
-		// The feature whose page is picked; null for the controls drawn here.
-		Feature* PickEditor();
+		// One of the pages drawn here, or another feature's.
+		struct Page
+		{
+			Feature* feature = nullptr;
+			bool records = false;
+
+			bool operator==(const Page&) const = default;
+		};
+		Page PickPage();
 
 		settings::LiveSettings<cs_editor::kSchema> _live{ { .finalize = [](const cs_editor::Settings&) { ApplyTransitions(); }, .notComparable = { "showWeatherWindow" } } };
 		cs_editor::EditorWindow _window;
@@ -55,6 +62,6 @@ namespace cs::features
 		ui::EditSession _edits;
 		cs_editor::RecordEditor _records;
 		cs_editor::SceneOverrideEditor _overrides;
-		Feature* _editor = nullptr;
+		Page _page;
 	};
 }
