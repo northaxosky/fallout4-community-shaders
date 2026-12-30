@@ -14,6 +14,16 @@ namespace cs::features::light_limit_fix
 		constexpr auto kNoWater = static_cast<std::uint32_t>(LightFlags::kNoWater);
 	}
 
+	LightData GetEffectLight(RE::BSLight& a_light, const RE::NiLight& a_source, SidecarSnapshot a_snapshot)
+	{
+		LightData light = a_snapshot(&a_light, true);
+		if ((light.lightFlags & kInitialised) == 0) {
+			light = NativeLightData(a_source, a_source.GetRadius());
+			light.fade *= a_light.currentFade;
+		}
+		return light;
+	}
+
 	LightGather::LightGather()
 	{
 		_lights.reserve(kMaxLights);
@@ -37,11 +47,7 @@ namespace cs::features::light_limit_fix
 			if (!niLight || niLight->GetAppCulled())
 				return;
 
-			LightData light = a_snapshot(a_light, true);
-			if ((light.lightFlags & kInitialised) == 0) {
-				light = NativeLightData(*niLight, niLight->GetRadius());
-				light.fade *= a_light->currentFade;
-			}
+			LightData light = GetEffectLight(*a_light, *niLight, a_snapshot);
 			const auto& position = niLight->world.translate;
 			light.positionWS.data = { position.x - a_posAdjust.x, position.y - a_posAdjust.y, position.z - a_posAdjust.z };
 

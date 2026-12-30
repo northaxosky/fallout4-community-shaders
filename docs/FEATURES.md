@@ -56,7 +56,7 @@ finished features leave the map. Payoff and effort cover all port slices.
 | Post Processing | Port | Camera effects, color grading/LUT, vignette, bloom, glare/flare, physical lens, exposure, DoF, motion blur at the HDR-to-LDR tonemap attachment | N/A: imagespace debug view and mode switch | NS | M | L | Low |
 | Procedural Aurora | N/A | — | N/A: FO4 has no vanilla aurora; its aurora slot hosts only radstorm and MQ203 sky effects, so upstream's `Aurora*` ribbon test never matches | — | L | — | High |
 | Procedural Sun | Superseded | — | Superseded: Physical Sky's procedural sun disc | — | L | — | High |
-| Real Rain | Port | Refractive drops with sized fall speed* and instanced copies on Effect `ENVCUBE_RAIN`, eight-light drop lighting, rain shells, gusts, storm curtains; Dynamic Cubemaps reflections when that feature runs | N/A: Effects11 `[RAIN]` preset control, Rain Refraction settings migration | NS | M | L | Med |
+| [Real Rain](deviations/RealRain.md) | Port | Refractive drops with sized fall speed on Effect `ENVCUBE_RAIN`, extra engine draws for density, steady wind drift, eight-light drop lighting, Dynamic Cubemaps reflections when that feature runs; rain shells, gusts and storm curtains pending | N/A: Effects11 `[RAIN]` preset control, Rain Refraction settings migration | Pt | M | L | Med |
 | [Remote Control](deviations/RemoteControl.md) | Port | DevBench C-ABI bridge; feature, settings, inspection, frame-recording, shader-cache and RenderDoc and screenshot capture and NvPerf and dev-flag tools and events | — | Pt | H | M | High |
 | [Scene Manager](deviations/CSEditor.md) | Port | Folded into CS Editor: time-of-day, interior and location scopes; presets hold them | — | Pt | M | M/L | Med |
 | [Screen Space GI](deviations/ScreenSpaceGI.md) | Port | AO, GI, temporal, specular GI, vertex AO (relocated), provider wiring; non-cube specular adapters held until upstream PR #2573 (diffuse-only SSGI, specular in a new SSR feature) merges or closes | — | Pt | H | M | High |
@@ -114,7 +114,7 @@ features' pending slices are in rows and deviation records.
 **Later**
 - Skin (L): upstream beta; per-texture and per-character materials, sweat, transmission and the editor.
 - Physical Sky with the shared Atmosphere and Fog volume and Exponential Height Fog's layers (L): upstream beta.
-- Real Rain (L): refractive drops first, then shells, gusts and curtains.
+- Real Rain (L): shells, gusts and curtains.
 - Interior Sun (M/L): `feat/interior-sun`; lands with window shadows.
 - Effects11 and Post Processing (L): churning upstream; alternative modes sharing the HDR-to-LDR tonemap.
 

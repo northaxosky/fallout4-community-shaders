@@ -15,7 +15,8 @@ namespace Permutation
 	{
 		uint ExtraShaderDescriptor;
 		float EffectRadius;
-		uint2 PerShaderPad;
+		uint WeatherDrawIndex;
+		uint PerShaderPad;
 	};
 }
 #endif

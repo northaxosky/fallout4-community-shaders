@@ -114,6 +114,8 @@ namespace cs::render
 	// FO4: native composite inputs hold the low slots; keep main's t26-t29.
 	inline constexpr SlotBlock kSsgiCompositionSlot{ SlotKind::kTexture, kSlotPixel, true, 26,
 		{ "OcclusionTexture", "BounceLumaTexture", "BounceChromaTexture", "NormalTexture" } };
+	// FO4: upstream's t80 is a landscape displacement layer.
+	inline constexpr SlotBlock kRaindropSlot{ SlotKind::kTexture, kSlotPixel, true, 86, { "TexRaindropNormals", "TexRainSky" } };
 	inline constexpr SlotBlock kSsgiSpecularSlot{ SlotKind::kTexture, kSlotPixel, true, 38, { "SpecularTexture" } };
 	inline constexpr SlotBlock kSssConsumerSlot{ SlotKind::kConstantBuffer, kSlotPixel, true, 9, { "Consumer" } };
 	inline constexpr SlotBlock kTerrainBlendingObjectDepthSlot{ SlotKind::kTexture, kSlotPixel, true, 55,
@@ -190,7 +192,7 @@ namespace cs::render
 		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kSkinDetailNormalSlot, &kSkinDetailSamplerSlot,
 		&kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
-		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,
+		&kRaindropSlot, &kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,
 		&kLandscapeDisplacementSlot, &kLandscapeSeamsSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,

@@ -13,6 +13,7 @@
 #include "LightLimitFixSettings.h"
 #include "PathTracingSettings.h"
 #include "PerformanceOverlaySettings.h"
+#include "RealRainSettings.h"
 #include "Render/TemporalRenderSettings.h"
 #include "RenderDocSettings.h"
 #include "ScreenSpaceGISettings.h"
@@ -84,6 +85,7 @@ namespace
 			std::pair{ "ImageBasedLighting", MakeSchemaView(image_based_lighting::kSchema) },
 			std::pair{ "WaterEffects", MakeSchemaView(water_effects::kSchema) },
 			std::pair{ "WetnessEffects", MakeSchemaView(wetness_effects::kSchema) },
+			std::pair{ "RealRain", MakeSchemaView(real_rain::kSchema) },
 			std::pair{ "UnifiedWater", SchemaView{} },
 			std::pair{ "ScreenSpaceShadows", MakeSchemaView(sss_settings::kSchema) },
 			std::pair{ "TerrainShadows", SchemaView{} },

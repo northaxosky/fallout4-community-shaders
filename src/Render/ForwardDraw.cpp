@@ -71,7 +71,8 @@ namespace cs::render::forward_draw
 				.inWorld = engine::IsWorldAccumulator(accumulator),
 				.sun = Target == engine::ShaderInjectionTarget::kBsSky && IsSunDraw(geometry),
 				.sourceAlphaBlend = Target == engine::ShaderInjectionTarget::kEffect && BlendsBySourceAlpha(a_pass),
-				.effectRadius = geometry ? geometry->worldBound.fRadius : 0.0f
+				.effectRadius = geometry ? geometry->worldBound.fRadius : 0.0f,
+				.weatherDrawIndex = Target == engine::ShaderInjectionTarget::kEffect && a_pass ? a_pass->weatherDrawIndex : 0u
 			};
 			t_active = true;
 			for (const auto& subscription : g_subscriptions) {
@@ -121,6 +122,7 @@ namespace cs::render::forward_draw
 				if (t_draw.sourceAlphaBlend)
 					next.ExtraShaderDescriptor |= kSourceAlphaBlend;
 				next.EffectRadius = t_draw.effectRadius;
+				next.WeatherDrawIndex = t_draw.weatherDrawIndex;
 			}
 			bound = g_buffer.Update(next);
 		});

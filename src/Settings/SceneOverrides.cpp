@@ -14,8 +14,8 @@ namespace cs::scene
 		using settings::FieldView;
 		using settings::SchemaView;
 
-		constexpr std::array<std::string_view, 7> kSkyFeatures{
-			"CloudShadows", "ImageBasedLighting", "ScreenSpaceGI", "ScreenSpaceShadows",
+		constexpr std::array<std::string_view, 8> kSkyFeatures{
+			"CloudShadows", "ImageBasedLighting", "RealRain", "ScreenSpaceGI", "ScreenSpaceShadows",
 			"Skylighting", "SubsurfaceScattering", "WetnessEffects"
 		};
 

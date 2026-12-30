@@ -19,6 +19,7 @@
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 #include "World/LoadedCells.h"
+#include "World/Weather.h"
 
 #include "RE/N/NiAVObject.h"
 #include "RE/T/TESWaterObject.h"
@@ -34,21 +35,6 @@ namespace cs::features
 			float raining = 0.0f;
 		};
 
-		// FO4: base-game rain SPGDs use density 7; Skyrim's full rain is 3.
-		constexpr float kFullRainDensity = 7.0f;
-
-		float RainDensity(const RE::TESWeather* a_weather) noexcept
-		{
-			using Particles = RE::BGSShaderParticleGeometryData;
-			const auto* particles = a_weather ? a_weather->precipitationData : nullptr;
-			if (!particles || particles->data.size() <= Particles::kParticleDensity ||
-				particles->data[Particles::kType].u != std::to_underlying(Particles::ParticleType::kRain))
-				return 0.0f;
-			// The engine renders density 0 as 1.
-			const float density = particles->data[Particles::kParticleDensity].f;
-			return density == 0.0f ? 1.0f : density;
-		}
-
 		WeatherWetness SampleWeather() noexcept
 		{
 			const auto* scene = engine::GetWorldShadowSceneNode();
@@ -56,8 +42,8 @@ namespace cs::features
 				return {};
 			const auto* sky = RE::Sky::GetSingleton();
 			// Old rain keeps falling while the engine fades to a clear weather.
-			const float density = sky ? std::max(RainDensity(sky->currentWeather), RainDensity(sky->lastWeather)) : 0.0f;
-			return { scene->wetness, std::clamp(density / kFullRainDensity, 0.0f, 1.0f) * scene->rainTransition };
+			const float density = sky ? std::max(engine::RainDensity(sky->currentWeather), engine::RainDensity(sky->lastWeather)) : 0.0f;
+			return { scene->wetness, std::clamp(density / engine::kFullRainDensity, 0.0f, 1.0f) * scene->rainTransition };
 		}
 
 		// Center xy and half size of the loaded cells; interiors never fade.

@@ -20,6 +20,7 @@
 - Subsurface Scattering: with Screen Space GI on, the skin blur no longer blurs its bounce light and shading, as in Skyrim CS.
 - Shader Fixes: ground textures blend across land borders instead of ending in a straight line, as in Skyrim CS.
 - Shader Fixes: distant ground no longer sags by up to 230 units along the edge of the loaded area.
+- Real Rain: rain falls as refractive drops that catch the sun and nearby lamps and lean with the wind, as in Skyrim CS. Dynamic Cubemaps adds reflections.
 - Wetness Effects: character hair shines in the rain instead of only getting darker, as in Skyrim CS. The Skin Wetness slider sets how much.
 - Advanced Skin: new feature ported from Skyrim CS. Skin gets a broad and a tight highlight, soft fuzz at the edges, pores and, with Wetness Effects, a water film in the rain, faces included.
 - Hair Specular: hair takes more of its own color at soft shadow edges, as in Skyrim CS.
@@ -34,7 +35,7 @@
 - Menu: for shader authors, Advanced > Shader Blocking lists the shaders in view and draws one as the game's own, with a click or Page Up and Page Down. Off at every start.
 - Performance Overlay: click a shader type in the draw-call table to switch its custom shaders off and on. The choice lasts until you quit.
 - CS Editor: Scene Overrides change feature settings by time of day, in interiors and by place (worldspace, location type, region, location or cell), next to the weather overrides. Your own settings return when you leave.
-- CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering and Wetness Effects. IBL's saved weather profiles keep working.
+- CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering, Wetness Effects and Real Rain. IBL's saved weather profiles keep working.
 - CS Editor: weather changes ease in and out, and Weather Transition Length makes them up to 10 times shorter or longer.
 - CS Editor: the Development Conditions button sets a repeatable test scene: fast movement, AI off, time paused at noon and clear weather.
 - CS Editor: Show Weather Window keeps weather details on screen while you play (Shift+F10).

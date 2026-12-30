@@ -251,7 +251,7 @@ namespace cs::render
 		std::uint32_t dirLightDiskIndex;
 		DirectX::XMFLOAT4 dirLightDisc, diskBillboardScale, moonDiscRadiance[2], dirLightDiskSinCos;
 	};
-	// Shared SharedData.hlsli declares Real Rain; FO4 zero-fills it.
+	// Shared SharedData.hlsli declares Real Rain.
 	struct RealRainSettings
 	{
 		std::uint32_t Enable;

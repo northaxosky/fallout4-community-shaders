@@ -18,10 +18,7 @@
 #		include "FO4/SkylightingConsumer.hlsli"
 #	endif
 
-#	include "FO4/Permutation.hlsli"
-
-#	define EFFECT
-#	include "FO4/ShadowSamplingConsumer.hlsli"
+#	include "FO4/EffectShadowSampling.hlsli"
 #	include "FO4/WorldShadowConsumer.hlsli"
 
 namespace FO4EffectLighting

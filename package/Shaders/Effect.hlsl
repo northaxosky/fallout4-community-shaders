@@ -1,6 +1,7 @@
 #ifdef BSEFFECT_PS_SOURCE
 #	include "FO4/FogConsumer.hlsli"
 #	include "FO4/EffectLightingConsumer.hlsli"
+#	include "FO4/RealRainConsumer.hlsli"
 #	if defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)
 #		include "FO4/ForwardPosition.hlsli"
 #		include "FO4/LightLimitFixForward.hlsli"
@@ -126,6 +127,9 @@ struct PSInput
 #	endif
 #	if defined(WEATHER)
 	float4 WeatherCoord: TEXCOORD3;
+#	endif
+#	if defined(FO4_REAL_RAIN)
+	float4 RaindropData: TEXCOORD2;
 #	endif
 #	if defined(ENVMAP)
 	float3 Tangent: TEXCOORD7;
@@ -305,6 +309,13 @@ PSOutput main(PSInput input)
 	float weatherDepth =
 		TexWeatherDepth.Load(int3(weatherPixelInt, 0)).x;
 	clip(weatherDepth - input.WeatherCoord.z);
+#		endif
+#		if defined(FO4_REAL_RAIN)
+	[branch] if (SharedData::realRainSettings.Enable)
+	{
+		output.Color = FO4RealRain::GetDropColor(input.Position.xyz, input.RaindropData);
+		return output;
+	}
 #		endif
 #		if defined(VC)
 #			if defined(MEMBRANE) && defined(GRAYSCALE_TO_COLOR) && defined(IGNORE_TEX_ALPHA) && !defined(GRAYSCALE_TO_ALPHA) && !defined(ALPHA_TEST)
@@ -930,6 +941,7 @@ PSOutput main(PSInput input)
 #endif
 
 #ifdef BSEFFECT_VS_SOURCE
+#	include "FO4/RealRainConsumer.hlsli"
 #	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
 #		define WEATHER
 #	endif
@@ -1149,6 +1161,9 @@ struct VSOutput
 #	ifdef WEATHER
 	float4 WeatherCoord: TEXCOORD3;
 #	endif
+#	ifdef FO4_REAL_RAIN
+	float4 RaindropData: TEXCOORD2;
+#	endif
 #	ifdef ENVMAP
 	float3 Tangent: TEXCOORD7;
 	float3 Bitangent: TEXCOORD8;
@@ -1287,6 +1302,15 @@ VSOutput main(VSInput input)
 	float4 rainStart = mul(WorldViewProj, rainStartPosition);
 	float4 projected = lerp(rainStart, rainEnd, rainFactor);
 	projected.xy += input.WeatherData.xy;
+#			ifdef FO4_REAL_RAIN
+	output.RaindropData = 0.0;
+	[branch] if (SharedData::realRainSettings.Enable)
+	{
+		output.RaindropData = FO4RealRain::PlaceDrop(input.Position.xyz, input.WeatherData.xy, EnvcubeParticleOffset_RotationOffset.xyz,
+			EnvcubeCameraOffset_Alpha.xyz, EnvcubeCameraOffset_Alpha.w, EnvcubeSize_row0.x, WorldViewProj, EnvcubeVelocity.xyz * abs(input.WeatherData.y), modelPosition, projected);
+		weatherPosition.xyz = modelPosition;
+	}
+#			endif
 #		else
 	float weatherSine;
 	float weatherCosine;

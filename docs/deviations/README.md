@@ -51,6 +51,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Vanilla PBR](VanillaPBR.md)
 - [WaterEffects](WaterEffects.md)
 - [Wetness Effects](WetnessEffects.md)
+- [Real Rain](RealRain.md)
 - [Unified Water](UnifiedWater.md)
 - [Performance Overlay](PerformanceOverlay.md)
 - [Terrain Shadows](TerrainShadows.md)

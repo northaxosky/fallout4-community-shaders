@@ -37,7 +37,8 @@ namespace cs::render::forward_draw
 	{
 		std::uint32_t ExtraShaderDescriptor = 0;
 		float EffectRadius = 0.0f;
-		std::uint32_t PerShaderPad[2]{};
+		std::uint32_t WeatherDrawIndex = 0;
+		std::uint32_t PerShaderPad = 0;
 	};
 	static_assert(sizeof(ForwardDrawCB) == 16);
 
@@ -63,6 +64,8 @@ namespace cs::render::forward_draw
 		// Alpha 0 leaves the target unchanged.
 		bool sourceAlphaBlend = false;
 		float effectRadius = 0.0f;
+		// Rain and snow draw one mesh several times; which draw this is.
+		std::uint32_t weatherDrawIndex = 0;
 	};
 
 	using Observer = void (*)(const Draw&);

@@ -42,6 +42,8 @@ namespace cs::features
 		light_limit_fix::LocalShadowConfig GetLocalShadowConfig() const noexcept;
 		// Render thread, after Prepass; null in frames without a light gather.
 		std::optional<std::span<const light_limit_fix::ContactLight>> GetContactLights() const noexcept;
+		// Native data while the feature is off.
+		static light_limit_fix::LightData GetEffectLight(RE::BSLight& a_light, const RE::NiLight& a_source);
 		void DrawFailLoadMessage() override { DrawSettings(); }
 		std::string GetStartupNotice() const override;
 		bool ProducesTelemetry() const override { return true; }

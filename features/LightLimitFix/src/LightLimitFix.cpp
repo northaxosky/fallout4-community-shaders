@@ -562,6 +562,10 @@ namespace cs::features
 			return std::nullopt;
 		return g_state.contact.Lights();
 	}
+	LightData LightLimitFix::GetEffectLight(RE::BSLight& a_light, const RE::NiLight& a_source)
+	{
+		return light_limit_fix::GetEffectLight(a_light, a_source, &Snapshot);
+	}
 	void LightLimitFix::Load()
 	{
 		std::string error;

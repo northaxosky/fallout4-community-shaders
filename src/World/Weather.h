@@ -21,4 +21,10 @@ namespace cs::engine
 	{
 		return static_cast<std::uint8_t>(a_weather.weatherData[static_cast<std::size_t>(a_data)]);
 	}
+
+	// FO4: base-game rain SPGDs use density 7; Skyrim's full rain is 3.
+	inline constexpr float kFullRainDensity = 7.0f;
+
+	// Drawn density of the weather's rain; 0 without rain.
+	float RainDensity(const RE::TESWeather* a_weather) noexcept;
 }

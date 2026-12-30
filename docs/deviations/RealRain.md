@@ -1,0 +1,14 @@
+# Real Rain
+
+| Kind | Upstream | FO4 | Why |
+|---|---|---|---|
+| Pending | Rain shells, storm curtains and wind gusts | Not ported yet; the rain drifts with the steady wind | They follow the drops |
+| Forced | Extra drops are instanced copies of the engine's rain | The engine draws its own rain mesh more often, up to 40 times; Drop Density is scaled to the smaller FO4 rain volume | FO4 already draws the mesh once per unit of rain density |
+| Forced | The weather's rain density scales Rain Rate directly | Density 7 is ordinary rain, and thunder doubles it | FO4 storms have the same density as rain; Skyrim's have twice as much |
+| Divergence | Wind at the weather's full value | Half of it, at most a quarter of the scale | FO4 weathers have about twice Skyrim's wind, and Nuka-World's storm has four times that |
+| Divergence | The engine's drift is measured from frame to frame | Read from the rain's own wind | FO4 keeps it in units per second |
+| Forced | Lamps light the drops with inverse-square falloff | Light Limit Fix's inverse-square lights do too; the others use a falloff with the same peak and the same half distance | FO4 lights fade out at a radius |
+| Divergence | Only spotlights are left out of the drops' lights | Box lights are left out too | FO4 has box lights |
+| Divergence | Drops refract Physical Sky or the weather's sky colors | They refract the sky cube that the host renders each frame, clouds included | It holds the sky on screen, and Physical Sky will draw into it |
+| N/A | Effects 11 `[RAIN]` preset control and `enbraindrops.png` | | FO4 has no Effects 11 port |
+| N/A | Rain Refraction settings migration | | FO4 never shipped Rain Refraction |

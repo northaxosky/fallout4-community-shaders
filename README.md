@@ -77,6 +77,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Dynamic Cubemaps** | Water reflections that respond to the surrounding scene, and the live environment for Vanilla PBR and Image Based Lighting. |
 | **Image Based Lighting** | Ambient light and fog tint from environment and sky cubemaps; requires Dynamic Cubemaps. |
 | **Water Effects** | Water parallax and sunlight caustics on submerged surfaces. |
+| **Real Rain** | Rain as refractive drops, sized for the weather's rain, that catch the sun and nearby lamps. |
 | **Unified Water** | Distant water matches near water; placed water keeps vanilla distance rendering. |
 | **Shader Fixes** | Fixes for bugs in vanilla shaders, such as black pixels in ambient lighting. |
 | **Motion Vector Fixes** | Motion-data corrections for temporal rendering. |
