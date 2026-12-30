@@ -8,6 +8,12 @@
 
 namespace cs::features
 {
+	namespace cs_editor
+	{
+		// Any thread. True while the CS Editor page is drawn.
+		bool IsOpen() noexcept;
+	}
+
 	// Upstream CS Editor's weather picker, time and override tools.
 	class CSEditor final : public Feature
 	{
@@ -31,9 +37,12 @@ namespace cs::features
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
 		static void ApplyTransitions();
+		// The feature whose page is picked; null for the controls drawn here.
+		Feature* PickEditor();
 
 		settings::LiveSettings<cs_editor::kSchema> _live{ { .finalize = [](const cs_editor::Settings&) { ApplyTransitions(); } } };
 		cs_editor::WeatherPanel _weather;
 		cs_editor::SceneOverrideEditor _overrides;
+		Feature* _editor = nullptr;
 	};
 }

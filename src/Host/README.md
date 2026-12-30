@@ -92,7 +92,9 @@ leaving the page flushes the keys still unsaved. Each saved commit is one step o
 `FeatureManager::History()`, whose undo puts the feature's whole stored table back;
 `ui::EditSetting`, `ui::EditChoice` and `ui::DrawField` cover values outside a schema. The page ends
 with a "Restore defaults" field, enabled while `Feature::HasModifiedSettings()` reports a
-difference from the defaults or, where an enabled preset sets a value, from the preset. Notifications carry a title (feature or preset name, else Community Shaders).
+difference from the defaults or, where an enabled preset sets a value, from the preset. A feature with a `GetEditorTitle()` also gets a page inside the CS Editor page, picked from a
+dropdown. `DrawFeatureEditor` runs its `DrawEditor()` with that feature's own draft, A/B lock and
+quarantine, so a failure there leaves the CS Editor running. Notifications carry a title (feature or preset name, else Community Shaders).
 The Performance Overlay frame graphs are host annotated plots with 30/60/120 FPS reference lines
 in theme colors.
 

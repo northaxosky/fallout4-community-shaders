@@ -49,6 +49,8 @@ namespace cs::host
 			std::string a_title = {}) noexcept;
 		void ResetOverlay() noexcept;
 		void SelectPage(HostPageKind a_kind) noexcept;
+		// Inside another feature's page; a failure stops a_feature alone.
+		void DrawFeatureEditor(Feature& a_feature);
 
 	private:
 		HostClient();
@@ -133,6 +135,7 @@ namespace cs::host
 		[[nodiscard]] static bool ShowsStatusOverlay(const Feature& a_feature) noexcept;
 		void ObserveFrame() noexcept;
 		void PostStartupNotices() noexcept;
+		static void FlushEdits(Feature& a_feature) noexcept;
 		void ObservePageActivity(const dmui::PageActivity& a_activity) noexcept;
 		void SyncPerformanceOverlay() noexcept;
 		void SyncShaderCompileOverlay() noexcept;
@@ -154,6 +157,8 @@ namespace cs::host
 
 		dmui::Client _client;
 		std::vector<std::unique_ptr<Page>> _pages;
+		// Drew an editor since the last page change; its edits need a flush.
+		Feature* _editorFeature{};
 		OverlayChannel _performanceOverlay;
 		OverlayChannel _shaderCompileOverlay;
 		OverlayChannel _featureStatusOverlay;

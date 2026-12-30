@@ -149,6 +149,10 @@ namespace cs
 		virtual bool HasDebugUI() const { return false; }
 		virtual void DrawDebug() {}
 
+		// A page in the CS Editor; an empty title adds none.
+		virtual std::string_view GetEditorTitle() const { return {}; }
+		virtual void DrawEditor() {}
+
 		// Pinned values Remote Control can set; the Debug section draws them.
 		virtual std::span<FeatureDebugOverride> GetDebugOverrides() noexcept { return {}; }
 

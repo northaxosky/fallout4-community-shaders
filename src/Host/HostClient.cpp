@@ -63,6 +63,11 @@ namespace cs::host
 			FeatureManager::Get().CommitEdits(a_feature, false);
 		}
 
+		bool IsComparing(const Feature& a_feature)
+		{
+			return settings::liveComparisonActive && a_feature.SharesLiveSettings();
+		}
+
 		void DrawEnabledToggle(Feature& a_feature)
 		{
 			if (!a_feature.SupportsEnableToggle())
@@ -508,17 +513,13 @@ namespace cs::host
 			});
 		};
 
-		const auto isComparing = [&] {
-			return settings::liveComparisonActive && a_feature.SharesLiveSettings();
-		};
-
 		// Enabled toggle, settings and Debug section, saved once an edit completes.
 		const auto drawControls = [&]() -> bool {
 			if (!FeatureManager::Get().PrepareMenuCallback(
 					a_feature, "DearModdingUI::DrawSettings"))
 				return false;
 			CS_FEATURE_ZONE(&a_feature, "DrawSettings");
-			const bool comparing = isComparing();
+			const bool comparing = IsComparing(a_feature);
 			static constexpr auto failed = "Feature settings callback failed";
 			DrawEditing(a_feature, [&] {
 				const dmui::DisabledScope disabled{ comparing };
@@ -630,7 +631,7 @@ namespace cs::host
 		});
 		if (!resetState.resettable)
 			return;
-		const auto comparing = isComparing();
+		const auto comparing = IsComparing(a_feature);
 		const dmui::DisabledScope disabled{ comparing || !resetState.modified };
 		const auto restore = ui::DrawActionField(
 			{ "feature-reset", { .label = "Restore defaults", .help = "Resets every setting on this page to its default, or to the value of an enabled preset." } },
@@ -647,6 +648,20 @@ namespace cs::host
 				});
 			});
 		}
+	}
+
+	void HostClient::DrawFeatureEditor(Feature& a_feature)
+	{
+		if (auto* previous = std::exchange(_editorFeature, &a_feature); previous && previous != &a_feature)
+			FlushEdits(*previous);
+		FeatureManager::Get().RunRuntimeCallback(a_feature, "DearModdingUI::DrawEditor", [&] {
+			const auto restartSettings = a_feature.RestartPending();
+			const ui::FieldPage page{ restartSettings };
+			DrawEditing(a_feature, [&] {
+				const dmui::DisabledScope disabled{ IsComparing(a_feature) };
+				a_feature.DrawEditor();
+			});
+		});
 	}
 
 	void HostClient::DrawOverlayPage()
@@ -754,6 +769,20 @@ namespace cs::host
 		}
 	}
 
+	void HostClient::FlushEdits(Feature& a_feature) noexcept
+	{
+		auto& manager = FeatureManager::Get();
+		constexpr std::string_view phase = "DearModdingUI::SaveSettings";
+		// Inactive features draw editable settings, so they must also flush.
+		if (!manager.PrepareMenuCallback(a_feature, phase))
+			return;
+		try {
+			manager.CommitEdits(a_feature, true);
+		} catch (...) {
+			manager.QuarantineRuntimeCallback(a_feature, phase, util::CurrentExceptionMessage());
+		}
+	}
+
 	void HostClient::ObservePageActivity(
 		const dmui::PageActivity& a_activity) noexcept
 	{
@@ -761,21 +790,13 @@ namespace cs::host
 			a_activity.kind != dmui::PageActivityKind::kChanged)
 			return;
 		Menu::Get().ReleaseDebugImages();
+		if (auto* editor = std::exchange(_editorFeature, nullptr))
+			FlushEdits(*editor);
 
 		for (const auto& page : _pages) {
 			if (page->handle != a_activity.previousPage || !page->feature)
 				continue;
-			auto& feature = *page->feature;
-			auto& manager = FeatureManager::Get();
-			constexpr std::string_view phase = "DearModdingUI::SaveSettings";
-			// Inactive features draw editable settings, so they must also flush.
-			if (!manager.PrepareMenuCallback(feature, phase))
-				return;
-			try {
-				manager.CommitEdits(feature, true);
-			} catch (...) {
-				manager.QuarantineRuntimeCallback(feature, phase, util::CurrentExceptionMessage());
-			}
+			FlushEdits(*page->feature);
 			return;
 		}
 	}

@@ -1,7 +1,9 @@
 #include "CSEditor.h"
 
+#include "Host/HostClient.h"
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Render/FrameState.h"
 #include "Render/HookRegistry.h"
 #include "WeatherTransition.h"
 #include "World/EditorIDs.h"
@@ -15,10 +17,17 @@
 #include <DearModdingUI/UI.h>
 #include <DearModdingUI/UI/Colors.h>
 
+#include <algorithm>
+#include <atomic>
+#include <vector>
+
 namespace cs::features
 {
 	namespace
 	{
+		// The first engine frame that finds the page closed.
+		std::atomic<std::uint32_t> openUntil{ 0 };
+
 		struct Sky_UpdateWeather
 		{
 			static void thunk(RE::Sky* a_sky)
@@ -30,6 +39,11 @@ namespace cs::features
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+	}
+
+	bool cs_editor::IsOpen() noexcept
+	{
+		return render::GetFrameState().engineFrame < openUntil.load(std::memory_order_relaxed);
 	}
 
 	CSEditor* CSEditor::GetSingleton()
@@ -65,8 +79,32 @@ namespace cs::features
 		engine::MaintainWeatherLock();
 	}
 
+	Feature* CSEditor::PickEditor()
+	{
+		using Option = dmui::ChoiceOption<Feature*>;
+		std::vector<Option> options{ { nullptr, "Weather and Scenes", "weather", true } };
+		for (auto* feature : FeatureManager::Get().GetAll()) {
+			if (const auto title = feature->GetEditorTitle(); !title.empty())
+				options.push_back({ feature, std::string(title), std::string(feature->GetName()), true });
+		}
+		if (!std::ranges::contains(options, _editor, &Option::value))
+			_editor = nullptr;
+		if (options.size() > 1) {
+			if (const auto pick = ui::PickChoice<Feature*>({ "cs-editor-page", { .label = "Editor" } }, _editor, options))
+				_editor = *pick;
+		}
+		return _editor;
+	}
+
 	void CSEditor::DrawSettings()
 	{
+		// The next frame still counts, until the page draws again.
+		openUntil.store(render::GetFrameState().engineFrame + 2, std::memory_order_relaxed);
+		if (auto* editor = PickEditor()) {
+			host::HostClient::Get().DrawFeatureEditor(*editor);
+			return;
+		}
+
 		const auto showError = [](const char* a_message) {
 			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", a_message);
 		};
