@@ -50,8 +50,6 @@ namespace cs::features::terrain_shadows
 
 	inline constexpr std::uint32_t kUpdateLength = 128;
 
-	inline constexpr float kGameHourJumpThreshold = 0.25f;
-
 	[[nodiscard]] inline std::string_view SourceName(HeightMapSource a_source) noexcept
 	{
 		return a_source == HeightMapSource::kXLodGen ? "xlodgen" : "custom";
@@ -325,19 +323,6 @@ namespace cs::features::terrain_shadows
 			0,
 			static_cast<std::int64_t>(a_plan.majorDimension) - 1);
 		return static_cast<std::uint32_t>(clamped);
-	}
-
-	[[nodiscard]] inline bool IsGameHourJump(
-		float a_previous,
-		float a_current,
-		float a_threshold = kGameHourJumpThreshold) noexcept
-	{
-		if (!std::isfinite(a_previous) || !std::isfinite(a_current))
-			return false;
-		const float delta = a_current - a_previous;
-		if (delta >= 0.0f)
-			return delta > a_threshold;
-		return (delta + 24.0f) > a_threshold;
 	}
 
 	[[nodiscard]] constexpr bool IsReadyForInjectionFreeze(
@@ -732,25 +717,6 @@ namespace cs::features
 		if (!worldspace)
 			return {};
 		return std::string(std::string_view(worldspace->editorID));
-	}
-
-	bool TerrainShadows::PollGameHourJump()
-	{
-		auto* calendar = RE::Calendar::GetSingleton();
-		auto* gameHour = calendar ? calendar->gameHour : nullptr;
-		if (!gameHour)
-			return false;
-		const float current = gameHour->value;
-		if (!std::isfinite(current))
-			return false;
-		if (!_gameHourSeeded) {
-			_gameHourSeeded = true;
-			_lastGameHour = current;
-			return false;
-		}
-		const bool jumped = ts::IsGameHourJump(_lastGameHour, current);
-		_lastGameHour = current;
-		return jumped;
 	}
 
 	void TerrainShadows::ReleaseLiveResources(ID3D11DeviceContext* a_context)
@@ -1226,8 +1192,6 @@ namespace cs::features
 			return;
 		_prepassRuns.fetch_add(1, std::memory_order_relaxed);
 
-		if (PollGameHourJump())
-			cs::engine::RequestTimeJumpTransition();
 		const auto requestedRefresh = cs::engine::GetCompletedCelestialTransitionGeneration();
 		const bool timeJump = requestedRefresh != _handledRefreshGeneration;
 		EnsureLiveResources(context);

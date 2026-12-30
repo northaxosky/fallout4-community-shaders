@@ -27,6 +27,7 @@
 - CS Editor: weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering and Wetness Effects. IBL's saved weather profiles keep working.
 - CS Editor: weather changes ease in and out, and Weather Transition Length makes them up to 10 times shorter or longer.
 - CS Editor: the sky, sun and shadows follow the Game Time slider while you drag it.
+- Terrain Shadows and Sky Sync: shadows move at once after a console or script time change of more than a game minute and after fast travel, as in Skyrim CS. Terrain shadows took a few seconds to catch up after changes of up to 15 game minutes.
 - Sky Sync: Override Sky North turns the sky, the sun's path and its shadows to a heading you choose.
 - IBL: weather profiles can also set DALC Mode, both distance fallback options and Preserve Fog Luminance.
 - Menu: Advanced > Shader Cache switches playing while shaders compile and sets the cache size limit.

@@ -20,6 +20,7 @@
 #include "Settings/PresetManager.h"
 #include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
+#include "World/CelestialTransition.h"
 #include "World/SceneResolver.h"
 
 namespace
@@ -117,6 +118,8 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::engine::InstallFrameBuffer();
 	if (!cs::render::RegisterCameraCutWatch())
 		L->error("Camera cut watch registration failed");
+	if (!cs::engine::RegisterGameHourWatch())
+		L->error("Game hour watch registration failed");
 	cs::telemetry::Install();
 	if (!cs::render::profiling::InstallDeferredCompositePass())
 		L->error("DeferredComposite profiler pass registration failed");

@@ -1,8 +1,11 @@
 #include "World/CelestialTransition.h"
 
 #include "Log.h"
+#include "Render/FrameBoundary.h"
+#include "World/GameTime.h"
 
 #include "RE/B/BGSActorCellEvent.h"
+#include "RE/B/BSTimer.h"
 #include "RE/P/PlayerCharacter.h"
 #include "RE/T/TESForm.h"
 #include "RE/T/TESLoadGameEvent.h"
@@ -12,6 +15,8 @@
 
 #include <atomic>
 #include <mutex>
+#include <optional>
+#include <utility>
 
 namespace cs::engine
 {
@@ -36,6 +41,24 @@ namespace cs::engine
 				a_request.exchange(false, std::memory_order_acq_rel)) {
 				MarkComplete();
 			}
+		}
+
+		// Main thread only.
+		std::optional<float> lastGameHour;
+
+		void PollGameHour()
+		{
+			const auto hour = GetGameHour();
+			const auto previous = std::exchange(lastGameHour, hour);
+			if (!hour || !previous)
+				return;
+			// A backward step past the midnight wrap reads as nearly a day.
+			const float advance = *hour < *previous ? *hour - *previous + 24.0f : *hour - *previous;
+			// Calendar::Update moves the clock by the same delta.
+			const float clockHours = RE::BSTimer::GetSingleton()->delta * GetTimeScale().value_or(kVanillaTimeScale) / 3600.0f;
+			constexpr float kOneGameMinute = 1.0f / 60.0f;
+			if (advance > clockHours + kOneGameMinute)
+				RequestTimeJumpTransition();
 		}
 
 		template <class Event>
@@ -113,6 +136,11 @@ namespace cs::engine
 	std::uint32_t GetCompletedCelestialTransitionGeneration()
 	{
 		return completedGeneration.load(std::memory_order_acquire);
+	}
+
+	bool RegisterGameHourWatch()
+	{
+		return render::RegisterPreSwap(&PollGameHour);
 	}
 
 	void RegisterCelestialTransitionSources()
