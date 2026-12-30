@@ -55,6 +55,8 @@ function main(target)
             "features/Hair Specular/Shaders/Hair/TangentShift.dds",
             "features/IBL/Shaders/IBL/DiffuseIBLCS.hlsl",
             "features/IBL/Shaders/IBL/IBL.hlsli",
+            "features/Skin/Shaders/Skin/SkinShading.hlsli",
+            "features/Skin/Shaders/Skin/skin_detail_n.dds",
             "features/Skylighting/Shaders/Skylighting/Skylighting.hlsli",
             "features/Skylighting/Shaders/Skylighting/UpdateProbesCS.hlsl",
             "features/Screen Space GI/Shaders/ScreenSpaceGI",

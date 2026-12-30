@@ -10,6 +10,7 @@
 #include "Render/Raytracing/ClientSettingsUI.h"
 #include "Render/RenderHooks.h"
 #include "Render/ScopedContextState.h"
+#include "Skin.h"
 #include "Utils/CSUtil.h"
 
 namespace cs::features
@@ -154,6 +155,8 @@ namespace cs::features
 		// CERT: roughness = 1 - saturate(glossiness * 0.01), albedo = saturate(albedo * baseColorMult).
 		if (const auto* hair = HairSpecular::GetSingleton(); hair->IsActive() && hair->IsEnabled())
 			data.hairSpecular = std::bit_cast<cert::FeatureData::HairSpecularSettings>(hair->GetSharedSettings());
+		if (const auto* skin = Skin::GetSingleton(); skin->IsActive() && skin->IsEnabled())
+			data.skin = std::bit_cast<cert::FeatureData::SkinData>(skin->GetSharedSettings());
 		return data;
 	}
 

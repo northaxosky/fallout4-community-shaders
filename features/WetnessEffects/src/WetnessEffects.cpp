@@ -95,7 +95,7 @@ namespace cs::features
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [](cs::engine::ShaderReplacementRegistration& a_registration) {
 				using Target = cs::engine::ShaderInjectionTarget;
-				// MRT2 alpha holds the rain scale, or the film of hair.
+				// MRT2 alpha holds the rain scale, or the film of hair and skin.
 				if (a_registration.targetId == Target::kBsdfLight || a_registration.targetId == Target::kDfTiledLighting)
 					a_registration.bind = &cs::engine::BindGBufferEnvironmentView;
 				else if (a_registration.targetId == Target::kBsdfComposite)

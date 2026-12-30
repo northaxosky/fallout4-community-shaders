@@ -22,6 +22,7 @@
 #include <format>
 #include <span>
 
+#include "RE/A/Actor.h"
 #include "RE/B/BSDFPrePassShader.h"
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSLightingShaderMaterialBase.h"
@@ -30,6 +31,7 @@
 #include "RE/B/BSShaderProperty.h"
 #include "RE/N/NiRTTI.h"
 #include "RE/N/NiTexture.h"
+#include "RE/T/TESObjectREFR.h"
 
 namespace cs::engine
 {
@@ -43,6 +45,17 @@ namespace cs::engine
 			                                                                     netimmerse_cast<RE::BSLightingShaderProperty*>(property);
 		}
 		return *_lightingProperty;
+	}
+
+	const RE::TESRace* PrepassDrawContext::Race() noexcept
+	{
+		if (!_race) {
+			// FO4: the actor is the geometry's scene-graph owner; there is no user data.
+			const auto* reference = RE::TESObjectREFR::FindReferenceFor3D(pass->geometry);
+			const auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
+			_race = actor ? actor->race : nullptr;
+		}
+		return *_race;
 	}
 
 	namespace

@@ -575,7 +575,7 @@ PS_OUTPUT main(PS_INPUT input)
 	FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample, normalView, posView);
 
 	float roughness01 = 1.0 - matSample.x;
-	FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView);
+	FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 	FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 	FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 	FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
@@ -1682,7 +1682,7 @@ float2 goboUV = float2(omniUV.x,
 		float3 viewDirNeg = -posView * posViewLen;
 
 		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
-		FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView);
+		FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
 		FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
@@ -2381,7 +2381,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float3 viewDirNeg = -posView * posViewLen;
 
 		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
-		FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView);
+		FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
 		FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
@@ -3531,7 +3531,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 viewDirNeg = -posView * posViewLen;
 
 			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
-			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView);
+			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
@@ -4125,7 +4125,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample, normalView, posView);
-			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView);
+			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 			FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 			FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 			FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
@@ -4340,7 +4340,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			output.diffuse *= attenuation;
 			output.diffuse /= 3.0;
 			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation, FO4_PASS_FACE_SHADOW, 1.0, FO4_PASS_SPECULAR);
-			FO4_LIT_OUTPUT(lit, output, FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation, cookieRGB * attenuation, 1.0, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
+			FO4_LIT_OUTPUT(lit, output, FO4_LIT_FACE_SHADOWED(FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation), cookieRGB * attenuation, 1.0, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
 			return output;
 		}
 
@@ -4901,19 +4901,19 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	ifdef AMBIENT
 
 			float3 material = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy).xyw;
-			FO4_LIT_HAIR_DECODE(litHair, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy));
 			float2 normalEnc = FO4GBuffer::UnpackSphereMapXY(g_tGbufferNormal.Sample(g_sGbufferNormal, uv4.xy).xy);
 
 			float encSq = dot(normalEnc, normalEnc);
 			float3 normal;
 			normal.xy = normalEnc * sqrt(1.0 - encSq * 0.25);
 			normal.z = -(1.0 - encSq * 0.5);
+			FO4_LIT_DECODE(lit, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy), normal, posView);
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy), normal, posView);
 			FO4_TRUE_PBR_OVERRIDE(pbr, material.y, 0.0);
 
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normal);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normal), normal, posView);
-			FO4_LIT_FILM_DECODE(litFilm, input.position.xy, material.z, normal);
+			FO4_LIT_NO_AMBIENT_SPECULAR(lit, material.y);
 			FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normal, posView);
 			FO4_LIT_AMBIENT(lit, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
 
@@ -5289,7 +5289,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
-			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView);
+			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 			FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 			FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 			FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
@@ -5869,14 +5869,14 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float3 normalView = float3(
 				encodedNormal * sqrt(1.0 - encodedLengthSquared * 0.25),
 				-(1.0 - encodedLengthSquared * 0.5));
-			FO4_LIT_HAIR_DECODE(litHair, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv));
 			float3 viewDirection = normalize(-positionView);
+			FO4_LIT_DECODE(lit, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv), normalView, positionView);
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv), normalView, positionView);
 			FO4_TRUE_PBR_OVERRIDE(pbr, material.y, 0.0);
 
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, positionView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
-			FO4_LIT_FILM_DECODE(litFilm, input.position.xy, material.z, normalView);
+			FO4_LIT_NO_AMBIENT_SPECULAR(lit, material.y);
 			FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, positionView);
 			FO4_LIT_AMBIENT(lit, ambientDiffuse, input.position.xy, positionView, EvaluateAmbientGradient);
 			float ndotv = dot(normalView, viewDirection);

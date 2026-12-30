@@ -33,7 +33,9 @@ namespace PrepassLaneFlag
 		ExtendedMaterials = 4,
 		HumanSkin = 8,
 		// Set by the lane: the draw's blend writes its class into MRT3 alpha.
-		BlendedClass = 16;
+		BlendedClass = 16,
+		// A face whose race has a body the game does not mark as skin.
+		FaceOnlySkin = 32;
 }
 
 // Landscape lane, SpecularParam2.zw: 16 bits per layer, layer 2i low in .z.

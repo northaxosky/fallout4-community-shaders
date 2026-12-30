@@ -125,8 +125,18 @@
 #		define DISMEMBERMENT_MEATCUFF 0
 #	endif
 
+// Blended draws keep the class beneath, so only opaque skin takes the model.
+#	if defined(CS_SKIN) && (FACE || SKIN_TINT) && !BLEND && !DISMEMBERMENT_MEATCUFF
+#		define FO4_SKIN
+#		if FACE
+#			define FO4_SKIN_FACE true
+#		else
+#			define FO4_SKIN_FACE false
+#		endif
+#	endif
+
 // FO4: upstream's mesh exclusions; LOD terrain is LODLANDSCAPE.
-#	if defined(WETNESS_EFFECTS) && !EYE && !TREE_ANIM && !(LOD_LANDSCAPE && !BONE_TINTING) && !PIPBOY_SCREEN && !MENU_SCREEN
+#	if defined(WETNESS_EFFECTS) && (!EYE || defined(FO4_SKIN)) && !TREE_ANIM && !(LOD_LANDSCAPE && !BONE_TINTING) && !PIPBOY_SCREEN && !MENU_SCREEN
 #		define FO4_WETNESS
 // FO4: meat-cuff pixel cells may omit the skinned bit their vertex cell has.
 #		if SKINNED || DISMEMBERMENT_MEATCUFF
@@ -201,6 +211,9 @@
 // A PBR pixel rewrites every output, so it skips the vanilla film.
 #	if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
 #		define FO4_VANILLA_FILM [branch] if (!pbrPixel)
+// Skin stores its film for the light passes.
+#	elif defined(FO4_SKIN)
+#		define FO4_VANILLA_FILM [branch] if (!FO4Skin::Enabled())
 #	else
 #		define FO4_VANILLA_FILM
 #	endif
@@ -216,6 +229,9 @@
 #		include "FO4/LandscapeSeams.hlsli"
 #	endif
 #	include "FO4/HairSpecularConsumer.hlsli"
+#	if defined(FO4_SKIN)
+#		include "FO4/Skin/Prepass.hlsli"
+#	endif
 #	include "FO4/PrepassLane.h"
 #	if defined(FO4_TRUE_PBR)
 #		include "FO4/TruePBR/Debug.hlsli"
@@ -1523,6 +1539,9 @@ struct PS_OUTPUT
 		albedoSample.xyz = lerp(
 			albedoSample.xyz, skinResult, TintColor.w);
 #	endif
+#	if defined(FO4_SKIN)
+		albedoSample.xyz = FO4Skin::BaseColor(albedoSample.xyz);
+#	endif
 #	if EYE && COMBINED
 		float4 eyeParams =
 			g_bEyeInstances[input.instanceIndex].alphaRefAndFlags;
@@ -1608,6 +1627,9 @@ struct PS_OUTPUT
 			nts = float3(nts_xy, nts_z) * (pbrFlip ? -1.0 : 1.0);
 #		endif
 #	endif
+#	if defined(FO4_SKIN) && !MODELSPACENORMALS
+		FO4Skin::ApplyDetail(nts, uv, FO4_SKIN_FACE, g_sNormalMap);
+#	endif
 #	if DISMEMBERMENT_MEATCUFF
 		float axisX;
 		float axisY;
@@ -1671,6 +1693,23 @@ struct PS_OUTPUT
 	float axisY = dot(bNorm, nts);
 	float axisZ = dot(nGeom, nts);
 #	endif
+#	if defined(FO4_SKIN) || defined(FO4_WETNESS)
+	// FO4: tessellated rows hold the view-projection basis, others the view's.
+#		if TESSELLATE_DISP_HEIGHT
+		float3x3 worldToShading = (float3x3)WorldToClip;
+		float3x3 shadingToWorld = FO4Wetness::InverseBasis(worldToShading);
+#		else
+		float3x3 worldToShading = (float3x3)WorldToView;
+		float3x3 shadingToWorld = (float3x3)ViewToWorld;
+#		endif
+#	endif
+#	if defined(FO4_SKIN) && MODELSPACENORMALS
+		float3 skinNormal = float3(axisX, axisY, axisZ);
+		FO4Skin::ApplyDetail(skinNormal, worldToShading, shadingToWorld, input.curr_pos_u.xyz, uv, FO4_SKIN_FACE, g_sNormalMap);
+		axisX = skinNormal.x;
+		axisY = skinNormal.y;
+		axisZ = skinNormal.z;
+#	endif
 // The cut normal is oriented by a constant cap frame, not the interpolated one.
 #	if EYE && DISMEMBERMENT
 		if (dismembered) {
@@ -1703,17 +1742,13 @@ struct PS_OUTPUT
 		}
 #	endif
 #	if defined(FO4_WETNESS)
-	// FO4: tessellated rows hold the view-projection basis, others the view's.
-#		if TESSELLATE_DISP_HEIGHT
-		float3x3 worldToWet = (float3x3)WorldToClip;
-		float3x3 wetToWorld = FO4Wetness::InverseBasis(worldToWet);
-#		else
-		float3x3 worldToWet = (float3x3)WorldToView;
-		float3x3 wetToWorld = (float3x3)ViewToWorld;
-#		endif
 		FO4Wetness::Inputs wetInputs;
 		// FO4: menu item previews run this shader with their own camera.
 		wetInputs.inWorld = all(WorldToClip[3].xyz == FrameBuffer::CameraViewProj[3].xyz);
+#		if EYE
+		// Faces and stumps set EYE; they take a film only for the skin lobes.
+		wetInputs.inWorld = wetInputs.inWorld && FO4Skin::Enabled();
+#		endif
 		wetInputs.wetness = WorldWetnessAndRainTransition.x;
 #		if TESSELLATE_DISP_HEIGHT && !PREPASS_MOTION_VECTOR
 		wetInputs.worldPosition = FO4Forward::WorldPosition(input.position.xyz);
@@ -1721,12 +1756,12 @@ struct PS_OUTPUT
 		wetInputs.worldPosition = input.curr_pos_u.xyz;
 #		endif
 		wetInputs.viewDepth = input.position.w;
-		wetInputs.shadingNormal = normalize(mul(wetToWorld, float3(axisX, axisY, axisZ)));
+		wetInputs.shadingNormal = normalize(mul(shadingToWorld, float3(axisX, axisY, axisZ)));
 #		if MODELSPACENORMALS
 		wetInputs.vertexNormal = wetInputs.shadingNormal;
 #		else
 		// Basis column 2 is the geometric normal; back faces flip it as nts.z.
-		float3 wetVertexNormal = normalize(mul(wetToWorld, float3(input.tangent.z, input.bitangent.z, input.normal.z)));
+		float3 wetVertexNormal = normalize(mul(shadingToWorld, float3(input.tangent.z, input.bitangent.z, input.normal.z)));
 		wetInputs.vertexNormal = input.isFrontFace != 0 ? wetVertexNormal : -wetVertexNormal;
 #		endif
 		wetInputs.firstPerson = FO4Depth::IsFirstPerson(input.position.z);
@@ -1745,6 +1780,10 @@ struct PS_OUTPUT
 		wetInputs.hair = HAIR && !BLEND;
 #		endif
 		wetInputs.skin = FO4_WETNESS_SKIN || wetInputs.hair;
+#		if defined(FO4_SKIN) && FACE
+		// Super mutant and synth bodies take the cloth film, so the face follows.
+		wetInputs.skin = (PrepassFeatureLane.x & PrepassLaneFlag::FaceOnlySkin) == 0;
+#		endif
 		wetInputs.puddles = FO4_WETNESS_PUDDLES && !wetInputs.firstPerson;
 		wetInputs.rainFlow = FO4_WETNESS_RAIN_FLOW;
 #		if defined(EMAT)
@@ -1755,6 +1794,10 @@ struct PS_OUTPUT
 		wetInputs.surfaceHeight = float2(0.5, 0.0);
 #		endif
 		FO4Wetness::Surface wet = FO4Wetness::Resolve(wetInputs);
+#		if defined(FO4_SKIN)
+		[branch] if (FO4Skin::Enabled())
+			FO4Wetness::StoreFilm(wet, wetInputs.shadingNormal, SharedData::skinData.physicalParams.w);
+#		endif
 #	else
 	FO4Wetness::Surface wet = FO4Wetness::Native(WorldWetnessAndRainTransition.x);
 #	endif
@@ -1864,10 +1907,10 @@ struct PS_OUTPUT
 #			endif
 		// PBR hair stores its strand direction here, which takes no ripples.
 		[branch] if (pbrPixel)
-			nWorldFromTBN = wet.water && !pbrHair && !pbrFilm ? FO4Wetness::FilmNormal(wet, worldToWet) : nWorldFromTBN;
+			nWorldFromTBN = wet.water && !pbrHair && !pbrFilm ? FO4Wetness::FilmNormal(wet, worldToShading) : nWorldFromTBN;
 		else
 #		endif
-			FO4Wetness::ApplyFilmNormal(wet, worldToWet, nWorldFromTBN);
+			FO4Wetness::ApplyFilmNormal(wet, worldToShading, nWorldFromTBN);
 #	endif
 #	if BLEND
 		output.normalOct.z = -nWorldFromTBN.z;

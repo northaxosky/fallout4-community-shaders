@@ -8,13 +8,13 @@
 // The water film the prepass keeps apart from the surface below it.
 namespace FO4StoredFilm
 {
-	// FO4: MRT3 holds hair's strand, so MRT2.w carries its film gloss.
+	// FO4: MRT3 holds the surface below, so MRT2.w carries the film gloss.
 	FO4WaterFilm::Film Load(float2 a_pixelPosition, float a_class, float3 a_normal)
 	{
 		FO4WaterFilm::Film film;
 		film.normal = a_normal;
 		film.gloss = 0.0;
-		[branch] if (SharedData::wetnessEffectsSettings.EnableWetnessEffects && FO4GBufferViews::IsHair(a_class))
+		[branch] if (SharedData::wetnessEffectsSettings.EnableWetnessEffects && FO4GBufferViews::HoldsFilm(a_class))
 			film.gloss = FO4GBufferViews::Environment.Load(int3(int2(a_pixelPosition), 0)).w;
 		return film;
 	}

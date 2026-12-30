@@ -183,7 +183,8 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	float4 material = ShaderFixes::VanillaMaterial(materialStored);
 	FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material, normalView, positionView);
 	FO4_TRUE_PBR_OVERRIDE(pbr, material.yz, 0.0);
-	FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView);
+	FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView, positionView);
+	FO4_LIT_NO_AMBIENT_SPECULAR(lit, material.y);
 
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
@@ -254,7 +255,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 		float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 		float4 material = ShaderFixes::VanillaMaterial(materialStored);
 		FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material, normalView, positionView);
-		FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView);
+		FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView, positionView);
 #	endif
 
 		float roughness = 1.0 - material.x;

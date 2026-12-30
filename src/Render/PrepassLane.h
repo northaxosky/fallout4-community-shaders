@@ -16,6 +16,7 @@ namespace RE
 	class BGSTextureSet;
 	class BSLightingShaderProperty;
 	class BSRenderPass;
+	class TESRace;
 	class NiTexture;
 	template <class>
 	class NiPointer;
@@ -46,7 +47,8 @@ namespace cs::engine
 		kObjectLOD = PrepassLaneFlag::ObjectLOD,
 		kTerrainVariation = PrepassLaneFlag::TerrainVariation,
 		kExtendedMaterials = PrepassLaneFlag::ExtendedMaterials,
-		kHumanSkin = PrepassLaneFlag::HumanSkin
+		kHumanSkin = PrepassLaneFlag::HumanSkin,
+		kFaceOnlySkin = PrepassLaneFlag::FaceOnlySkin
 	};
 
 	struct PrepassLanePayload
@@ -76,6 +78,9 @@ namespace cs::engine
 
 		[[nodiscard]] RE::BSLightingShaderProperty* LightingProperty() noexcept;
 
+		// The race of the actor that owns the geometry, or null.
+		[[nodiscard]] const RE::TESRace* Race() noexcept;
+
 		// World and Interface3D prepasses replay the baked draws.
 		[[nodiscard]] bool HasExtraTargets() const noexcept;
 
@@ -85,6 +90,7 @@ namespace cs::engine
 	private:
 		std::optional<bool> _inObjectLOD;
 		std::optional<RE::BSLightingShaderProperty*> _lightingProperty;
+		std::optional<const RE::TESRace*> _race;
 	};
 
 	enum class PrepassRecordTexture : std::size_t

@@ -3,7 +3,6 @@
 #include "Render/SubstrateSlots.h"
 
 #include <DearModdingUI/Client.h>
-#include <DirectXTex.h>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -28,6 +27,7 @@
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
+#include "Utils/DDSTexture.h"
 
 namespace cs::features
 {
@@ -139,12 +139,7 @@ namespace cs::features
 			_consumerData.reset();
 			_constants->SetName("SSGI/Constants.Buffer");
 			_consumer->SetName("SSGI/Consumer.Buffer");
-			DirectX::ScratchImage image;
-			DX::ThrowIfFailed(DirectX::LoadFromDDSFile(L"Data\\Shaders\\ScreenSpaceGI\\fast_2uges.dds",
-				DirectX::DDS_FLAGS_NONE, nullptr, image));
-			DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(),
-				image.GetImageCount(), image.GetMetadata(), _noise.put()));
-			cs::render::annotation::SetName(_noise.get(), "SSGI/Noise.SRV");
+			_noise = cs::util::LoadDDSTexture(a_device, L"Data\\Shaders\\ScreenSpaceGI\\fast_2uges.dds", "SSGI/Noise.SRV");
 			_failed = !CompileShaders() || !_prepare;
 		} catch (const std::exception& e) {
 			_failed = true;

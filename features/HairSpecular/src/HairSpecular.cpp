@@ -2,19 +2,18 @@
 #include "Render/SharedDataLayout.h"
 
 #include <DearModdingUI/Client.h>
-#include <DirectXTex.h>
 
 #include <exception>
 
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
-#include "Render/Annotation.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/GBufferViews.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/DDSTexture.h"
 
 namespace cs::features
 {
@@ -45,11 +44,7 @@ namespace cs::features
 	void HairSpecular::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
 		try {
-			DirectX::ScratchImage image;
-			DX::ThrowIfFailed(DirectX::LoadFromDDSFile(kTangentShiftPath, DirectX::DDS_FLAGS_NONE, nullptr, image));
-			DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(), image.GetImageCount(),
-				image.GetMetadata(), _tangentShift.put()));
-			cs::render::annotation::SetName(_tangentShift.get(), "HairSpecular/TangentShift.SRV");
+			_tangentShift = cs::util::LoadDDSTexture(a_device, kTangentShiftPath, "HairSpecular/TangentShift.SRV");
 		} catch (const std::exception& e) {
 			_tangentShift = nullptr;
 			Log()->error("Hair tangent shift texture unavailable: {}", e.what());

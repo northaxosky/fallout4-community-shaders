@@ -156,12 +156,12 @@ namespace FO4Wetness
 	}
 #endif
 
-	// Hair keeps its film in MRT2.w, which replaces the native rain response.
+	// Hair and skin keep a film in MRT2.w in place of the native rain response.
 	float RainTransition(float rain, float2 uv, float materialClass)
 	{
 #ifdef WETNESS_EFFECTS
 		[branch] if (!Enabled()) return rain;
-		[branch] if (FO4GBufferViews::IsHair(materialClass)) return 0.0;
+		[branch] if (FO4GBufferViews::HoldsFilm(materialClass)) return 0.0;
 		return rain * saturate(FO4GBufferViews::Environment.Load(int3(FO4GBufferViews::Texel(uv), 0)).w);
 #else
 		return rain;
@@ -172,7 +172,7 @@ namespace FO4Wetness
 	float RainTransition(float rain, float4 environment, float materialClass)
 	{
 #ifdef WETNESS_EFFECTS
-		return Enabled() ? rain * (FO4GBufferViews::IsHair(materialClass) ? 0.0 : saturate(environment.w)) : rain;
+		return Enabled() ? rain * (FO4GBufferViews::HoldsFilm(materialClass) ? 0.0 : saturate(environment.w)) : rain;
 #else
 		return rain;
 #endif
@@ -270,6 +270,12 @@ namespace FO4Wetness
 		return ResolveDecal(strength, liquid, surface, alpha, NdotV, pixel);
 	}
 
+	float3x3 InverseBasis(float3x3 m)
+	{
+		float3x3 adjugate = transpose(float3x3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])));
+		return adjugate / dot(m[0], cross(m[1], m[2]));
+	}
+
 #ifdef FO4_WETNESS
 	struct Inputs
 	{
@@ -294,12 +300,6 @@ namespace FO4Wetness
 	float SkinWetnessAdd()
 	{
 		return 0.0;
-	}
-
-	float3x3 InverseBasis(float3x3 m)
-	{
-		float3x3 adjugate = transpose(float3x3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])));
-		return adjugate / dot(m[0], cross(m[1], m[2]));
 	}
 
 	// Upstream Lighting.hlsl EvaluateWallRain, with the occlusion already known.
@@ -371,6 +371,15 @@ namespace FO4Wetness
 		[branch] if (!surface.water) return;
 		float3 film = FilmNormal(surface, worldToBasis);
 		normal = normalize(float3(film.xy, min(film.z, 0.0)));
+	}
+
+	// For skin, whose light passes shade the film; response scales its water.
+	void StoreFilm(inout Surface surface, float3 shadingNormal, float response)
+	{
+		surface.lightScale = surface.filmGloss * response;
+		[branch] if (!surface.water) return;
+		surface.albedo *= response;
+		surface.filmNormal = normalize(lerp(shadingNormal, surface.filmNormal, response));
 	}
 
 	void ApplyFilm(inout Surface surface, inout float strength, inout float gloss, inout float specular)

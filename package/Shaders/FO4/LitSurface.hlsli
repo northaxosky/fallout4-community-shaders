@@ -1,8 +1,7 @@
 #ifndef FO4_LIT_SURFACE_HLSLI
 #define FO4_LIT_SURFACE_HLSLI
 
-// Surfaces whose light replaces or covers the native lobes. A call site names
-// one surface; each layer below adds its part, or nothing without its feature.
+// Each layer adds its part to the one surface a call site names.
 #include "FO4/GBufferViews.hlsli"
 #include "FO4/LightPassTerms.hlsli"
 
@@ -65,6 +64,38 @@
 #	define FO4_LIT_CHARACTER_LIGHT(pixelPosition, color)
 #endif
 
+// Skin: its lobes replace the native ones, back light and edge terms included.
+#ifdef CS_SKIN
+#	include "FO4/Skin/Lighting.hlsli"
+#	define FO4_LIT_SKIN_DECODE(skin, material, normalView, viewPosition) \
+		const FO4Skin::Surface skin = FO4Skin::Decode(material, normalView, normalize(-(viewPosition)))
+#	define FO4_LIT_SKIN_AMBIENT(skin, ambient, viewPosition) \
+		[branch] if (skin.active) ambient *= FO4Skin::AmbientThroughput(skin, normalize(-(viewPosition)))
+#	define FO4_LIT_SKIN_LIGHT(skin, diffuse, specular, viewPosition, lightDirection, lightColor, hasSpecular) \
+		[branch] if (skin.active) FO4Skin::Direct(skin, normalize(-(viewPosition)), lightDirection, lightColor, hasSpecular, 0.0, diffuse, specular)
+#	define FO4_LIT_SKIN_OUTPUT(skin, output, viewPosition, lightDirection, shadowedLight, hasSpecular)                                                                                \
+		[branch] if (skin.active)                                                                                                                                                      \
+		{                                                                                                                                                                              \
+			FO4Skin::Direct(skin, normalize(-(viewPosition)), lightDirection, (shadowedLight) * FO4_SUN_CAUSTICS, hasSpecular, FO4_LIT_DISK, output.diffuse.xyz, output.specular.xyz); \
+			output.diffuse.xyz = (output.diffuse.xyz + FO4_PASS_AMBIENT) / 3.0;                                                                                                        \
+		}
+#	define FO4_LIT_SKIN_NO_NATIVE_REFLECTION(materialClass, reflectionScale) \
+		[branch] if (FO4GBufferViews::UsesSkinModel(materialClass)) reflectionScale = 0.0
+// The native ambient highlight; its reflection replaces it.
+#	define FO4_LIT_SKIN_NO_AMBIENT_SPECULAR(skin, intensity) \
+		[branch] if (skin.active) intensity = 0.0
+// Skin receives local contact shadows; hair does not.
+#	define FO4_LIT_FACE_SHADOWED(light) ((light) * FO4_PASS_FACE_SHADOW)
+#else
+#	define FO4_LIT_SKIN_DECODE(skin, material, normalView, viewPosition)
+#	define FO4_LIT_SKIN_AMBIENT(skin, ambient, viewPosition)
+#	define FO4_LIT_SKIN_LIGHT(skin, diffuse, specular, viewPosition, lightDirection, lightColor, hasSpecular)
+#	define FO4_LIT_SKIN_OUTPUT(skin, output, viewPosition, lightDirection, shadowedLight, hasSpecular)
+#	define FO4_LIT_SKIN_NO_NATIVE_REFLECTION(materialClass, reflectionScale)
+#	define FO4_LIT_SKIN_NO_AMBIENT_SPECULAR(skin, intensity)
+#	define FO4_LIT_FACE_SHADOWED(light) light
+#endif
+
 // Water film: covers the lobes below it, so it comes last.
 #ifdef WETNESS_EFFECTS
 #	include "FO4/StoredFilm.hlsli"
@@ -90,24 +121,32 @@
 #endif
 
 // The call sites. material is MRT3 as stored.
-#define FO4_LIT_DECODE(lit, pixelPosition, material, normalView) \
-	FO4_LIT_HAIR_DECODE(lit##Hair, pixelPosition, material);     \
+#define FO4_LIT_DECODE(lit, pixelPosition, material, normalView, viewPosition) \
+	FO4_LIT_HAIR_DECODE(lit##Hair, pixelPosition, material);                   \
+	FO4_LIT_SKIN_DECODE(lit##Skin, material, normalView, viewPosition);        \
 	FO4_LIT_FILM_DECODE(lit##Film, pixelPosition, material.w, normalView)
 #define FO4_LIT_AMBIENT(lit, ambient, pixelPosition, viewPosition, gradient)         \
 	FO4_LIT_HAIR_AMBIENT(lit##Hair, ambient, pixelPosition, viewPosition, gradient); \
+	FO4_LIT_SKIN_AMBIENT(lit##Skin, ambient, viewPosition);                          \
 	FO4_LIT_FILM_AMBIENT(lit##Film, ambient, viewPosition)
+// intensity scales the native ambient specular.
+#define FO4_LIT_NO_AMBIENT_SPECULAR(lit, intensity) \
+	FO4_LIT_SKIN_NO_AMBIENT_SPECULAR(lit##Skin, intensity)
 // A local light's lobes, before its native attenuation and cookie.
-#define FO4_LIT_LIGHT(lit, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)         \
-	FO4_LIT_HAIR_LIGHT(lit##Hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular); \
-	FO4_LIT_FILM_LIGHT(lit##Film, FO4_LIT_NATIVE_LOBES(lit##Hair), diffuse, specular, viewPosition, lightDirection, lightColor, hasSpecular)
+#define FO4_LIT_LIGHT(lit, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular)                 \
+	FO4_LIT_HAIR_LIGHT(lit##Hair, diffuse, specular, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular);         \
+	FO4_LIT_SKIN_LIGHT(lit##Skin, diffuse, specular, viewPosition, lightDirection, FO4_LIT_FACE_SHADOWED(lightColor), hasSpecular); \
+	FO4_LIT_FILM_LIGHT(lit##Film, FO4_LIT_NATIVE_LOBES(lit##Hair), diffuse, specular, viewPosition, lightDirection, FO4_LIT_FACE_SHADOWED(lightColor), hasSpecular)
 // Written last. shadowedLight holds every pass shadow; hair scales its own.
 #define FO4_LIT_OUTPUT(lit, output, shadowedLight, hairScale, hairShadow, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular) \
 	FO4_LIT_HAIR_OUTPUT(lit##Hair, output, hairScale, hairShadow, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular);        \
+	FO4_LIT_SKIN_OUTPUT(lit##Skin, output, viewPosition, lightDirection, shadowedLight, hasSpecular);                                           \
 	FO4_LIT_FILM_OUTPUT(lit##Film, FO4_LIT_NATIVE_LOBES(lit##Hair), output, viewPosition, lightDirection, shadowedLight, hasSpecular)
-#define FO4_LIT_NO_NATIVE_REFLECTION(materialClass, reflectionScale) \
-	FO4_LIT_HAIR_NO_NATIVE_REFLECTION(materialClass, reflectionScale)
+#define FO4_LIT_NO_NATIVE_REFLECTION(materialClass, reflectionScale)   \
+	FO4_LIT_HAIR_NO_NATIVE_REFLECTION(materialClass, reflectionScale); \
+	FO4_LIT_SKIN_NO_NATIVE_REFLECTION(materialClass, reflectionScale)
 // Adds to the base color, which Vanilla PBR's live reflection restarts from.
-#if defined(WETNESS_EFFECTS) && defined(DYNAMIC_CUBEMAPS)
+#if (defined(CS_SKIN) || defined(WETNESS_EFFECTS)) && defined(DYNAMIC_CUBEMAPS)
 #	define FO4_LIT_REFLECTS
 #	define FO4_LIT_REFLECTION(materialClass, color, pixelPosition, probeSampler) \
 		color += FO4Lit::Reflection(pixelPosition, materialClass, probeSampler)

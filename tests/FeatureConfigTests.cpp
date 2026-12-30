@@ -23,6 +23,7 @@
 #include "Settings/LiveSettings.h"
 #include "Settings/PresetFile.h"
 #include "Settings/SettingsRegistry.h"
+#include "SkinSettings.h"
 #include "SkySyncSettings.h"
 #include "SkylightingSettings.h"
 #include "SubsurfaceScatteringSettings.h"
@@ -57,6 +58,7 @@ namespace
 			std::pair{ "ScreenSpaceGI", MakeSchemaView(ssgi_settings::kSchema) },
 			std::pair{ "SubsurfaceScattering", MakeSchemaView(subsurface_scattering::kSchema) },
 			std::pair{ "HairSpecular", MakeSchemaView(hair_specular::kSchema) },
+			std::pair{ "Skin", MakeSchemaView(skin::kSchema) },
 			std::pair{ "Skylighting", MakeSchemaView(skylighting::kSchema) },
 			std::pair{ "LightLimitFix", MakeSchemaView(light_limit_fix::kSchema) },
 			std::pair{ "VanillaPBR", MakeSchemaView(vanilla_pbr::kSchema) },
