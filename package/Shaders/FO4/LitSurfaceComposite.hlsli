@@ -1,19 +1,19 @@
-#ifndef FO4_HAIR_FILM_COMPOSITE_HLSLI
-#define FO4_HAIR_FILM_COMPOSITE_HLSLI
+#ifndef FO4_LIT_SURFACE_COMPOSITE_HLSLI
+#define FO4_LIT_SURFACE_COMPOSITE_HLSLI
 
-#include "FO4/ForwardPosition.hlsli"
-#include "FO4/GBuffer.hlsli"
-#include "FO4/HairFilmConsumer.hlsli"
-#ifdef DYNAMIC_CUBEMAPS
+#include "FO4/LitSurface.hlsli"
+#ifdef FO4_LIT_REFLECTS
 #	include "FO4/EnvironmentReflection.hlsli"
+#	include "FO4/ForwardPosition.hlsli"
+#	include "FO4/GBuffer.hlsli"
 
-namespace FO4HairFilm
+namespace FO4Lit
 {
 	// Lighting.hlsl:4012-4017.
 	float3 Reflection(float2 a_pixelPosition, float a_class, SamplerState a_sampler)
 	{
 		const float3 normalView = FO4GBuffer::DecodeViewNormal(FO4GBufferViews::Normal.Load(int3(int2(a_pixelPosition), 0)).xy);
-		const FO4WaterFilm::Film film = Load(a_pixelPosition, a_class, normalView);
+		const FO4WaterFilm::Film film = FO4StoredFilm::Load(a_pixelPosition, a_class, normalView);
 		float3 radiance = 0.0;
 		[branch] if (film.gloss > 0.0)
 		{

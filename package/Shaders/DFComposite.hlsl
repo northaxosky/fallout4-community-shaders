@@ -14,8 +14,6 @@
 #	include "FO4/VanillaPBR.hlsli"
 #endif
 #include "FO4/Fog.hlsli"
-#include "FO4/HairFilmConsumer.hlsli"
-#include "FO4/HairSpecularConsumer.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 
 #ifdef DYNAMIC_CUBEMAPS
@@ -30,9 +28,7 @@
 #	endif
 #endif
 
-#ifdef WETNESS_EFFECTS
-#	include "FO4/HairFilmComposite.hlsli"
-#endif
+#include "FO4/LitSurfaceComposite.hlsli"
 
 #ifdef SUBSURFACE_SCATTERING
 #	include "FO4/SubsurfaceScattering/Consumer.hlsli"
@@ -416,7 +412,7 @@ PS_OUTPUT main(PS_INPUT input)
 	float matGlossOrSpec = matRaw.z;
 	float glossSquaredScaled = matGlossOrSpec * matGlossOrSpec * 50.0;
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
-	FO4_HAIR_NO_REFLECTION(shadingData.z, glossSquaredScaled);
+	FO4_LIT_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
 	bool hasIBL = (matSliceFloat > 0.5 / 255.0);
 	float3 iblColor = float3(0, 0, 0);
 	if (hasIBL) {
@@ -520,7 +516,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	else
 	ambientAccum = blurSourceCenter;
 #	endif
-	FO4_HAIR_FILM_REFLECTION(shadingData.z, ambientAccum, input.position.xy, g_sIBLProbeCube);
+	FO4_LIT_REFLECTION(shadingData.z, ambientAccum, input.position.xy, g_sIBLProbeCube);
 	float3 spec = iblLitBlend;
 	spec *= glossFactor;
 	spec *= glossSquaredScaled;
@@ -890,7 +886,7 @@ PS_OUTPUT main(PS_INPUT input)
 			min(1.0, 1.0 / rsqrt(saturate(shadingData.x - 0.3)));
 		float glossSquaredScaled = material.z * material.z * 50.0;
 		FO4_TRUE_PBR_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
-		FO4_HAIR_NO_REFLECTION(shadingData.z, glossSquaredScaled);
+		FO4_LIT_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
 #	if !defined(OG)
 		float2 litSceneUv = min(uv, SunColor_row3.xy);
 		float4 litScene = g_tLitScene.Sample(g_sLitScene, litSceneUv);
@@ -900,7 +896,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float litAlpha = min(litScene.w * SSLRParams1.z, 1.0);
 		float3 iblLitBlend = lerp(
 			iblColor, litScene.xyz * SSLRParams0.x, litAlpha);
-		FO4_HAIR_FILM_REFLECTION(shadingData.z, ambientAccum, input.position.xy, g_sIblProbeCube);
+		FO4_LIT_REFLECTION(shadingData.z, ambientAccum, input.position.xy, g_sIblProbeCube);
 #	if defined(OG)
 		// OG keeps the leading factors in one register, preserving operand order.
 		float3 modulated =
@@ -1094,8 +1090,8 @@ float3 composeAmbient(float2 coordinate, float3 directLighting, float glossFacto
 )
 {
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(materialClass, gloss);
-	FO4_HAIR_NO_REFLECTION(materialClass, gloss);
-	FO4_HAIR_FILM_REFLECTION(materialClass, centerColor, pixelPosition, environmentSampler);
+	FO4_LIT_NO_NATIVE_REFLECTION(materialClass, gloss);
+	FO4_LIT_REFLECTION(materialClass, centerColor, pixelPosition, environmentSampler);
 	float3 color = environment * glossFactor;
 	color *= gloss;
 	color = color * directLighting + centerColor;
@@ -1493,7 +1489,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 		k = k * s;
 		float g2 = (prm.y * prm.y) * 50.0;
 		FO4_TRUE_PBR_NO_NATIVE_REFLECTION(surf.z, g2);
-		FO4_HAIR_NO_REFLECTION(surf.z, g2);
+		FO4_LIT_NO_NATIVE_REFLECTION(surf.z, g2);
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
 		// FO4: the live reflection joins after the mask, with its own weight.
 		float3 liveReflection = VanillaPBR::LiveEnvironmentUsed ? cube * k * g2 : 0.0;
@@ -1502,7 +1498,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 			col = ((cube * k) * g2) * b3 + col;
 
 		FO4_TRUE_PBR_REFLECTION(surf.z, col, svpos.xy, SampCube);
-		FO4_HAIR_FILM_REFLECTION(surf.z, col, svpos.xy, SampCube);
+		FO4_LIT_REFLECTION(surf.z, col, svpos.xy, SampCube);
 #	if OUTPUTMASK
 #		if !defined(OG)
 		float mask = TexMask.Sample(SampMask, min(uv, SunColor_row3.xy)).x;
@@ -2537,7 +2533,7 @@ float4 main(PSInput input) : SV_Target0
 		gloss *= roughFactor;
 		float specularScale = material.y * material.y * 50.0;
 		FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, specularScale);
-		FO4_HAIR_NO_REFLECTION(typeData.z, specularScale);
+		FO4_LIT_NO_NATIVE_REFLECTION(typeData.z, specularScale);
 #	else
 	float gloss = typeData.y * 3.0;
 	float roughFactor = min(
@@ -2549,7 +2545,7 @@ float4 main(PSInput input) : SV_Target0
 	float specularScale = material.y * material.y * 50.0;
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, specularScale);
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, material.x);
-	FO4_HAIR_NO_REFLECTION(typeData.z, specularScale);
+	FO4_LIT_NO_NATIVE_REFLECTION(typeData.z, specularScale);
 	if (material.x > (0.5 / 255.0)) {
 		float2 encodedNormal =
 			FO4GBuffer::UnpackSphereMapXY(normalTexture.SampleLevel(normalSampler, uv, 0.0).xy);
@@ -2609,7 +2605,7 @@ float4 main(PSInput input) : SV_Target0
 			color = mad(reflectionColor * gloss * specularScale, diffuse, color);
 
 		FO4_TRUE_PBR_REFLECTION(typeData.z, color, input.position.xy, probeSampler);
-		FO4_HAIR_FILM_REFLECTION(typeData.z, color, input.position.xy, probeSampler);
+		FO4_LIT_REFLECTION(typeData.z, color, input.position.xy, probeSampler);
 #	if COMPOSITE_MODULATION
 #		if !defined(OG)
 		float2 modulationUV = min(uv, screenData[5].xy);

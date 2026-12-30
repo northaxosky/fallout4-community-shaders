@@ -18,8 +18,7 @@
 #	endif
 #	include "FO4/ShaderFixes.hlsli"
 #	include "FO4/SphereMapNormal.hlsli"
-#	include "FO4/HairFilmConsumer.hlsli"
-#	include "FO4/HairSpecularConsumer.hlsli"
+#	include "FO4/LitSurface.hlsli"
 #	include "FO4/LocalContactConsumer.hlsli"
 #	include "FO4/GrassLightingConsumer.hlsli"
 #	ifdef LIGHT_LIMIT_FIX
@@ -184,16 +183,14 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	float4 material = ShaderFixes::VanillaMaterial(materialStored);
 	FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material, normalView, positionView);
 	FO4_TRUE_PBR_OVERRIDE(pbr, material.yz, 0.0);
-	FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
-	FO4_HAIR_FILM_DECODE(hairFilm, float2(pixel), materialStored.w, normalView);
+	FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView);
 
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
 	FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, float2(pixel), positionView, normalView);
 	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
 	FO4_TRUE_PBR_AMBIENT(pbr, diffuseAccum, float2(pixel), normalView, positionView);
-	FO4_HAIR_AMBIENT(hair, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
-	FO4_HAIR_FILM_AMBIENT(hairFilm, diffuseAccum, positionView);
+	FO4_LIT_AMBIENT(lit, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
 
 	float normalDotView = dot(normalView, viewDirection);
 	float3 reflectionDirection =
@@ -257,8 +254,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 		float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 		float4 material = ShaderFixes::VanillaMaterial(materialStored);
 		FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material, normalView, positionView);
-		FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
-		FO4_HAIR_FILM_DECODE(hairFilm, float2(pixel), materialStored.w, normalView);
+		FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView);
 #	endif
 
 		float roughness = 1.0 - material.x;
@@ -539,8 +535,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 					FO4_LOCAL_CONTACT_FACE_SCALE(rim);
 					diffuse += light.Color * rim;
 				}
-				FO4_HAIR_LIGHT(hair, diffuse, specular, float2(pixel), positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
-				FO4_HAIR_FILM_LIGHT(hairFilm, FO4_HAIR_NATIVE_LOBES(hair), diffuse, specular, positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
+				FO4_LIT_LIGHT(lit, diffuse, specular, float2(pixel), positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
 			} else {
 				specular = 0.0;
 				FO4_GRASS_CLUMP_SCALE(clump, toLight * rsqrt(distanceSquared), diffuse);
