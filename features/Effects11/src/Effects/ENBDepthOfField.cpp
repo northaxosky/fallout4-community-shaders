@@ -29,12 +29,12 @@ void ENBDepthOfField::Execute()
 	// FO4: the chain's scene copy stands where Skyrim read kMAIN.
 	auto& textureMain = EffectManager::GetSingleton().textureOriginal;
 	if (!textureMain.texture || !textureMain.srv)
-		return;
+		return RejectPass();
 
 	auto* textureHDRTemp = textureManager.GetCommonTexture("TextureHDRTemp");
 	auto* textureHDRTemp2 = textureManager.GetCommonTexture("TextureHDRTemp2");
 	if (!textureHDRTemp || !textureHDRTemp2)
-		return;
+		return RejectPass();
 
 	// Only advance the history pair on frames that run DOF
 	const bool swap = swapHistory;
@@ -45,9 +45,10 @@ void ENBDepthOfField::Execute()
 	auto& textureFocusRead = effectTextureCache[swap ? "TextureFocusSwap" : "TextureFocus"];
 	auto& textureFocusWrite = effectTextureCache[swap ? "TextureFocus" : "TextureFocusSwap"];
 
-	if (!textureApertureRead.srv || !textureApertureRead.rtv || !textureApertureWrite.rtv || !textureReadFocus.rtv ||
-		!textureFocusRead.srv || !textureFocusRead.rtv || !textureFocusWrite.rtv)
-		return;
+	if (!textureApertureRead.srv || !textureApertureRead.rtv || !textureApertureWrite.rtv || !textureApertureWrite.srv ||
+		!textureReadFocus.rtv || !textureReadFocus.srv ||
+		!textureFocusRead.srv || !textureFocusRead.rtv || !textureFocusWrite.rtv || !textureFocusWrite.srv)
+		return RejectPass();
 
 	// The two helpers can be omitted independently
 	static constexpr float clearColor[4] = {};
@@ -77,7 +78,8 @@ void ENBDepthOfField::Execute()
 
 	if (executed && (inOutput || inTemp)) {
 		auto* result = inOutput ? textureHDRTemp : textureHDRTemp2;
-		EffectManager::GetSingleton().CopyToTarget(result->texture.get(), result->srv.get(), textureMain.texture.get(), textureMain.rtv.get());
+		if (!EffectManager::GetSingleton().CopyToTarget(result->texture.get(), result->srv.get(), textureMain.texture.get(), textureMain.rtv.get()))
+			return RejectPass();
 	}
 
 	swapHistory = !swapHistory;

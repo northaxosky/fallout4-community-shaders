@@ -13,7 +13,7 @@ void ENBEffectPrePass::Execute()
 	auto& textureOriginal = effectManager.textureOriginal;
 
 	if (!textureHDRTemp || !textureHDRTemp2 || !textureOriginal.texture || !textureOriginal.srv) {
-		return;
+		return RejectPass();
 	}
 
 	auto [executed, inOutput, inTemp] = ExecuteTechniqueSequence(GetSelectedTechnique(), textureOriginal.srv.get(), *textureHDRTemp, *textureHDRTemp2);
@@ -21,7 +21,8 @@ void ENBEffectPrePass::Execute()
 	// FO4: the result becomes the scene every later stage reads.
 	if (executed && (inOutput || inTemp)) {
 		auto* result = inOutput ? textureHDRTemp : textureHDRTemp2;
-		effectManager.CopyToTarget(result->texture.get(), result->srv.get(), textureOriginal.texture.get(), textureOriginal.rtv.get());
+		if (!effectManager.CopyToTarget(result->texture.get(), result->srv.get(), textureOriginal.texture.get(), textureOriginal.rtv.get()))
+			return RejectPass();
 	}
 }
 
