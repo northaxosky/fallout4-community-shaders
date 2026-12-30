@@ -466,7 +466,8 @@ namespace cs::features::post_processing
 				auto start = source;
 				for (auto it = transitioning.begin(); it != transitioning.end();) {
 					auto& t = it->second;
-					t.elapsed += std::max(dt, 0.f);
+					if (std::isfinite(dt) && dt > 0)
+						t.elapsed += dt;
 					if (t.elapsed >= t.seconds) {
 						it = transitioning.erase(it);
 						continue;

@@ -679,7 +679,8 @@ namespace cs::features
 				self->_grading->Bind(a_context, grade);
 				if (self->_effects) {
 					try {
-						if (self->_effects->Bind(a_context, grade))
+						const auto output = grade.camera && self->_camera ? render::GetRenderResolution().output : render::Extent{};
+						if (self->_effects->Bind(a_context, grade, output))
 							self->_focusFrame = render::GetFrameState().engineFrame;
 					} catch (const std::exception& e) {
 						self->Log()->error("Disabling custom bloom and exposure for this session. {}", e.what());
@@ -695,6 +696,16 @@ namespace cs::features
 					} catch (const std::exception& e) {
 						self->Log()->error("Disabling camera and border for this session. {}", e.what());
 						self->_camera.reset();
+						if (grade.camera && self->_effects) {
+							try {
+								self->_effects->RestoreTarget(a_context);
+							} catch (const std::exception& upload) {
+								self->Log()->error("Cannot restore native post processing constants. {}", upload.what());
+								self->_focusFrame = UINT64_MAX;
+								self->_effects.reset();
+								post_processing::SceneEffects::UseGameInputs(a_context);
+							}
+						}
 					}
 				}
 				post_processing::Camera::Bypass(a_context);

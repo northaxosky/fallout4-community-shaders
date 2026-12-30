@@ -13,6 +13,7 @@
 #include "FO4/PostProcessing/Grading.hlsli"
 #include "FO4/PostProcessing/LocalExposure.hlsli"
 #include "FO4/PostProcessing/Purkinje.hlsli"
+#include "FO4/PostProcessing/Radiance.hlsli"
 #include "FO4/PostProcessing/Vignette.hlsli"
 #include "PostProcessing/PhysicalLensImaging/mapping.hlsli"
 
@@ -42,6 +43,7 @@ cbuffer PostCompositeData : register(b3)
 	float PostStrength : packoffset(c3.x);
 	float PostImageSpace : packoffset(c3.y);
 	uint PostVignetteApplied : packoffset(c3.z);
+	uint PostExtent : packoffset(c3.w);
 };
 
 // Skyrim CS Composite resolves the half-resolution flare in five taps.
@@ -87,6 +89,7 @@ float PostExposure(float exposure, float3 params, out float meterTarget)
 
 float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 texCoord, float2 sceneUV, float exposure, float meterTarget, SamplerState linearClamp)
 {
+	scene = FiniteRadiance(scene);
 	// FO4 mixes the game and histogram exposures before resolving the local base.
 	float localExposure = 1.0;
 	[branch] if (InputWidth > 0)
@@ -111,7 +114,9 @@ float3 PostComposite(float3 scene, float3 bloom, float2 position, float2 texCoor
 		uint width, height;
 		PostFlare.GetDimensions(width, height);
 		if (width && height) {
-			float2 uv = position * SharedData::BufferDim.zw;
+			// Use the destination mip, including non-zero viewport origins.
+			float2 outputSize = float2(PostExtent & 0xffff, PostExtent >> 16);
+			float2 uv = PostExtent ? position / outputSize : texCoord;
 			float3 flare = SampleBicubicCatmullRom(PostFlare, linearClamp, uv, float2(width, height));
 			float3 tint = lerp(1.0, PostFlareTint.rgb, saturate(distance(uv, 0.5) * 2.0));
 			highlights += f16tof32(f32tof16(flare * tint * PostFlareTint.w));

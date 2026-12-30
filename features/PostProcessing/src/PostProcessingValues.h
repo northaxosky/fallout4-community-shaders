@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <optional>
 
@@ -23,6 +24,13 @@ namespace cs::features::post_processing
 		// An odd square can require one more level than D3D11 permits.
 		const unsigned last = std::bit_width((std::max)(width, height)) - 1;
 		return (std::min)({ kLocalExposureBlurMip, levels, last });
+	}
+
+	// Each setup thread reads a clamped 2x2 block. Include the last row and
+	// column on odd targets, otherwise fully defocused highlights there vanish.
+	constexpr unsigned DoFHalfSize(unsigned size) noexcept
+	{
+		return (std::max)(1u, (size + 1) / 2);
 	}
 
 	struct CameraOptics
@@ -77,11 +85,43 @@ namespace cs::features::post_processing
 			Reuse
 		};
 
-		std::optional<unsigned> rendered, measured;
-
-		bool Cached(unsigned frame, bool meter) const noexcept
+		struct Inputs
 		{
-			return rendered == frame && (measured == frame) == meter;
+			// Compare identities only within a frame. Never retain the engine SRV.
+			std::uintptr_t view;
+			unsigned target;
+			bool local, bloom, motion, focus, lens, glare, flare;
+			bool operator==(const Inputs&) const = default;
+		};
+
+		std::optional<unsigned> rendered, measured, advanced;
+		Inputs inputs{};
+
+		// A transient input loss invalidates the views. Never meter the same
+		// frame twice, or feed a second time step to the optical effects.
+		void Invalidate(unsigned frame, bool meter) noexcept
+		{
+			rendered.reset();
+			if (!meter || measured != frame)
+				measured.reset();
+		}
+
+		float Delta(unsigned frame, float seconds) const noexcept
+		{
+			return advanced != frame && std::isfinite(seconds) && seconds > 0 ? seconds : 0.f;
+		}
+
+		bool Retarget(unsigned extent) noexcept
+		{
+			if (!rendered || !inputs.flare || inputs.target == extent)
+				return false;
+			inputs.target = extent;
+			return true;
+		}
+
+		bool Cached(unsigned frame, bool meter, bool resized, const Inputs& current) const noexcept
+		{
+			return !resized && rendered == frame && (measured == frame) == meter && current == inputs;
 		}
 
 		MeterStep Next(unsigned frame, bool meter, bool resized, bool cut) const noexcept
@@ -93,9 +133,10 @@ namespace cs::features::post_processing
 			return resized || cut || !measured || *measured + 1 != frame ? MeterStep::Reset : MeterStep::Advance;
 		}
 
-		void Complete(unsigned frame, MeterStep step) noexcept
+		void Complete(unsigned frame, MeterStep step, const Inputs& current) noexcept
 		{
-			rendered = frame;
+			inputs = current;
+			rendered = advanced = frame;
 			if (step == MeterStep::Off)
 				measured.reset();
 			else
@@ -109,6 +150,7 @@ namespace cs::features::post_processing
 		bool depth{ true }, shared{ true }, resized{}, cut{}, menuChanged{};
 
 		bool Skip() const noexcept { return !depth || !shared; }
+		bool Reuse(std::optional<unsigned> last) const noexcept { return !Skip() && !resized && !menuChanged && last == number; }
 
 		bool Reset(std::optional<unsigned> last) const noexcept
 		{
