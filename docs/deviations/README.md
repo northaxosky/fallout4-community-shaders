@@ -37,6 +37,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Divergence | The feature list shows each feature's frame cost | A row on the feature's page shows it, and the Debug section has the breakdown | The menu host draws the feature list and takes no text beside a name |
 | Pending | The feature list has pinned and recent features and a Modified filter | Not available | The feature list belongs to DearModdingUI, which has to offer them |
 | N/A | The integrity check also verifies the DLL's signature | | The DLL is not signed |
+| N/A | Actor focus shadows forced off (`iNumFocusShadow` 0) | The game's `iMaxFocusShadows` settings stay in charge | FO4 samples these maps in their own sun pass; without them a raised hand casts almost no shadow on the face |
 | N/A | Shadow Caster Flag Fix | | FO4's shadow-map pass list already skips geometry without Cast Shadows |
 | N/A | Region Light Emittance Fix | | FO4 blends the current weather at full weight, so the missing previous weather carries none |
 | Divergence | `D3D11CreateDeviceAndSwapChain` requests `{ 11_1 }` only | Native creation requests `{ 11_1, 11_0 }`; host-owned presentation still requires `11_1` | Feature-level 11.0 GPUs crashed at startup |
