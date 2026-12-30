@@ -1,4 +1,5 @@
 #include "BokehMask.h"
+#include "CompositeTarget.h"
 #include "FlareConvolution.h"
 #include "GradePreset.h"
 #include "GradingData.h"
@@ -8,6 +9,9 @@
 #include "Render/SubstrateSlots.h"
 #include "ShaderPass.h"
 #include "ShaderTestCache.h"
+
+#include <bit>
+#include <limits>
 
 #include <DirectXPackedVector.h>
 #include <DirectXTex.h>
@@ -164,6 +168,28 @@ namespace
 			throw std::runtime_error("Legacy PsychoV JSON did not migrate");
 		if (read(R"({"currentTonemapper":"GT7","tonemapParams":[[1,0]]})") || s.currentTonemapper != CurveId::kPsychoV)
 			throw std::runtime_error("Invalid tone curve changed the grade");
+		// VSColorGrading skips only the neutral CDL and linear contrast steps.
+		UseSkyrimGrade(s);
+		s.useLog = false;
+		if (MakeGrade(s).cinematic[2] != 0)
+			throw std::runtime_error("Cached grading took a direct shortcut");
+		s.skipLUT = true;
+		if (MakeGrade(s).cinematic[2] != 12)
+			throw std::runtime_error("Direct grading missed neutral CDL or contrast");
+		s.useLog = true;
+		if (MakeGrade(s).cinematic[2] != 4)
+			throw std::runtime_error("Log contrast was skipped");
+		s.useLog = false;
+		s.cdlOffset[1] = .01f;
+		if (MakeGrade(s).cinematic[2] != 8)
+			throw std::runtime_error("Non-neutral CDL was skipped");
+		s.channel_contrast[2] = .9f;
+		if (MakeGrade(s).cinematic[2] != 0)
+			throw std::runtime_error("Non-neutral contrast was skipped");
+		s.channel_contrast[2] = 1;
+		s.channel_pivot[1] = 0;
+		if (MakeGrade(s).cinematic[2] != 0)
+			throw std::runtime_error("Invalid contrast pivot took a direct shortcut");
 		std::puts("Skyrim grade defaults and 16 named curves passed in cached and direct modes");
 	}
 
@@ -1007,6 +1033,238 @@ namespace
 		return samples;
 	}
 
+	void CheckGradeCodes(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& root, const std::filesystem::path& upstream)
+	{
+		using namespace cs::shader_test;
+		using Pixel = std::array<float, 4>;
+		const Passes test{ device, context };
+		context->ClearState();
+		test.Triangle(root);
+		const auto file = std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "GradeCoords.hlsl";
+		auto sky = test.Pixel(upstream, file, "main", { { "REFERENCE", "1" } });
+		auto local = test.Pixel(root, file);
+		constexpr UINT w = 513, h = 33;
+		std::vector<Pixel> chart(w * h);
+		for (UINT i = 0; i < w * h; ++i) {
+			const float u = float(i) / (w * h - 1);
+			chart[i] = { std::exp2(-24.f + 39.f * u), .18f * u, 65504.f * u * u * u, 1 };
+		}
+		chart.front() = { 0, 0, 0, 1 };
+		constexpr auto format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+		const D3D11_SUBRESOURCE_DATA data{ chart.data(), w * UINT(sizeof(Pixel)) };
+		const Surface source(device, w, h, format, 0, &data), target(device, w, h, format, D3D11_BIND_RENDER_TARGET);
+		test.Draw(sky.Get(), target, source.srv.Get());
+		const auto reference = target.Read<Pixel>(context);
+		test.Draw(local.Get(), target, source.srv.Get());
+		const auto actual = target.Read<Pixel>(context);
+		context->ClearState();
+		size_t changed = 0;
+		for (size_t i = 0; i < chart.size(); ++i)
+			for (int c = 0; c < 3; ++c)
+				if (!std::isfinite(actual[i][c]) || reference[i][c] != actual[i][c]) {
+					if (changed < 5)
+						std::printf("LUT input %zu/%d %.10g, Skyrim %.10g, FO4 %.10g\n", i, c, chart[i][c], reference[i][c], actual[i][c]);
+					++changed;
+				}
+		std::printf("Cached LUT coordinates vs Skyrim: %zu of %zu differ\n", changed, 3 * chart.size());
+		std::printf("LUT bounds %.10g %.10g vs %.10g %.10g\n", reference.front()[0], reference.back()[2], actual.front()[0], actual.back()[2]);
+		if (changed || actual.front()[0] != .5f / 64 || actual.back()[2] != 63.5f / 64)
+			throw std::runtime_error("Log grade coordinates or half-texel endpoints");
+	}
+
+	void CheckFlareResolve(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& root, const std::filesystem::path& upstream)
+	{
+		using namespace cs::shader_test;
+		using Pixel = std::array<float, 4>;
+		using Half = std::array<std::uint16_t, 4>;
+		const Passes test{ device, context };
+		context->ClearState();
+		constexpr auto file = "PostProcessing/LensFlare/lensflare.cs.hlsl";
+		const Defines ll{ { "ENABLE_LL", "1" } };
+		D3D11_SAMPLER_DESC desc{};
+		desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		desc.MaxLOD = D3D11_FLOAT32_MAX;
+		desc.MaxAnisotropy = 1;
+		desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		ComPtr<ID3D11SamplerState> clamp, border;
+		Verify(device->CreateSamplerState(&desc, &clamp));
+		desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
+		Verify(device->CreateSamplerState(&desc, &border));
+		struct Images
+		{
+			std::vector<Half> steps;
+			std::vector<Pixel> output;
+		};
+		const auto run = [&](const std::filesystem::path& path, bool reference) {
+			context->ClearState();
+			Images images;
+			test.Triangle(path);
+			auto threshold = test.Compute(path, file, "CSThreshold", ll);
+			auto ghosts = test.Compute(path, file, "CSGhostHalo", ll);
+			auto down = test.Compute(path, file, "CSFlareDown", ll);
+			auto up = test.Compute(path, file, "CSFlareUp", ll);
+			auto resolve = reference ?
+			                   test.Pixel(path, "PostProcessing/Composite/composite.ps.hlsl", "PSComposite", { { "ENABLE_LL", "1" }, { "HAS_LENS_FLARE", "1" } }) :
+			                   test.Pixel(path, std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "Optics.hlsl", "PSOptics", ll);
+			ID3D11SamplerState* samplers[]{ clamp.Get(), border.Get() };
+			context->CSSetSamplers(0, 2, samplers);
+			context->PSSetSamplers(reference ? 0 : cs::render::kLensSamplerSlot.first, 1, samplers);
+			if (!reference)
+				test.Constants(cs::render::kFO4SharedDataSlot, cs::render::FO4SharedDataCB{});
+			for (auto [w, h] : { std::pair{ 96u, 64u }, { 101u, 67u }, { 257u, 9u }, { 9u, 129u }, { 3u, 2u } }) {
+				struct
+				{
+					cs::render::SharedDataCB data{};
+					Pixel padding{};
+				} frame;
+				// The scene need not have the same size as the display.
+				const float displayWidth = w == 101 ? 128.f : float(w);
+				const float displayHeight = w == 101 ? 80.f : float(h);
+				frame.data.BufferDim = { displayWidth, displayHeight, 1.f / displayWidth, 1.f / displayHeight };
+				test.Constants(cs::render::kSharedDataSlot, frame);
+				constexpr auto raw = DXGI_FORMAT_R32G32B32A32_FLOAT;
+				constexpr auto half = DXGI_FORMAT_R16G16B16A16_FLOAT;
+				std::vector<Pixel> input(w * h);
+				for (UINT y = 0; y < h; ++y)
+					for (UINT x = 0; x < w; ++x)
+						input[y * w + x] = { x == w / 3 ? 512.f : 0.f, y == 0 ? 16.f : .01f, x + y < w / 2 ? 8.f : 0.f, 1 };
+				const D3D11_SUBRESOURCE_DATA init{ input.data(), w * UINT(sizeof(Pixel)) };
+				const Surface scene(device, w, h, raw, 0, &init);
+				// Test a larger source on a separate output, as in the off-screen camera draw.
+				const UINT sourceWidth = w == 257 ? 301 : w;
+				input.assign(sourceWidth * h, Pixel{});
+				const D3D11_SUBRESOURCE_DATA clear{ input.data(), sourceWidth * UINT(sizeof(Pixel)) };
+				const Surface black(device, sourceWidth, h, raw, 0, &clear);
+				const Surface target(device, w, h, raw, D3D11_BIND_RENDER_TARGET);
+				context->OMSetRenderTargets(1, target.rtv.GetAddressOf(), nullptr);
+				auto extent = CompositeTarget(context);
+				if (w == 101 && !reference) {
+					// A rejected camera draw falls back onto the smaller native target.
+					const auto offscreen = CompositeTarget(context, { 128, 80 });
+					if (offscreen == extent)
+						throw std::runtime_error("Camera fixture needs different extents");
+					SceneHistory history;
+					history.Complete(1, SceneHistory::MeterStep::Reset, { .target = offscreen, .flare = true });
+					if (!history.Retarget(CompositeTarget(context)) || history.Retarget(extent) ||
+						history.Next(1, true, false, false) != SceneHistory::MeterStep::Reuse)
+						throw std::runtime_error("Camera fallback failed to preserve scene history");
+					extent = history.inputs.target;
+				}
+				context->OMSetRenderTargets(0, nullptr, nullptr);
+				if (extent != (w | (h << 16)) || CompositeTarget(context, { w, h }) != extent || CompositeTarget(context) != 0)
+					throw std::runtime_error("Flare output dimensions");
+				const Surface bright(device, w / 2, h / 2, half, D3D11_BIND_UNORDERED_ACCESS);
+				const Surface reflections(device, w / 2, h / 2, half, D3D11_BIND_UNORDERED_ACCESS);
+				const Surface temp(device, std::max(w / 4, 1u), std::max(h / 4, 1u), half, D3D11_BIND_UNORDERED_ACCESS);
+				Settings s;
+				s.ThresholdEV = 3;
+				s.GhostMask = 0x95;
+				auto data = FlareParameters::From(s, s.ResolveOptics(1.f, float(w) / h), w, h);
+				const auto pass = [&](ID3D11ComputeShader* shader, const Surface& from, const Surface& to) {
+					data.inputWidth = float(from.width);
+					data.inputHeight = float(from.height);
+					data.outputWidth = float(to.width);
+					data.outputHeight = float(to.height);
+					test.Constants(1, data);
+					test.Dispatch(shader, to, 8, from.srv.Get());
+					auto pixels = to.Read<Half>(context);
+					images.steps.insert(images.steps.end(), pixels.begin(), pixels.end());
+				};
+				if (!reference && w == 101) {
+					// A bad red or blue sample must not poison the green band or the FFT.
+					std::vector<Pixel> field(w * h, { 0, 32, 0, 1 });
+					field[w * h / 2] = { std::numeric_limits<float>::infinity(), 32, std::numeric_limits<float>::quiet_NaN(), 1 };
+					const D3D11_SUBRESOURCE_DATA bad{ field.data(), w * UINT(sizeof(Pixel)) };
+					const Surface damaged(device, w, h, raw, 0, &bad);
+					for (unsigned bypass : { 0u, 1u }) {
+						data.disableThreshold = bypass;
+						data.inputWidth = float(w);
+						data.inputHeight = float(h);
+						data.outputWidth = float(bright.width);
+						data.outputHeight = float(bright.height);
+						test.Constants(1, data);
+						test.Dispatch(threshold.Get(), bright, 8, damaged.srv.Get());
+						for (auto pixel : bright.Read<Half>(context))
+							if ((pixel[0] & 0x7fff) || pixel[1] != 0x5000 || (pixel[2] & 0x7fff))
+								throw std::runtime_error("Invalid radiance entered the flare filter");
+					}
+					data.disableThreshold = 0;
+				}
+				pass(threshold.Get(), scene, bright);
+				pass(ghosts.Get(), bright, reflections);
+				for (unsigned iteration = 0; iteration <= 4; ++iteration) {
+					if (iteration) {
+						pass(down.Get(), reflections, temp);
+						pass(up.Get(), temp, reflections);
+					}
+					for (Pixel tint : { Pixel{ 1, 1, 1, 1 }, Pixel{ .125f, .5f, .875f, .625f }, Pixel{} }) {
+						std::array<Pixel, 5> params{};
+						if (reference)
+							params[0] = { float(w), float(h), float(reflections.width), float(reflections.height) };
+						else
+							params[3][3] = std::bit_cast<float>(extent);
+						params[reference ? 1 : 4] = tint;
+						test.Constants(3, params);
+						auto* view = reflections.srv.Get();
+						context->PSSetShaderResources(reference ? 2 : cs::render::kPostSceneSlot.first + 1, 1, &view);
+						test.Draw(resolve.Get(), target, black.srv.Get());
+						const auto pixels = target.Read<Pixel>(context);
+						if (w == 101 && iteration == 2) {
+							// A viewport changes interpolated UVs but leaves SV_Position in target coordinates.
+							const D3D11_VIEWPORT crop{ 7, 5, 87, 51, 0, 1 };
+							const Pixel clearColor{ -1, -1, -1, -1 };
+							context->ClearRenderTargetView(target.rtv.Get(), clearColor.data());
+							context->RSSetViewports(1, &crop);
+							context->PSSetShaderResources(0, 1, black.srv.GetAddressOf());
+							context->OMSetRenderTargets(1, target.rtv.GetAddressOf(), nullptr);
+							context->Draw(3, 0);
+							context->OMSetRenderTargets(0, nullptr, nullptr);
+							ID3D11ShaderResourceView* empty = nullptr;
+							context->PSSetShaderResources(0, 1, &empty);
+							const auto subset = target.Read<Pixel>(context);
+							for (UINT y = 0; y < h; ++y)
+								for (UINT x = 0; x < w; ++x) {
+									const bool inside = x >= 7 && x < 94 && y >= 5 && y < 56;
+									if (subset[y * w + x] != (inside ? pixels[y * w + x] : clearColor))
+										throw std::runtime_error("Cropped flare resolve");
+								}
+						}
+						view = nullptr;
+						context->PSSetShaderResources(reference ? 2 : cs::render::kPostSceneSlot.first + 1, 1, &view);
+						for (const auto& pixel : pixels)
+							for (unsigned c = 0; c < 3; ++c)
+								if (!std::isfinite(pixel[c]) || pixel[c] < 0 || (tint[3] == 0 && pixel[c] != 0))
+									throw std::runtime_error("Invalid flare resolve or light after disabling flare");
+						images.output.insert(images.output.end(), pixels.begin(), pixels.end());
+					}
+				}
+			}
+			context->ClearState();
+			return images;
+		};
+		const auto expected = run(upstream, true);
+		const auto actual = run(root, false);
+		if (expected.steps != actual.steps || actual.output.size() != expected.output.size())
+			throw std::runtime_error("Flare threshold, ghost, halo or Kawase intermediates differ");
+		double squared = 0, energy = 0;
+		float peak = 0;
+		size_t changed = 0;
+		for (size_t i = 0; i < actual.output.size(); ++i)
+			for (unsigned c = 0; c < 3; ++c) {
+				const float diff = std::abs(actual.output[i][c] - expected.output[i][c]);
+				changed += diff != 0;
+				peak = std::max(peak, diff);
+				squared += double(diff) * diff;
+				energy += expected.output[i][c];
+			}
+		const auto count = actual.output.size() * 3;
+		std::printf("Flare blur vs Skyrim: %zu FP16 channels match. Bicubic tint: %zu of %zu differ, peak %.9g, RMS %.9g, sum %.9g\n",
+			actual.steps.size() * 4, changed, count, peak, std::sqrt(squared / count), energy);
+		if (changed || !(energy > 0))
+			throw std::runtime_error("Flare resolve differs from Skyrim");
+	}
+
 	void CheckComposite(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& root)
 	{
 		std::string error;
@@ -1030,6 +1288,7 @@ namespace
 			return view;
 		};
 		const auto scene = image(.18f, 0), mask = image(0, 4.f / 255), blank = image(0, 0);
+		const auto peak = image(65504.f, 0);
 		const auto skyrim = SkyrimShaderRoot();
 		ComPtr<ID3D11ShaderResourceView> exposed;
 		if (!skyrim.empty())
@@ -1160,6 +1419,15 @@ namespace
 				Check(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &shader));
 				context->PSSetShader(shader.Get(), nullptr, 0);
 				const float low = draw(800, false), high = draw(3200, false), native = draw(3200, true);
+				// With full manual metering and a neutral cinematic blend the game's
+				// average cannot remove shadow detail, even at the FP16 limit.
+				context->PSSetShaderResources(2, 1, peak.GetAddressOf());
+				const float isolated = draw(800, false);
+				context->PSSetShaderResources(2, 1, blank.GetAddressOf());
+				if (low != isolated) {
+					std::fprintf(stderr, "Manual exposure changed with game average: %.9g vs %.9g\n", low, isolated);
+					throw std::runtime_error("Game adaptation leaked into manual exposure");
+				}
 				const float expanded = draw(3200, false, true);
 				const float mixed = draw(3200, false, false, true);
 				// Uniform LUTs hide an inherited point sampler. These volumes have
@@ -1500,6 +1768,9 @@ void main(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : T
 		constexpr float closeM = 70 * .01428f, distantM = 1400 * .01428f;
 		pull({ 1 }, .25f, 1, closeM);
 		pull({ 2 }, .75f, 1, 735 * .01428f);
+		if (!FocusFrame{ 2 }.Reuse(completed) || FocusFrame{ .number = 2, .resized = true }.Reuse(completed) ||
+			FocusFrame{ .number = 2, .menuChanged = true }.Reuse(completed) || FocusFrame{ 3 }.Reuse(completed))
+			throw std::runtime_error("Stale or repeated focus update");
 		pull({ .number = 3, .cut = true }, .75f, 1, distantM);
 		pull({ .number = 4, .resized = true }, .75f, 0, 4);
 		pull({ .number = 5, .depth = false }, .25f, 1, -1);
@@ -1859,6 +2130,8 @@ try {
 	const auto fast = CheckFastFlare(device.Get(), context.Get(), root, analytical);
 	const auto fft = CheckFlare(device.Get(), context.Get(), root);
 	if (const auto skyrim = SkyrimShaderRoot(); !skyrim.empty()) {
+		CheckGradeCodes(device.Get(), context.Get(), root, skyrim);
+		CheckFlareResolve(device.Get(), context.Get(), root, skyrim);
 		if (CheckFastFlare(device.Get(), context.Get(), skyrim, analytical) != fast)
 			throw std::runtime_error("Fast flare differs from Skyrim");
 		std::printf("Skyrim fast flare matched %zu FP16 channels across 7 threshold cases and 10 ghost masks\n", fast.size());

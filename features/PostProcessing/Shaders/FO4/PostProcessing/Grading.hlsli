@@ -2,22 +2,19 @@
 #define FO4_POST_GRADING
 #ifndef POST_PROCESSING_COLOR_GRADING_APPLY_HLSLI
 #	include "PostProcessing/common.hlsli"
-#endif
-
-// Log domain and half-texel mapping from PostProcessing/ColorGrading/Apply.hlsli.
-static const float LutSize = 64.0;
-static const float GreyCode = 444.0 / 1023.0;
-
-float3 DecodeGrade(float3 value)
-{
-	return exp2((value - GreyCode) * 14.0) * 0.18;
-}
-
+#else
+// Match ApplyLUT's order of operations. Dividing by grey before log2
+// changes the interpolation weights even when the two volumes are identical.
 float3 EncodeGrade(float3 color)
 {
-	float3 code = saturate(log2((max(color, 0.0) + DecodeGrade(0.0)) / 0.18) / 14.0 + GreyCode);
-	return (code * (LutSize - 1.0) + 0.5) / LutSize;
+	float3 code = LinearToLog(max(color, 0.0) + LogToLinear(0));
+	// FXC can drop the lower saturation bound after max, leaving black just
+	// below the first texel centre. Preserve it explicitly at the boundary.
+	code = color <= 0.0 ? 0.0 : code;
+	return code * ((LUT_SIZE - 1.0) / LUT_SIZE) + (0.5 / LUT_SIZE);
 }
+#endif
+
 Texture2D<float4> PostLut2D : register(t78);
 Texture3D<float4> PostLut3D : register(t79);
 

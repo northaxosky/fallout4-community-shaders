@@ -236,6 +236,17 @@ namespace cs::features::post_processing
 		data.cinematic = { !hdr && neutral && s.currentTonemapper == CurveId::kGT7 && data.enableTonemap ? 1.f : 0.f, !hdr && neutral && !data.enableTonemap && (!s.useLog || s.invertLog) ? 1.f : 0.f, 0, static_cast<float>(s.currentTonemapper) };
 		data.logType = s.useLog ? ((1u << s.logType) | ((s.invertLog || data.enableTonemap) ? 8u : 0u)) : 0u;
 		data.skipLUT = s.skipLUT;
+		// Skyrim computes NeutralGrading in VSColorGrading. The fused FO4 draw uses
+		// the game vertex shader, so supply the two flags used inside ColorGrading.
+		if (s.skipLUT) {
+			unsigned flags = 0;
+			if (s.slope == defaults.slope && s.power == defaults.power && s.cdlOffset == defaults.cdlOffset)
+				flags |= 1u << 2;  // CDL
+			if (!data.logType && s.channel_contrast == defaults.channel_contrast &&
+				std::ranges::all_of(s.channel_pivot, [](float v) { return v != 0 && std::isfinite(v); }))
+				flags |= 1u << 3;  // Contrast
+			data.cinematic[2] = static_cast<float>(flags);
+		}
 		data.skipLDR = s.skipLDR;
 		data.enableColorSpaceTransform = 1;
 		if (s.currentTonemapper == CurveId::kOpenDRT) {

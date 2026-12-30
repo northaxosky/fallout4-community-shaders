@@ -85,7 +85,7 @@ float3 EvaluateGrade(float3 scene)
 	{
 		bool useWhite;
 		float3x3 white = GetWhiteBalanceMatrix(useWhite);
-		color = ColorGrading(scene, white, useWhite, OklchControlsActive(), 0);
+		color = ColorGrading(scene, white, useWhite, OklchControlsActive(), (uint)cinematic.z);
 	}
 	return all(isfinite(color)) ? clamp(color, 0.0, 65504.0) : 0.0;
 }
