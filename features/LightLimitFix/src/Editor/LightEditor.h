@@ -39,6 +39,7 @@ namespace cs::features::light_limit_fix
 		// Marks every light over the game; a click picks the nearest mark.
 		void DrawMarkers(const cs_editor::WorldView& a_view, const std::vector<TrackedLight>& a_lights);
 		void DrawTable(const std::vector<TrackedLight>& a_lights);
+		void DrawSelection(const std::vector<TrackedLight>& a_lights);
 		void DrawSelected(const TrackedLight& a_light);
 		// The entry the edits go to; empty identity when neither can be saved.
 		LightDefinition DrawScope(const TrackedLight& a_light);

@@ -29,7 +29,15 @@ namespace cs::features::light_limit_fix
 		using dmui::ui::TableFlags;
 
 		constexpr std::array kSourceNames{ "Native", "Derived", "TOML" };
-		constexpr float kTableRows = 12.0f;
+		constexpr float kTableRows = 8.0f;
+
+		// Short, because the table has a form ID column.
+		std::string NameOf(RE::TESFormID a_form)
+		{
+			const auto* form = RE::TESForm::GetFormByID(a_form);
+			const auto name = engine::GetEditorID(form);
+			return name.empty() ? engine::DescribeForm(form) : std::string(name);
+		}
 
 		const char* SourceName(const RuntimeLightData& a_data)
 		{
@@ -134,7 +142,7 @@ namespace cs::features::light_limit_fix
 		std::vector<Row> rows;
 		rows.reserve(a_lights.size());
 		for (const auto& light : a_lights)
-			rows.push_back({ &light, engine::DescribeForm(RE::TESForm::GetFormByID(light.data.formID)), origin.GetDistance(light.position) });
+			rows.push_back({ &light, NameOf(light.data.formID), origin.GetDistance(light.position) });
 		const auto by = [](auto a_key) {
 			return Util::TableRowSortFunc<Row>([a_key](const Row& a_a, const Row& a_b, bool a_ascending) {
 				return a_ascending ? a_key(a_a) < a_key(a_b) : a_key(a_b) < a_key(a_a);
@@ -291,8 +299,6 @@ namespace cs::features::light_limit_fix
 	void LightEditor::Draw()
 	{
 		const auto view = cs_editor::GetWorldView();
-		if (const ui::Section section{ "llf-editor-view", "View" }; section)
-			DrawView(view.has_value());
 		_view.blinking = nullptr;
 		const auto lights = GetTrackedLights();
 		if (view && _showMarkers)
@@ -303,12 +309,18 @@ namespace cs::features::light_limit_fix
 			else
 				DrawTable(lights);
 		}
+		DrawSelection(lights);
+		if (const ui::Section section{ "llf-editor-view", "View" }; section)
+			DrawView(view.has_value());
 		SetLightView(_view);
+	}
 
-		const auto selected = std::ranges::find_if(lights, [&](const TrackedLight& a_light) {
+	void LightEditor::DrawSelection(const std::vector<TrackedLight>& a_lights)
+	{
+		const auto selected = std::ranges::find_if(a_lights, [&](const TrackedLight& a_light) {
 			return _selected == Selection{ a_light.data.formID, a_light.data.referenceID };
 		});
-		if (selected == lights.end())
+		if (selected == a_lights.end())
 			return;
 		if (const ui::Section section{ "llf-editor-selected", "Selected Light" }; section) {
 			if (_edits.Error().empty()) {
