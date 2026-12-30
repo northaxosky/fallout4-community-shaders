@@ -1,4 +1,5 @@
 #include "EditorWindow.h"
+#include "WorldView.h"
 
 #include "Menu/SettingField.h"
 #include "Render/Engine.h"
@@ -8,6 +9,7 @@
 
 #include "RE/F/FreeCameraState.h"
 #include "RE/M/Main.h"
+#include "RE/N/NiCamera.h"
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/PlayerCharacter.h"
 
@@ -21,6 +23,15 @@ namespace cs::features::cs_editor
 {
 	namespace
 	{
+		// Draw callback only.
+		bool drawing = false;
+
+		dmui::ui::Vec2 ScreenSize()
+		{
+			const auto* graphics = engine::GetGraphicsState();
+			return graphics ? dmui::ui::Vec2{ static_cast<float>(graphics->screenWidth), static_cast<float>(graphics->screenHeight) } : dmui::ui::Vec2{};
+		}
+
 		bool IsFreeCameraOnTop(const RE::PlayerCamera& a_camera)
 		{
 			return a_camera.currentState && a_camera.currentState == a_camera.cameraStates[RE::CameraState::kFree];
@@ -52,6 +63,32 @@ namespace cs::features::cs_editor
 		}
 	}
 
+	std::optional<dmui::ui::Vec2> WorldView::Project(const RE::NiPoint3& a_point) const
+	{
+		const auto* camera = RE::Main::WorldRootCamera();
+		if (!camera)
+			return std::nullopt;
+		// The engine divides by |w|, which mirrors points behind the camera.
+		const auto& row = camera->worldToCam[3];
+		float x = 0.0f, y = 0.0f, z = 0.0f;
+		if (row[0] * a_point.x + row[1] * a_point.y + row[2] * a_point.z + row[3] <= 0.0f ||
+			!camera->WorldPtToScreenPt3(a_point, x, y, z, 1e-5f))
+			return std::nullopt;
+		return dmui::ui::Vec2{ x * size.x, (1.0f - y) * size.y };
+	}
+
+	std::optional<WorldView> GetWorldView()
+	{
+		if (!drawing)
+			return std::nullopt;
+		// Without the input, the pointer state holds no size.
+		const auto pointer = dmui::ui::GetPointerState();
+		WorldView view{ pointer.active ? pointer.viewport : ScreenSize(), std::nullopt };
+		if (pointer.pressed & DMUI_POINTER_BUTTON_LEFT)
+			view.click = pointer.position;
+		return view;
+	}
+
 	bool EditorWindow::Install()
 	{
 		// No owner: a failed CS Editor must still return the camera.
@@ -69,13 +106,11 @@ namespace cs::features::cs_editor
 			.toggle = [this] { Toggle(); },
 			.shown = [this] { return _state.load() != State::kClosed; },
 			.options = [] {
-				const auto* graphics = engine::GetGraphicsState();
-				const float width = graphics ? static_cast<float>(graphics->screenWidth) : 0.0f;
-				const float height = graphics ? static_cast<float>(graphics->screenHeight) : 0.0f;
+				const auto screen = ScreenSize();
 				return DMUI_ManagedOverlayOptions{
 					.anchor = DMUI_OVERLAY_ANCHOR_FREE,
 					.offset = { 20.0f, 20.0f },
-					.size = { width * 0.35f, height * 0.85f },
+					.size = { screen.x * 0.35f, screen.y * 0.85f },
 					.minimumSize = { 360.0f, 240.0f },
 					.maximumSize = { 0.0f, 0.0f },
 					.opacity = 0.9f,
@@ -84,10 +119,10 @@ namespace cs::features::cs_editor
 					.borderVisible = 1u,
 					.allowArrangement = 1u
 				}; },
-			.draw = [this, draw = std::move(a_draw)] {
-				_drawing = true;
+			.draw = [draw = std::move(a_draw)] {
+				drawing = true;
 				draw();
-				_drawing = false; },
+				drawing = false; },
 			.wantsInput = [this] { return _state.load() == State::kEditing; },
 			.close = [this] { Close(); }
 		};
@@ -98,7 +133,7 @@ namespace cs::features::cs_editor
 		const auto button = [](const char* a_text, const char* a_label) {
 			return dmui::ui::Button(std::format("{}{}", a_text, a_label).c_str());
 		};
-		if (_drawing) {
+		if (drawing) {
 			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "Fly moves the camera with the game's controls while this window stays open. The hotkey of this window, Ctrl+F10 at first, returns the mouse. Closing the window returns the camera." } }, [&](const char* a_label) {
 				if (button("Fly", a_label))
 					Fly();

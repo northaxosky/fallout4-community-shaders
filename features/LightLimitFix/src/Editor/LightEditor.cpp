@@ -8,9 +8,11 @@
 #include "Utils/UI.h"
 #include "World/EditorIDs.h"
 #include "World/FormKey.h"
+#include "WorldView.h"
 
 #include <DearModdingUI/UI.h>
 #include <DearModdingUI/UI/Colors.h>
+#include <DearModdingUI/UI/DrawList.h>
 
 #include <RE/P/PlayerCharacter.h>
 
@@ -18,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <utility>
 
 namespace cs::features::light_limit_fix
@@ -73,10 +76,39 @@ namespace cs::features::light_limit_fix
 		}
 	}
 
-	void LightEditor::DrawView()
+	void LightEditor::DrawView(bool a_inWindow)
 	{
+		if (a_inWindow)
+			ui::EditSetting({ "llf-editor-markers", { .label = "Show Light Markers", .help = "Marks every loaded light on screen, also behind walls. Click the game to pick the nearest one." } }, _showMarkers, true);
 		ui::EditSetting({ "llf-editor-hide-regular", { .label = "Hide Regular Lights", .help = "Turns off every light without inverse square falloff until you quit or switch this off." } }, _view.hideRegular, false);
 		ui::EditSetting({ "llf-editor-hide-isl", { .label = "Hide Inverse Square Lights", .help = "Turns off every light with inverse square falloff until you quit or switch this off." } }, _view.hideInverseSquare, false);
+	}
+
+	void LightEditor::DrawMarkers(const cs_editor::WorldView& a_view, const std::vector<TrackedLight>& a_lights)
+	{
+		const auto list = dmui::ui::BackgroundDrawList();
+		const float radius = dmui::ui::GetFontSize() * 0.3f;
+		constexpr dmui::ui::Color32 outline = 0x000000FF;
+		const auto accent = dmui::ui::GetColorU32(&DMUI_ThemeColors::accent);
+		float nearest = std::numeric_limits<float>::max();
+		for (const auto& light : a_lights) {
+			const auto at = a_view.Project(light.position);
+			if (!at)
+				continue;
+			const Selection row{ light.data.formID, light.data.referenceID };
+			const auto color = ToRgb(light.data.native.color);
+			if (row == _drawn)
+				list.AddCircleFilled(*at, radius * 2.2f, accent);
+			list.AddCircleFilled(*at, radius * 1.4f, outline);
+			list.AddCircleFilled(*at, radius, dmui::ui::ColorConvertFloat4ToU32({ color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, 1.0f }));
+			if (!a_view.click)
+				continue;
+			const float distance = std::hypot(at->x - a_view.click->x, at->y - a_view.click->y);
+			if (distance < nearest) {
+				nearest = distance;
+				_selected = row;
+			}
+		}
 	}
 
 	void LightEditor::DrawTable(const std::vector<TrackedLight>& a_lights)
@@ -273,10 +305,13 @@ namespace cs::features::light_limit_fix
 
 	void LightEditor::Draw()
 	{
+		const auto view = cs_editor::GetWorldView();
 		if (const ui::Section section{ "llf-editor-view", "View" }; section)
-			DrawView();
+			DrawView(view.has_value());
 		_view.blinking = nullptr;
 		const auto lights = GetTrackedLights();
+		if (view && _showMarkers)
+			DrawMarkers(*view, lights);
 		if (const ui::Section section{ "llf-editor-table", "Loaded Lights" }; section) {
 			if (lights.empty())
 				dmui::ui::TextDisabled("No light is loaded. Load a game first.");

@@ -6,6 +6,11 @@
 #include <string>
 #include <vector>
 
+namespace cs::features::cs_editor
+{
+	struct WorldView;
+}
+
 namespace cs::features::light_limit_fix
 {
 	// The Lights page of the CS Editor.
@@ -27,7 +32,9 @@ namespace cs::features::light_limit_fix
 			bool operator==(const Selection&) const = default;
 		};
 
-		void DrawView();
+		void DrawView(bool a_inWindow);
+		// Marks every light over the game; a click picks the nearest mark.
+		void DrawMarkers(const cs_editor::WorldView& a_view, const std::vector<TrackedLight>& a_lights);
 		void DrawTable(const std::vector<TrackedLight>& a_lights);
 		void DrawSelected(const TrackedLight& a_light);
 		// The entry the edits go to; empty identity when neither can be saved.
@@ -42,5 +49,6 @@ namespace cs::features::light_limit_fix
 		// The light whose rows the last frame drew.
 		Selection _drawn;
 		bool _wholeForm = false;
+		bool _showMarkers = true;
 	};
 }

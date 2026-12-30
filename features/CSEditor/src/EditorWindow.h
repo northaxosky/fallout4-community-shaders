@@ -36,8 +36,6 @@ namespace cs::features::cs_editor
 		void Update();
 
 		std::atomic<State> _state{ State::kClosed };
-		// Draw callback only.
-		bool _drawing = false;
 		// Main thread only.
 		bool _wasFlying = false;
 		bool _ownsCamera = false;
