@@ -1,6 +1,7 @@
 #include "World/WeatherControl.h"
 
 #include "Log.h"
+#include "World/Sky.h"
 #include "World/Weather.h"
 
 #include "RE/B/BSMultiBoundNode.h"
@@ -130,6 +131,7 @@ namespace cs::engine
 		// Retarget the lock so upkeep enforces the new choice.
 		if (GetLockedWeather())
 			LockWeather(a_weather);
+		RefreshFrozenSky();
 		L->info("Changed weather to {}", DescribeWeather(a_weather));
 	}
 
@@ -137,6 +139,7 @@ namespace cs::engine
 	{
 		if (auto* sky = RE::Sky::GetSingleton()) {
 			sky->ResetWeather();
+			RefreshFrozenSky();
 			L->info("Reset weather to default");
 		}
 	}
@@ -149,6 +152,7 @@ namespace cs::engine
 			g_regionBeforeLock = sky->currentRegion;
 		g_lockedWeather.store(a_weather, std::memory_order_release);
 		MaintainWeatherLock();
+		RefreshFrozenSky();
 		L->info("Weather locked: {}", DescribeWeather(a_weather));
 	}
 

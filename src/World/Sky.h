@@ -36,6 +36,9 @@ namespace cs::engine
 	RE::BSSkyShaderProperty* GetSkyShaderProperty(RE::BSGeometry* a_geometry);
 	const RE::BSSkyShaderProperty* GetSkyShaderProperty(const RE::BSGeometry* a_geometry);
 
+	// Redraws the sky after an edit; menus and frozen time stop its own update.
+	void RefreshFrozenSky();
+
 	// Sky::Flags::kHideSky: the sky is not rendered this frame.
 	bool IsSkyHidden() noexcept;
 

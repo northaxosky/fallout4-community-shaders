@@ -1,13 +1,17 @@
 #include "World/Sky.h"
 
 #include "Render/Engine.h"
+#include "Render/FrameDispatcher.h"
+#include "Render/FrameState.h"
 
 #include <algorithm>
 #include <cmath>
 
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BSSkyShaderProperty.h"
+#include "RE/D/DrawWorld.h"
 #include "RE/I/ImageSpaceManager.h"
+#include "RE/M/Main.h"
 #include "RE/N/NiAVObject.h"
 #include "RE/N/NiLight.h"
 #include "RE/N/NiNode.h"
@@ -118,6 +122,25 @@ namespace cs::engine
 			return {};
 		glare.intensity = property->kBlendColor.a;
 		return glare;
+	}
+
+	void RefreshFrozenSky()
+	{
+		render::PostToFrame([] {
+			const auto* main = RE::Main::GetSingleton();
+			auto* sky = RE::Sky::GetSingleton();
+			// Main::OnIdle_UpdateSky returns on this test, then runs these steps.
+			const bool skipped = main && ((main->inMenuMode && !main->inDialog) || main->freezeTime);
+			if (!skipped || !sky || render::GetFrameState().mainOrLoading)
+				return;
+			sky->Update(0.0f);
+			if (!RE::NVGodrays::IsEnabled())
+				return;
+			RE::NVGodrays::MediumSettings medium{};
+			RE::NVGodrays::PostprocessSettings postprocess{};
+			sky->GetGodraysSettings(&medium, &postprocess);
+			RE::DrawWorld::SetGodraySettings(&medium, &postprocess);
+		});
 	}
 
 	bool IsSkyHidden() noexcept

@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "Render/FrameBoundary.h"
 #include "World/GameTime.h"
+#include "World/Sky.h"
 
 #include "RE/B/BGSActorCellEvent.h"
 #include "RE/B/BSTimer.h"
@@ -110,6 +111,8 @@ namespace cs::engine
 	void RequestTimeJumpTransition()
 	{
 		Request(timeJumpRequested);
+		// Only a sky update answers the request.
+		RefreshFrozenSky();
 	}
 
 	void RequestGameLoadTransition()

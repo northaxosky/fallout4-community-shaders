@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "Render/FrameState.h"
+#include "World/Sky.h"
 
 #include "RE/C/Calendar.h"
 #include "RE/T/TESGlobal.h"
@@ -169,5 +170,6 @@ namespace cs::engine
 		if (!calendar || !calendar->gameHour)
 			return;
 		calendar->gameHour->value = a_hour;
+		RefreshFrozenSky();
 	}
 }

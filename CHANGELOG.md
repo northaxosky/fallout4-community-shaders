@@ -39,6 +39,7 @@
 - CS Editor: the Development Conditions button sets a repeatable test scene: fast movement, AI off, time paused at noon and clear weather.
 - CS Editor: the sky, sun and shadows follow the Game Time slider while you drag it.
 - Wind: new feature ported from Skyrim CS. Storm wind wanders, turns and lulls, gusts sweep across the grass, and grass, nearby trees and cables turn with the wind.
+- CS Editor: with Accelerate Weather Change on, a picked weather shows while the menu is open. The sky turned magenta until the menu closed.
 - Terrain Shadows and Sky Sync: shadows move at once after a console or script time change of more than a game minute and after fast travel, as in Skyrim CS. Terrain shadows took a few seconds to catch up after changes of up to 15 game minutes.
 - Sky Sync: Override Sky North turns the sky, the sun's path and its shadows to a heading you choose.
 - IBL: weather profiles can also set DALC Mode, both distance fallback options and Preserve Fog Luminance.
