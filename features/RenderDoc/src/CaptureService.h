@@ -41,11 +41,15 @@ namespace cs::renderdoc
 		const std::vector<CaptureFile>& Inventory(bool a_forceRefresh = false);
 		std::uint64_t DiskUsageBytes() const;
 		void ClearCaptures();
+		// Throws unless a_file is a listed capture and its deletion succeeds.
+		void DeleteCapture(const std::filesystem::path& a_file);
 		[[nodiscard]] std::uint32_t Count() const;
 		// RenderDoc's UTF-8 path for capture a_index; empty until it is listed.
 		[[nodiscard]] std::string PathUtf8(std::uint32_t a_index) const;
 
 	private:
+		void Remove(const std::filesystem::path& a_file);
+
 		RENDERDOC_API_1_7_0* _api{};
 		std::filesystem::path _directory;
 		std::string _pendingComments;

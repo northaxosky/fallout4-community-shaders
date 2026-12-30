@@ -100,13 +100,32 @@ namespace cs::renderdoc
 		for (const auto& entry : std::filesystem::directory_iterator(_directory)) {
 			if (!IsCaptureFile(entry))
 				continue;
-			std::error_code error;
-			std::filesystem::remove(entry.path(), error);
-			if (error)
-				_failedDeletions.emplace(entry.path(), error.message());
+			Remove(entry.path());
 		}
 		if (!_failedDeletions.empty())
 			throw std::runtime_error("Some capture files could not be deleted; see Capture Files for details");
+	}
+
+	void CaptureService::DeleteCapture(const std::filesystem::path& a_file)
+	{
+		// The list holds only the capture folder's own .rdc files.
+		_cacheValid = false;
+		if (!std::ranges::contains(Inventory(), a_file, &CaptureFile::path))
+			throw std::runtime_error("The file is no longer in the capture folder");
+		_cacheValid = false;
+		Remove(a_file);
+		if (const auto failed = _failedDeletions.find(a_file); failed != _failedDeletions.end())
+			throw std::runtime_error(failed->second);
+	}
+
+	void CaptureService::Remove(const std::filesystem::path& a_file)
+	{
+		std::error_code error;
+		std::filesystem::remove(a_file, error);
+		if (error)
+			_failedDeletions.insert_or_assign(a_file, error.message());
+		else
+			_failedDeletions.erase(a_file);
 	}
 
 	std::uint32_t CaptureService::Count() const

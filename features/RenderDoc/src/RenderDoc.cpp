@@ -552,11 +552,6 @@ namespace cs::features
 		TriggerCapture();
 	}
 
-	void RenderDoc::ClearCaptures()
-	{
-		_captures.ClearCaptures();
-	}
-
 	void RenderDoc::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
 		{
@@ -707,7 +702,14 @@ namespace cs::features
 				const auto usageMiB = _captures.DiskUsageBytes() / (1024 * 1024);
 				dmui::ui::Text("Capture Size: %.2f GiB", static_cast<double>(usageMiB) / 1024.0);
 				if (usageMiB > 0 && dmui::ui::Button("Clear All Captures"))
-					Menu::Get().RequestClearRenderDocCaptures();
+					Menu::Get().RequestConfirm("Clear RenderDoc Captures",
+						"This permanently deletes every .rdc file in the configured capture directory.", "Clear",
+						[this, folder = _resolvedCaptureFolder](std::string_view) -> std::optional<std::string> {
+							if (folder != _resolvedCaptureFolder)
+								return "The capture directory changed; cancel and request deletion again.";
+							_captures.ClearCaptures();
+							return std::nullopt;
+						});
 				DrawCaptureFiles();
 			} catch (const std::filesystem::filesystem_error& error) {
 				dmui::ui::TextWrapped("Capture directory unavailable: %s", error.what());
@@ -726,7 +728,7 @@ namespace cs::features
 			return;
 		}
 		// FO4: forwarded headers expose sort buttons instead of ImGui sort specs or double clicks.
-		if (!dmui::ui::BeginTable("renderdoc-captures", 3,
+		if (!dmui::ui::BeginTable("renderdoc-captures", 4,
 				dmui::ui::TableFlags::kBorders | dmui::ui::TableFlags::kRowBg))
 			return;
 		dmui::ui::TableNextRow(dmui::ui::TableRowFlags::kHeaders);
@@ -762,6 +764,15 @@ namespace cs::features
 			(void)dmui::ui::TableSetColumnIndex(2);
 			const auto created = std::format("{:%F %R}", std::chrono::clock_cast<std::chrono::system_clock>(file.modified));
 			dmui::ui::TextUnformatted(created.c_str());
+			(void)dmui::ui::TableSetColumnIndex(3);
+			if (dmui::ui::Button("Delete")) {
+				Menu::Get().RequestConfirm("Delete RenderDoc Capture",
+					std::format("This permanently deletes {} ({} MiB).", filename, file.bytes / (1024 * 1024)), "Delete",
+					[this, target = file.path](std::string_view) {
+						_captures.DeleteCapture(target);
+						return std::optional<std::string>{};
+					});
+			}
 			dmui::ui::PopID();
 		}
 		dmui::ui::EndTable();

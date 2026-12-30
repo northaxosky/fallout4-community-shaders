@@ -6,13 +6,13 @@
 #include "Menu/SettingsLayout.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/ShaderCacheClear.h"
-#include "RenderDoc.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Utils/CSUtil.h"
 #include "Utils/PathUtf8.h"
 
 #include <format>
+#include <utility>
 
 namespace
 {
@@ -109,40 +109,14 @@ namespace cs
 		_dialog.Poll();
 		if (active && _dialog.LastResult() != DMUI_RESULT_OK)
 			L->warn("Dialog polling failed: {}", DMUI_ResultToString(_dialog.LastResult()));
-		const auto operation = _clearRequested.exchange(ClearRequest::kNone, std::memory_order_acq_rel);
-		if (operation == ClearRequest::kNone)
+		const auto request = std::exchange(_confirmRequest, std::nullopt);
+		if (!request)
 			return;
 		if (_dialog.Active()) {
 			ShowToast("Finish the current dialog before deleting files.", 4.0);
 			return;
 		}
-		const bool captures = operation == ClearRequest::kClearRenderDocCaptures;
-		const DMUI_DialogDescriptor descriptor{
-			DMUI_DIALOG_KIND_CONFIRM,
-			captures ? "Clear RenderDoc Captures" : "Clear Shader Cache",
-			captures ? "This permanently deletes every .rdc file in the configured capture directory." :
-					   "This deletes every compiled shader record on disk. Shaders are recompiled the next time they are needed.",
-			"Clear",
-			"Cancel",
-			nullptr,
-			nullptr,
-			1u
-		};
-		if (captures) {
-			const auto path = features::RenderDoc::GetSingleton()->CaptureDirectory();
-			StartDialog(a_client, descriptor, [path](std::string_view) -> std::optional<std::string> {
-				auto* renderDoc = features::RenderDoc::GetSingleton();
-				if (path != renderDoc->CaptureDirectory())
-					return "The capture directory changed; cancel and request deletion again.";
-				renderDoc->ClearCaptures();
-				return std::nullopt;
-			});
-		} else {
-			StartDialog(a_client, descriptor, [](std::string_view) -> std::optional<std::string> {
-				render::PostToFrame(&ClearShaderCache);
-				return std::nullopt;
-			});
-		}
+		StartDialog(a_client, { DMUI_DIALOG_KIND_CONFIRM, request->title.c_str(), request->body.c_str(), request->accept.c_str(), "Cancel", nullptr, nullptr, 1u }, request->submit);
 	}
 
 	void Menu::OnHostDeviceReady() noexcept
@@ -184,14 +158,19 @@ namespace cs
 		ShowToast("Shader cache cleared", 2.5);
 	}
 
-	void Menu::RequestClearShaderCache() noexcept
+	void Menu::RequestConfirm(std::string a_title, std::string a_body, std::string a_accept, dmui::DialogSession::Submit a_submit)
 	{
-		_clearRequested.store(ClearRequest::kClearCache, std::memory_order_release);
+		_confirmRequest = { std::move(a_title), std::move(a_body), std::move(a_accept), std::move(a_submit) };
 	}
 
-	void Menu::RequestClearRenderDocCaptures() noexcept
+	void Menu::RequestClearShaderCache()
 	{
-		_clearRequested.store(ClearRequest::kClearRenderDocCaptures, std::memory_order_release);
+		RequestConfirm("Clear Shader Cache",
+			"This deletes every compiled shader record on disk. Shaders are recompiled the next time they are needed.",
+			"Clear", [](std::string_view) -> std::optional<std::string> {
+				render::PostToFrame(&ClearShaderCache);
+				return std::nullopt;
+			});
 	}
 
 	bool Menu::DrawRestartRequired(dmui::Client& a_client, std::string_view a_operation)

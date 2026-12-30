@@ -90,8 +90,6 @@ namespace cs::features
 		void AddCaptureObserver(CaptureObserver a_observer);
 		void TriggerCapture();
 		void TriggerMultiFrameCapture();
-		void ClearCaptures();
-		[[nodiscard]] const std::filesystem::path& CaptureDirectory() const noexcept { return _resolvedCaptureFolder; }
 
 		using Settings = renderdoc_settings::Settings;
 

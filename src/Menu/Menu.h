@@ -8,7 +8,6 @@
 
 #include <DearModdingUI/Client.h>
 
-#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -39,8 +38,9 @@ namespace cs
 		void ObserveHostFrame(dmui::Client& a_client);
 		void OnHostDeviceReady() noexcept;
 
-		void RequestClearShaderCache() noexcept;
-		void RequestClearRenderDocCaptures() noexcept;
+		void RequestClearShaderCache();
+		// UI thread. a_submit runs once the player confirms; its text is an error.
+		void RequestConfirm(std::string a_title, std::string a_body, std::string a_accept, dmui::DialogSession::Submit a_submit);
 		void ReleaseDebugImages() noexcept;
 
 		static void ToggleCustomShaders();
@@ -78,11 +78,12 @@ namespace cs
 			bool a_imageReady,
 			bool a_retryDue) noexcept;
 
-		enum class ClearRequest : std::uint8_t
+		struct ConfirmRequest
 		{
-			kNone,
-			kClearCache,
-			kClearRenderDocCaptures
+			std::string title;
+			std::string body;
+			std::string accept;
+			dmui::DialogSession::Submit submit;
 		};
 
 		struct DebugImage
@@ -142,7 +143,7 @@ namespace cs
 		// Just enabled; the page asks whether its values replace the player's.
 		std::string _presetToResolve;
 		std::optional<PresetExport> _presetExport;
-		std::atomic<ClearRequest> _clearRequested{ ClearRequest::kNone };
+		std::optional<ConfirmRequest> _confirmRequest;
 		std::uint64_t _hostFrameSerial{};
 		std::uint64_t _debugImageGeneration{};
 	};
