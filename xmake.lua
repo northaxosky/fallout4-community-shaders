@@ -542,7 +542,7 @@ target("Effects11Tests", function()
     -- The preset library is found beside the executing module, as it is beside the plugin in a mod folder.
     set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/Effects11Tests/F4SE/Plugins")
     add_rules("fo4cs.directxtk")
-    add_deps("ShaderStage", "commonlibf4", plugin_name .. "Version")
+    add_deps("ShaderStage", "ShaderTestSupport", "commonlibf4", plugin_name .. "Version")
     add_files(
         "tests/Effects11Tests.cpp",
         "tests/Effects11TestEngine.cpp",

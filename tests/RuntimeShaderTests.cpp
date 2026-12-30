@@ -64,6 +64,7 @@ namespace
 
 			{ "FO4/Effects11/PadBloom.ps.hlsl", "ps_5_0" },
 			{ "FO4/Effects11/ColorCorrection.ps.hlsl", "ps_5_0" },
+			{ "FO4/Effects11/ColorCorrection.cs.hlsl" },
 			{ "Effects11/QuadVS.hlsl", "vs_4_0" },
 			{ "Effects11/CopyPS.hlsl", "ps_5_0" },
 			{ "Effects11/DownsamplePS.hlsl", "ps_5_0" },
@@ -74,7 +75,6 @@ namespace
 			{ "Effects11/SunRaysPS.hlsl", "ps_5_0", { { "BLUR", "1" } } },
 			{ "Effects11/SunRaysPS.hlsl", "ps_5_0", { { "COMPOSITE", "1" } } },
 			{ "Effects11/AdaptationSunMaskPS.hlsl", "ps_5_0" },
-			{ "Effects11/ColorCorrectionCS.hlsl" },
 			{ "FO4/Effects11/Tonemap.ps.hlsl", "ps_5_0", {}, { { { { "OG", "1" } }, { { "NG", "1" } }, { { "AE", "1" } } }, { {}, { { "FADE", "1" } }, { { "FO4_UNFILTERED_GAMMA", "1" } } } } },
 
 			{ "FO4/PostProcessing/GradingLUT.cs.hlsl" },

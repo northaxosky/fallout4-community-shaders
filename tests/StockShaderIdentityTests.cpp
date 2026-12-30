@@ -39,6 +39,7 @@ namespace
 		std::string actual;
 		bool owned = false;
 		bool contributed = false;
+		std::vector<std::pair<std::string, bool>> presetFields;
 	};
 
 	using cs::shader_test::IsHex;
@@ -275,12 +276,82 @@ namespace
 		return selected;
 	}
 
-	std::string Compile(const Row& a_row, const std::filesystem::path& a_shaderRoot, bool a_featuresOn, bool a_debugViews,
+	// The ABI test checks layout. Optimised stock variants must also use the
+	// preset fields. A declaration alone can survive in a reflected buffer.
+	auto ReadPresetFields(const void* a_code, std::size_t a_size)
+	{
+		std::vector<std::pair<std::string, bool>> fields;
+		winrt::com_ptr<ID3D11ShaderReflection> reflection;
+		Require(SUCCEEDED(D3DReflect(a_code, a_size, IID_PPV_ARGS(reflection.put()))), "Preset reflection failed");
+		D3D11_SHADER_DESC desc{};
+		Require(SUCCEEDED(reflection->GetDesc(&desc)), "Missing shader description");
+		for (UINT i = 0; i < desc.ConstantBuffers; ++i) {
+			auto* buffer = reflection->GetConstantBufferByIndex(i);
+			D3D11_SHADER_BUFFER_DESC cb{};
+			Require(SUCCEEDED(buffer->GetDesc(&cb)), "Missing buffer description");
+			if (!std::string_view(cb.Name).ends_with("FO4SharedData"))
+				continue;
+
+			D3D11_SHADER_INPUT_BIND_DESC binding{};
+			Require(SUCCEEDED(reflection->GetResourceBindingDescByName(cb.Name, &binding)) && binding.BindPoint == 7, "Unexpected preset slot");
+			for (UINT j = 0; j < cb.Variables; ++j) {
+				D3D11_SHADER_VARIABLE_DESC variable{};
+				Require(SUCCEEDED(buffer->GetVariableByIndex(j)->GetDesc(&variable)), "Missing preset field description");
+				std::string_view name(variable.Name);
+				if (const auto pos = name.rfind("::"); pos != name.npos)
+					name.remove_prefix(pos + 2);
+				if (name.starts_with("Preset"))
+					fields.emplace_back(name, (variable.uFlags & D3D_SVF_USED) != 0);
+			}
+		}
+		return fields;
+	}
+
+	void CheckPresetFields(const std::vector<Row>& a_rows, const std::filesystem::path& a_root, cs::engine::GameRuntime a_runtime)
+	{
+		std::map<std::string, std::map<std::string, std::pair<std::size_t, std::uint32_t>>> totals;
+		for (const auto& row : a_rows) {
+			for (const auto& [name, used] : row.presetFields) {
+				auto& readers = totals[name];
+				if (used) {
+					auto& [count, first] = readers[row.source.targetName + "/" + cs::engine::ProfileForStage(row.source.stage)];
+					if (count++ == 0)
+						first = row.source.descriptor;
+				}
+			}
+		}
+		CHECK_MSG(totals.contains("PresetVisor"), "Missing Effects11 visor field");
+		CHECK_MSG(totals["PresetVisor"].empty(), "Visor refraction leaked into a stock variant");
+		// Effects11 replaces the cinematic draw with a utility shader. Its gamma
+		// variant runs later and must never refract the image a second time.
+		const char* runtime = a_runtime == cs::engine::GameRuntime::kOG ? "OG" : "AE";
+		for (const auto* mode : { "", "FADE", "FO4_UNFILTERED_GAMMA" }) {
+			std::vector<std::pair<const char*, const char*>> defines{ { runtime, "1" } };
+			if (*mode)
+				defines.emplace_back(mode, "1");
+			std::string error;
+			const auto blob = cs::shader_test::CompileToBlob(a_root / "FO4/Effects11/Tonemap.ps.hlsl", defines, "ps_5_0", &error, a_root);
+			Require(blob != nullptr, error);
+			const auto fields = ReadPresetFields(blob->GetBufferPointer(), blob->GetBufferSize());
+			const bool visor = std::ranges::any_of(fields, [](const auto& field) { return field.first == "PresetVisor" && field.second; });
+			CHECK_MSG(visor == (std::string_view(mode) != "FO4_UNFILTERED_GAMMA"), "Unexpected cinematic visor use");
+			if (visor)
+				++totals["PresetVisor"]["Effects11/ps_5_0"].first;
+		}
+		for (const auto& [name, readers] : totals) {
+			CHECK_MSG(!readers.empty(), "No compiled variant reads " + name);
+			for (const auto& [target, use] : readers)
+				std::printf("  %s %s %zu variants first=0x%08x\n", name.c_str(), target.c_str(), use.first, use.second);
+		}
+	}
+
+	std::string Compile(Row& a_row, const std::filesystem::path& a_shaderRoot, bool a_featuresOn, bool a_debugViews,
 		cs::engine::GameRuntime a_runtime)
 	{
 		const auto family = a_row.source.Family();
 		const auto compiled = CompileStage(family, a_shaderRoot, AllContributions(a_featuresOn), a_runtime);
 		if (a_featuresOn) {
+			a_row.presetFields = ReadPresetFields(compiled.bytecode.data(), compiled.bytecode.size());
 			// One fullscreen debug view is selected at a time, beside every other feature.
 			for (const auto& contribution : cs::shader_test::GetFeatureShaderContributions()) {
 				if (!a_debugViews || !ContributesTo(contribution, family))
@@ -409,6 +480,8 @@ int main(int a_argc, char** a_argv)
 			std::printf("... %zu additional failures omitted\n", failed - 50);
 		for (const auto& [target, result] : targetResults)
 			std::printf("  %s: %zu passed, %zu failed\n", target.c_str(), result.first, result.second);
+		if (featuresOn && !isolated)
+			CheckPresetFields(rows, shaderRoot, table.runtime);
 		cs::shader_test::ReportCache();
 		std::printf("%s: %zu passed, %zu failed, %zu unowned, %zu total; %.3fs wall time (%u threads)\n",
 			isolated ? "Isolated feature shader corpus" : featuresOn ? "Feature-on shader corpus" :

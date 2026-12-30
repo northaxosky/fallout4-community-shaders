@@ -35,7 +35,6 @@ function main(target)
             "features/Effects11/Shaders/Effects11/AdaptationSunMaskPS.hlsl",
             "features/Effects11/Shaders/Effects11/ApplyVolumetricRaysPS.hlsl",
             "features/Effects11/Shaders/Effects11/BlurVolumetricRaysCS.hlsl",
-            "features/Effects11/Shaders/Effects11/ColorCorrectionCS.hlsl",
             "features/Effects11/Shaders/Effects11/CopyPS.hlsl",
             "features/Effects11/Shaders/Effects11/DownsamplePS.hlsl",
             "features/Effects11/Shaders/Effects11/ProceduralSun.hlsli",
