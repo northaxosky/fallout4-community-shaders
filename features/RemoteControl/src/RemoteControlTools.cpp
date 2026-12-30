@@ -26,6 +26,7 @@ namespace cs::features::remote_control
 			&kCaptureTool,
 			&kPerfTool,
 			&kNvPerfTool,
+			&kFramesTool,
 			&kDevFlagsTool
 		};
 
