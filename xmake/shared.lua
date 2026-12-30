@@ -85,7 +85,7 @@ function main(target)
             "features/Post Processing/Shaders/PostProcessing/PhysicalLensImaging/trace.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/Border/border_clear_mv.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/Camera",
-            "features/Post Processing/Shaders/PostProcessing/CODBloom/bloom.cs.hlsl",
+            "features/Post Processing/Shaders/PostProcessing/CODBloom/bloom.ps.hlsl",
             "features/Post Processing/Shaders/PostProcessing/HistogramAutoExposure/histogram.cs.hlsl",
             "features/Post Processing/Shaders/PostProcessing/HistogramAutoExposure/common.hlsli",
             "features/Post Processing/Shaders/PostProcessing/LensFlare/lensflare_fft.cs.hlsl",

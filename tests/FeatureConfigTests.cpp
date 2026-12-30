@@ -865,6 +865,10 @@ entryTransitions = { exposure_ev = 4.0 }
 		durations.Resolve(defaults, scene, 0);
 		scene.place.cell = 2;
 		scene.locations = { "cell/0x2~a.esm" };
+		for (float delta : { -1.f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+			const auto& frozen = durations.Resolve(defaults, scene, delta);
+			CHECK(frozen.exposure_ev == defaults.exposure_ev && frozen.saturation == defaults.saturation);
+		}
 		auto mixed = durations.Resolve(defaults, scene, 2);
 		CHECK(mixed.exposure_ev == 1 && mixed.saturation == .5f);
 		scene.place.cell = 1;
