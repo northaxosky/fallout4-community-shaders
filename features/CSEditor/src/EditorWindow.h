@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FlySpeed.h"
 #include "Host/FeatureWindow.h"
 #include "Host/WorldView.h"
 
@@ -39,6 +40,7 @@ namespace cs::features::cs_editor
 		void Update();
 
 		std::atomic<State> _state{ State::kClosed };
+		FlySpeed _speed;
 		// Draw callback only.
 		bool _drawing = false;
 		// Main thread only.

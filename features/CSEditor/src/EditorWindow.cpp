@@ -110,12 +110,16 @@ namespace cs::features::cs_editor
 	void EditorWindow::DrawButtons()
 	{
 		if (_drawing) {
-			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "Fly with the game's controls. Ctrl+F10 (default) returns the mouse." } }, [&](const char* a_label) {
+			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "The mouse wheel sets the speed. Ctrl+F10 (default) returns the mouse." } }, [&](const char* a_label) {
 				if (dmui::ui::Button(std::format("Fly{}", a_label).c_str()))
 					Fly();
 				dmui::ui::SameLine();
 				if (dmui::ui::Button(std::format("Close Window{}", a_label).c_str()))
 					Close();
+				if (_state.load() == State::kFlying) {
+					dmui::ui::SameLine();
+					dmui::ui::Text("Speed %.0f", _speed.Get());
+				}
 				return ui::EditResult{};
 			});
 			return;
@@ -169,8 +173,15 @@ namespace cs::features::cs_editor
 			_state.compare_exchange_strong(flying, State::kEditing);
 		}
 		const auto state = _state.load();
-		if (std::exchange(_wasFlying, state == State::kFlying) && state != State::kFlying)
-			StopFreeCamera(*camera);
+		const bool flying = state == State::kFlying;
+		if (std::exchange(_wasFlying, flying) != flying) {
+			if (flying) {
+				_speed.Start();
+			} else {
+				_speed.Stop();
+				StopFreeCamera(*camera);
+			}
+		}
 		if (_ownsCamera && state == State::kClosed && IsFreeCameraOnTop(*camera)) {
 			ToggleFreeCamera(*camera);
 			_ownsCamera = false;
