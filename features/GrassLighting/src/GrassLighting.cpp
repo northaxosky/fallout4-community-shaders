@@ -111,9 +111,10 @@ namespace cs::features
 
 	void GrassLighting::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&)
 	{
-		// Zeroed settings leave the shader's result at stock.
+		// The block's defaults leave the shader's result at stock.
 		if (!_injectionsOperational.load(std::memory_order_acquire))
 			return;
+		a_feature.grassLightingSettings.BasicGrassBrightness = _settings.BasicGrassBrightness;
 		a_feature.grassLightingSettings.CanopyOcclusion = _settings.CanopyOcclusion;
 		a_feature.grassLightingSettings.ClumpShading = _settings.ClumpShading;
 	}
@@ -124,6 +125,7 @@ namespace cs::features
 		const auto field = edit.Bind(_live);
 		field(&Settings::CanopyOcclusion, { .format = "%.2f" });
 		field(&Settings::ClumpShading, { .format = "%.2f" });
+		field(&Settings::BasicGrassBrightness, { .format = "%.2f" });
 	}
 
 	namespace

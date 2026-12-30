@@ -10,7 +10,9 @@ namespace cs::render
 	{
 		float Glossiness, SpecularStrength, SubsurfaceScatteringAmount;
 		std::uint32_t OverrideComplexGrassSettings;
-		float BasicGrassBrightness, ComplexGrassThreshold, MidLODBrightness, FarLODBrightness;
+		// A disabled feature writes nothing, and zero would blacken grass.
+		float BasicGrassBrightness = 1.0f;
+		float ComplexGrassThreshold, MidLODBrightness, FarLODBrightness;
 		float PBRWrappedLightingAmount, SubsurfaceBalance, CanopyOcclusion, ClumpShading;
 	};
 	struct CPMSettings

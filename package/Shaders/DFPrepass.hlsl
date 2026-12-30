@@ -1448,6 +1448,9 @@ struct PS_OUTPUT
 		// Before the native vertex color multiply; the PBR decode has its own.
 		const float3 pbrBaseSample = albedoSample.xyz;
 #	endif
+#	if defined(GRASS_LIGHTING) && GRASS
+		albedoSample.xyz *= SharedData::grassLightingSettings.BasicGrassBrightness;
+#	endif
 #	if VC
 #		if LANDSCAPE
 		landAlbedo *= input.vertexColor.xyz;
