@@ -32,7 +32,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Blends terrain into objects that sink into it by depth.";
+			return "Softens the hard line where objects meet the ground.";
 		}
 
 		void Load() override;

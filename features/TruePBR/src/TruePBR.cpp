@@ -332,10 +332,10 @@ namespace cs::features
 		const auto records = Records().Count();
 		ui::DrawStatusText(Log(), std::format("{} PBR material files loaded this session.", records), dmui::TextTone::kInherit);
 		if (!IsEnabled() && records != 0)
-			ui::DrawStatusText(Log(), "True PBR is switched off, but loaded PBR materials keep their PBR textures and render through vanilla shading until restart.", dmui::TextTone::kStatusWarning);
+			ui::DrawStatusText(Log(), "True PBR is off. Loaded PBR materials keep their textures but use the game's shading until you restart.", dmui::TextTone::kStatusWarning);
 		const auto* extendedMaterials = FeatureManager::Get().Find("ExtendedMaterials");
 		if (!extendedMaterials || !extendedMaterials->IsLoaded() || !extendedMaterials->IsEnabled())
-			ui::DrawStatusText(Log(), "PBR parallax needs Extended Materials, which is not active; PBR surfaces render flat.", dmui::TextTone::kStatusWarning);
+			ui::DrawStatusText(Log(), "PBR materials look flat because Extended Materials is off.", dmui::TextTone::kStatusWarning);
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "true-pbr-global", "Global Settings" }; section) {

@@ -624,7 +624,7 @@ namespace cs::host
 				}
 
 				if (const std::string name{ a_feature.GetName() }; ProfilingRenderer::HasFeatureCost(name)) {
-					return ui::DrawRow(_client, "feature-cost", "Frame cost", "Average time this feature's own passes take each frame. Code it adds to the game's shaders is not counted. The Debug section has the breakdown.", [&](auto&) {
+					return ui::DrawRow(_client, "feature-cost", "Frame cost", "Average time this feature's own passes take per frame. Its extra cost inside the game's shaders isn't counted. Debug has the details.", [&](auto&) {
 						ProfilingRenderer::RenderFeatureCost(name);
 						return true;
 					});
@@ -660,7 +660,7 @@ namespace cs::host
 			return;
 		const auto comparing = IsComparing(a_feature);
 		const dmui::DisabledScope disabled{ comparing || !resetState.modified };
-		if (ui::DrawButtonField({ "feature-reset", { .label = "Restore defaults", .help = "Resets every setting on this page to its default, or to the value of an enabled preset." } }, "Restore")) {
+		if (ui::DrawButtonField({ "feature-reset", { .label = "Restore defaults", .help = "Puts every setting on this page back to its default, or to your preset's value." } }, "Restore")) {
 			render::PostToFrame([&a_feature, guard] {
 				guard("DearModdingUI::RestoreDefaultSettings", "Feature reset callback failed", [&] {
 					std::string error;

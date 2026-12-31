@@ -40,24 +40,24 @@ namespace cs::features::true_pbr
 
 		// Switches that need no other texture; the rest are fixed at load.
 		constexpr std::array kThinSwitches{
-			Control{ "thinSurface", "Lights the material as a thin two-sided sheet, such as leaves, paper or cloth. Each side is shaded from its own face, and subsurface light passes through to the side facing away from a light. Does not apply to landscape, coat or hair materials." },
-			Control{ "foliage", "Thin surface lighting with foliage approximations: shadows and sky occlusion assume nearby occluders are leaves that pass some light. Implies Thin Surface. Trees with subsurface use it automatically." }
+			Control{ "thinSurface", "For leaves, paper and cloth. Light shines through to the other side. Not for landscape, coat or hair materials." },
+			Control{ "foliage", "Like Thin Surface, but shadows let some light through, as leaves do. Trees with subsurface use it on their own." }
 		};
 		constexpr std::array kGlintSwitches{ Control{ "glint" } };
 
 		constexpr std::array kSurfaceParameters{ Control{ "displacementScale" }, Control{ "roughnessScale" }, Control{ "specularLevel" } };
 		constexpr std::array kSubsurfaceParameters{
 			Control{ "subsurfaceColor" },
-			Control{ "subsurfaceOpacity", "Controls subsurface thickness. For thin surfaces, including trees, 0 allows full subsurface scattering and 1 blocks it. Multiplied by subsurface texture alpha; does not control mesh alpha transparency." },
-			Control{ "subsurfaceBalance", "For thin surfaces, including trees, the share of subsurface light sent to the side facing away from the light; the lit side receives the rest. Affects direct and ambient lighting without changing reflected light or the total subsurface strength." }
+			Control{ "subsurfaceOpacity", "How thick the surface is. 0 lets all light through, 1 blocks it. Multiplied by the subsurface texture's alpha." },
+			Control{ "subsurfaceBalance", "How much light comes out on the far side of thin surfaces. The lit side keeps the rest." }
 		};
 		constexpr std::array kThinParameters{
-			Control{ "thinSurfaceSpecularWeight", "Scales the complete surface reflection of the front side, direct and indirect. Front and back follow mesh winding." },
-			Control{ "thinSurfaceBackSpecularWeight", "Scales the complete surface reflection of the back side, direct and indirect." },
-			Control{ "thinSurfaceBackRoughnessScale", "Scales roughness on back faces." }
+			Control{ "thinSurfaceSpecularWeight", "How strongly the front reflects light. The mesh decides which side is the front." },
+			Control{ "thinSurfaceBackSpecularWeight", "How strongly the back reflects light." },
+			Control{ "thinSurfaceBackRoughnessScale", "How rough the back is, compared to the front." }
 		};
 		constexpr std::array kCoatParameters{ Control{ "coatColor" }, Control{ "coatStrength" }, Control{ "coatRoughness" }, Control{ "coatSpecularLevel" } };
-		constexpr std::array kFuzzParameters{ Control{ "fuzzColor" }, Control{ "fuzzWeight" }, Control{ "fuzzRoughness", "Negative values use the base roughness." } };
+		constexpr std::array kFuzzParameters{ Control{ "fuzzColor" }, Control{ "fuzzWeight" }, Control{ "fuzzRoughness", "Below 0 uses the base roughness." } };
 		constexpr std::array kGlintParameters{ Control{ "screenSpaceScale" }, Control{ "logMicrofacetDensity" }, Control{ "microfacetRoughness" }, Control{ "densityRandomization" } };
 
 		constexpr std::array kGroups{
@@ -166,7 +166,7 @@ namespace cs::features::true_pbr
 			a_records.Edit(_selected, material);
 
 		const dmui::DisabledScope disabled{ material == record->material };
-		if (ui::DrawButtonField({ "true-pbr-save", { .label = "Save material", .help = "Writes the changed values to the material file. A material from an archive is saved as a loose file." } }, "Save"))
+		if (ui::DrawButtonField({ "true-pbr-save", { .label = "Save material", .help = "Writes your changes to the material file. If it came from an archive, a loose copy is made." } }, "Save"))
 			Save(*record, material);
 	}
 

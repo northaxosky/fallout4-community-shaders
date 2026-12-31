@@ -31,7 +31,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Darkens grass toward its roots and rounds the light on each clump.";
+			return "Makes grass darker at the roots and gives clumps a rounder look.";
 		}
 
 		void Load() override;

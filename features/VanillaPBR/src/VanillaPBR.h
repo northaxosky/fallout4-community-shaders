@@ -14,7 +14,7 @@ namespace cs::features
 		std::string_view GetName() const override { return "VanillaPBR"; }
 		std::string_view GetDisplayName() const override { return "Vanilla PBR"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
-		std::string GetFeatureSummary() const override { return "GGX direct specular and live environment reflections for vanilla materials."; }
+		std::string GetFeatureSummary() const override { return "Realistic shine and reflections for the game's own materials."; }
 		void Load() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
 		void Prepass() override;

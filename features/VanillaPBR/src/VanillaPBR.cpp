@@ -131,16 +131,16 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "vanilla-pbr-general", "General" }; section) {
-			field(&Settings::EnableGGX, { .help = "Replace direct Phong specular with GGX." });
+			field(&Settings::EnableGGX, { .help = "More realistic shine from lights." });
 			field(&Settings::EnableEyeSpecialHandling);
 			field(&Settings::RoughnessMultiplier);
 			field(&Settings::SpecularRoughnessBlend);
 			field(&Settings::BaseF0Multiplier);
-			field(&Settings::MinF0, { .help = "Minimum dielectric F0." });
-			field(&Settings::metalTint, { .help = "Color metal highlights and live reflections with the metal's own texture color." });
-			field(&Settings::LiveEnvironment, { .help = "Envmapped materials reflect the live Dynamic Cubemaps world through vanilla's envmap formula instead of their authored cubemap." });
-			field(&Settings::SplitScreen, { .help = "Native on the left; selected Vanilla PBR paths on the right." });
-			field.Choice(&Settings::splitMode, { .help = "Choose which feature paths use the split-screen side; Reflections is the live environment." });
+			field(&Settings::MinF0, { .help = "The least a non-metal surface can reflect." });
+			field(&Settings::metalTint, { .help = "Colors a metal's shine and reflections with its own texture." });
+			field(&Settings::LiveEnvironment, { .help = "Shiny objects reflect the world around you. Needs Dynamic Cubemaps." });
+			field(&Settings::SplitScreen, { .help = "Splits the screen. The game's look is on the left, Vanilla PBR on the right." });
+			field.Choice(&Settings::splitMode, { .help = "Picks which parts the split screen compares." });
 			field(&Settings::SplitPosition);
 		}
 	}

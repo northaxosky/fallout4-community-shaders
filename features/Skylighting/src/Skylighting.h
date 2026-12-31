@@ -40,7 +40,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Simulates realistic ambient lighting by calculating sky occlusion and directional lighting, providing more accurate and natural illumination in outdoor environments.";
+			return "Darkens places the sky can't reach, such as under roofs and trees.";
 		}
 
 		void Load() override;

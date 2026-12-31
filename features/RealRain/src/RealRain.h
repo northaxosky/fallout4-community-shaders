@@ -38,7 +38,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kWater; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Rain as real rain looks: refractive drops, sized and falling as real rain, that catch the sun and nearby lamps, and wind gusts that sweep sheets of rain past.";
+			return "Realistic rain. Drops bend the light, catch the sun and lamps, and blow past in gusts.";
 		}
 
 		void Load() override;

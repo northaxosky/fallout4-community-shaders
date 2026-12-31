@@ -40,7 +40,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Synchronizes godrays and shadows with the actual sun and moon positions in the sky.";
+			return "Shadows and light shafts follow the sun and moon you see in the sky.";
 		}
 
 		void Load() override;

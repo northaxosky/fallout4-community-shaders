@@ -17,7 +17,7 @@ namespace cs::features
 		bool SupportsEnableToggle() const override { return false; }
 		bool DefaultLoaded() const override { return true; }
 		std::string GetCategory() const override { return FeatureCategories::kDisplay; }
-		std::string GetFeatureSummary() const override { return "Fixes for bugs in vanilla shaders."; }
+		std::string GetFeatureSummary() const override { return "Fixes for the game's own shader bugs."; }
 
 		void Load() override;
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;

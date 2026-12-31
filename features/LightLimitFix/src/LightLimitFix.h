@@ -21,7 +21,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Every nearby light on effects and water; inverse-square falloff for authored lights.";
+			return "Every nearby light reaches effects and water. Placed lights can fade like real ones.";
 		}
 		bool Configure(const toml::table& a_config, std::string& a_error) override;
 		void Load() override;

@@ -112,7 +112,7 @@ namespace cs
 		const ui::Section section{ "section-shader-blocking", "Shader Blocking" };
 		if (!section)
 			return;
-		dmui::ui::TextWrapped("Draws one shader as the game's own, to find what it covers. Page Up and Page Down step through the shaders in view. Never saved.");
+		dmui::ui::TextWrapped("Shows one shader as the base game draws it, so you can see what it covers. Page Up and Page Down switch shaders. Never saved.");
 		bool enabled = blocksShaders;
 		const auto blocked = engine::GetBlockedShader();
 		if (dmui::ui::Checkbox("Block shaders", &enabled)) {
@@ -164,14 +164,14 @@ namespace cs
 				return DrawRestartRequired(a_client, "draw shader cache restart status");
 			};
 			if (!ui::DrawRow(a_client, "background-compilation", "Play while shaders compile",
-					"Continue, Load and New Game work at once. Shaders not yet compiled show the game's own look.", [&](auto&) {
+					"Lets you play while shaders compile. Unfinished effects look like the base game.", [&](auto&) {
 						if (dmui::ui::Checkbox("##background-compilation", &edited.backgroundCompilation))
 							SaveShaderCache("background_compilation", edited.backgroundCompilation);
 						return restartHint(edited.backgroundCompilation != startup.backgroundCompilation);
 					}))
 				return false;
 			if (!ui::DrawRow(a_client, "shader-cache-size", "Cache size limit",
-					"The oldest shaders are deleted above this size.", [&](auto&) {
+					"Above this size, the oldest shaders are deleted.", [&](auto&) {
 						constexpr auto range = settings::core::kShaderCache.EditRange(&settings::core::ShaderCache::maxSizeMb);
 						(void)dmui::ui::SliderScalar("##shader-cache-size", &edited.maxSizeMb, &range.min, &range.max, "%u MiB", dmui::ui::SliderFlags::kAlwaysClamp);
 						if (dmui::ui::IsItemDeactivatedAfterEdit())
@@ -181,7 +181,7 @@ namespace cs
 				return false;
 
 			if (!ui::DrawRow(a_client, "reload-shaders", "Reload shaders on save",
-					"For shader authors. Edited files under Data\\Shaders replace the running shaders. Turns off when the game closes.", [&](auto&) {
+					"For shader authors. Loads your edits under Data\\Shaders while you play. Turns off when the game closes.", [&](auto&) {
 						bool reload = engine::ReloadsShadersOnSave();
 						if (dmui::ui::Checkbox("##reload-shaders", &reload))
 							engine::SetReloadShadersOnSave(reload);
@@ -349,7 +349,7 @@ namespace cs
 
 		(void)DrawSectionTable(a_client, { "section-diagnostics", "Diagnostics", "advanced-diagnostics", "draw diagnostics table" }, [&] {
 			if (!ui::DrawRow(a_client, "frame-annotations", "Frame annotations",
-					"Names engine passes and draws in GPU captures such as RenderDoc. Adds CPU cost.", [&](auto&) {
+					"Adds names to RenderDoc captures. Costs some CPU time.", [&](auto&) {
 						bool requested = render::frame_annotations::Requested();
 						if (dmui::ui::Checkbox("##frame-annotations", &requested))
 							(void)render::frame_annotations::SetRequested(requested);

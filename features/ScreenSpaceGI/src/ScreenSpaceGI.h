@@ -25,7 +25,7 @@ namespace cs::features
 		std::string_view GetName() const override { return "ScreenSpaceGI"; }
 		std::string_view GetDisplayName() const override { return "Screen Space GI"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
-		std::string GetFeatureSummary() const override { return "Screen-space ambient occlusion and indirect lighting."; }
+		std::string GetFeatureSummary() const override { return "Soft shadows in corners, and light that bounces between surfaces."; }
 		void Load() override;
 		void Prepass() override;
 		void OnEnabledChanged(bool) noexcept override { QueueReset("enabled_changed"); }

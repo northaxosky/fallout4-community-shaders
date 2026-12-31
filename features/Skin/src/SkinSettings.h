@@ -26,21 +26,21 @@ namespace cs::features::skin
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "Roughness", "Primary Roughness", &Settings::Roughness, settings::Range{ 0.0f, 1.0f } }.Help("Roughness of the broad highlight, before the skin's gloss map changes it."),
-			settings::Field{ "SecondaryRoughness", "Secondary Roughness", &Settings::SecondaryRoughness, settings::Range{ 0.0f, 1.0f } }.Help("Roughness of the tight, oily highlight."),
-			settings::Field{ "SpecularTextureMultiplier", "Specular Texture Multiplier", &Settings::SpecularTextureMultiplier, settings::Range{ 0.0f, 10.0f } }.Help("How much the skin's gloss map changes the primary roughness."),
-			settings::Field{ "SecondarySpecularStrength", "Secondary Specular Strength", &Settings::SecondarySpecularStrength, settings::Range{ 0.0f, 1.0f } }.Help("Share of the tight highlight in the mix."),
+			settings::Field{ "Roughness", "Primary Roughness", &Settings::Roughness, settings::Range{ 0.0f, 1.0f } }.Help("How rough the skin's wide shine is. The skin's gloss map changes it too."),
+			settings::Field{ "SecondaryRoughness", "Secondary Roughness", &Settings::SecondaryRoughness, settings::Range{ 0.0f, 1.0f } }.Help("How rough the small, oily shine is. Lower is sharper."),
+			settings::Field{ "SpecularTextureMultiplier", "Specular Texture Multiplier", &Settings::SpecularTextureMultiplier, settings::Range{ 0.0f, 10.0f } }.Help("How much the skin's gloss map matters."),
+			settings::Field{ "SecondarySpecularStrength", "Secondary Specular Strength", &Settings::SecondarySpecularStrength, settings::Range{ 0.0f, 1.0f } }.Help("How much oily shine there is."),
 			settings::Field{ "Reflectance", "Reflectance (F0)", &Settings::Reflectance, settings::Range{ 0.0f, 0.1f } },
-			settings::Field{ "ExtraEdgeRoughness", "Extra Edge Roughness", &Settings::ExtraEdgeRoughness, settings::Range{ 0.0f, 1.0f } }.Help("Roughens both highlights where the skin turns away from the camera."),
+			settings::Field{ "ExtraEdgeRoughness", "Extra Edge Roughness", &Settings::ExtraEdgeRoughness, settings::Range{ 0.0f, 1.0f } }.Help("Softens the shine toward the edges of the face and body."),
 			settings::Field{ "BaseColorMultiplier", "Base Color Multiplier", &Settings::BaseColorMultiplier, settings::Range{ 0.0f, 2.0f } },
-			settings::Field{ "SSSAmount", "Post-process SSS Strength", &Settings::SSSAmount, settings::Range{ 0.0f, 1.0f } }.Help("Scales the Subsurface Scattering blur on skin."),
-			settings::Field{ "WetResponse", "Wetness Response", &Settings::WetResponse, settings::Range{ 0.0f, 1.0f } }.Help("Scales the water that Wetness Effects puts on skin."),
-			settings::Field{ "Fuzz", "Fuzz Strength", &Settings::Fuzz, settings::Range{ 0.0f, 2.0f } }.Help("Soft light at the edges, as from fine facial hair."),
+			settings::Field{ "SSSAmount", "Post-process SSS Strength", &Settings::SSSAmount, settings::Range{ 0.0f, 1.0f } }.Help("How much Subsurface Scattering softens skin."),
+			settings::Field{ "WetResponse", "Wetness Response", &Settings::WetResponse, settings::Range{ 0.0f, 1.0f } }.Help("How wet skin looks from Wetness Effects."),
+			settings::Field{ "Fuzz", "Fuzz Strength", &Settings::Fuzz, settings::Range{ 0.0f, 2.0f } }.Help("Soft light at the edges, like fine hair on skin."),
 			settings::Field{ "FuzzRoughness", "Fuzz Roughness", &Settings::FuzzRoughness, settings::Range{ 0.1f, 1.0f } },
 			settings::Field{ "FuzzF0", "Fuzz F0", &Settings::FuzzF0, settings::Range{ 0.0f, 0.5f } },
-			settings::Field{ "DetailEnabled", "Allow Detail", &Settings::DetailEnabled }.Help("Adds pores from a tiled normal map."),
+			settings::Field{ "DetailEnabled", "Allow Detail", &Settings::DetailEnabled }.Help("Adds pores."),
 			settings::Field{ "DetailStrength", "Detail Strength", &Settings::DetailStrength, settings::Range{ -2.0f, 2.0f } },
 			settings::Field{ "DetailTiling", "Detail Tiling", &Settings::DetailTiling, settings::Range{ 0.1f, 100.0f } },
-			settings::Field{ "BodyTilingMultiplier", "Body Tiling Multiplier", &Settings::BodyTilingMultiplier, settings::Range{ 0.1f, 5.0f } }.Help("Multiplies the detail tiling on skin other than the face.") }
+			settings::Field{ "BodyTilingMultiplier", "Body Tiling Multiplier", &Settings::BodyTilingMultiplier, settings::Range{ 0.1f, 5.0f } }.Help("Size of the pores on the body. Higher makes them smaller.") }
 	};
 }

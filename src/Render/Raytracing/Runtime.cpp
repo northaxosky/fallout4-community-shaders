@@ -386,7 +386,7 @@ namespace cs::render::raytracing
 	{
 		return !_sharedDevice                               ? "Ray Reconstruction needs Upscaling's D3D12 device; NRD Reblur is used instead." :
 		       !temporal::ray_reconstruction::IsSupported() ? "DLSS Ray Reconstruction is not available on this GPU or driver; NRD Reblur is used instead." :
-		       !_rayReconstruction                          ? "Set the Upscaling method to DLSS to use Ray Reconstruction; NRD Reblur is used until then." :
+		       !_rayReconstruction                          ? "Ray Reconstruction needs DLSS in Upscaling. NRD Reblur is used until then." :
 		                                                      nullptr;
 	}
 

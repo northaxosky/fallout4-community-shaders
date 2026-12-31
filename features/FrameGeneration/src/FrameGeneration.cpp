@@ -415,7 +415,7 @@ namespace cs::features
 			methodOption(3, "fsr-4")
 		};
 		if (const ui::Section section{ "frame-generation-method", "Frame Generation" }; section) {
-			dmui::ui::TextDisabled("Requires windowed or borderless mode; exclusive fullscreen turns it off.");
+			dmui::ui::TextDisabled("Needs windowed or borderless mode. Exclusive fullscreen turns it off.");
 			if (status.refreshRate > 0.0) {
 				// Windows reports 119.88 Hz modes as 119.
 				constexpr double kLowRefreshRate = 119.0;
@@ -513,7 +513,7 @@ namespace cs::features
 					const auto defaultGeneration =
 						defaults.dlssgMode == 1 ? kDynamicChoice : defaults.dlssgFixedMultiplier;
 					if (edit.Apply(ui::EditChoice(
-							{ "dlssg_generation", { .label = "Generation", .help = "Generated frames per real frame, or Dynamic to follow a target frame rate." } },
+							{ "dlssg_generation", { .label = "Generation", .help = "Frames shown per real frame. Dynamic adjusts it to reach your target." } },
 							generation, defaultGeneration, std::span<const dmui::ChoiceOption<std::uint32_t>>{ generationOptions }))) {
 						if (generation == kDynamicChoice) {
 							field.Values().dlssgMode = 1;
@@ -536,7 +536,7 @@ namespace cs::features
 					auto targetKind = currentTarget;
 					const std::uint32_t defaultTarget = defaults.dlssgDynamicTargetFps > 0.0f ? 1u : 0u;
 					if (edit.Apply(ui::EditChoice(
-							{ "dlssg_dynamic_target", { .label = "Dynamic target", .help = "The frame rate Dynamic generation aims for: the display refresh rate or a custom value." } },
+							{ "dlssg_dynamic_target", { .label = "Dynamic target", .help = "The frame rate Dynamic aims for. Pick your display's refresh rate or your own number." } },
 							targetKind, defaultTarget, std::span<const dmui::ChoiceOption<std::uint32_t>>{ targets }))) {
 						field.Values().dlssgDynamicTargetFps =
 							targetKind == 0 ? 0.0f : 60.0f;
@@ -545,7 +545,7 @@ namespace cs::features
 						float customTarget =
 							_live.Draft().dlssgDynamicTargetFps;
 						const auto input = ui::DrawActionField(
-							{ "dlssg_dynamic_target_fps", { .label = "Custom target FPS", .help = "Target frame rate in FPS; VSync overrides custom targets." } },
+							{ "dlssg_dynamic_target_fps", { .label = "Custom target FPS", .help = "In FPS. Ignored while VSync is on." } },
 							[&](const char* a_label) {
 								ui::EditResult result;
 								result.changed = dmui::ui::InputScalar(a_label, &customTarget);

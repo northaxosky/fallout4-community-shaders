@@ -228,7 +228,7 @@ namespace cs::features::light_limit_fix
 			[](const char* a_label, util::Rgb& a_edited) { return ui::EditColor(a_label, a_edited); });
 		slider({ "llf-editor-fade", { .label = "Intensity", .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic } },
 			a_own.fade, a_shown.fade.value_or(data.created.fade), { 0.0f, 20.0f });
-		slider({ "llf-editor-radius", { .label = "Radius", .help = "Set by intensity, size and cutoff with Inverse Square.", .format = "%.0f" } },
+		slider({ "llf-editor-radius", { .label = "Radius", .help = "With Inverse Square, intensity, size and cutoff set this.", .format = "%.0f" } },
 			a_own.radius, inverse ? data.shaderData.radius : a_shown.radius.value_or(data.native.radius), { 1.0f, 4096.0f }, !inverse);
 		if (a_placed) {
 			const ui::FieldSpec spec{ "llf-editor-offset", { .label = "Position Offset", .help = "Moves the light, not the lamp." } };
@@ -238,7 +238,7 @@ namespace cs::features::light_limit_fix
 		toggle({ "llf-editor-inverse-square", { .label = "Inverse Square" } }, a_own.inverseSquare, inverse);
 		slider({ "llf-editor-size", { .label = "Source Size", .help = "In meters. Larger is softer up close.", .format = "%.2f" } },
 			a_own.size, falloff.size.value_or(kDefaultSize), { 0.01f, 10.0f }, inverse);
-		slider({ "llf-editor-cutoff", { .label = "Cutoff", .help = "The light ends at this brightness. 1 uses 0.05, shadow lights 0.022.", .format = "%.3f" } },
+		slider({ "llf-editor-cutoff", { .label = "Cutoff", .help = "The light ends where it gets this dim. 1 uses 0.05, or 0.022 for shadow lights.", .format = "%.3f" } },
 			a_own.cutoff, falloff.cutoff.value_or(1.0f), { kMinCutoff, 1.0f }, inverse);
 		if (data.shadowCaster)
 			slider({ "llf-editor-shadow-bias", { .label = "Shadow Depth Bias", .help = "Raise it to remove shadow stripes.", .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic } },
@@ -255,7 +255,7 @@ namespace cs::features::light_limit_fix
 				return edit;
 			});
 		};
-		flag({ "llf-editor-negative", { .label = "Negative", .help = "Darkens. Reset also resets the three below." } }, kNegativeFlag);
+		flag({ "llf-editor-negative", { .label = "Negative", .help = "Darkens instead of lighting. Reset also resets the three below." } }, kNegativeFlag);
 		flag({ "llf-editor-flicker", { .label = "Flicker", .help = "Only for lights made to flicker." } }, kAuthoredFlags[1].bit);
 		flag({ "llf-editor-pulse", { .label = "Pulse", .help = "A smooth flicker. Flicker wins over it." } }, kAuthoredFlags[2].bit);
 		flag({ "llf-editor-pulse-slow", { .label = "Slow Pulse", .help = "Looks the same as Pulse." } }, kAuthoredFlags[3].bit);

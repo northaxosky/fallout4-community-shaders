@@ -27,7 +27,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Provides better hair shading with realistic specular highlights and tangent-based light interaction for more lifelike hair appearance.";
+			return "More realistic shine on hair.";
 		}
 
 		void Load() override;

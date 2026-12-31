@@ -76,7 +76,7 @@ namespace cs::features::performance_overlay
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "ShowInOverlay", "Show Overlay", &Settings::ShowInOverlay }.Help("The overlay hotkey switches this too, and it stays set for the next launch."),
+			settings::Field{ "ShowInOverlay", "Show Overlay", &Settings::ShowInOverlay }.Help("The hotkey switches this too. It's remembered for next time."),
 			settings::Field{ "ShowDrawCalls", "Show Draw Calls", &Settings::ShowDrawCalls },
 			settings::Field{ "ShowCSPasses", "Show CS Render Passes", &Settings::ShowCSPasses },
 			settings::Field{ "ShowVRAM", "Show VRAM Usage", &Settings::ShowVRAM },
@@ -89,10 +89,10 @@ namespace cs::features::performance_overlay
 			settings::Field{ "BackgroundOpacity", "Background Opacity", &Settings::BackgroundOpacity, settings::Range{ 0.0f, 1.0f } },
 			settings::Field{ "ShowBorder", "Show Border", &Settings::ShowBorder },
 			settings::ChoiceField{ "Style", "Style", &Settings::Style, kOverlayStyles },
-			settings::Field{ "TargetFPS", "Target FPS", &Settings::TargetFPS, settings::Range{ 30.0f, 360.0f } }.Help("The frame rate you aim for. Readouts turn amber below 95% of it and red below 75%, and the graph draws a line at its frametime."),
-			settings::Field{ "ColorCodeValues", "Color-Code Values", &Settings::ColorCodeValues }.Help("Colors frame rates by the target, and VRAM as it nears its budget."),
-			settings::Field{ "HighlightStutters", "Highlight Stutters", &Settings::HighlightStutters }.Help("Draws graph spikes red when a frame takes more than twice the smoothed frametime."),
-			settings::StringListField<Settings>{ "HiddenProfilerGroups", "Hidden Profiler Groups", &Settings::HiddenProfilerGroups }.Help("Profiler groups left out of the overlay's pass graph."),
+			settings::Field{ "TargetFPS", "Target FPS", &Settings::TargetFPS, settings::Range{ 30.0f, 360.0f } }.Help("The frame rate you want. Numbers turn amber below 95% of it and red below 75%."),
+			settings::Field{ "ColorCodeValues", "Color-Code Values", &Settings::ColorCodeValues }.Help("Colors the FPS by your target, and video memory as it fills up."),
+			settings::Field{ "HighlightStutters", "Highlight Stutters", &Settings::HighlightStutters }.Help("Marks a frame red when it takes twice as long as usual."),
+			settings::StringListField<Settings>{ "HiddenProfilerGroups", "Hidden Profiler Groups", &Settings::HiddenProfilerGroups }.Help("Groups the overlay's graph leaves out."),
 			settings::Field{ "toggle_hotkey", "Suggested overlay toggle binding; the host's saved override takes precedence.", &Settings::toggleHotkey } }
 	};
 }

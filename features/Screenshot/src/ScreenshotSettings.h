@@ -46,14 +46,14 @@ namespace cs::features::screenshot_settings
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "ScreenshotPath", "Folder", &Settings::screenshotPath }.Help("Relative paths resolve against the game folder; absolute paths save there directly."),
-			settings::Field{ "ApplyCropToScreenshot", "Apply crop", &Settings::applyCropToScreenshot }.Help("Crops the saved screenshot to the aspect ratio below."),
-			settings::ChoiceField{ "CropAspect", "Crop aspect ratio", &Settings::cropAspect, kCropAspects }.Help("Centered crop of the captured frame."),
+			settings::Field{ "ScreenshotPath", "Folder", &Settings::screenshotPath }.Help("A relative path starts at the game folder."),
+			settings::Field{ "ApplyCropToScreenshot", "Apply crop", &Settings::applyCropToScreenshot }.Help("Crops the screenshot to the shape below."),
+			settings::ChoiceField{ "CropAspect", "Crop aspect ratio", &Settings::cropAspect, kCropAspects }.Help("Cropped from the center."),
 			settings::Field{ "CaptureWithoutInterface", "Capture without interface", &Settings::captureWithoutInterface }.Help("Saves the scene without the HUD and menus."),
-			settings::Field{ "HdrPngBitDepth", "HDR PNG bit depth", &Settings::hdrPngBitDepth, settings::Range{ kHdrPngBitDepthMin, kHdrPngBitDepthMax } }.Help("Quantization of the HDR PNG; higher values grow the file with diminishing returns."),
-			settings::Field{ "FixDiscordHdr", "Fix Discord HDR screenshots", &Settings::fixDiscordHdr }.Help("Removes the cICP tag from HDR PNGs, which Discord shows washed out; the ICC profile still describes the HDR color space."),
-			settings::Field{ "CopyToClipboard", "Copy saved file to clipboard", &Settings::copyToClipboard }.Help("Places the saved file on the clipboard to paste in Explorer or chat apps."),
-			settings::Field{ "DisableVanillaScreenshot", "Disable vanilla screenshot", &Settings::disableVanillaScreenshot }.Help("Print Screen saves only this feature's file, not the game's own.") }
+			settings::Field{ "HdrPngBitDepth", "HDR PNG bit depth", &Settings::hdrPngBitDepth, settings::Range{ kHdrPngBitDepthMin, kHdrPngBitDepthMax } }.Help("Higher keeps smoother colors but makes bigger files."),
+			settings::Field{ "FixDiscordHdr", "Fix Discord HDR screenshots", &Settings::fixDiscordHdr }.Help("Stops Discord from showing HDR screenshots washed out."),
+			settings::Field{ "CopyToClipboard", "Copy saved file to clipboard", &Settings::copyToClipboard }.Help("Paste it straight into a chat or a folder."),
+			settings::Field{ "DisableVanillaScreenshot", "Disable vanilla screenshot", &Settings::disableVanillaScreenshot }.Help("Print Screen then saves one file, without the game's own copy.") }
 	};
 
 	struct AspectRatio

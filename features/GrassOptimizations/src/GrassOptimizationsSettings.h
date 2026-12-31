@@ -32,21 +32,21 @@ namespace cs::features::grass_optimizations
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "RenderDistanceOverride", "Grass Render Distance", &Settings::RenderDistanceOverride, settings::Range{ 0.0f, 100000.0f } }.Help("Removes grass past this distance, in units. 0 keeps the game's own limit, which this setting can only shorten."),
-			settings::Field{ "EnableEdgeFade", "Soften Grass Edge", &Settings::EnableEdgeFade }.Help("Fades grass out before the distance where it ends."),
-			settings::Field{ "EdgeFadeFraction", "Edge Fade Width", &Settings::EdgeFadeFraction, settings::Range{ 0.0f, 1.0f } }.Help("Share of the grass distance that fades. At 0.25 the fade starts three quarters of the way out. The game's own fade applies where it is stronger."),
-			settings::Field{ "MinDensity", "Minimum Density", &Settings::MinDensity, settings::Range{ 0.0f, 1.0f } }.Help("Share of the grass kept where clumps look smallest. 1.0 turns thinning off."),
-			settings::Field{ "FullDetailPixelSize", "Full-Detail Pixel Size", &Settings::FullDetailPixelSize, settings::Range{ 4.0f, 128.0f } }.Help("Clumps with at least this radius on screen, in pixels, all stay. Smaller ones thin out toward the minimum density. Raise it to start thinning closer to the camera."),
-			settings::Field{ "FarClumpPixelSize", "Far Clump Pixel Size", &Settings::FarClumpPixelSize, settings::Range{ 0.0f, 64.0f } }.Help("Clumps below this radius on screen, in pixels, use the grass mod's LOD model, or a simpler version made from its own mesh. Raise it for more speed. 0 turns it off."),
-			settings::Field{ "MeshCostBias", "Mesh Cost Bias", &Settings::MeshCostBias, settings::Range{ 0.0f, 1.0f } }.Help("Thins grass with more triangles earlier and ends it sooner. At 0 all grass is treated the same."),
-			settings::Field{ "CostBiasStartDistance", "Cost Bias Start Distance", &Settings::CostBiasStartDistance, settings::Range{ 0.0f, 20000.0f } }.Help("Distance where the mesh cost bias starts, in units. It reaches full strength at twice this distance."),
-			settings::Field{ "InvisibleFadeCull", "Invisible Fade Cull", &Settings::InvisibleFadeCull, settings::Range{ 0.0f, 0.5f } }.Help("Skips grass whose distance fade has dropped to this opacity. 0 skips only grass that is already invisible."),
-			settings::Field{ "EnableOcclusionCulling", "Occlusion Culling", &Settings::EnableOcclusionCulling }.Help("Skips grass hidden behind terrain, rocks and buildings. Turn it off if grass flickers while the camera moves."),
-			settings::Field{ "OcclusionDepthBias", "Occlusion Bias", &Settings::OcclusionDepthBias, settings::Range{ 0.0f, 0.2f } }.Help("How far behind an object grass must sit before it is skipped, as a share of the object's distance. Raise it if grass vanishes around the edges of rocks."),
-			settings::Field{ "OcclusionTightness", "Occlusion Tightness", &Settings::OcclusionTightness, settings::Range{ 0.25f, 1.0f } }.Help("Size of each grass clump in the hidden test. 1.0 skips a clump only when all of it is hidden. Lower values skip more and can pop at object edges."),
-			settings::Field{ "EnableObjectClipping", "Object Clipping", &Settings::EnableObjectClipping }.Help("Removes grass that grows inside rocks, roads, floors and walls. Grass next to them stays."),
-			settings::Field{ "ObjectClearance", "Object Clearance", &Settings::ObjectClearance, settings::Range{ 0.0f, 256.0f } }.Help("How much room grass needs under an object that hangs over the ground, in units. Raise it if grass pokes up through low floors. Grass stays under anything higher, such as a bridge."),
-			settings::Field{ "FarGrassRadius", "Far Grass Radius", &Settings::FarGrassRadius, settings::Range{ 0, 16 } }.Help("Grows grass this many cells out from the camera, past the cells the game loads. Grass fades out at that distance. 0 keeps the game's own range."),
-			settings::Field{ "FarGrassMemory", "Far Grass Memory", &Settings::FarGrassMemory, settings::Range{ 8, 512 } }.Help("Most memory for far grass, in MiB. At the limit, the farthest cells stay bare.") }
+			settings::Field{ "RenderDistanceOverride", "Grass Render Distance", &Settings::RenderDistanceOverride, settings::Range{ 0.0f, 100000.0f } }.Help("Where grass ends, in game units. It can only shorten the game's own distance. 0 uses the game's."),
+			settings::Field{ "EnableEdgeFade", "Soften Grass Edge", &Settings::EnableEdgeFade }.Help("Grass fades out at its far edge."),
+			settings::Field{ "EdgeFadeFraction", "Edge Fade Width", &Settings::EdgeFadeFraction, settings::Range{ 0.0f, 1.0f } }.Help("How much of the grass distance is used to fade out. At 0.25, the last quarter fades."),
+			settings::Field{ "MinDensity", "Minimum Density", &Settings::MinDensity, settings::Range{ 0.0f, 1.0f } }.Help("How much grass stays in the distance. Lower is faster. 1 keeps all of it."),
+			settings::Field{ "FullDetailPixelSize", "Full-Detail Pixel Size", &Settings::FullDetailPixelSize, settings::Range{ 4.0f, 128.0f } }.Help("Clumps smaller than this on screen, in pixels, start to thin out. Higher is faster."),
+			settings::Field{ "FarClumpPixelSize", "Far Clump Pixel Size", &Settings::FarClumpPixelSize, settings::Range{ 0.0f, 64.0f } }.Help("Clumps smaller than this on screen, in pixels, use a simpler model. Higher is faster. 0 is off."),
+			settings::Field{ "MeshCostBias", "Mesh Cost Bias", &Settings::MeshCostBias, settings::Range{ 0.0f, 1.0f } }.Help("Thins out detailed grass sooner than simple grass. 0 treats all grass the same."),
+			settings::Field{ "CostBiasStartDistance", "Cost Bias Start Distance", &Settings::CostBiasStartDistance, settings::Range{ 0.0f, 20000.0f } }.Help("How far away Mesh Cost Bias starts, in game units. It reaches full strength at twice this distance."),
+			settings::Field{ "InvisibleFadeCull", "Invisible Fade Cull", &Settings::InvisibleFadeCull, settings::Range{ 0.0f, 0.5f } }.Help("Skips grass that has faded to this opacity. 0 only skips grass you can't see at all."),
+			settings::Field{ "EnableOcclusionCulling", "Occlusion Culling", &Settings::EnableOcclusionCulling }.Help("Skips grass hidden behind hills, rocks and buildings. Turn it off if grass flickers as you move."),
+			settings::Field{ "OcclusionDepthBias", "Occlusion Bias", &Settings::OcclusionDepthBias, settings::Range{ 0.0f, 0.2f } }.Help("Raise it if grass disappears around the edges of rocks."),
+			settings::Field{ "OcclusionTightness", "Occlusion Tightness", &Settings::OcclusionTightness, settings::Range{ 0.25f, 1.0f } }.Help("How easily hidden grass gets skipped. Lower is faster, but grass can pop in at edges."),
+			settings::Field{ "EnableObjectClipping", "Object Clipping", &Settings::EnableObjectClipping }.Help("Removes grass inside rocks, roads, floors and walls."),
+			settings::Field{ "ObjectClearance", "Object Clearance", &Settings::ObjectClearance, settings::Range{ 0.0f, 256.0f } }.Help("How low something must hang over the grass to remove it, in game units. Raise it if grass pokes through floors."),
+			settings::Field{ "FarGrassRadius", "Far Grass Radius", &Settings::FarGrassRadius, settings::Range{ 0, 16 } }.Help("How many cells away grass still grows. 0 uses the game's own range."),
+			settings::Field{ "FarGrassMemory", "Far Grass Memory", &Settings::FarGrassMemory, settings::Range{ 8, 512 } }.Help("Memory limit for far grass, in MiB. When it's full, the farthest cells stay bare.") }
 	};
 }

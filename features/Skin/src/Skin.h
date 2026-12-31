@@ -28,7 +28,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Physically based skin with a broad and a tight highlight, soft fuzz at the edges and pore detail.";
+			return "Realistic skin with natural shine, pores and soft edges.";
 		}
 
 		void Load() override;

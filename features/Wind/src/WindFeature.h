@@ -31,7 +31,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Shared wind for grass, nearby trees and cables, with gusts that sweep across the grass, storm turns and lulls.";
+			return "Wind moves grass, nearby trees and cables together, with gusts and storms.";
 		}
 		// Trees and cables keep the shared wind while custom shaders are off.
 		bool FollowsShaderOwnership() const override { return false; }

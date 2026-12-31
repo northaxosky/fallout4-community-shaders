@@ -75,17 +75,17 @@ namespace cs::render::temporal
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "upscale_method", "Method: 0 Off, 1 TAA, 2 FSR 3, 3 DLSS, 4 FSR 4; admitted providers switch at a frame boundary.", &UpscalingSettings::upscaleMethod, settings::Range{ 0u, kMaxUpscaleMethodValue } }.Help("The upscaler to use. Methods that are unavailable are disabled and give the reason."),
-			settings::Field{ "quality_mode", "Quality: 0 Native AA, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance.", &UpscalingSettings::qualityMode, settings::Range{ 0u, 4u } }.Help("Render resolution relative to the output; lower quality renders fewer pixels."),
+			settings::Field{ "upscale_method", "Method: 0 Off, 1 TAA, 2 FSR 3, 3 DLSS, 4 FSR 4; admitted providers switch at a frame boundary.", &UpscalingSettings::upscaleMethod, settings::Range{ 0u, kMaxUpscaleMethodValue } }.Help("Methods that can't run here are grayed out, with the reason."),
+			settings::Field{ "quality_mode", "Quality: 0 Native AA, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance.", &UpscalingSettings::qualityMode, settings::Range{ 0u, 4u } }.Help("Performance modes draw the game smaller. Faster, but less sharp."),
 			settings::Field{ "streamline_log_level", "Streamline logging: 0 Off, 1 Default, 2 Verbose.", &UpscalingSettings::streamlineLogLevel, settings::Range{ 0u, 2u }, settings::ApplyTiming::kNextLaunch }.Help("Streamline log verbosity."),
-			settings::Field{ "preset_dlss", "DLSS preset: 0 NVIDIA default, 1 J, 2 K, 3 L, 4 M.", &UpscalingSettings::presetDLSS, settings::Range{ 0u, 4u } }.Help("DLSS model preset; NVIDIA default uses NVIDIA's own choice per quality mode."),
-			settings::Field{ "preset_dlss_rr", "DLSS Ray Reconstruction preset: 0 NVIDIA default, 1 D, 2 E, 3 F.", &UpscalingSettings::presetDLSSRR, settings::Range{ 0u, 3u } }.Help("Ray Reconstruction model preset; used when DLSS runs with path tracing's DLSS RR denoiser."),
+			settings::Field{ "preset_dlss", "DLSS preset: 0 NVIDIA default, 1 J, 2 K, 3 L, 4 M.", &UpscalingSettings::presetDLSS, settings::Range{ 0u, 4u } }.Help("Which DLSS AI model to use. NVIDIA default picks one per quality mode."),
+			settings::Field{ "preset_dlss_rr", "DLSS Ray Reconstruction preset: 0 NVIDIA default, 1 D, 2 E, 3 F.", &UpscalingSettings::presetDLSSRR, settings::Range{ 0u, 3u } }.Help("The Ray Reconstruction model. Only used with Path Tracing's DLSS RR denoiser."),
 			settings::Field{ "sharpness_fsr", "FSR sharpening strength.", &UpscalingSettings::sharpnessFSR, settings::Range{ 0.0f, 1.0f } },
 			settings::Field{ "sharpness_enabled_dlss", "Enable DLSS sharpening.", &UpscalingSettings::sharpnessEnabledDLSS },
 			settings::Field{ "sharpness_dlss", "DLSS sharpening strength.", &UpscalingSettings::sharpnessDLSS, settings::Range{ 0.0f, 1.0f } },
-			settings::Field{ "latency_reduction", "Latency reduction: 0 Off, 1 On, 2 On + Boost; Boost is NVIDIA Reflex only.", &UpscalingSettings::latencyReduction, settings::Range{ 0u, kMaxLatencyReductionValue } }.Help("Reduces input latency by pacing CPU work against the GPU. Boost keeps GPU clocks high and is NVIDIA Reflex only."),
-			settings::Field{ "latency_fps_limit_enabled", "Limit the real frame rate.", &UpscalingSettings::latencyFpsLimitEnabled }.Help("Caps the frame rate for steadier frame times. Frame generation adds its frames on top."),
+			settings::Field{ "latency_reduction", "Latency reduction: 0 Off, 1 On, 2 On + Boost; Boost is NVIDIA Reflex only.", &UpscalingSettings::latencyReduction, settings::Range{ 0u, kMaxLatencyReductionValue } }.Help("Makes controls respond faster. Boost also keeps the GPU at high clocks, on NVIDIA only."),
+			settings::Field{ "latency_fps_limit_enabled", "Limit the real frame rate.", &UpscalingSettings::latencyFpsLimitEnabled }.Help("Limits the frame rate for steadier frames. Generated frames come on top."),
 			settings::Field{ "latency_fps_limit", "Real frame rate limit in FPS.", &UpscalingSettings::latencyFpsLimit, settings::Range{ 20.0f, 240.0f } },
-			settings::Field{ "latency_use_markers", "Let NVIDIA Reflex optimize pacing from PCL markers.", &UpscalingSettings::latencyUseMarkers }.Help("Lets NVIDIA Reflex tune pacing from frame markers; only helps in specific cases.") }
+			settings::Field{ "latency_use_markers", "Let NVIDIA Reflex optimize pacing from PCL markers.", &UpscalingSettings::latencyUseMarkers }.Help("Lets NVIDIA Reflex time the frames. Only helps on some setups.") }
 	};
 }

@@ -549,7 +549,7 @@ namespace cs::features
 				field(&Settings::TextSize, { .format = "%.2f", .flags = clamped });
 				field(&Settings::BackgroundOpacity, { .format = "%.2f", .flags = clamped });
 				field(&Settings::ShowBorder);
-				field(&Settings::UpdateInterval, { .help = "How long the FPS readout averages over. It updates every frame; higher values steady it, lower values follow changes faster. Avg and 1% low refresh at this rate too (at most 4 times a second).", .format = "%.2f seconds", .flags = clamped });
+				field(&Settings::UpdateInterval, { .help = "How steady the FPS number is. Higher is steadier, lower reacts faster.", .format = "%.2f seconds", .flags = clamped });
 				field(&Settings::FrameHistorySize, { .format = "%d", .flags = clamped });
 				if (dmui::ui::Button("Reset Layout"))
 					host::HostClient::Get().ResetWindow(*this);

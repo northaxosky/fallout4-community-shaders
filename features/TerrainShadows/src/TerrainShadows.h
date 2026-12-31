@@ -75,7 +75,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Terrain shadows from heightmap data.";
+			return "Hills and mountains cast shadows, even far away.";
 		}
 
 		void Load() override;

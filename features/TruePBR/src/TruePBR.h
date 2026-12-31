@@ -20,7 +20,7 @@ namespace cs::features
 		std::string_view GetName() const override { return "TruePBR"; }
 		std::string_view GetDisplayName() const override { return "True PBR"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
-		std::string GetFeatureSummary() const override { return "Physically based materials authored with metal-roughness textures."; }
+		std::string GetFeatureSummary() const override { return "Supports PBR materials, with real metal and roughness textures."; }
 		void Load() override;
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;

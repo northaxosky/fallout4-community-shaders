@@ -111,7 +111,7 @@ namespace cs
 			return;
 		constexpr std::size_t kMaxRows = 20;
 		const auto title = std::format("{} shader file{} from this version", count, count == 1 ? " differs" : "s differ");
-		(void)DrawSectionTable(a_client, { "home-shader-files", title.c_str(), "home-shader-files-table", "draw shader files table", "Another mod overwrites these Community Shaders files, they were edited, or an update is incomplete. Reinstall Community Shaders, or remove the mod that overwrites them." }, [&] {
+		(void)DrawSectionTable(a_client, { "home-shader-files", title.c_str(), "home-shader-files-table", "draw shader files table", "These files were changed by another mod or an update that didn't finish. Reinstall Community Shaders, or remove the other mod." }, [&] {
 			std::size_t shown = 0;
 			const auto drawRows = [&](std::span<const std::string_view> a_paths, const char* a_state) {
 				for (const auto path : a_paths | std::views::take(kMaxRows - shown)) {

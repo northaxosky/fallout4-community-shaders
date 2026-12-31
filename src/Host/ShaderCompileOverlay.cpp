@@ -71,7 +71,7 @@ namespace cs::host
 		dmui::ui::ProgressBar(fraction, { -FLT_MIN, 0.0f }, label.c_str());
 		dmui::ui::PopStyleColor();
 		if (engine::ShaderCompileHoldsMainMenu())
-			dmui::ui::TextDisabled("Press Esc to play now. Unfinished shaders show the game's own look until they are ready.");
+			dmui::ui::TextDisabled("Press Esc to play now. Unfinished effects look like the base game until they are ready.");
 	}
 
 	DMUI_ManagedOverlayOptions ShaderCompileOverlay::ManagedOverlayOptions() noexcept

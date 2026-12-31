@@ -168,7 +168,7 @@ namespace cs::features
 			methodOption(4, "fsr-4")
 		};
 		if (const ui::Section section{ "upscaling-super-resolution", "Super Resolution" }; section) {
-			dmui::ui::TextDisabled("DLSS and FSR require windowed or borderless mode; exclusive fullscreen uses TAA.");
+			dmui::ui::TextDisabled("DLSS and FSR need windowed or borderless mode. Exclusive fullscreen uses TAA.");
 			field.Choice(&Settings::upscaleMethod, methods, { .label = "Method" });
 
 			constexpr auto kMaxExtent = Streamline::kMaxDLSSOutputExtent;
@@ -210,7 +210,7 @@ namespace cs::features
 					const float defaultSharpness = defaults.sharpnessEnabledDLSS ? defaults.sharpnessDLSS : 0.0f;
 					const auto sharpnessRange = render::temporal::kSchema.EditRange(&Settings::sharpnessDLSS);
 					if (edit.Apply(ui::EditSetting(
-							{ "sharpness_dlss", { .label = "Sharpening", .help = "DLSS sharpening strength; 0 turns sharpening off." } },
+							{ "sharpness_dlss", { .label = "Sharpening", .help = "0 is off." } },
 							sharpness, defaultSharpness, sharpnessRange))) {
 						auto& draft = field.Values();
 						draft.sharpnessEnabledDLSS = sharpness > 0.0f;
@@ -240,7 +240,7 @@ namespace cs::features
 							dmui::ChoiceOption<std::uint32_t>{ 3, "F", "f" }
 						};
 						field.Choice(&Settings::presetDLSSRR, rrPresets,
-							{ .label = "Ray Reconstruction preset", .help = "Used while Path Tracing's denoiser is DLSS Ray Reconstruction." });
+							{ .label = "Ray Reconstruction preset", .help = "Only used when Path Tracing's denoiser is DLSS Ray Reconstruction." });
 					}
 				}
 			}
@@ -321,7 +321,7 @@ namespace cs::features
 			field.Choice(&Settings::latencyReduction, reductions, { .label = "Latency Reduction" });
 			field(&Settings::latencyFpsLimitEnabled, { .label = "Frame Rate Limit" });
 			dmui::ui::BeginDisabled(!_live.Draft().latencyFpsLimitEnabled);
-			field(&Settings::latencyFpsLimit, { .label = "Limit", .help = "Real frames per second, before frame generation.", .format = "%.0f" });
+			field(&Settings::latencyFpsLimit, { .label = "Limit", .help = "Counts real frames, before frame generation.", .format = "%.0f" });
 			dmui::ui::EndDisabled();
 			dmui::ui::BeginDisabled(!status.latency.markersAvailable);
 			field(&Settings::latencyUseMarkers, { .label = "Use Markers To Optimize" });

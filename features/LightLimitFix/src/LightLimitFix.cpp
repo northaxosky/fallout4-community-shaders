@@ -778,9 +778,7 @@ namespace cs::features
 		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "llf-general", "General" }; section) {
 			const auto help = std::format(
-				"Off: only lights authored in {}\\*.toml are inverse-square. On: lights "
-				"without authored falloff convert from their native falloff. "
-				"Changes require a restart.",
+				"Off uses real falloff only for lights set up in {}\\*.toml. On uses it for every light. Needs a restart.",
 				kDirectory);
 			field(&Settings::deriveUnauthoredLights, { .help = help });
 		}

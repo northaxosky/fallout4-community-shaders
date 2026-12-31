@@ -28,7 +28,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Expose Community Shaders tools to the DevBench host for MCP and REST clients.";
+			return "Lets DevBench tools control Community Shaders.";
 		}
 
 		void Load() override;

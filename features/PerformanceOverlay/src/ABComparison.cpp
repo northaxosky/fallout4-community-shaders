@@ -436,10 +436,9 @@ namespace cs::features::performance_overlay
 		}
 		const RunOptions options;
 		return std::format(
-			"Alternates custom shaders on and off in {} second windows for {} cycles. Off still includes CS hooks and per-draw lookups{}, "
-			"so it reads lower than removing the plugin.",
+			"Compares our shaders on and off in {} second steps, {} of each. Off still has some of our cost{}, so removing the mod can gain more.",
 			options.windowSeconds, options.cycles,
-			unaffected.empty() ? "" : std::format(", and features that do not follow shader ownership ({})", unaffected));
+			unaffected.empty() ? "" : std::format(", and these features stay on ({})", unaffected));
 	}
 
 	std::expected<void, std::string> ABComparison::Try(const std::function<void()>& a_action)

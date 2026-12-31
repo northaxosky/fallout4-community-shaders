@@ -23,7 +23,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kWater; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Rain wets surfaces per pixel: sheltered spots stay dry, flat ground gathers puddles with ripples and splashes, walls carry running water and shores stay wet.";
+			return "Rain makes the world wet, with puddles, splashes and water running down walls.";
 		}
 
 		void Load() override;

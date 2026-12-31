@@ -29,7 +29,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kRaytracing; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Path Tracing simulates physically accurate light transport, including global illumination, soft shadows and reflections. Requires the Creation Engine Raytracing runtime and a DXR 1.1 GPU.";
+			return "Realistic light, shadows and reflections by tracing rays. Needs the Creation Engine Raytracing mod and a ray tracing GPU.";
 		}
 
 		bool Configure(const toml::table& a_config, std::string& a_error) override;

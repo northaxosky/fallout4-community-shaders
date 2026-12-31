@@ -25,7 +25,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kDisplay; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Frame generation for a smoother experience.";
+			return "Adds generated frames for smoother motion.";
 		}
 		void Load() override;
 		void DrawSettings() override;

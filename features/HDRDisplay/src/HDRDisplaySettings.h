@@ -23,9 +23,9 @@ namespace cs::features::hdr_display
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "enableHDR", "Enable HDR", &Settings::enableHDR }.Help("Outputs HDR10 (PQ, BT.2020). Off keeps the same chain in SDR."),
-			settings::Field{ "paperWhite", "Paper white", &Settings::paperWhite, settings::Range{ kPaperWhiteMin, kPaperWhiteMax } }.Help("Brightness in nits of SDR white and the interface."),
-			settings::Field{ "peakNits", "Peak brightness", &Settings::peakNits, settings::Range{ kPeakNitsMin, kPeakNitsMax } }.Help("Maximum brightness of your display in nits."),
+			settings::Field{ "enableHDR", "Enable HDR", &Settings::enableHDR }.Help("Needs an HDR display. Off shows the normal SDR picture."),
+			settings::Field{ "paperWhite", "Paper white", &Settings::paperWhite, settings::Range{ kPaperWhiteMin, kPaperWhiteMax } }.Help("How bright white and the menus are, in nits."),
+			settings::Field{ "peakNits", "Peak brightness", &Settings::peakNits, settings::Range{ kPeakNitsMin, kPeakNitsMax } }.Help("The brightest your display can get, in nits."),
 			settings::Field{ "uiBrightness", "Interface brightness", &Settings::uiBrightness, settings::Range{ 0.5f, 5.0f } }.Help("Interface brightness multiplier."),
 			settings::Field{ "autoDetected", "HDR display detected on first run", &Settings::autoDetected } }
 	};

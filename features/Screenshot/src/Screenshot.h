@@ -63,7 +63,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Asynchronous PNG screenshots with HDR10 output, aspect crops and clipboard copy.";
+			return "Screenshots with HDR, cropping and copy to clipboard.";
 		}
 
 		void Load() override;

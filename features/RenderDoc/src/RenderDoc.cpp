@@ -31,7 +31,7 @@ namespace cs::features
 		auto* L = cs::log::Get("cs.feature.renderdoc");
 
 		constexpr char kPerformanceWarning[] =
-			"RenderDoc is loaded and severely impacts performance. Disable startup loading and restart to unload it.";
+			"RenderDoc is loaded and slows the game a lot. Turn off its startup loading and restart.";
 	}
 
 	using renderdoc_settings::kEngineD3D11Target;

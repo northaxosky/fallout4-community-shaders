@@ -44,7 +44,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kWater; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Projects animated water caustics onto submerged surfaces lit by the sun and adds parallax depth to water normals.";
+			return "Light patterns under sunlit water, and waves with more depth.";
 		}
 
 		void Load() override;

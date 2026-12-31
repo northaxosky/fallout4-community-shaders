@@ -56,7 +56,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Enables dynamic grass interactions where grass bends and moves in response to actors walking through it, creating more immersive environmental reactions.";
+			return "Grass bends as people walk through it.";
 		}
 
 		void Load() override;

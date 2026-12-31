@@ -380,7 +380,7 @@ namespace cs::features
 			field(&Settings::FarGrassRadius);
 			field(&Settings::FarGrassMemory);
 			if (_farGrass.GetStats().memoryFull.load(std::memory_order_relaxed))
-				dmui::ui::TextWrapped("%s", "Far grass reached its memory limit, so the farthest cells stay bare.");
+				dmui::ui::TextWrapped("%s", "Far grass hit its memory limit, so the farthest cells stay bare.");
 		}
 		if (const ui::Section section{ "grass-occlusion", "Occlusion" }; section) {
 			field(&Settings::EnableOcclusionCulling);

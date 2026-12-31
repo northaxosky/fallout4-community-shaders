@@ -32,7 +32,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Replaces the game's ambient lighting with physically-based IBL derived from cubemap spherical harmonics.";
+			return "Lights shadowed areas with the colors of the sky and the surroundings.";
 		}
 
 		void Load() override;

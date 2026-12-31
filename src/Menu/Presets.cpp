@@ -138,7 +138,7 @@ namespace cs
 		const auto& enabled = PresetManager::Get().Enabled();
 		dmui::ui::TextWrapped("%s", enabled.empty() ?
 										"No preset is enabled. Settings you have not changed use their defaults." :
-										"Highest priority first. Where two presets set the same thing, the higher one wins. Your own changes win over all of them.");
+										"When two presets set the same thing, the higher one wins. Your own changes always win.");
 		for (const auto& identity : enabled | std::views::reverse) {
 			const auto* preset = PresetManager::Get().Find(identity);
 			const auto label = PresetName(identity) + (preset ? preset->error.empty() ? "" : " (cannot be used)" : " (not installed)");
@@ -217,7 +217,7 @@ namespace cs
 				RunPresetChange("Presets reread", [](PresetManager& a_presets, std::string& a_error) { return a_presets.Reload(a_error); });
 		};
 		if (list.empty()) {
-			dmui::ui::TextWrapped("No presets are installed. Export one below, or add one with your mod manager.");
+			dmui::ui::TextWrapped("No presets yet. Export one below, or add one with your mod manager.");
 			refresh();
 			return;
 		}
@@ -288,7 +288,7 @@ namespace cs
 			const dmui::DisabledScope disabled{ !enabled || !edits.settings };
 			if (dmui::ui::Button("Use Preset Values"))
 				RunPresetChange(std::format("Using the values of {}", preset.name), [identity = preset.identity](PresetManager& a_presets, std::string& a_error) { return a_presets.UseValues(identity, a_error); });
-			ui::Tooltip("Drops your own changes to everything this preset sets.");
+			ui::Tooltip("Goes back to this preset's values and drops your own.");
 		}
 		dmui::ui::SameLine();
 		{
@@ -297,7 +297,7 @@ namespace cs
 				_presetExport = PresetExport{ .name = preset.name, .manifest = manifest, .features = { features.begin(), features.end() } };
 				std::ranges::copy(FindPictures(preset.path, manifest), _presetExport->pictures.begin());
 			}
-			ui::Tooltip("Copies its details to the form below, so you can export it again with your current settings.");
+			ui::Tooltip("Fills in the form below, so you can export it again with your settings.");
 		}
 		dmui::ui::SameLine();
 		{
@@ -327,8 +327,8 @@ namespace cs
 		const ui::Section section{ "section-preset-export", "Export Preset", ui::Collapsible{ .count = form.features.size() } };
 		if (!section)
 			return;
-		dmui::ui::TextWrapped("Saves the current settings of the features you tick, whether they come from you or from an enabled preset.");
-		ui::EditSetting({ "preset-export-name", { .label = "Name", .help = "Letters, digits, underscore and hyphen. An existing name replaces that preset." } }, form.name, std::string{});
+		dmui::ui::TextWrapped("Saves the settings of the features you tick, yours and those from presets.");
+		ui::EditSetting({ "preset-export-name", { .label = "Name", .help = "Letters, digits, underscore and hyphen. Using an existing name replaces that preset." } }, form.name, std::string{});
 		std::apply([&](const auto&... a_fields) {
 			([&] {
 				// Export fills in the first two; the pictures have their own rows.

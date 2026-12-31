@@ -52,7 +52,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Real-time environment mapping and reflections.";
+			return "Reflections that show the world around you.";
 		}
 
 		void Load() override;

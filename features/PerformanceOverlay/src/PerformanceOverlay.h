@@ -20,7 +20,7 @@ namespace cs::features
 		static PerformanceOverlay* GetSingleton();
 		std::string_view GetName() const override { return "PerformanceOverlay"; }
 		std::string_view GetDisplayName() const override { return "Performance Overlay"; }
-		std::string GetFeatureSummary() const override { return "FPS, frame times, draw calls, VRAM usage, and shader performance."; }
+		std::string GetFeatureSummary() const override { return "FPS, frame times, draw calls, video memory and shader cost."; }
 		bool SupportsEnableToggle() const override { return false; }
 		bool IsInFeatureList() const override { return false; }
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }

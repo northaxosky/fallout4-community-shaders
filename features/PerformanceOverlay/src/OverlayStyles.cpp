@@ -489,12 +489,12 @@ namespace cs::features::performance_overlay
 		};
 
 		constexpr StyleTraits kStyleTraits[]{
-			{ "The full layout, with the draw call table and render pass graph.", ThemePalette, 3.0f, 6.0f, 1.0f, nullptr },
-			{ "An on-screen display in the style of hardware monitors: colored labels, aligned values and a spike-style frametime graph.", OSDPalette, 2.0f, 0.0f, 1.0f, DrawOSD },
+			{ "Everything, with the draw call table and the pass graph.", ThemePalette, 3.0f, 6.0f, 1.0f, nullptr },
+			{ "Colored labels, neat columns and a frame time graph, like a hardware monitor.", OSDPalette, 2.0f, 0.0f, 1.0f, DrawOSD },
 			// Half the vertical padding keeps the bar one slim line.
-			{ "One slim line of key numbers with a small sparkline. Takes the least room.", ThemePalette, 2.0f, 6.0f, 0.5f, DrawCompactBar },
-			{ "Now / Avg / Min / Max for each metric over the last 5 seconds, with a framed graph and a target frametime line.", AnalysisPalette, 2.0f, 3.0f, 1.0f, DrawAnalysis },
-			{ "A single large FPS number with frametime and 1% low beneath it.", ThemePalette, 2.0f, 6.0f, 1.0f, DrawMinimal },
+			{ "One slim line with a small graph. Takes the least room.", ThemePalette, 2.0f, 6.0f, 0.5f, DrawCompactBar },
+			{ "Current, average, lowest and highest values from the last 5 seconds, with a graph.", AnalysisPalette, 2.0f, 3.0f, 1.0f, DrawAnalysis },
+			{ "One big FPS number, with frame time and 1% low below it.", ThemePalette, 2.0f, 6.0f, 1.0f, DrawMinimal },
 		};
 		static_assert(std::size(kStyleTraits) == kOverlayStyles.size());
 
@@ -632,7 +632,7 @@ namespace cs::features::performance_overlay
 		a_canvas.Line();
 		const float average = stat(0.0f, "Avg", NumberOrDash(FpsOf(a_metrics.averageMs), 1));
 		stat(average + font, "1% Low", NumberOrDash(FpsOf(a_metrics.p99Ms), 1));
-		a_canvas.LineTooltip("Average FPS (frames / time) and 1% low (FPS of the 99th percentile frame time) over the last 5 seconds.");
+		a_canvas.LineTooltip("Average and 1% low FPS over the last 5 seconds.");
 		if (post) {
 			a_canvas.Line();
 			const float end = stat(0.0f, "Post-FG", std::format("{:.1f} FPS", a_metrics.fps * multiplier));

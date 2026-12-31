@@ -617,7 +617,7 @@ namespace cs::features
 					current = i + 1;
 			}
 			const auto chosen = ui::PickChoice<std::uint32_t>(
-				{ "ssgi-preset", { .label = "Preset", .help = "Sets slices, steps, resolution and indirect lighting together." } },
+				{ "ssgi-preset", { .label = "Preset", .help = "Sets quality, resolution and Indirect Lighting together." } },
 				current, presetOptions);
 			if (chosen && *chosen > 0) {
 				const auto& p = presets[*chosen - 1];
@@ -632,7 +632,7 @@ namespace cs::features
 				dmui::ChoiceOption<int>{ 1, "Half", "half" },
 				dmui::ChoiceOption<int>{ 2, "Quarter", "quarter" }
 			};
-			field.Choice(&Settings::resolutionMode, resolutions, { .label = "Resolution", .help = "Resolution of the indirect lighting pass; lower is faster." });
+			field.Choice(&Settings::resolutionMode, resolutions, { .label = "Resolution", .help = "Resolution of the bounced light. Lower is faster." });
 			dmui::ui::EndDisabled();
 		}
 		if (const ui::Section section{ "ssgi-visual", "Visual" }; section) {
@@ -650,9 +650,9 @@ namespace cs::features
 			// One schema array edited as two sliders.
 			const Settings defaults = _live.DefaultSettings();
 			const settings::Range fade{ 10000.0f, 50000.0f };
-			edit.Apply(ui::EditSetting({ "DepthFadeNear", { .label = "Depth Fade Near", .help = "Distance where the effect starts to fade out, in game units.", .format = "%.0f units" } },
+			edit.Apply(ui::EditSetting({ "DepthFadeNear", { .label = "Depth Fade Near", .help = "Where the effect starts to fade, in game units.", .format = "%.0f units" } },
 				field.Values().depthFadeRange[0], defaults.depthFadeRange[0], fade));
-			edit.Apply(ui::EditSetting({ "DepthFadeFar", { .label = "Depth Fade Far", .help = "Distance where the effect has fully faded out, in game units.", .format = "%.0f units" } },
+			edit.Apply(ui::EditSetting({ "DepthFadeFar", { .label = "Depth Fade Far", .help = "Where the effect is gone, in game units.", .format = "%.0f units" } },
 				field.Values().depthFadeRange[1], defaults.depthFadeRange[1], fade));
 			if (showAdvanced)
 				field(&Settings::thickness, { .label = "Thickness", .format = "%.1f units" });
