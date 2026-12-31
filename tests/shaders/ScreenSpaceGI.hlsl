@@ -14,3 +14,10 @@ float4 Composition(float4 position : SV_Position) : SV_Target0
 	float3 specular = ScreenSpaceGI::ComposeSpecular(position.xy, basis, view, 0.75, 0.5, 0);
 	return float4(ScreenSpaceGI::Visibility(position.xy), diffuse.x, specular.x, diffuse.z);
 }
+
+float4 AmountResponse(float4 position : SV_Position) : SV_Target0
+{
+	int3 texel = int3(int2(position.xy), 0);
+	return float4(ScreenSpaceGI::Visibility(position.xy), ScreenSpaceGI::SurfaceVisibility(texel, 1.0),
+		ScreenSpaceGI::SurfaceVisibility(texel, 0.8), ScreenSpaceGI::SurfaceVisibility(texel, 0.5));
+}

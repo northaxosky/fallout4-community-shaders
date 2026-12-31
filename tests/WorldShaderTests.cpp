@@ -186,6 +186,7 @@ namespace
 		void CheckGIPrepare();
 		void CheckGIResolve(int mip, const char* mode);
 		void CheckGIFilter();
+		void CheckGIAmount();
 		void CheckGIPyramid(int quarters, const char* mode);
 		void CheckGIHistory();
 		void CheckGIBounds();
@@ -592,6 +593,58 @@ namespace
 		}
 		ID3D11ShaderResourceView* empty[4]{};
 		context->PSSetShaderResources(render::kSsgiCompositionSlot.first, 4, empty);
+	}
+
+	void WorldFixture::CheckGIAmount()
+	{
+		using cs::features::ssgi::ConsumerCB;
+		using cs::shader_test::Surface;
+		const cs::shader_test::Passes passes{ device.Get(), context.Get() };
+		const auto shader = passes.Pixel(shaderRoot, std::filesystem::path(FO4CS_TEST_SHADER_DIR) / "ScreenSpaceGI.hlsl", "AmountResponse",
+			{ { "PSHADER", "1" }, { "FO4CS_SUBSTRATE", "1" }, { "SSGI", "1" } });
+		passes.Triangle(shaderRoot);
+
+		// Include both sides of the old cutoff and 60% coverage. At amount 2
+		// that sample should retain 16% visibility, or 25% after removing 20% baked AO.
+		constexpr std::array<std::uint16_t, 9> coverage{ 0, 1, 16384, 32767, 32768, 39321, 49151, 65534, 65535 };
+		constexpr UINT width = static_cast<UINT>(coverage.size());
+		const D3D11_SUBRESOURCE_DATA maskData{ coverage.data(), sizeof(coverage) };
+		Surface mask(device.Get(), width, 1, DXGI_FORMAT_R16_UNORM, 0, &maskData);
+		Surface result(device.Get(), width, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET);
+		context->PSSetShaderResources(render::kSsgiCompositionSlot.first, 1, mask.srv.GetAddressOf());
+		render::FO4SharedDataCB shared{};
+		shared.EnabledScreenSpaceGI = 1;
+		passes.Constants(render::kFO4SharedDataSlot, shared);
+		ConsumerCB data{};
+		data.Enabled = 1;
+		data.RenderWidth = width;
+		data.RenderHeight = 1;
+		for (UINT flags = 0; flags < 4; ++flags) {
+			data.Preset = flags & 1;
+			data.Combined = flags >> 1;
+			for (float amount : { 0.f, .75f, 1.f, 1.5f, 2.f, 10.f }) {
+				data.Amount = amount;
+				passes.Constants(render::kSsgiConsumerSlot.first, data);
+				passes.Draw(shader.Get(), result, nullptr);
+				const auto values = result.Read<Pixel>(context.Get());
+				for (UINT x = 0; x < width; ++x) {
+					const float visible = 1.f - coverage[x] / 65535.f;
+					constexpr Pixel vertex{ 1.f, 1.f, .8f, .5f };
+					for (std::size_t i = 0; i < vertex.size(); ++i) {
+						const float v = std::min(visible / vertex[i], 1.f);
+						const float expected = flags == 3 && amount > 1.f ? std::pow(v, amount) : std::max(0.f, 1.f - amount * (1.f - v));
+						const float actual = values[x][i];
+						if (!std::isfinite(actual) || std::abs(actual - expected) > .00001f)
+							throw std::runtime_error("SSGI amount " + std::to_string(amount) + " flags " + std::to_string(flags) +
+													 " sample " + std::to_string(x) + " component " + std::to_string(i) +
+													 " expected " + std::to_string(expected) + " got " + std::to_string(actual));
+						++samples;
+					}
+				}
+			}
+		}
+		ID3D11ShaderResourceView* empty{};
+		context->PSSetShaderResources(render::kSsgiCompositionSlot.first, 1, &empty);
 	}
 
 	void WorldFixture::CheckGIPyramid(int quarters, const char* mode)
@@ -1600,6 +1653,7 @@ try {
 	test.CheckGIResolve(1, "HALF_RES");
 	test.CheckGIResolve(2, "QUARTER_RES");
 	test.CheckGIFilter();
+	test.CheckGIAmount();
 	test.CheckGIPyramid(4, nullptr);
 	test.CheckGIPyramid(3, "THREE_QUARTER_RES");
 	test.CheckGIPyramid(2, "HALF_RES");

@@ -42,11 +42,20 @@ namespace ScreenSpaceGI
 		return sum / total;
 	}
 
+	// Above unity, a linear multiplier can erase all light from a partially
+	// visible surface. Repeated attenuation keeps partial coverage distinct.
+	float ScaleVisibility(float visibility)
+	{
+		if (Preset && Combined && Amount > 1.0)
+			return pow(visibility, Amount);
+		return saturate(lerp(1.0, visibility, Amount));
+	}
+
 	// FO4: the unoccluded fraction alone, without the vertex AO division.
 	float Visibility(float2 screenPosition)
 	{
 		[branch] if (!Enabled || !FO4SharedData::EnabledScreenSpaceGI) return 1.0;
-		return saturate(1 - Amount * FilteredOcclusion(int3(int2(screenPosition), 0)));
+		return ScaleVisibility(saturate(1.0 - FilteredOcclusion(int3(int2(screenPosition), 0))));
 	}
 
 	// Scale only the residual occlusion. Scaling before removing the baked
@@ -54,7 +63,7 @@ namespace ScreenSpaceGI
 	float SurfaceVisibility(int3 texel, float vertexAO)
 	{
 		float visibility = saturate((1 - FilteredOcclusion(texel)) / max(vertexAO, EPSILON_DIVISION));
-		return saturate(lerp(1.0, visibility, Amount));
+		return ScaleVisibility(visibility);
 	}
 
 	// Upstream d330bf12d DeferredCompositeCS.hlsl:46-56,123-180.
