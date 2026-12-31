@@ -1298,17 +1298,19 @@ namespace
 		const auto indirect = passes.Compute(shaderRoot, "FO4/ScreenSpaceGI/Preset.cs.hlsl", "main", { { "THREE_QUARTER_RES", "" }, { "GI", "" } });
 		const auto noise = field(30, 3);
 		data.GIRadius = 1;
+		data.GISaturation = 1;
 		passes.Constants(1, data);
-		const auto emitter = [&](UINT depthRow, UINT normalRow, UINT lightRow, bool visible) {
+		const auto emitter = [&](UINT depthRow, UINT normalRow, UINT lightRow, bool visible,
+								 PackedNormal donor = { 128, 236 }, bool red = false, float sourceDepth = 846.f) {
 			std::vector<std::uint16_t> depth(pitch * rows);
 			depth[8 * pitch + 8] = XMConvertFloatToHalf(848);
 			constexpr UINT stride = pitch / 2, cells = stride * (rows / 2);
 			std::vector<std::uint16_t> mip(cells, XMConvertFloatToHalf(1500));
-			std::fill_n(mip.begin() + depthRow * stride, stride, XMConvertFloatToHalf(846));
+			std::fill_n(mip.begin() + depthRow * stride, stride, XMConvertFloatToHalf(sourceDepth));
 			std::vector<PackedNormal> direction(cells, { 128, 19 });
-			std::fill_n(direction.begin() + normalRow * stride, stride, PackedNormal{ 128, 236 });
+			std::fill_n(direction.begin() + normalRow * stride, stride, donor);
 			std::vector<XMFLOAT3PK> black(pitch * rows, XMFLOAT3PK(0, 0, 0)), color(cells, XMFLOAT3PK(0, 0, 0));
-			std::fill_n(color.begin() + lightRow * stride, stride, XMFLOAT3PK(1, 1, 1));
+			std::fill_n(color.begin() + lightRow * stride, stride, red ? XMFLOAT3PK(1, 0, 0) : XMFLOAT3PK(1, 1, 1));
 			const auto depths = pyramid(DXGI_FORMAT_R16_FLOAT, depth.data(), mip.data());
 			const auto normals = pyramid(DXGI_FORMAT_R8G8_UNORM, fine.data(), direction.data());
 			const auto lights = pyramid(DXGI_FORMAT_R11G11B10_FLOAT, black.data(), color.data(), 4);
@@ -1318,12 +1320,44 @@ namespace
 			if (!std::isfinite(value) || (visible ? value <= 0.f : value != 0.f))
 				throw std::runtime_error("Preset GI odd edge " + std::to_string(depthRow) + "/" + std::to_string(normalRow) + "/" +
 										 std::to_string(lightRow) + " luma " + std::to_string(value));
+			// With unit saturation, red has Co = 2Y and Cg = -Y. White stays neutral.
+			const auto channels = chroma.Read<std::array<std::uint16_t, 2>>(context.Get())[6 * pitch + 6];
+			const float co = DirectX::PackedVector::XMConvertHalfToFloat(channels[0]);
+			const float cg = DirectX::PackedVector::XMConvertHalfToFloat(channels[1]);
+			const float expected = red ? value : 0.f;
+			const float tolerance = std::max(1e-6f, .002f * value);
+			if (!std::isfinite(co) || !std::isfinite(cg) || std::abs(co - 2 * expected) > tolerance || std::abs(cg + expected) > tolerance)
+				throw std::runtime_error("Preset GI emitter chroma " + std::to_string(co) + "/" + std::to_string(cg));
 			++samples;
+			return value;
 		};
-		emitter(4, 3, 3, true);
+		const float grazing = emitter(4, 3, 3, true);
 		emitter(3, 3, 3, false);
 		emitter(4, 2, 3, false);
 		emitter(4, 3, 2, false);
+
+		// The same sample sees the same depth, footprint and receiver. Rotate
+		// only the emitter normal. Its projected area scales all colour channels.
+		const float oblique = emitter(4, 3, 3, true, { 142, 236 });
+		const float red = emitter(4, 3, 3, true, { 142, 236 }, true);
+		const float redGrazing = emitter(4, 3, 3, true, { 128, 236 }, true);
+		// Rotate the same emitter away from the receiver. At depth 848 the
+		// incident ray is (0.62180, 0.37376, 0.68823). Its opposite is visible
+		// to the camera and decodes from { 175, 156 } with a cosine of 0.99995.
+		emitter(4, 3, 3, false, { 128, 19 }, true);
+		const float headOn = emitter(4, 3, 3, true, { 175, 156 }, false, 848.f);
+		const float tilted = emitter(4, 3, 3, true, { 128, 236 }, false, 848.f);
+		data.GISaturation = 0;
+		if (std::abs(tilted / headOn - .48694f / .99995f) > .002f)
+			throw std::runtime_error("Preset GI face-on emitter " + std::to_string(tilted / headOn));
+
+		// At depth 846 the incident ray is (0.74082, 0.16110, -0.65209).
+		// The two decoded normals give source cosines 0.05257 and 0.23081.
+		constexpr float ratio = .05257f / .23081f;
+		if (std::abs(grazing / oblique - ratio) > .002f || std::abs(redGrazing / red - ratio) > .002f ||
+			std::abs(red / oblique - .25f) > .001f)
+			throw std::runtime_error("Preset GI source angle " + std::to_string(grazing / oblique) + " red " +
+									 std::to_string(redGrazing / red) + " red to white " + std::to_string(red / oblique));
 
 		// A longer ray leaves the fine end of the search and hits y=8.13.
 		// The truncated hardware mip sees 1500 instead of the occluder at 840.

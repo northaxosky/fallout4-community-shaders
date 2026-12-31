@@ -181,15 +181,16 @@ namespace PresetGI
 						if (dot(origin + delta, source) > 0.0)
 							source = -source;
 						float3 ray = delta * invDistance;
-						// The visible arc already accounts for the emitting footprint.
-						// Evaluate incidence at the middle of the clipped arc in solid angle.
+						// The depth slab covers the visible arc, independent of the emitter normal.
+						// Evaluate receiver incidence at the slab midpoint in solid angle.
 						float axis = 0.5 * (bounds.x + bounds.y);
 						float3 radial = ray - eye * dot(ray, eye);
 						float3 mid = axis * eye + radial * sqrt(saturate(1.0 - axis * axis) / max(dot(radial, radial), EPSILON_LENGTH_SQ));
 						float cosine = saturate(dot(normal, mid));
-						if (cosine > 0.0 && dot(source, ray) < 0.0) {
+						float sourceCosine = -dot(source, ray);
+						if (cosine > 0.0 && sourceCosine > 0.0) {
 							float boost = 1.0 + GIDistanceCompensation * smoothstep(0.0, max(GICompensationMaxDist, EPSILON_DIVISION), offset / radius * EffectRadius);
-							float3 light = srcRadiance.SampleLevel(samplerPointClamp, coords, level) * max(0.0, boost * hits * cosine);
+							float3 light = srcRadiance.SampleLevel(samplerPointClamp, coords, level) * max(0.0, boost * hits * cosine * sourceCosine);
 							incoming += light;
 						}
 					}
