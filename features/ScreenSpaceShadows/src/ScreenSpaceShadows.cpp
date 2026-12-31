@@ -551,7 +551,7 @@ namespace cs::features
 		float sx = 0.0f;
 		float sy = 0.0f;
 		float sz = 0.0f;
-		if (shader && cs::engine::TryGetSunDirectionWS(sx, sy, sz)) {
+		if (shader && cs::engine::TryGetSceneSunDirectionWS(sx, sy, sz)) {
 			// FO4: canonical depth puts first-person casters in the world projection.
 			auto* depthSRV = cs::render::GetCanonicalSceneDepthSRV();
 			if (depthSRV && _raymarchCB && _pointBorderSampler) {
