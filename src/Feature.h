@@ -454,7 +454,8 @@ namespace cs
 
 		// Main thread only; a preset change or a load clears it.
 		util::UndoHistory& History() noexcept { return _history; }
-		// Runs a_change as one undo step of the feature's stored table.
+		// Runs a_change as one undo step of the features' stored tables.
+		void RecordChange(std::string a_label, std::vector<Feature*> a_features, const std::function<void()>& a_change);
 		void RecordChange(Feature& a_feature, const std::function<void()>& a_change);
 
 		// Notify each feature on first D3D11 device creation.

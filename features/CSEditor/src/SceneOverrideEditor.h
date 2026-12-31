@@ -27,6 +27,8 @@ namespace cs::features::cs_editor
 		// Draws the pickers; the picked entry's key, empty for none.
 		std::string DrawTarget(const RE::TESWeather* a_weather);
 		std::string DrawLocationPicker();
+		// Lists every other entry and copies the picked one to a_key.
+		void DrawCopy(const std::string& a_key);
 
 		scene::Layer _layer = scene::Layer::kWeather;
 		// The layer to return to when the player leaves an interior.

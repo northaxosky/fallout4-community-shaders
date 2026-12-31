@@ -1,6 +1,7 @@
 #include "Settings/PresetFile.h"
 
 #include "Settings/PresetPictures.h"
+#include "Settings/SceneOverrides.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/StringCompare.h"
 #include "World/FormKey.h"
@@ -89,8 +90,7 @@ namespace cs
 	void AddRequiredPlugins(PresetManifest& a_manifest, const toml::table& a_features)
 	{
 		const auto add = [&](std::string_view a_key) {
-			// A scene entry can end in "@<period>".
-			const auto parsed = engine::ParseFormKey(a_key.substr(0, a_key.find('@')));
+			const auto parsed = engine::ParseFormKey(scene::SplitKey(a_key).target);
 			if (!parsed)
 				return;
 			const auto plugin = util::ToLowerAscii(parsed->second);

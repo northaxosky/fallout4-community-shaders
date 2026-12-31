@@ -306,6 +306,12 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 		const auto located = binding.overrides.Resolve(place, binding.SceneBase()).located;
 		CHECK(located.size() == 1 && located.at("FogAmount") == 3.0f);
 		std::string error;
+		// A copy keeps what the target holds and skips what it cannot take.
+		const auto dusk = binding.overrides.Merge(Layer::kTimeOfDay, "night", Layer::kTimeOfDay, "dusk");
+		CHECK(dusk && *dusk == toml::parse("__enabled = true\nFogAmount = 1.0\nDALCAmount = 0.0\n"));
+		const auto indoors = binding.overrides.Merge(Layer::kLocation, "0x4~fallout4.esm", Layer::kInterior, "interior");
+		CHECK(indoors && *indoors == toml::parse("__enabled = true\nSkyIBLScale = 5.0\nFogAmount = 0.5\n"));
+		CHECK(!binding.overrides.Merge(Layer::kWeather, "0x3~fallout4.esm", Layer::kTimeOfDay, "dusk"));
 		const auto timed = toml::parse("__transition = 3.0\n");
 		CHECK(!binding.overrides.Set(Layer::kInterior, "interior", &timed, error));
 		auto prepared = binding.Prepare(toml::parse("SkyIBLScale = 3.0"), Scope::kAll, Persist::kNow, error);

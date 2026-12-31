@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -315,18 +316,32 @@ namespace cs
 		return PrepareLiveSettings(a_feature, values, settings::Scope::kImmediate, settings::Persist::kNo, a_phase, a_error);
 	}
 
-	void FeatureManager::RecordChange(Feature& a_feature, const std::function<void()>& a_change)
+	void FeatureManager::RecordChange(std::string a_label, std::vector<Feature*> a_features, const std::function<void()>& a_change)
 	{
 		using util::UndoHistory;
+		using Tables = std::vector<toml::table>;
 		UndoHistory::Target target{
-			.label = std::string(a_feature.GetDisplayName()),
-			.capture = [feature = &a_feature] {
-				auto stored = feature_config::GetFeature(feature->GetConfigKey()).value_or(toml::table{});
-				stored.erase("load");
-				return UndoHistory::Capture(std::move(stored)); },
-			.restore = [this, feature = &a_feature](const UndoHistory::Snapshot& a_snapshot) { return RestoreStored(*feature, UndoHistory::Get<toml::table>(a_snapshot)); }
+			.label = std::move(a_label),
+			.capture = [features = a_features] {
+				Tables tables;
+				for (const auto* feature : features) {
+					tables.push_back(feature_config::GetFeature(feature->GetConfigKey()).value_or(toml::table{}));
+					tables.back().erase("load");
+				}
+				return UndoHistory::Capture(std::move(tables)); },
+			.restore = [this, features = a_features](const UndoHistory::Snapshot& a_snapshot) -> UndoHistory::Result {
+				for (const auto& [feature, stored] : std::views::zip(features, UndoHistory::Get<Tables>(a_snapshot))) {
+					if (auto restored = RestoreStored(*feature, stored); !restored)
+						return restored;
+				}
+				return {}; }
 		};
 		_history.Change(std::move(target), a_change);
+	}
+
+	void FeatureManager::RecordChange(Feature& a_feature, const std::function<void()>& a_change)
+	{
+		RecordChange(std::string(a_feature.GetDisplayName()), { &a_feature }, a_change);
 	}
 
 	std::expected<void, std::string> FeatureManager::RestoreStored(Feature& a_feature, const toml::table& a_stored)

@@ -40,6 +40,13 @@ namespace cs::scene
 
 	// "<target>@<period>", or the one that is not empty.
 	std::string EntryKey(std::string_view a_target, std::string_view a_period);
+	struct KeyParts
+	{
+		std::string_view target;
+		std::string_view period;
+	};
+	// Undoes EntryKey; either part can be empty.
+	KeyParts SplitKey(std::string_view a_key);
 
 	// Floats and vectors of them; anything else switches.
 	bool CanBlend(const settings::Value& a_value);
@@ -90,6 +97,8 @@ namespace cs::scene
 		bool IsOwn(Layer a_layer, std::string_view a_key) const;
 		// Applies live; a null entry removes the player's.
 		bool Set(Layer a_layer, std::string_view a_key, const toml::table* a_entry, std::string& a_error);
+		// The target's entry plus the source values it can take; null for none.
+		std::optional<toml::table> Merge(Layer a_from, std::string_view a_source, Layer a_to, std::string_view a_target) const;
 		// Writes the section that holds the layer.
 		feature_config::WriteResult Save(Layer a_layer) const;
 

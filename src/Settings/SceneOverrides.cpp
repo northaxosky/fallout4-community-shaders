@@ -51,23 +51,14 @@ namespace cs::scene
 			return a_section == kSections[0] ? Layer::kWeather : SceneLayer(a_name);
 		}
 
-		std::string_view PeriodOf(std::string_view a_key)
-		{
-			const auto separator = a_key.rfind('@');
-			const auto period = separator == std::string_view::npos ? a_key : a_key.substr(separator + 1);
-			return std::ranges::contains(kPeriods, period) ? period : std::string_view{};
-		}
-
 		// The canonical spelling; empty when the layer has no such entry.
 		std::string NormalizeKey(Layer a_layer, std::string_view a_key)
 		{
 			if (a_layer == Layer::kInterior || a_layer == Layer::kTimeOfDay)
 				return SceneLayer(a_key) == a_layer ? std::string(a_key) : std::string{};
-			const auto period = PeriodOf(a_key);
-			if (!period.empty() && period.size() < a_key.size())
-				a_key.remove_suffix(period.size() + 1);
-			const auto target = engine::NormalizeFormKey(a_key);
-			return target.empty() ? target : EntryKey(target, period);
+			const auto parts = SplitKey(a_key);
+			const auto target = engine::NormalizeFormKey(parts.target);
+			return target.empty() ? target : EntryKey(target, parts.period);
 		}
 
 		bool IsInteriorOnly(std::string_view a_feature, std::string_view a_key)
@@ -126,6 +117,16 @@ namespace cs::scene
 		return key.append(a_period);
 	}
 
+	KeyParts SplitKey(std::string_view a_key)
+	{
+		const auto separator = a_key.rfind('@');
+		const bool whole = separator == std::string_view::npos;
+		const auto period = whole ? a_key : a_key.substr(separator + 1);
+		if (!std::ranges::contains(kPeriods, period))
+			return { a_key, {} };
+		return { whole ? std::string_view{} : a_key.substr(0, separator), period };
+	}
+
 	bool CanBlend(const settings::Value& a_value)
 	{
 		return std::visit([](const auto& a_held) {
@@ -176,7 +177,7 @@ namespace cs::scene
 					if (a_field.key == kTransitionKey)
 						return layer == Layer::kLocation;
 					return Allows(layer, feature, a_field) &&
-				           (layer != Layer::kLocation || PeriodOf(a_key).empty() || CanBlend(a_field.defaultValue));
+				           (layer != Layer::kLocation || SplitKey(a_key).period.empty() || CanBlend(a_field.defaultValue));
 				});
 			_bound.push_back(&_sections[i]);
 		}
@@ -209,6 +210,28 @@ namespace cs::scene
 	bool Overrides::Set(Layer a_layer, std::string_view a_key, const toml::table* a_entry, std::string& a_error)
 	{
 		return SectionOf(a_layer).Set(a_key, a_entry, a_error);
+	}
+
+	std::optional<toml::table> Overrides::Merge(Layer a_from, std::string_view a_source, Layer a_to, std::string_view a_target) const
+	{
+		const auto source = Get(a_from, a_source);
+		if (!source)
+			return std::nullopt;
+		auto fields = GetVariables(a_to);
+		if (!SplitKey(a_target).period.empty())
+			std::erase_if(fields, [](const FieldView& a_field) { return !CanBlend(a_field.defaultValue); });
+		if (a_to == Layer::kLocation)
+			fields.push_back(TransitionField());
+		// A new entry is on or off like the source.
+		auto merged = Get(a_to, a_target).value_or(toml::table{ { kEnabledKey, (*source)[kEnabledKey].value_or(true) } });
+		bool taken = false;
+		for (const auto& field : fields) {
+			if (const auto* value = source->get(field.key)) {
+				merged.insert_or_assign(field.key, *value);
+				taken = true;
+			}
+		}
+		return taken ? std::optional{ std::move(merged) } : std::nullopt;
 	}
 
 	feature_config::WriteResult Overrides::Save(Layer a_layer) const

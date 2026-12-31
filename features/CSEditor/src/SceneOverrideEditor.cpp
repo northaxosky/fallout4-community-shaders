@@ -15,11 +15,35 @@
 #include "RE/T/TESWeather.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
+#include <ranges>
 #include <utility>
 
 namespace cs::features::cs_editor
 {
+	namespace
+	{
+		// The order of scene::kPeriods.
+		constexpr std::array<const char*, scene::kPeriods.size()> kPeriodNames{ "Dawn", "Sunrise", "Day", "Sunset", "Dusk", "Night" };
+
+		std::string DescribeEntry(scene::Layer a_layer, std::string_view a_key)
+		{
+			const auto [target, periodKey] = scene::SplitKey(a_key);
+			const auto period = std::ranges::find(scene::kPeriods, periodKey);
+			const std::string time = period != scene::kPeriods.end() ? kPeriodNames[static_cast<std::size_t>(period - scene::kPeriods.begin())] : "";
+			if (a_layer == scene::Layer::kTimeOfDay)
+				return time;
+			if (a_layer == scene::Layer::kInterior)
+				return "Interior";
+			const auto* form = engine::LookupFormKey(target);
+			const auto name = !form                             ? std::string(target) :
+			                  a_layer == scene::Layer::kWeather ? "Weather: " + engine::DescribeForm(form) :
+			                                                      engine::DescribeLocationTarget(*form);
+			return time.empty() ? name : std::format("{}, {}", name, time);
+		}
+	}
+
 	std::string SceneOverrideEditor::DrawLocationPicker()
 	{
 		std::vector<dmui::ChoiceOption<std::string>> options;
@@ -38,7 +62,7 @@ namespace cs::features::cs_editor
 			if (!live)
 				continue;
 			for (const auto& key : live->overrides.Keys(scene::Layer::kLocation)) {
-				const auto target = key.substr(0, key.find('@'));
+				const std::string target(scene::SplitKey(key).target);
 				add(target, engine::LookupFormKey(target));
 			}
 		}
@@ -94,16 +118,66 @@ namespace cs::features::cs_editor
 		}
 
 		const bool periodOnly = _layer == Layer::kTimeOfDay;
-		static const std::vector<dmui::ChoiceOption<std::string>> periods{
-			{ "", "All Day", "all-day", true }, { "dawn", "Dawn", "dawn", true }, { "sunrise", "Sunrise", "sunrise", true },
-			{ "day", "Day", "day", true }, { "sunset", "Sunset", "sunset", true }, { "dusk", "Dusk", "dusk", true }, { "night", "Night", "night", true }
-		};
+		static const auto periods = [] {
+			std::vector<dmui::ChoiceOption<std::string>> options{ { "", "All Day", "all-day", true } };
+			for (const auto& [key, name] : std::views::zip(scene::kPeriods, kPeriodNames))
+				options.push_back({ std::string(key), name, std::string(key), true });
+			return options;
+		}();
 		if (periodOnly && _period.empty())
 			_period = "day";
 		if (const auto pick = ui::PickChoice<std::string>({ "cs-editor-overrides-period", { .label = "Period", .help = "Replaces the all-day value in its period." } }, _period,
 				std::span{ periods }.subspan(periodOnly ? 1 : 0)))
 			_period = *pick;
 		return scene::EntryKey(target, _period);
+	}
+
+	void SceneOverrideEditor::DrawCopy(const std::string& a_key)
+	{
+		struct Entry
+		{
+			scene::Layer layer = scene::Layer::kCount;
+			std::string key;
+
+			bool operator==(const Entry&) const = default;
+		};
+		const Entry here{ _layer, a_key };
+		std::vector<dmui::ChoiceOption<Entry>> options{ { {}, "Pick a scene", "none", false } };
+		auto live = FeatureManager::Get().GetAll() | std::views::filter([](Feature* a_feature) { return a_feature->GetLiveSettings() != nullptr; });
+		for (auto* feature : live) {
+			for (const auto layer : { scene::Layer::kTimeOfDay, scene::Layer::kWeather, scene::Layer::kInterior, scene::Layer::kLocation }) {
+				for (const auto& key : feature->GetLiveSettings()->overrides.Keys(layer)) {
+					const Entry entry{ layer, key };
+					if (entry != here && !std::ranges::contains(options, entry, &dmui::ChoiceOption<Entry>::value))
+						options.push_back({ entry, DescribeEntry(layer, key), key, true });
+				}
+			}
+		}
+		const dmui::DisabledScope disabled{ options.size() == 1 };
+		const auto from = ui::PickChoice<Entry>({ "cs-editor-overrides-copy", { .label = "Copy from", .help = "Adds the overrides of another scene to this one." } }, Entry{}, options);
+		if (!from)
+			return;
+
+		std::vector<std::pair<Feature*, toml::table>> copies;
+		std::vector<Feature*> features;
+		for (auto* feature : live) {
+			if (auto merged = feature->GetLiveSettings()->overrides.Merge(from->layer, from->key, _layer, a_key)) {
+				copies.emplace_back(feature, std::move(*merged));
+				features.push_back(feature);
+			}
+		}
+		if (copies.empty()) {
+			ui::EditSession::Report({ false, "This scene cannot take any of those overrides." });
+			return;
+		}
+		FeatureManager::Get().RecordChange("Scene overrides", std::move(features), [&] {
+			for (const auto& [feature, entry] : copies) {
+				auto& overrides = feature->GetLiveSettings()->overrides;
+				feature_config::WriteResult saved;
+				saved.success = overrides.Set(_layer, a_key, &entry, saved.error);
+				ui::EditSession::Report(saved ? overrides.Save(_layer) : saved);
+			}
+		});
 	}
 
 	void SceneOverrideEditor::Draw(const RE::TESWeather* a_weather, float a_transitionSeconds, ui::EditSession& a_edits)
@@ -114,6 +188,7 @@ namespace cs::features::cs_editor
 		const auto key = DrawTarget(a_weather);
 		if (key.empty())
 			return;
+		DrawCopy(key);
 		const bool periodic = _layer != scene::Layer::kInterior && !_period.empty();
 
 		for (auto* feature : FeatureManager::Get().GetAll()) {
