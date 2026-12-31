@@ -555,6 +555,14 @@ namespace cs::engine
 		}
 		return false;
 	}
+	// Null for a missing file, for which the engine returns a stand-in.
+	[[nodiscard]] inline RE::NiPointer<RE::NiTexture> LoadGameTexture(const std::string& a_path, bool a_srgb)
+	{
+		RE::NiPointer<RE::NiTexture> texture;
+		// The engine passes allowDegrade false on its loader threads.
+		RE::BSShaderManager::GetTexture(a_path.c_str(), true, texture, false, a_srgb, false);
+		return IsEngineDefaultTexture(texture.get()) ? nullptr : texture;
+	}
 
 	// Mirrors the engine's inlined Renderer::SetTexture plus mode writes.
 	inline void SetPixelShaderTexture(

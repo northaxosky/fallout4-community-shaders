@@ -9,6 +9,7 @@
 #include "RE/T/TESGrass.h"
 #include "Render/Annotation.h"
 #include "Render/EngineHeaps.h"
+#include "Utils/TextureReadback.h"
 
 #include <DirectXPackedVector.h>
 
@@ -63,37 +64,6 @@ namespace cs::features::grass_optimizations
 			return staging;
 		}
 
-		// Copies the first mip that fits; a_desc describes the copy.
-		[[nodiscard]] winrt::com_ptr<ID3D11Texture2D> CopyOut(ID3D11Device* a_device, ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_view, D3D11_TEXTURE2D_DESC& a_desc)
-		{
-			D3D11_SHADER_RESOURCE_VIEW_DESC view{};
-			a_view->GetDesc(&view);
-			if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
-				return nullptr;
-			winrt::com_ptr<ID3D11Resource> resource;
-			a_view->GetResource(resource.put());
-			const auto texture = resource.try_as<ID3D11Texture2D>();
-			texture->GetDesc(&a_desc);
-			const auto levels = a_desc.MipLevels;
-			auto mip = view.Texture2D.MostDetailedMip;
-			while (mip + 1 < levels && std::max(a_desc.Width, a_desc.Height) >> mip > kMaxTextureSize)
-				++mip;
-			a_desc.Width = std::max(a_desc.Width >> mip, 1u);
-			a_desc.Height = std::max(a_desc.Height >> mip, 1u);
-			a_desc.MipLevels = 1;
-			a_desc.ArraySize = 1;
-			a_desc.Format = view.Format;
-			a_desc.Usage = D3D11_USAGE_STAGING;
-			a_desc.BindFlags = 0;
-			a_desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-			a_desc.MiscFlags = 0;
-			winrt::com_ptr<ID3D11Texture2D> staging;
-			if (FAILED(a_device->CreateTexture2D(&a_desc, nullptr, staging.put())))
-				return nullptr;
-			a_context->CopySubresourceRegion(staging.get(), 0, 0, 0, 0, texture.get(), mip, nullptr);
-			return staging;
-		}
-
 		template <class T>
 		[[nodiscard]] std::vector<T> ReadBuffer(ID3D11DeviceContext* a_context, ID3D11Buffer* a_staging, std::size_t a_count)
 		{
@@ -119,20 +89,10 @@ namespace cs::features::grass_optimizations
 
 		[[nodiscard]] GrassClump::Texture Decode(const DirectX::ScratchImage& a_source, const FarClumps::Sampling& a_sampling)
 		{
-			const auto& image = *a_source.GetImage(0, 0, 0);
-			// The stored bytes, so sRGB formats decode without a conversion.
-			auto stored = image;
-			stored.format = DirectX::MakeLinear(image.format);
-			DirectX::ScratchImage converted;
-			const auto* decoded = &stored;
-			if (stored.format != DXGI_FORMAT_R8G8B8A8_UNORM) {
-				const auto result = DirectX::IsCompressed(stored.format) ?
-				                        DirectX::Decompress(stored, DXGI_FORMAT_R8G8B8A8_UNORM, converted) :
-				                        DirectX::Convert(stored, DXGI_FORMAT_R8G8B8A8_UNORM, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, converted);
-				if (FAILED(result))
-					return {};
-				decoded = converted.GetImage(0, 0, 0);
-			}
+			const auto pixels = util::DecodeRgba8(*a_source.GetImage(0, 0, 0));
+			const auto* decoded = pixels.GetImage(0, 0, 0);
+			if (!decoded)
+				return {};
 			GrassClump::Texture out{ .width = static_cast<std::uint32_t>(decoded->width), .height = static_cast<std::uint32_t>(decoded->height), .texels = {}, .alphaRef = a_sampling.alphaRef, .wrap = a_sampling.wrap };
 			for (std::size_t y = 0; y < decoded->height; ++y) {
 				const auto* row = decoded->pixels + y * decoded->rowPitch;
@@ -358,7 +318,7 @@ namespace cs::features::grass_optimizations
 		readback.vertices = CopyOut(_device.get(), a_context, *a_source.mesh.vertexBuffer, readback.vertexBytes);
 		readback.indices = CopyOut(_device.get(), a_context, *a_source.mesh.indexBuffer, readback.indexCount * sizeof(std::uint16_t));
 		// Last, so the buffers are ready once it is.
-		readback.texture = CopyOut(_device.get(), a_context, reinterpret_cast<ID3D11ShaderResourceView*>(a_source.diffuse.rendererTexture->srView), readback.textureDesc);
+		readback.texture = util::CopyTextureOut(_device.get(), a_context, reinterpret_cast<ID3D11ShaderResourceView*>(a_source.diffuse.rendererTexture->srView), kMaxTextureSize, readback.textureDesc);
 		return readback.vertices && readback.indices && readback.texture;
 	}
 

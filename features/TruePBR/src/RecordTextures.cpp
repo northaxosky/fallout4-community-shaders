@@ -43,13 +43,9 @@ namespace cs::features::true_pbr
 		const auto& path = a_record.material.Texture(a_source);
 		if (path.empty())
 			return nullptr;
-		RE::NiPointer<RE::NiTexture> texture;
-		// The engine passes allowDegrade false on its loader threads.
-		RE::BSShaderManager::GetTexture(path.c_str(), true, texture, false, a_srgb, false);
-		if (!texture || engine::IsEngineDefaultTexture(texture.get())) {
+		auto texture = engine::LoadGameTexture(path, a_srgb);
+		if (!texture)
 			Warn(a_record, a_source, path);
-			return nullptr;
-		}
 		return texture;
 	}
 
