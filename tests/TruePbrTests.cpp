@@ -196,6 +196,24 @@ namespace
 		CHECK(fuzz.featureFlags == (feature::kFuzz | feature::kSubsurface | feature::kFoliage) && fuzzWarnings == 1);
 	}
 
+	void TestPalette()
+	{
+		auto vanilla = VanillaSeed();
+		vanilla.textures[static_cast<std::size_t>(PbrTexture::kPalette)] = "rock_grad.dds";
+		MaterialRegistry registry;
+		const auto palette = [&](std::string_view a_textures) {
+			auto decoded = DecodeJsonMaterial(std::format(R"({{ "TruePBR": {{ "textures": {{ "rmaos": "pbr\\a.dds"{} }} }} }})", a_textures), vanilla);
+			const auto name = std::format("materials\\palette{}.bgsm", registry.Count());
+			const auto loaded = registry.Ingest(name, std::move((*decoded)->material));
+			return loaded->record->material.Texture(PbrTexture::kPalette);
+		};
+		CHECK(palette("") == "rock_grad.dds");
+		CHECK(palette(R"(, "baseColor": "pbr\\a_color.dds")").empty());
+		CHECK(palette(R"(, "palette": "pbr\\a_grad.dds", "baseColor": "pbr\\a_gray.dds")") == "pbr\\a_grad.dds");
+		vanilla.modelSpaceNormals = true;
+		CHECK(palette("").empty());
+	}
+
 	void TestIdentity(const std::filesystem::path& a_directory)
 	{
 		const auto text = ReadFile(a_directory / "minimal.bgsm");
@@ -316,6 +334,7 @@ void RunTruePbrTests(const std::filesystem::path& a_directory)
 {
 	TestFixtures(a_directory);
 	TestLenientValues();
+	TestPalette();
 	TestIdentity(a_directory);
 	TestConcurrentIngest(a_directory);
 	TestSave(a_directory);

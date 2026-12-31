@@ -12,17 +12,18 @@ namespace cs::features::true_pbr
 	{
 		using Slot = RE::BSShaderProperty::TextureTypeEnum;
 
-		// Indexed by PbrTexture; greyscale, envmap and index 9 are never written.
-		constexpr std::array<Slot, 7> kEngineSlots{
+		// Indexed by PbrTexture; envmap and index 9 are never written.
+		constexpr std::array<Slot, 8> kEngineSlots{
 			Slot::kBase, Slot::kNormal, Slot::kGlow, Slot::kDisplacement,
-			Slot::kSmoothSpec, Slot::kMultilayer, Slot::kWrinkles
+			Slot::kSmoothSpec, Slot::kMultilayer, Slot::kWrinkles,
+			Slot::kGreyscale
 		};
 		static_assert(kEngineSlots.size() == kTextureSlots.size());
 	}
 
 	void WriteTextureNames(RE::BSShaderTextureSet& a_set, const PbrMaterial& a_material)
 	{
-		// Clearing every slot first empties greyscale (3), envmap (4) and the unused 9.
+		// Clearing every slot first empties envmap (4) and the unused 9.
 		auto& names = a_set.textureNames;
 		for (auto& name : names)
 			name = "";
@@ -66,7 +67,8 @@ namespace cs::features::true_pbr
 		a_data.rimLighting = false;
 		a_data.backLighting = false;
 		a_data.subSurfaceLighting = false;
-		a_data.grayscaleToPaletteColor = false;
+		// The engine picks the row: lookupScale, or a color swap's index.
+		a_data.grayscaleToPaletteColor = !m.Texture(PbrTexture::kPalette).empty();
 		// PBR hair draws as an ordinary surface, as upstream.
 		a_data.hair = false;
 
@@ -103,9 +105,11 @@ namespace cs::features::true_pbr
 			const auto name = [&](Slot a_slot) { return std::string(names[static_cast<std::size_t>(a_slot)].c_str()); };
 			m.textures[static_cast<std::size_t>(PbrTexture::kBaseColor)] = name(Slot::kBase);
 			m.textures[static_cast<std::size_t>(PbrTexture::kNormal)] = name(Slot::kNormal);
-			// The glow texture is bound only for the glowmap class.
-			if (a_data.glowmap)
+			// Hair keeps its flow map in the glow slot.
+			if (a_data.glowmap && !a_data.hair)
 				m.textures[static_cast<std::size_t>(PbrTexture::kEmissive)] = name(Slot::kGlow);
+			if (a_data.grayscaleToPaletteColor)
+				m.textures[static_cast<std::size_t>(PbrTexture::kPalette)] = name(Slot::kGreyscale);
 		}
 		return m;
 	}

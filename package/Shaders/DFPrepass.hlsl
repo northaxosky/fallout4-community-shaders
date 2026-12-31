@@ -1,6 +1,6 @@
 // FO4: variants that can shade a record; the rest keep the vanilla path.
 #if defined(FO4_TRUE_PBR)
-#	if TEXTURE && !LANDSCAPE && !INSTANCED && !TESSELLATE_DISP_HEIGHT && !(HAIR || EYE || FACE || SKIN_TINT || GRADIENT_REMAP || LOD_LANDSCAPE || PIPBOY_SCREEN || MENU_SCREEN || DISMEMBERMENT_MEATCUFF || BONE_TINTING)
+#	if TEXTURE && !LANDSCAPE && !INSTANCED && !TESSELLATE_DISP_HEIGHT && !(HAIR || EYE || FACE || SKIN_TINT || LOD_LANDSCAPE || PIPBOY_SCREEN || MENU_SCREEN || DISMEMBERMENT_MEATCUFF || BONE_TINTING)
 #		define FO4_TRUE_PBR_OBJECT_VARIANT
 #	elif LANDSCAPE && !INSTANCED && !COMBINED
 #		define FO4_TRUE_PBR_LANDSCAPE_VARIANT
@@ -1551,8 +1551,12 @@ struct PS_OUTPUT
 #	endif
 
 #	if defined(FO4_TRUE_PBR_BRANCH)
+#		if GRADIENT_REMAP
+		const float3 pbrBaseSample = gradientSample.xyz;
+#		else
 		// Before the native vertex color multiply; the PBR decode has its own.
 		const float3 pbrBaseSample = albedoSample.xyz;
+#		endif
 #	endif
 #	if defined(GRASS_LIGHTING) && GRASS
 		albedoSample.xyz *= SharedData::grassLightingSettings.BasicGrassBrightness;
@@ -2428,7 +2432,7 @@ struct PS_OUTPUT
 		[branch] if (pbrPixel)
 		{
 			const float3 encodedVertexColor =
-#		if VC
+#		if VC && !GRADIENT_REMAP  // The palette takes red as a row offset.
 				input.encodedColor;
 #		else
 				1.0;

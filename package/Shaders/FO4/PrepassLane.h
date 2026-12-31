@@ -15,6 +15,8 @@ namespace PrepassLaneTexture
 #endif
 		// Record texture i: bit 1 << i of .w, pixel slot FirstSlot + i.
 		FirstSlot = 4,
+		// Gradient remap samples its palette at t5; PBR draws have no face detail.
+		GradientFeatures0Slot = 8,
 		Displacement = 1,
 		Features0 = 2,
 		Features1 = 4,

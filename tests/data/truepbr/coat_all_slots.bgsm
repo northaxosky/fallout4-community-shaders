@@ -145,7 +145,8 @@
       "displacement": "pbr\\rock\\rock_height.dds",
       "rmaos": "pbr\\rock\\rock_rmaos.dds",
       "features0": "pbr\\rock\\rock_coat.dds",
-      "features1": "pbr\\rock\\rock_coatn.dds"
+      "features1": "pbr\\rock\\rock_coatn.dds",
+      "palette": ""
     },
     "features": {
       "subsurface": false,

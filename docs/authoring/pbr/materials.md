@@ -100,8 +100,8 @@ parallax.
 
 ## Hair
 
-Edit the hair's `.bgsm` like any object. Paint the hair color into `baseColor`, because hair color
-choices in the game do not tint PBR hair.
+Edit the hair's `.bgsm` like any object. Hair color choices in the game work through a
+[palette](textures.md#color-palettes), so leave out `baseColor` or name a gray one with a `palette`.
 
 For hair-style highlights, add `"features": { "hairMarschner": true }`.
 

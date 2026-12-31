@@ -30,5 +30,6 @@
 | Divergence | Item previews take ambient light from their own draw | Transmitted ambient in container, barter and workbench previews comes from the world frame | The deferred passes read one set of frame constants |
 | Forced | Forward draws add directional ambient | Pip-Boy, HUD glass, book and workshop previews, and the engine's cube capture, take direct light, emission and the Dynamic Cubemaps environment, with no diffuse ambient | FO4's forward lighting shader has no ambient constant |
 | N/A | Projected PBR materials on vanilla meshes, glints included | Not applied | FO4 has no projected-UV lighting permutation; a material swap or a BGSM covers such meshes |
+| Divergence | No palettes on lit surfaces | A `palette` texture colors a gray base color through FO4's gradient remap, which also gives the row and the color swaps; vertex color then only shifts the row | 282 base-game BGSMs, the hair color sets among them, take their color from a palette |
 | N/A | Skin and face materials | A material whose vanilla keys set skin tint or facegen renders vanilla | Upstream binds no PBR data for its skin and face techniques |
 | N/A | Object and terrain LOD | Terrain LOD renders vanilla; object LOD does too unless its mesh names a PBR BGSM | Upstream binds no PBR data for LOD, and FO4 bakes terrain LOD textures without layer identity |

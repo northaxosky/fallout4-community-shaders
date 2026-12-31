@@ -1,6 +1,6 @@
 # PBR textures
 
-A PBR material uses up to seven maps. Only RMAOS is required. Color and normal fall back to the vanilla
+A PBR material uses up to eight maps. Only RMAOS is required. Color and normal fall back to the vanilla
 maps when you leave them out.
 
 | Key | Holds | Save as |
@@ -10,6 +10,7 @@ maps when you leave them out.
 | `rmaos` | Roughness, metal, ambient occlusion, specular | BC7 linear |
 | `displacement` | Height for parallax, in red | BC4 |
 | `emissive` | Glow color | BC7 sRGB |
+| `palette` | Gradient that colors a [gray base color](#color-palettes) | Uncompressed sRGB |
 | `features0` | Extra map for an [effect](effects.md) | Depends on the effect |
 | `features1` | Extra map for an [effect](effects.md) | Depends on the effect |
 
@@ -24,6 +25,27 @@ This is the plain color of the surface. Paint no shadows, highlights or dirt sha
 the game adds the light.
 
 For metal, the base color is the color of the reflection.
+
+## Color palettes
+
+Vanilla cars, hair, hard hats and some buildings share one gray texture and take their color from a
+small gradient image. Each row of the gradient is one color. The brightness of the gray texture picks the
+spot in the row.
+
+- Leave out `baseColor` to keep the vanilla gray texture and its palette. Color swaps keep working.
+- For your own version, name a gray `baseColor` and a `palette`.
+- If you name only a `baseColor`, the vanilla palette is off. Your texture shows as painted.
+
+```json
+"textures": {
+  "baseColor": "pbr\\MyMod\\Truck_gray.dds",
+  "palette": "pbr\\MyMod\\Truck_grad.dds",
+  "rmaos": "pbr\\MyMod\\Truck_rmaos.dds"
+}
+```
+
+`fGrayscaleToPaletteScale` in the vanilla part picks the row, from 0 (top) to 1 (bottom). For ten colors,
+make ten files with the same textures and a different row each. They share the same video memory.
 
 ## RMAOS
 

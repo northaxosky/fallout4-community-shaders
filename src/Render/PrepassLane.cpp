@@ -293,6 +293,13 @@ namespace cs::engine
 			return bound;
 		}
 
+		[[nodiscard]] constexpr std::uint32_t RecordTextureSlot(std::size_t a_index, std::uint32_t a_descriptor) noexcept
+		{
+			if (a_index == static_cast<std::size_t>(PrepassRecordTexture::kFeatures0) && (a_descriptor & prepass_technique::kGradientRemap) != 0)
+				return PrepassLaneTexture::GradientFeatures0Slot;
+			return PrepassLaneTexture::FirstSlot + static_cast<std::uint32_t>(a_index);
+		}
+
 		void BindRecordTextures(const PrepassLaneRequest& a_request) noexcept
 		{
 			if (a_request.landscape) {
@@ -305,7 +312,7 @@ namespace cs::engine
 				return;
 			for (std::size_t index = 0; index < kObjectRecordTextureCount; ++index) {
 				if (const auto* texture = a_request.textures[index])
-					SetPixelShaderTexture(PrepassLaneTexture::FirstSlot + static_cast<std::uint32_t>(index), *texture, a_request.addressMode, RE::BSGraphics::TextureFilterMode::kAniso);
+					SetPixelShaderTexture(RecordTextureSlot(index, a_request.descriptor), *texture, a_request.addressMode, RE::BSGraphics::TextureFilterMode::kAniso);
 			}
 			g_laneTextured.fetch_add(1, std::memory_order_relaxed);
 		}

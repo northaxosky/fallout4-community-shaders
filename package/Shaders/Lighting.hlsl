@@ -1,5 +1,5 @@
 // FO4: only while a record draws does the host set FO4_TRUE_PBR_DRAW.
-#if defined(FO4_TRUE_PBR) && (!defined(BSLIGHTING_PS_SOURCE) || defined(FO4_TRUE_PBR_DRAW)) && !(defined(GRADIENT_REMAP) || defined(MENU_SCREEN) || defined(FACE) || defined(SKIN_TINT) || defined(HAIR))
+#if defined(FO4_TRUE_PBR) && (!defined(BSLIGHTING_PS_SOURCE) || defined(FO4_TRUE_PBR_DRAW)) && !(defined(MENU_SCREEN) || defined(FACE) || defined(SKIN_TINT) || defined(HAIR))
 #	define FO4_TRUE_PBR_BRANCH
 #endif
 
@@ -181,6 +181,10 @@ PSOutput main(PSInput input)
 
 	float2 uv = input.texCoord;
 #	if defined(FO4_TRUE_PBR_BRANCH)
+#		ifdef GRADIENT_REMAP
+	// The palette takes red as a row offset.
+	input.encodedColor = 1.0;
+#		endif
 	const TruePBRForward::Draw pbrDraw = TruePBRForward::Begin(input, viewDirection);
 	uv = pbrDraw.uv;
 #	endif
@@ -299,7 +303,7 @@ PSOutput main(PSInput input)
 	PSOutput psout;
 #	if defined(FO4_TRUE_PBR_BRANCH)
 	[branch] if (pbrDraw.active)
-		psout.color.xyz = TruePBRForward::Shade(pbrDraw, input, viewDirection, baseColor.xyz, materialSample, rawNormal, shadow);
+		psout.color.xyz = TruePBRForward::Shade(pbrDraw, input, viewDirection, baseTint, materialSample, rawNormal, shadow);
 	else
 #	endif
 	{

@@ -21,6 +21,13 @@ namespace cs::features::true_pbr
 		// BSLightingShaderMaterialPBR.cpp:178-193 clamps these; the rest pass.
 		constexpr std::array<std::string_view, 4> kClamped{ "subsurfaceBalance", "thinSurfaceSpecularWeight", "thinSurfaceBackSpecularWeight", "thinSurfaceBackRoughnessScale" };
 
+		// The game lacks some gradient variants for these; such a draw vanishes.
+		bool HasPaletteShader(const PbrMaterial& a_material)
+		{
+			const bool cutGlow = (a_material.alphaBlend != 0 || a_material.alphaTest) && !a_material.Texture(PbrTexture::kEmissive).empty();
+			return !a_material.modelSpaceNormals && !(a_material.tree && a_material.alphaTest) && !cutGlow;
+		}
+
 		std::string ComponentLabel(const ParameterComponent& a_at)
 		{
 			if (a_at.parameter->count == 1)
@@ -65,6 +72,12 @@ namespace cs::features::true_pbr
 			} else if (info.pbrOnly && !UnderPbr(path)) {
 				result.warnings.push_back(std::format("{} texture is not under pbr\\; vanilla has no such map.", info.label));
 			}
+		}
+
+		auto& palette = a_material.textures[static_cast<std::size_t>(PbrTexture::kPalette)];
+		if (!palette.empty() && !HasPaletteShader(a_material)) {
+			result.warnings.push_back("Palette does not apply with model space normals, cutout trees, or glow on cutout or see-through materials.");
+			palette.clear();
 		}
 		return result;
 	}

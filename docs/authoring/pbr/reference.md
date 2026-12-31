@@ -59,7 +59,8 @@ These override the vanilla keys for the PBR version only.
 ## Textures
 
 Paths are relative to `Data\Textures`. Maps that vanilla lacks belong under `pbr\`. A missing
-`baseColor`, `normal` or `emissive` takes the vanilla map, or the texture set's own.
+`baseColor`, `normal` or `emissive` takes the vanilla map, or the texture set's own. A missing `palette`
+takes the vanilla one only when `baseColor` is missing too.
 
 | Key | Channels | Required |
 |---|---|---|
@@ -67,9 +68,15 @@ Paths are relative to `Data\Textures`. Maps that vanilla lacks belong under `pbr
 | `normal` | DirectX normal map, green down | No |
 | `rmaos` | R roughness, G metallic, B ambient occlusion, A specular | Yes |
 | `emissive` | RGB color | No |
+| `palette` | RGB color. Green of `baseColor` picks the column, `fGrayscaleToPaletteScale` or the color swap picks the row | No |
 | `displacement` | R height, G fuzz roughness with `fuzzRoughnessTexture` | With `interlayerParallax` |
 | `features0` | Subsurface color and opacity, or coat color and strength | No |
 | `features1` | Fuzz color and weight, or coat normal and coat roughness | With `coatNormal` |
+
+With a palette, red vertex color shifts the row and tints nothing, as in vanilla. A palette does nothing on
+ground, projected decals, grass, cutout trees or model space normals, or on a cutout or see-through
+material that glows. Do not turn on alpha test and alpha blend together with a palette. The game lacks
+some of those shaders, so the mesh can disappear.
 
 ## Features
 
