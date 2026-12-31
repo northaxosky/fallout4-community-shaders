@@ -4,6 +4,7 @@
 |---|---|---|---|
 | Forced | Detail and water normals are separate | They share one normal; rain beads and droplets bend it at 15%, as on other skinned meshes | The FO4 G-buffer holds one normal |
 | Forced | A head's material file is named after the texture it shows | After the face texture set that the shown texture is made from | FO4 composites or bakes one face texture per character |
+| Forced | Skin thickness comes from the game's `_sk` slot | From the material file's `thickness` texture, which Skyrim's reader rejects | FO4 has no such slot and no such vanilla texture |
 | Divergence | Primary roughness subtracts the specular map | It subtracts the gloss map measured from 0.3 | FO4 skin has a gloss map 15 times brighter than Skyrim's skin map, so the plain formula would double the shine |
 | Divergence | Every light gives a highlight | Lights without FO4's specular flag give diffuse only | FO4 authors which lights shine |
 | Divergence | Skin takes Skyrim's wet look without Wetness Effects | Without Wetness Effects, rain only darkens skin and raises its gloss | The skin lobes replace the native lobe that rain drives |
@@ -21,5 +22,4 @@
 | N/A | Channel packer for skin maps (TextureTools) | | External texture tools do the same work |
 | Pending | Forward blended skin uses the model | Fading actors keep native light | `Lighting.hlsl` is a separate forward path |
 | Pending | Material layers per character | Characters that show the same texture share its file | The file lookup already knows the character |
-| Pending | Light transmission through thin skin | Not available | It needs a thickness map, which vanilla FO4 lacks |
 | Pending | Skin editor page with character pick, texture browser and new files | Material Settings edits the values of files that exist | It follows the character layers |

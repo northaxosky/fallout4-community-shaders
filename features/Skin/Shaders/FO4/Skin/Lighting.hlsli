@@ -18,6 +18,9 @@ namespace FO4Skin
 		Skin::Lobes lobes;
 		float ao;  // of indirect light alone
 		float diffuseAO;
+		float thickness;
+		float transmissionDepth;
+		float transmission;  // 0 without a thickness map
 	};
 
 	// Lighting.hlsl:2633-2653,3101-3105. MRT3: x gloss, y specular, w class.
@@ -28,7 +31,7 @@ namespace FO4Skin
 		[branch] if (surface.active)
 		{
 			const int3 texel = int3(int2(a_pixelPosition), 0);
-			// x fuzz mask, z set for a controls map, w record id.
+			// x fuzz mask, y translucency, z set for a controls map, w record id.
 			float4 masks = FO4GBufferViews::F0.Load(texel);
 			const uint record = PrepassRecordId::Unpack(masks.w);
 			const SharedData::SkinData skin = Settings(record);
@@ -57,17 +60,24 @@ namespace FO4Skin
 			surface.lobes.FuzzWeight = skin.fuzzParams.x * masks.x;
 			surface.lobes.FuzzRoughness = skin.fuzzParams.y;
 			surface.lobes.FuzzColor = skin.fuzzParams.zzz;
+			surface.thickness = 1.0 - masks.y;
+			surface.transmissionDepth = max(skin.sssParams.y, 1e-4);
+			surface.transmission = masks.y > 0.0 ? skin.sssParams.x * skin.sssParams.w : 0.0;
 		}
 		return surface;
 	}
 
-	// FO4: x pi matches legacy Lambert, as on TruePBR.
-	void Direct(Surface a_surface, float3 a_viewDirection, float3 a_lightDirection, float3 a_lightColor, bool a_hasSpecular, float2 a_disk,
+	// FO4: x pi matches legacy Lambert, as on TruePBR. a_lightColor is shadowed.
+	void Direct(Surface a_surface, float3 a_viewDirection, float3 a_lightDirection, float3 a_lightColor, float a_softShadow, bool a_hasSpecular, float2 a_disk,
 		out float3 a_diffuse, out float3 a_specular)
 	{
 		Skin::DirectLight(a_surface.lobes, a_surface.normal, a_viewDirection, a_lightDirection, normalize(a_viewDirection + a_lightDirection),
 			a_lightColor * Math::PI, a_disk, a_diffuse, a_specular);
 		a_specular = a_hasSpecular ? a_specular : 0.0;
+		// Skin.hlsli:65-74; the composite applies the base color.
+		[branch] if (a_surface.transmission > 0.0)
+			a_diffuse += Skin::SSSSTransmittance(0.0, a_surface.transmissionDepth, dot(a_surface.normal, a_lightDirection), a_surface.thickness, a_disk) *
+		                 a_surface.transmission * a_softShadow * a_lightColor * Math::PI;
 	}
 
 	// FO4: the composite applies the base color, so diffuse takes its AO after.

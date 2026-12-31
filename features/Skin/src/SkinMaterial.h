@@ -78,10 +78,11 @@ namespace cs::features::skin
 		kControls,
 		kWet,
 		kDetail,
+		kThickness,
 		kCount
 	};
 	inline constexpr auto kTextureCount = static_cast<std::size_t>(MaterialTexture::kCount);
-	inline constexpr std::array<std::string_view, kTextureCount> kTextureNames{ "controls", "wet", "detail" };
+	inline constexpr std::array<std::string_view, kTextureCount> kTextureNames{ "controls", "wet", "detail", "thickness" };
 
 	// Unset values keep the common settings; an empty path is no texture.
 	struct Material

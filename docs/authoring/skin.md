@@ -31,7 +31,8 @@ Data\Textures\Actors\Character\BaseHumanFemale\BaseFemaleHead_n.csskin.json
     "textures": {
         "controls": "textures/mymod/femalehead_rfaos.dds",
         "wet": "",
-        "detail": "textures/mymod/pores_n.dds"
+        "detail": "textures/mymod/pores_n.dds",
+        "thickness": "textures/mymod/femalehead_thickness.dds"
     }
 }
 ```
@@ -66,6 +67,12 @@ Save them as linear, not sRGB. BC7 suits `controls` and `wet`; BC5 has only two 
 | `controls` | Red roughness, green fuzz, blue ambient occlusion, alpha specular. It replaces the game's gloss map and `Reflectance` |
 | `wet` | Red, green and blue a tangent normal for wet skin, alpha how much water stays |
 | `detail` | Red and green a tiled normal, alpha its strength across the untiled texture. It replaces the shipped pores |
+| `thickness` | Red how thin the skin is: white lets light through, black blocks it. Without it the three `Transmission` parameters do nothing |
+
+Skyrim takes thickness from its own texture slot, which Fallout 4 lacks. Leave `thickness` out of a file
+that Skyrim should load too, because Skyrim rejects the unknown name.
+
+With the default `TransmissionDepth` of 0.2, only skin near pure white shows light. Raise it for gray maps.
 
 ## Edit in the game
 

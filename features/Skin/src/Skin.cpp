@@ -60,7 +60,7 @@ namespace cs::features
 				.skinParams = { a_settings.Roughness, a_settings.SecondaryRoughness, a_settings.SpecularTextureMultiplier, 1.0f },
 				.skinParams2 = { a_settings.SecondarySpecularStrength, a_settings.ExtraSkinWetness, a_settings.Reflectance, a_settings.BaseColorMultiplier },
 				.skinDetailParams = { a_settings.DetailTiling * a_settings.BodyTilingMultiplier, a_settings.BodyTilingMultiplier, a_settings.DetailStrength, a_settings.DetailEnabled ? 1.0f : 0.0f },
-				.sssParams = { 0.0f, 0.0f, a_settings.SSSAmount, 0.0f },
+				.sssParams = { a_settings.Transmission, a_settings.TransmissionDepth, a_settings.SSSAmount, a_settings.TransmissionEnabled ? 1.0f : 0.0f },
 				.fuzzParams = { a_settings.Fuzz, a_settings.FuzzRoughness, a_settings.FuzzF0, a_settings.ExtraEdgeRoughness },
 				.physicalParams = { a_settings.PhysicalMainRoughnessMultiplier, a_settings.PhysicalSecondRoughnessMultiplier, a_settings.PhysicalSpecularStrength, a_settings.WetResponse },
 				.wetParams = { a_settings.WetParams[0], a_settings.WetParams[1], a_settings.WetParams[2], a_settings.WetParams[3] }
@@ -276,6 +276,9 @@ namespace cs::features
 		}
 		if (const ui::Section section{ "skin-response", "Scattering and Wetness" }; section) {
 			field(&Settings::SSSAmount, { .format = "%.2f" });
+			field(&Settings::TransmissionEnabled);
+			field(&Settings::Transmission, { .format = "%.2f" });
+			field(&Settings::TransmissionDepth, { .format = "%.2f" });
 			field(&Settings::WetResponse, { .format = "%.2f" });
 			field(&Settings::ExtraSkinWetness, { .format = "%.2f" });
 			field(&Settings::WetFadeTime, { .format = "%.1f s" });

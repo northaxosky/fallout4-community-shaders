@@ -23,15 +23,18 @@ namespace FO4Skin
 	Texture2D<float4> TexControls : register(t4);
 	Texture2D<float4> TexWet : register(t5);
 	Texture2D<float4> TexDetail : register(t6);
+	Texture2D<float4> TexThickness : register(t7);
 
 	static const uint ControlsBit = 1;
 	static const uint WetBit = 2;
 	static const uint DetailBit = 4;
+	static const uint ThicknessBit = 8;
 
 	static uint Record = 0;
 	static uint Textures = 0;
 	// Roughness, fuzz mask, ambient occlusion, specular.
 	static float4 Controls = 1.0;
+	static float Translucency = 0.0;
 
 	// a_lane is PrepassFeatureLane; the maps share the diffuse map's UV.
 	void LoadMaterial(uint4 a_lane, float2 a_uv, SamplerState a_sampler)
@@ -48,6 +51,8 @@ namespace FO4Skin
 				WetMap = SAMPLE_MATERIAL(TexWet, a_sampler, a_uv);
 				WetMap.xyz = WetMap.xyz * 2.0 - 1.0;
 			}
+			[branch] if ((Textures & ThicknessBit) != 0)
+				Translucency = SAMPLE_MATERIAL(TexThickness, a_sampler, a_uv).x;
 		}
 	}
 
@@ -57,7 +62,7 @@ namespace FO4Skin
 		[branch] if (Record != 0)
 		{
 			const bool controls = (Textures & ControlsBit) != 0;
-			a_record = float4(Controls.y, 0.0, controls ? 1.0 : 0.0, PrepassRecordId::Pack(Record));
+			a_record = float4(Controls.y, Translucency, controls ? 1.0 : 0.0, PrepassRecordId::Pack(Record));
 			a_aux.z = Controls.z;
 			// The map replaces the vanilla gloss and specular.
 			a_material.xy = controls ? float2(1.0 - Controls.x, Controls.w) : a_material.xy;

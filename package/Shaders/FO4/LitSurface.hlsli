@@ -72,12 +72,12 @@
 #	define FO4_LIT_SKIN_AMBIENT(skin, ambient, viewPosition) \
 		[branch] if (skin.active) ambient *= FO4Skin::AmbientThroughput(skin, normalize(-(viewPosition)))
 #	define FO4_LIT_SKIN_LIGHT(skin, diffuse, specular, viewPosition, lightDirection, lightColor, hasSpecular) \
-		[branch] if (skin.active) FO4Skin::Direct(skin, normalize(-(viewPosition)), lightDirection, lightColor, hasSpecular, 0.0, diffuse, specular)
-#	define FO4_LIT_SKIN_OUTPUT(skin, output, viewPosition, lightDirection, shadowedLight, hasSpecular)                                                                                \
-		[branch] if (skin.active)                                                                                                                                                      \
-		{                                                                                                                                                                              \
-			FO4Skin::Direct(skin, normalize(-(viewPosition)), lightDirection, (shadowedLight) * FO4_SUN_CAUSTICS, hasSpecular, FO4_LIT_DISK, output.diffuse.xyz, output.specular.xyz); \
-			output.diffuse.xyz = (output.diffuse.xyz + FO4_PASS_AMBIENT) / 3.0;                                                                                                        \
+		[branch] if (skin.active) FO4Skin::Direct(skin, normalize(-(viewPosition)), lightDirection, lightColor, FO4_PASS_LOCAL_SHADOW, hasSpecular, 0.0, diffuse, specular)
+#	define FO4_LIT_SKIN_OUTPUT(skin, output, viewPosition, lightDirection, shadowedLight, softShadow, hasSpecular)                                                                                                         \
+		[branch] if (skin.active)                                                                                                                                                                                           \
+		{                                                                                                                                                                                                                   \
+			FO4Skin::Direct(skin, normalize(-(viewPosition)), lightDirection, (shadowedLight) * FO4_SUN_CAUSTICS, (softShadow) * FO4_SUN_TRANSMISSION, hasSpecular, FO4_LIT_DISK, output.diffuse.xyz, output.specular.xyz); \
+			output.diffuse.xyz = (output.diffuse.xyz + FO4_PASS_AMBIENT) / 3.0;                                                                                                                                             \
 		}
 #	define FO4_LIT_SKIN_NO_NATIVE_REFLECTION(materialClass, reflectionScale) \
 		[branch] if (FO4GBufferViews::UsesSkinModel(materialClass)) reflectionScale = 0.0
@@ -90,7 +90,7 @@
 #	define FO4_LIT_SKIN_DECODE(skin, pixelPosition, material, normalView, viewPosition)
 #	define FO4_LIT_SKIN_AMBIENT(skin, ambient, viewPosition)
 #	define FO4_LIT_SKIN_LIGHT(skin, diffuse, specular, viewPosition, lightDirection, lightColor, hasSpecular)
-#	define FO4_LIT_SKIN_OUTPUT(skin, output, viewPosition, lightDirection, shadowedLight, hasSpecular)
+#	define FO4_LIT_SKIN_OUTPUT(skin, output, viewPosition, lightDirection, shadowedLight, softShadow, hasSpecular)
 #	define FO4_LIT_SKIN_NO_NATIVE_REFLECTION(materialClass, reflectionScale)
 #	define FO4_LIT_SKIN_NO_AMBIENT_SPECULAR(skin, intensity)
 #	define FO4_LIT_FACE_SHADOWED(light) light
@@ -138,9 +138,10 @@
 	FO4_LIT_SKIN_LIGHT(lit##Skin, diffuse, specular, viewPosition, lightDirection, FO4_LIT_FACE_SHADOWED(lightColor), hasSpecular); \
 	FO4_LIT_FILM_LIGHT(lit##Film, FO4_LIT_NATIVE_LOBES(lit##Hair), diffuse, specular, viewPosition, lightDirection, FO4_LIT_FACE_SHADOWED(lightColor), hasSpecular)
 // Written last. shadowedLight holds every pass shadow; hair scales its own.
-#define FO4_LIT_OUTPUT(lit, output, shadowedLight, hairScale, hairShadow, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular) \
-	FO4_LIT_HAIR_OUTPUT(lit##Hair, output, hairScale, hairShadow, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular);        \
-	FO4_LIT_SKIN_OUTPUT(lit##Skin, output, viewPosition, lightDirection, shadowedLight, hasSpecular);                                           \
+// softShadow is what skin transmission takes on top, as upstream.
+#define FO4_LIT_OUTPUT(lit, output, shadowedLight, softShadow, hairScale, hairShadow, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular) \
+	FO4_LIT_HAIR_OUTPUT(lit##Hair, output, hairScale, hairShadow, pixelPosition, viewPosition, lightDirection, lightColor, hasSpecular);                    \
+	FO4_LIT_SKIN_OUTPUT(lit##Skin, output, viewPosition, lightDirection, shadowedLight, softShadow, hasSpecular);                                           \
 	FO4_LIT_FILM_OUTPUT(lit##Film, FO4_LIT_NATIVE_LOBES(lit##Hair), output, viewPosition, lightDirection, shadowedLight, hasSpecular)
 #define FO4_LIT_NO_NATIVE_REFLECTION(materialClass, reflectionScale)   \
 	FO4_LIT_HAIR_NO_NATIVE_REFLECTION(materialClass, reflectionScale); \
