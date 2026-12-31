@@ -16,6 +16,7 @@
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/GBufferViews.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassLane.h"
 #include "Render/RenderHooks.h"
 #include "Render/RenderTargetFormats.h"
@@ -52,7 +53,6 @@ namespace cs::features
 		constexpr UINT kGlintNoiseSize = 128;
 
 		constexpr std::uint8_t kRgbMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
-		constexpr std::uint8_t kRgbaMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 
 		constexpr std::array kDebugViews{
 			FeatureDebugView{ "classified", "Classified draws", FeatureDebugViewKind::kFullscreen },
@@ -123,6 +123,11 @@ namespace cs::features
 		_clampFrames.fetch_add(1, std::memory_order_relaxed);
 	}
 
+	bool TruePBR::HasMaterials() const noexcept
+	{
+		return IsEnabled() && IsInjectionOperational() && true_pbr::Records().Count() != 0;
+	}
+
 	bool TruePBR::EnabledThisFrame() noexcept
 	{
 		const auto* graphics = engine::GetGraphicsState();
@@ -130,8 +135,8 @@ namespace cs::features
 		if (frame != _latchedFrame) {
 			_latchedFrame = frame;
 			// Last frame's views: tagging needs both targets to exist.
-			_latchedEnabled = IsInjectionOperational() && _records.SRV() && _f0Target &&
-			                  engine::GetPrepassExtraTargetSRV(*_f0Target) &&
+			_latchedEnabled = HasMaterials() && _records.SRV() &&
+			                  engine::GetPrepassRecordSRV() &&
 			                  engine::GetPrepassAuxSRV(engine::PrepassAuxChannel::kMaterialAO);
 		}
 		return _latchedEnabled;
@@ -170,19 +175,8 @@ namespace cs::features
 
 	bool TruePBR::RegisterMaterialTargets()
 	{
-		// Without a PBR material, the full-screen targets hold nothing.
-		const auto active = [this] { return IsEnabled() && IsInjectionOperational() && true_pbr::Records().Count() != 0; };
-		_f0Target = engine::RegisterPrepassExtraTarget(*this, { .name = "TruePBR/F0",
-																  .rtvSlot = render::kTruePBRF0TargetSlot,
-																  .format = DXGI_FORMAT_R16G16B16A16_UNORM,
-																  .clear = { 0.04f, 0.04f, 0.04f, 0.0f },
-																  .publishSlot = render::kTruePBRF0Slot.first,
-																  .publishStages = engine::ShaderStageBit(engine::ShaderStage::kPixel) | engine::ShaderStageBit(engine::ShaderStage::kCompute),
-																  .active = active,
-																  // Terrain fades neutral F0 like color, and owns alpha where it wins.
-																  .terrain = { engine::PrepassExtraWrite{ .blend = true, .mask = kRgbMask }, engine::PrepassExtraWrite{ .mask = D3D11_COLOR_WRITE_ENABLE_ALPHA }, engine::PrepassExtraWrite{ .mask = kRgbaMask } },
-																  .materialMask = kRgbaMask });
-		return _f0Target && engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kMaterialAO, active);
+		const auto active = [this] { return HasMaterials(); };
+		return engine::RegisterPrepassRecordTarget(*this, active) && engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kMaterialAO, active);
 	}
 
 	bool TruePBR::RegisterForwardDefines()

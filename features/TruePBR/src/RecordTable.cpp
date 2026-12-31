@@ -1,13 +1,8 @@
 #include "RecordTable.h"
 
 #include "Render/PrepassLane.h"
-#include "Utils/CSBuffer.h"
-
-#include <d3d11.h>
 
 #include <array>
-#include <utility>
-#include <vector>
 
 namespace cs::features::true_pbr
 {
@@ -87,73 +82,18 @@ namespace cs::features::true_pbr
 		};
 	}
 
-	static_assert(TruePBRRecord::IdMask == PrepassLandscapeLane::IdMask && MaterialRegistry::kCapacity == TruePBRRecord::HairFilmId);
+	static_assert(TruePBRRecord::IdMask == PrepassLandscapeLane::IdMask && PrepassRecordId::SkinLast < TruePBRRecord::HairFilmId);
 
-	RecordTable::RecordTable() = default;
-	RecordTable::~RecordTable() = default;
+	RecordTable::RecordTable() :
+		materials::RecordTable<PbrMaterial, TruePBRRecord::Row>(Records(), 0, [](RecordId a_id, const PbrMaterial* a_material) {
+			return a_id == TruePBRRecord::LandscapeGlintId ? LandscapeGlintRow() : a_material ? MakeRecordRow(*a_material) :
+		                                                                                        TruePBRRecord::Row{};
+		})
+	{}
 
 	void RecordTable::Create()
 	{
-		constexpr auto rows = TruePBRRecord::IdMask + 1;
-		_buffer = std::make_unique<buffer::StructuredBuffer>(
-			buffer::StructuredBufferDesc<TruePBRRecord::Row>(rows, false), rows);
-		_buffer->CreateSRV();
-		_buffer->SetName("TruePBR/Records");
-		_uploaded = 0;
-		_dirty.insert(TruePBRRecord::LandscapeGlintId);
-	}
-
-	void RecordTable::Upload(ID3D11DeviceContext* a_context)
-	{
-		if (!_buffer || !a_context)
-			return;
-		const auto count = Records().Count();
-		// Ids are 1-based, so the next row follows the uploaded count.
-		UploadRows(a_context, _uploaded + 1, count);
-		for (const auto id : _dirty)
-			UploadRows(a_context, id, id);
-		_uploaded = count;
-		_dirty.clear();
-	}
-
-	void RecordTable::UploadRows(ID3D11DeviceContext* a_context, std::size_t a_first, std::size_t a_last)
-	{
-		if (a_first > a_last)
-			return;
-		std::vector<TruePBRRecord::Row> rows;
-		rows.reserve(a_last - a_first + 1);
-		for (auto id = a_first; id <= a_last; ++id) {
-			const auto* material = Material(static_cast<RecordId>(id));
-			rows.push_back(id == TruePBRRecord::LandscapeGlintId ? LandscapeGlintRow() : material ? MakeRecordRow(*material) :
-																									TruePBRRecord::Row{});
-		}
-		const D3D11_BOX box{
-			.left = static_cast<UINT>(a_first * sizeof(TruePBRRecord::Row)),
-			.top = 0,
-			.front = 0,
-			.right = static_cast<UINT>((a_last + 1) * sizeof(TruePBRRecord::Row)),
-			.bottom = 1,
-			.back = 1
-		};
-		a_context->UpdateSubresource(_buffer->Resource(), 0, &box, rows.data(), 0, 0);
-	}
-
-	const PbrMaterial* RecordTable::Material(RecordId a_id) const
-	{
-		if (const auto edit = _edits.find(a_id); edit != _edits.end())
-			return &edit->second;
-		const auto* record = Records().Get(a_id);
-		return record ? &record->material : nullptr;
-	}
-
-	void RecordTable::Edit(RecordId a_id, PbrMaterial a_material)
-	{
-		_edits.insert_or_assign(a_id, std::move(a_material));
-		_dirty.insert(a_id);
-	}
-
-	ID3D11ShaderResourceView* RecordTable::SRV() const noexcept
-	{
-		return _buffer ? _buffer->SRV() : nullptr;
+		materials::RecordTable<PbrMaterial, TruePBRRecord::Row>::Create("TruePBR/Records", TruePBRRecord::IdMask + 1);
+		MarkRow(TruePBRRecord::LandscapeGlintId);
 	}
 }

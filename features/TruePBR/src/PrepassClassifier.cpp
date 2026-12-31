@@ -47,6 +47,6 @@ namespace cs::features::true_pbr
 	bool RegisterPrepassClassifier(Feature& a_owner, ShadingEnabled a_enabled)
 	{
 		g_shadingEnabled = a_enabled;
-		return engine::RegisterPrepassRecordClassifier(a_owner, &ClassifyRecord, &ClassifyLand, kPrepassDraw);
+		return engine::RegisterPrepassRecordClassifier(a_owner, { .classify = &ClassifyRecord, .variant = &kPrepassDraw, .classifyLand = &ClassifyLand });
 	}
 }

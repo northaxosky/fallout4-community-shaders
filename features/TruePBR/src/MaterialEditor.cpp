@@ -148,7 +148,7 @@ namespace cs::features::true_pbr
 		if (!record)
 			return;
 
-		auto material = *a_records.Material(_selected);
+		auto material = *a_records.Shaded(_selected);
 		bool changed = false;
 		for (const auto& group : kGroups) {
 			const ui::Section fields{ group.id, group.title,

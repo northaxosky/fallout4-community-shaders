@@ -21,6 +21,7 @@
 #include <cstring>
 #include <format>
 #include <span>
+#include <vector>
 
 #include "RE/A/Actor.h"
 #include "RE/B/BSDFPrePassShader.h"
@@ -85,11 +86,16 @@ namespace cs::engine
 
 		// Written only during Load, before rendering, so reads need no lock.
 		std::array<Registered<PrepassDrawClassifier>, kPrepassFlagSlots> g_flagClassifiers{};
-		Registered<PrepassRecordClassifier> g_recordClassifier;
+		struct RecordOwner
+		{
+			PrepassRecordOwner records;
+			Feature* owner = nullptr;
+		};
+
+		std::vector<RecordOwner> g_recordOwners;
+		bool g_landRecords = false;
 		Registered<PrepassGrassClassifier> g_grassClassifier;
 		Registered<PrepassActorClassifier> g_actorClassifier;
-		PrepassLandClassifier g_landClassifier = nullptr;
-		const ScopedShaderDefine* g_recordVariant = nullptr;
 		std::uint32_t g_activeFlags = 0;
 		bool g_prepassLaneActive = false;
 		std::array<std::array<ClassifierCounts, kPrepassBakePaths>, kPrepassFlagSlots> g_classifierCounts;
@@ -120,6 +126,8 @@ namespace cs::engine
 			std::int32_t offset;  // -1 when unresolved
 			bool landscape = false;
 			std::uint8_t blendedClass = 0;
+			// Whose record the draw holds; null for none.
+			const RecordOwner* recordOwner = nullptr;
 			RE::BSGraphics::TextureAddressMode addressMode = RE::BSGraphics::TextureAddressMode::kWrap_S_Wrap_T;
 			std::array<const RE::BSGraphics::Texture*, kObjectRecordTextureCount> textures{};
 			// The landscape lane and the RMAOS that replace each layer's _s.
@@ -145,7 +153,7 @@ namespace cs::engine
 
 		[[nodiscard]] bool HasPrepassLane(std::uint32_t a_descriptor) noexcept
 		{
-			return !IsLandscape(a_descriptor) || (g_recordClassifier.classify && (a_descriptor & kLandscapeLaneExcluded) == 0);
+			return !IsLandscape(a_descriptor) || (g_landRecords && (a_descriptor & kLandscapeLaneExcluded) == 0);
 		}
 
 		[[nodiscard]] std::int32_t PrepassLaneOffset(const RE::BSGraphics::PixelShader* a_pixel, bool a_landscape) noexcept
@@ -203,6 +211,21 @@ namespace cs::engine
 		[[nodiscard]] bool HasRecord(const PrepassLaneRequest& a_request) noexcept
 		{
 			return a_request.payload.recordId != 0 || std::ranges::any_of(a_request.layerLane, [](auto a_lane) { return a_lane != 0; });
+		}
+
+		// The first owner whose record names any layer.
+		[[nodiscard]] PrepassRecord ClassifyRecord(PrepassDrawContext& a_draw, PrepassLaneRequest& a_request) noexcept
+		{
+			for (const auto& entry : g_recordOwners) {
+				if (a_request.landscape && !entry.records.classifyLand)
+					continue;
+				auto record = entry.records.classify(a_draw);
+				if (std::ranges::any_of(record.layers, [](const auto& a_layer) { return a_layer.id != 0; })) {
+					a_request.recordOwner = &entry;
+					return record;
+				}
+			}
+			return {};
 		}
 
 		// Decided with the slot writes, so the lane never claims an unbound slot.
@@ -298,7 +321,7 @@ namespace cs::engine
 			PrepassDrawContext draw(a_pass, a_path);
 			// Landscape has no flag slot; its lane carries only the layers.
 			if (landscape) {
-				ResolveLandscapeLayers(g_recordClassifier.classify(draw), request);
+				ResolveLandscapeLayers(ClassifyRecord(draw, request), request);
 				return request;
 			}
 			for (auto pending = g_activeFlags; pending; pending &= pending - 1) {
@@ -321,20 +344,18 @@ namespace cs::engine
 			if (grass && a_path == PrepassBakePath::kImmediate && g_grassClassifier.classify && g_grassClassifier.owner->IsEnabled())
 				request.payload.scalarBits = std::bit_cast<std::uint32_t>(g_grassClassifier.classify(draw));
 			// A record describes the material, so it is reported even while disabled.
-			if (g_recordClassifier.classify) {
-				const auto record = g_recordClassifier.classify(draw);
-				request.payload.recordId = record.Object().id;
-				// A record draw switches shaders, so it never bakes.
-				if (!HasRecord(request) || a_path == PrepassBakePath::kCommandBuffer)
-					return request;
-				ResolveRecordTextures(record.Object(), draw, request);
-				if ((request.descriptor & prepass_technique::kBlend) != 0 && g_recordClassifier.owner->IsEnabled()) {
-					request.blendedClass = record.blendedClass;
-					request.payload.flags |= PrepassLaneFlag::BlendedClass;
-				}
-				if (const auto* property = grass ? nullptr : draw.LightingProperty())
-					request.payload.scalarBits = std::bit_cast<std::uint32_t>(property->emitColorScale);
+			const auto record = ClassifyRecord(draw, request);
+			request.payload.recordId = record.Object().id;
+			// A record draw switches shaders, so it never bakes.
+			if (!HasRecord(request) || a_path == PrepassBakePath::kCommandBuffer)
+				return request;
+			ResolveRecordTextures(record.Object(), draw, request);
+			if (record.blendedClass != 0 && (request.descriptor & prepass_technique::kBlend) != 0 && request.recordOwner->owner->IsEnabled()) {
+				request.blendedClass = record.blendedClass;
+				request.payload.flags |= PrepassLaneFlag::BlendedClass;
 			}
+			if (const auto* property = grass ? nullptr : draw.LightingProperty())
+				request.payload.scalarBits = std::bit_cast<std::uint32_t>(property->emitColorScale);
 			return request;
 		}
 
@@ -356,8 +377,8 @@ namespace cs::engine
 				SetPrepassBlendedClass(request.blendedClass);
 				if (request.blendedClass != 0)
 					g_laneBlendedClaims.fetch_add(1, std::memory_order_relaxed);
-				if (HasRecord(request) && g_recordClassifier.owner->IsEnabled())
-					BindShaderVariant(g_recordVariant);
+				if (HasRecord(request) && request.recordOwner->records.variant && request.recordOwner->owner->IsEnabled())
+					BindShaderVariant(request.recordOwner->records.variant);
 				{
 					const util::ScopedValue scope{ t_prepassLane, &request };
 					func(a_self, a_pass);
@@ -505,14 +526,14 @@ namespace cs::engine
 		return path == PrepassBakePath::kCommandBuffer || PrepassTargetsOpen();
 	}
 
-	bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, PrepassLandClassifier a_landClassifier, const ScopedShaderDefine& a_variant)
+	bool RegisterPrepassRecordClassifier(Feature& a_owner, const PrepassRecordOwner& a_records)
 	{
-		if (!InstallLaneHooks() || !a_classifier || g_recordClassifier.classify)
+		if (!InstallLaneHooks() || !a_records.classify)
 			return false;
-		g_recordClassifier = { a_classifier, &a_owner };
-		g_landClassifier = a_landClassifier;
-		g_recordVariant = &a_variant;
-		ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { nullptr, &EndRecordDraw });
+		if (g_recordOwners.empty())
+			ObserveShaderGeometry(ShaderInjectionTarget::kDeferredPrepass, { nullptr, &EndRecordDraw });
+		g_recordOwners.push_back({ a_records, &a_owner });
+		g_landRecords |= a_records.classifyLand != nullptr;
 		g_prepassLaneActive = true;
 		return true;
 	}
@@ -537,7 +558,11 @@ namespace cs::engine
 
 	std::uint16_t ClassifyPrepassLand(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos)
 	{
-		return g_landClassifier ? g_landClassifier(a_set, a_rmaos) : std::uint16_t{};
+		for (const auto& entry : g_recordOwners) {
+			if (const auto id = entry.records.classifyLand ? entry.records.classifyLand(a_set, a_rmaos) : std::uint16_t{})
+				return id;
+		}
+		return 0;
 	}
 
 	PrepassDrawRecord GetPrepassDrawRecord() noexcept

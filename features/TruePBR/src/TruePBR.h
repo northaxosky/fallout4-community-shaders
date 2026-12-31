@@ -6,7 +6,6 @@
 #include "MaterialEditor.h"
 #include "RecordTable.h"
 #include "Render/FullscreenPass.h"
-#include "Render/PrepassExtraTargets.h"
 #include "ShaderDefines.h"
 #include "TruePBRSettings.h"
 #include "Utils/CSBuffer.h"
@@ -46,11 +45,12 @@ namespace cs::features
 		bool RegisterForwardDefines();
 		void BuildEmissiveClamp(ID3D11Device*);
 		void ClampFallbackEmission();
+		// Without a PBR material, the shared targets hold nothing to shade.
+		[[nodiscard]] bool HasMaterials() const noexcept;
 		// Latched once per frame so every pass of a frame agrees.
 		bool EnabledThisFrame() noexcept;
 		settings::LiveSettings<true_pbr::kSchema> _live;
 		const Settings& _settings = _live.Get();
-		std::optional<engine::PrepassExtraTargetId> _f0Target;
 		std::optional<engine::OwnedShaderDefineProvider> _forwardCubemapDefines;
 		std::optional<engine::OwnedShaderDefineProvider> _forwardParallaxDefines;
 		true_pbr::RecordTable _records;

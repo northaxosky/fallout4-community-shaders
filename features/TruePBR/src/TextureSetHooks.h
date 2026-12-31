@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MaterialRegistry.h"
+
 #include "RE/B/BSResource_ID.h"
 
 #include <cstddef>
@@ -12,8 +14,6 @@ namespace RE
 
 namespace cs::features::true_pbr
 {
-	struct MaterialRecord;
-
 	struct TextureSetCounts
 	{
 		std::size_t probed;

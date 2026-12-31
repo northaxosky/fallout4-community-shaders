@@ -184,8 +184,13 @@
 #	endif
 
 // FO4: shared target; R parallax shadow, G human skin, B AO, A grass clump.
-#	if defined(EXTENDED_MATERIALS) || defined(SUBSURFACE_SCATTERING) || defined(FO4_TRUE_PBR) || defined(GRASS_LIGHTING)
+#	if defined(EXTENDED_MATERIALS) || defined(SUBSURFACE_SCATTERING) || defined(FO4_TRUE_PBR) || defined(CS_SKIN) || defined(GRASS_LIGHTING)
 #		define FO4_PREPASS_AUX
+#	endif
+
+// FO4: shared target; F0 or skin masks in RGB, the record id in alpha.
+#	if defined(FO4_TRUE_PBR) || defined(CS_SKIN)
+#		define FO4_PREPASS_RECORD
 #	endif
 
 // FO4: loaded landscape replays after objects with alpha-blended writes.
@@ -771,7 +776,7 @@ struct PS_OUTPUT
 #	if defined(FO4_PREPASS_AUX)
 	float4 aux: SV_Target6;
 #	endif
-#	if defined(FO4_TRUE_PBR)
+#	if defined(FO4_PREPASS_RECORD)
 	// F0 of the lit surface; alpha is the blend factor or the record id.
 	float4 f0: SV_Target7;
 #	endif
@@ -2332,7 +2337,7 @@ struct PS_OUTPUT
 		output.aux.w = clumpCode;
 #		endif
 #	endif
-#	if defined(FO4_TRUE_PBR)
+#	if defined(FO4_PREPASS_RECORD)
 		output.f0 = float4(0.04, 0.04, 0.04, auxCoverage);
 #	endif
 #	if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
@@ -2540,8 +2545,8 @@ struct PS_OUTPUT
 		}
 #		endif
 #	endif
-#	if defined(FO4_TRUE_PBR) && !LANDSCAPE
-		// FO4: a landscape lane holds layer ids, not one record.
+#	if defined(FO4_TRUE_PBR) && !LANDSCAPE && !defined(FO4_SKIN)
+		// FO4: a landscape lane holds layer ids and a skin lane skin records.
 		[branch] if (TruePBRDebug::IsRecordView() && PrepassFeatureLane.y != 0)
 			TruePBRDebug::Apply(PrepassFeatureLane.y, output.albedo.xyz, output.specTint.xyz);
 #	endif
@@ -2559,7 +2564,7 @@ struct PS_OUTPUT
 #		if defined(FO4_PREPASS_AUX)
 			output.aux.w = terrainBlendFactor;
 #		endif
-#		if defined(FO4_TRUE_PBR)
+#		if defined(FO4_PREPASS_RECORD)
 			output.f0.w = terrainBlendFactor;
 #		endif
 		}

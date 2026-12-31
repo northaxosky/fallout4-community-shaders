@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../package/Shaders/FO4/PrepassLane.h"
+#include "../../package/Shaders/FO4/PrepassRecordId.h"
 #include "Render/ObjectLOD.h"
 
 #include <array>
@@ -158,8 +159,17 @@ namespace cs::engine
 
 	// Baked records ignore enablement; immediate draws skip disabled owners.
 	[[nodiscard]] bool RegisterPrepassDrawClassifier(Feature& a_owner, PrepassDrawFlag a_flag, PrepassDrawClassifier a_classifier);
-	// Always runs; a record draw binds a_variant while the owner is enabled.
-	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, PrepassRecordClassifier a_classifier, PrepassLandClassifier a_landClassifier, const ScopedShaderDefine& a_variant);
+	struct PrepassRecordOwner
+	{
+		PrepassRecordClassifier classify = nullptr;
+		// The define a record draw binds while the owner is enabled; null for none.
+		const ScopedShaderDefine* variant = nullptr;
+		// Only an owner with land records gets landscape draws.
+		PrepassLandClassifier classifyLand = nullptr;
+	};
+
+	// Always run in load order; the first owner with a record takes the draw.
+	[[nodiscard]] bool RegisterPrepassRecordClassifier(Feature& a_owner, const PrepassRecordOwner& a_records);
 	// 0 without a record owner.
 	[[nodiscard]] std::uint16_t ClassifyPrepassLand(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos);
 	// Render thread only: grass never bakes. Skipped while the owner is disabled.

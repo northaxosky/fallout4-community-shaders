@@ -1,9 +1,9 @@
 #include "TextureSetHooks.h"
 
 #include "Format/PbrJson.h"
-#include "MaterialFile.h"
 #include "MaterialLoadHooks.h"
 #include "MaterialRegistry.h"
+#include "Materials/MaterialFile.h"
 #include "Render/HookRegistry.h"
 #include "World/EditorIDs.h"
 
@@ -116,7 +116,7 @@ namespace cs::features::true_pbr
 			if (editorID.empty())
 				return nullptr;
 			const auto path = std::format("Data\\Materials\\PBRTextureSets\\{}.bgsm", editorID);
-			const auto text = ReadMaterialFile(path);
+			const auto text = materials::ReadMaterialFile(path);
 			if (!text)
 				return nullptr;
 			DecodeResult result = std::unexpected(std::string("the file has no TruePBR object"));

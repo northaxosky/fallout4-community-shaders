@@ -150,6 +150,8 @@ namespace cs::render
 	// Pixel and compute, host-owned.
 	// Prepass aux: R parallax shadow, G human skin, B material AO, A grass clump.
 	inline constexpr SlotBlock kPrepassAuxSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 66, { "Aux" } };
+	// The record target: a PBR pixel's F0 or skin masks, and the record id.
+	inline constexpr SlotBlock kPrepassRecordSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 67, { "F0" } };
 	// MRT0, MRT1, MRT3 (gloss, class), MRT4; contiguous for one bind.
 	inline constexpr SlotBlock kGBufferViewSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 69,
 		{ "Albedo", "Normal", "Material", "Emissive" } };
@@ -172,7 +174,6 @@ namespace cs::render
 		{ "ShadowVisibilityProbeArray" } };
 	inline constexpr SlotBlock kTerrainShadowsHeightSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 60,
 		{ "ShadowHeightTexture" } };
-	inline constexpr SlotBlock kTruePBRF0Slot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 67, { "F0" } };
 	inline constexpr SlotBlock kTruePBRRecordTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 68, { "Records" } };
 	inline constexpr SlotBlock kTruePBRGlintNoiseSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 20, { "Glint2023NoiseMap" } };
 	inline constexpr SlotBlock kVanillaPbrEnvmapTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "EnvmapTableTexture" } };
@@ -185,7 +186,7 @@ namespace cs::render
 	inline constexpr SlotBlock kCloudCaptureTargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 2, 2 };
 	// FO4: extra prepass targets follow the engine's six G-buffer targets.
 	inline constexpr SlotBlock kPrepassAuxTargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 6 };
-	inline constexpr SlotBlock kTruePBRF0TargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 7 };
+	inline constexpr SlotBlock kPrepassRecordTargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 7 };
 
 	// Every named run; ValidateSubstrateSlots checks reflected names against it.
 	inline constexpr std::array kSlotTable{
@@ -198,7 +199,7 @@ namespace cs::render
 		&kLandscapeDisplacementSlot, &kLandscapeSeamsSlot,
 		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
-		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kTruePBRF0Slot,
+		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kPrepassRecordSlot,
 		&kTruePBRRecordTableSlot, &kTruePBRGlintNoiseSlot, &kTruePBRDecalDrawSlot, &kTruePBRForwardDrawSlot,
 		&kTruePBRForwardTexturesSlot, &kGBufferViewSlot, &kGBufferEnvironmentSlot, &kIblSHSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot,

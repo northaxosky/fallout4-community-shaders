@@ -22,6 +22,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -31,9 +32,34 @@ namespace cs::engine
 	{
 		auto* L = cs::log::Get("cs.render.prepassextratargets");
 
+		constexpr std::size_t kTerrainWritePhases = 3;
+
+		struct PrepassExtraWrite
+		{
+			bool blend = false;  // lerp by source alpha; otherwise replace
+			std::uint8_t mask = 0;
+		};
+
+		// A target the deferred prepass writes beside the G-buffer.
+		struct PrepassExtraTarget
+		{
+			std::string name;                          // debug-name prefix
+			std::uint32_t rtvSlot = 0;                 // SV_Target index, past the engine's six
+			DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;  // screen-sized, render target and SRV
+			std::array<float, 4> clear{};
+			std::uint32_t publishSlot = 0;  // SRV slot bound after the prepass
+			bool (*active)() = nullptr;     // evaluated once per prepass start
+			std::array<PrepassExtraWrite, kTerrainWritePhases> terrain{};
+			// Mirrors separate R8 targets, which wrote only where R was written.
+			std::uint8_t nativeRCoupled = 0;
+			// Channels that follow RT3's full color write, masked otherwise.
+			std::uint8_t materialMask = 0;
+		};
+
+		using PrepassExtraTargetId = std::size_t;
+
 		struct Entry
 		{
-			Feature* owner = nullptr;
 			PrepassExtraTarget target;
 			std::unique_ptr<cs::buffer::Texture2D> texture;
 			bool ready = false;
@@ -66,15 +92,32 @@ namespace cs::engine
 		constexpr std::uint32_t kClassPolicy = 1u << 9;
 		constexpr std::uint32_t kPhasePolicyMask = kHairPolicy - 1;
 
-		struct AuxClaim
+		struct Claim
 		{
 			Feature* owner = nullptr;
 			std::function<bool()> active;
-			bool activeThisFrame = false;
 		};
 
-		std::array<AuxClaim, static_cast<std::size_t>(PrepassAuxChannel::kCount)> g_auxClaims;
+		// One channel's claims; any live one keeps it active for the frame.
+		struct Claims
+		{
+			std::vector<Claim> list;
+			bool activeThisFrame = false;
+
+			// Each claim runs alone so one failing owner spares the others.
+			bool Evaluate(const char* a_name)
+			{
+				activeThisFrame = false;
+				for (auto& claim : list)
+					cs::render::RunRenderCallback(claim.owner, a_name, [&] { activeThisFrame |= claim.active(); });
+				return activeThisFrame;
+			}
+		};
+
+		std::array<Claims, static_cast<std::size_t>(PrepassAuxChannel::kCount)> g_auxClaims;
+		Claims g_recordClaims;
 		std::optional<PrepassExtraTargetId> g_auxTarget;
+		std::optional<PrepassExtraTargetId> g_recordTarget;
 		// Bit per G-buffer slot whose alpha a hair blend leaves alone.
 		std::uint32_t g_hairKeptAlpha = 0;
 
@@ -90,14 +133,10 @@ namespace cs::engine
 		std::atomic<std::uint64_t> g_nullBlendDraws{ 0 };
 		std::atomic<std::uint64_t> g_blendedClassBinds{ 0 };
 
-		// Frame bindings track only the pixel and compute stages.
-		template <class Fn>
-		void ForPublishStages(ShaderStageMask a_stages, Fn&& a_fn)
+		void Publish(ID3D11DeviceContext* a_context, const Entry& a_entry, ID3D11ShaderResourceView* a_view)
 		{
-			for (const auto stage : { ShaderStage::kPixel, ShaderStage::kCompute }) {
-				if (a_stages & ShaderStageBit(stage))
-					a_fn(stage);
-			}
+			for (const auto stage : { ShaderStage::kPixel, ShaderStage::kCompute })
+				BindFrameShaderResources(a_context, stage, a_entry.target.publishSlot, 1, &a_view);
 		}
 
 		constexpr std::array<const char*, 5> kPhaseNames{ "native", "terrain-color", "terrain-data", "terrain-opaque", "decal" };
@@ -124,14 +163,8 @@ namespace cs::engine
 		// The pass renders into the targets, so no stage may still sample them.
 		void UnpublishTargets(ID3D11DeviceContext* a_context)
 		{
-			ID3D11ShaderResourceView* none = nullptr;
-			for (const auto& entry : g_entries) {
-				if (entry.target.publishSlot) {
-					ForPublishStages(entry.target.publishStages, [&](ShaderStage a_stage) {
-						BindFrameShaderResources(a_context, a_stage, *entry.target.publishSlot, 1, &none);
-					});
-				}
-			}
+			for (const auto& entry : g_entries)
+				Publish(a_context, entry, nullptr);
 		}
 
 		void BeginPrepass()
@@ -147,9 +180,7 @@ namespace cs::engine
 			if (!graphics)
 				return;
 			for (auto& entry : g_entries) {
-				bool active = false;
-				cs::render::RunRenderCallback(entry.owner, "PrepassExtraTarget", [&] { active = entry.target.active(); });
-				if (!active || !EnsureTexture(entry, *graphics))
+				if (!entry.target.active() || !EnsureTexture(entry, *graphics))
 					continue;
 				context->ClearRenderTargetView(entry.texture->rtv.get(), entry.target.clear.data());
 				entry.ready = true;
@@ -421,12 +452,8 @@ namespace cs::engine
 				return;
 			ReleaseTargets(context, count);
 			for (const auto& entry : g_entries) {
-				if (!entry.ready || !entry.target.publishSlot)
-					continue;
-				auto* srv = entry.texture->srv.get();
-				ForPublishStages(entry.target.publishStages, [&](ShaderStage a_stage) {
-					BindFrameShaderResources(context, a_stage, *entry.target.publishSlot, 1, &srv);
-				});
+				if (entry.ready)
+					Publish(context, entry, entry.texture->srv.get());
 			}
 		}
 	}
@@ -478,30 +505,35 @@ namespace cs::engine
 			return true;
 		}
 
-		std::optional<PrepassExtraTargetId> AddEntry(Feature* a_owner, PrepassExtraTarget a_target)
+		// The first claim adds the target.
+		bool AddClaim(Claims& a_claims, Feature& a_owner, std::function<bool()> a_active, std::optional<PrepassExtraTargetId>& a_id, PrepassExtraTarget a_target)
 		{
-			if (a_target.rtvSlot >= kMaxRenderTargets || !a_target.active ||
-				std::ranges::any_of(g_entries, [&](const Entry& a_entry) { return a_entry.target.rtvSlot == a_target.rtvSlot; })) {
-				L->error("Prepass target {} has an invalid or taken render target slot {}.", a_target.name, a_target.rtvSlot);
-				return std::nullopt;
+			if (!a_active || !EnsureHooked())
+				return false;
+			if (!a_id) {
+				a_id = g_entries.size();
+				g_entries.push_back({ .target = std::move(a_target) });
 			}
-			if (!EnsureHooked())
-				return std::nullopt;
-			g_entries.push_back({ .owner = a_owner, .target = std::move(a_target) });
-			return g_entries.size() - 1;
+			a_claims.list.push_back({ &a_owner, std::move(a_active) });
+			return true;
 		}
 
-		// Each claim runs alone so one failing owner spares the others.
 		bool EvaluateAuxClaims()
 		{
 			bool any = false;
-			for (auto& claim : g_auxClaims) {
-				claim.activeThisFrame = false;
-				if (claim.active)
-					cs::render::RunRenderCallback(claim.owner, "PrepassAuxChannel", [&] { claim.activeThisFrame = claim.active(); });
-				any |= claim.activeThisFrame;
-			}
+			for (auto& claims : g_auxClaims)
+				any |= claims.Evaluate("PrepassAuxChannel");
 			return any;
+		}
+
+		bool EvaluateRecordClaims()
+		{
+			return g_recordClaims.Evaluate("PrepassRecordTarget");
+		}
+
+		ID3D11ShaderResourceView* ReadyView(const std::optional<PrepassExtraTargetId>& a_id, const Claims& a_claims) noexcept
+		{
+			return a_id && a_claims.activeThisFrame && g_entries[*a_id].ready ? g_entries[*a_id].texture->srv.get() : nullptr;
 		}
 	}
 
@@ -510,35 +542,33 @@ namespace cs::engine
 		return g_open.load(std::memory_order_relaxed);
 	}
 
-	std::optional<PrepassExtraTargetId> RegisterPrepassExtraTarget(Feature& a_owner, PrepassExtraTarget a_target)
-	{
-		return AddEntry(&a_owner, std::move(a_target));
-	}
-
 	bool RegisterPrepassAuxChannel(Feature& a_owner, PrepassAuxChannel a_channel, std::function<bool()> a_active)
 	{
-		auto& claim = g_auxClaims[static_cast<std::size_t>(a_channel)];
-		if (claim.active || !a_active) {
-			L->error("Prepass auxiliary channel {} is invalid or already claimed.", static_cast<int>(a_channel));
-			return false;
-		}
-		if (!g_auxTarget) {
-			g_auxTarget = AddEntry(nullptr, { .name = "PrepassExtraTargets/Aux",
-												.rtvSlot = render::kPrepassAuxTargetSlot,
-												.format = DXGI_FORMAT_R8G8B8A8_UNORM,
-												.clear = { 1, 0, 1, 0 },
-												.publishSlot = render::kPrepassAuxSlot.first,
-												.publishStages = ShaderStageBit(ShaderStage::kPixel) | ShaderStageBit(ShaderStage::kCompute),
-												.active = &EvaluateAuxClaims,
-												// Terrain blends shadow and AO like color, and owns the rest where it wins.
-												.terrain = { PrepassExtraWrite{ .blend = true, .mask = kRedMask | kBlueMask }, PrepassExtraWrite{ .mask = kGreenMask | kAlphaMask }, PrepassExtraWrite{ .mask = kColorMask | kAlphaMask } },
-												.nativeRCoupled = kRedMask | kGreenMask,
-												.materialMask = kBlueMask | kAlphaMask });
-			if (!g_auxTarget)
-				return false;
-		}
-		claim = { &a_owner, std::move(a_active) };
-		return true;
+		return AddClaim(g_auxClaims[static_cast<std::size_t>(a_channel)], a_owner, std::move(a_active), g_auxTarget,
+			{ .name = "PrepassExtraTargets/Aux",
+				.rtvSlot = render::kPrepassAuxTargetSlot,
+				.format = DXGI_FORMAT_R8G8B8A8_UNORM,
+				.clear = { 1, 0, 1, 0 },
+				.publishSlot = render::kPrepassAuxSlot,
+				.active = &EvaluateAuxClaims,
+				// Terrain blends shadow and AO like color, and owns the rest where it wins.
+				.terrain = { PrepassExtraWrite{ .blend = true, .mask = kRedMask | kBlueMask }, PrepassExtraWrite{ .mask = kGreenMask | kAlphaMask }, PrepassExtraWrite{ .mask = kColorMask | kAlphaMask } },
+				.nativeRCoupled = kRedMask | kGreenMask,
+				.materialMask = kBlueMask | kAlphaMask });
+	}
+
+	bool RegisterPrepassRecordTarget(Feature& a_owner, std::function<bool()> a_active)
+	{
+		return AddClaim(g_recordClaims, a_owner, std::move(a_active), g_recordTarget,
+			{ .name = "PrepassExtraTargets/Record",
+				.rtvSlot = render::kPrepassRecordTargetSlot,
+				.format = DXGI_FORMAT_R16G16B16A16_UNORM,
+				.clear = { 0.04f, 0.04f, 0.04f, 0.0f },
+				.publishSlot = render::kPrepassRecordSlot,
+				.active = &EvaluateRecordClaims,
+				// Terrain fades neutral F0 like color, and owns alpha where it wins.
+				.terrain = { PrepassExtraWrite{ .blend = true, .mask = kColorMask }, PrepassExtraWrite{ .mask = kAlphaMask }, PrepassExtraWrite{ .mask = kColorMask | kAlphaMask } },
+				.materialMask = kColorMask | kAlphaMask });
 	}
 
 	bool RegisterPrepassVertexAO()
@@ -553,9 +583,12 @@ namespace cs::engine
 
 	ID3D11ShaderResourceView* GetPrepassAuxSRV(PrepassAuxChannel a_channel) noexcept
 	{
-		if (!g_auxTarget || !g_auxClaims[static_cast<std::size_t>(a_channel)].activeThisFrame)
-			return nullptr;
-		return GetPrepassExtraTargetSRV(*g_auxTarget);
+		return ReadyView(g_auxTarget, g_auxClaims[static_cast<std::size_t>(a_channel)]);
+	}
+
+	ID3D11ShaderResourceView* GetPrepassRecordSRV() noexcept
+	{
+		return ReadyView(g_recordTarget, g_recordClaims);
 	}
 
 	ScopedPrepassExtraWritePhase::ScopedPrepassExtraWritePhase(PrepassExtraWritePhase a_phase) noexcept :
@@ -588,11 +621,5 @@ namespace cs::engine
 		for (const auto& entry : census) {
 			a_sink.Field(std::format("state_{}", index++), std::format("phase={} hair={} class={} derived={} uses={} {}", kPhaseNames[entry.policy & kPhasePolicyMask], (entry.policy & kHairPolicy) != 0, (entry.policy & kClassPolicy) != 0, entry.derived, entry.uses, entry.description));
 		}
-	}
-
-	ID3D11ShaderResourceView* GetPrepassExtraTargetSRV(PrepassExtraTargetId a_id) noexcept
-	{
-		const auto& entry = g_entries[a_id];
-		return entry.ready ? entry.texture->srv.get() : nullptr;
 	}
 }
