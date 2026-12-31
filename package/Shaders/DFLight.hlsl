@@ -895,9 +895,9 @@ attenuation = attenuation * shadowFactor;
 			float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 			float rot2Perp = sqrt(1.0 - rot2 * rot2);
 #			ifdef FO4_DEFERRED_SPEC_ORDER
-			float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+			float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #			else
-	float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
+	float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + sinScaleV * rot2Perp);
 #			endif
 			float pow2 =
 				exp2(log2(vis2) * HairSpecularScaleAndPower.y) *
@@ -1771,7 +1771,7 @@ float2 goboUV = float2(omniUV.x,
 			sincos(HairSpecularShift.x, sinA2, cosA2);
 			float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 			float rot2Perp = sqrt(1.0 - rot2 * rot2);
-			float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+			float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 			float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
 			brdfSpecular = NdotL_clamped * (pow2 * LightColor_row0.xyz);
@@ -2592,9 +2592,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 				float rot2Perp = sqrt(1.0 - rot2 * rot2);
 #	ifdef FO4_DS2_REASSOC_ORDER
-				float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+				float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #	else
-		float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
+		float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + sinScaleV * rot2Perp);
 #	endif
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
@@ -3622,9 +3622,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 				float rot2Perp = sqrt(1.0 - rot2 * rot2);
 #	ifdef FO4_DS3_REASSOC_ORDER
-				float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+				float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #	else
-		float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
+		float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + sinScaleV * rot2Perp);
 #	endif
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
@@ -4185,7 +4185,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				sincos(HairSpecularShift.x, sinA2, cosA2);
 				float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 				float rot2Perp = sqrt(1.0 - rot2 * rot2);
-				float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+				float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) *
 				             HairSpecularScaleAndPower.x;
 				brdfSpecular = (pow2 * FO4LocalLightColor(LightColor_row0.xyz)) * NdotL_clamped;
@@ -5399,9 +5399,9 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 				float rot2Perp = sqrt(1.0 - rot2 * rot2);
 #		if defined(FO4_UNSHADOWED_AMBIENT_IGNORE_ROUGHNESS) || defined(FO4_UNSHADOWED_AMBIENT_ROUGHNESS)
-				float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+				float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #		else
-			float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+			float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #		endif
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 

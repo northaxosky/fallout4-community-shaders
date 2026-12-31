@@ -375,10 +375,9 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 							materialLightSine * sinSecondary;
 						float secondaryPerpendicular =
 							sqrt(1.0 - secondary * secondary);
-						float secondaryVisibility = max(
+						float secondaryVisibility = ShaderFixes::HairLobeBase(
 							secondary * materialNormalDotView +
-								materialViewSine * secondaryPerpendicular,
-							0.0);
+							materialViewSine * secondaryPerpendicular);
 						float secondaryPower =
 							exp2(
 								log2(secondaryVisibility) *

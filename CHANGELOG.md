@@ -102,6 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Distant ground no longer sags by up to 230 units along the edge of the loaded area.
 - Ambient light no longer leaves black pixels, and lit surfaces no longer show rare bright specks at low angles.
 - Smoke, fire and other effects no longer show broken pixels.
+- Hair highlights no longer bloom into white squares.
 - Motion blur works on 1.10.163.
 - The sun's glare and lens flares fade behind terrain and buildings instead of showing through gaps between distant ridges.
 - Wet ground reflects the outdoors after a load or fast travel.

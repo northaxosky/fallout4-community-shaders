@@ -36,6 +36,16 @@ namespace ShaderFixes
 #endif
 	}
 
+	// A strand direction longer than 1 lifts the base above 1, and pow blows up.
+	float HairLobeBase(float x)
+	{
+#ifdef SHADER_FIXES
+		return saturate(x);
+#else
+		return max(x, 0.0);
+#endif
+	}
+
 #ifdef FO4CS_SUBSTRATE
 	// One frame-wide switch keeps the MRT3 writer and every reader in step.
 	bool HairDirectionEncoded()
