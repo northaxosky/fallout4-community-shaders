@@ -2,8 +2,8 @@
 
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/community-shaders-light.svg">
-    <img src="docs/images/community-shaders-dark.svg" alt="Fallout 4 Community Shaders" width="460">
+    <source media="(prefers-color-scheme: light)" srcset="docs/branding/community-shaders-light.svg">
+    <img src="docs/branding/community-shaders-dark.svg" alt="Fallout 4 Community Shaders" width="460">
   </picture>
 </h1>
 
