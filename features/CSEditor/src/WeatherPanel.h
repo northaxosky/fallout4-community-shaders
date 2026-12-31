@@ -35,7 +35,7 @@ namespace cs::features::cs_editor
 		void DrawWeatherCombo();
 
 		std::uint32_t _flagFilter = 0x7F;
-		bool _instantChange = false;
+		bool _instantChange = true;
 		RE::TESWeather* _selected = nullptr;
 		RE::TESWeather* _cachedLastWeather = nullptr;
 		float _timeScaleSlider = 20.0f;

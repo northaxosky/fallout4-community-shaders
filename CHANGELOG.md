@@ -54,6 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The changelog sorts each release into Added, Changed, Fixed and Removed. **What's new** on Home opens it.
 - Turning Screen Space GI off frees about 464 MiB of video memory at 4K. Skylighting frees about 120 MiB after a second in any interior.
 - Weather changes ease in and out while the CS Editor is loaded. **Weather Transition Length** makes them up to 10 times shorter or longer.
+- Weathers picked in the CS Editor switch at once by default. Turn off **Accelerate Weather Change** for a slow fade.
 - Colors in the CS Editor open a popup with sliders, a hex box, favorites and recent colors.
 - The Performance Overlay stays on after a restart, and the menu can switch it.
 - Water reflections bend half as much with the waves with Dynamic Cubemaps on, so they hold together better near the shore.
