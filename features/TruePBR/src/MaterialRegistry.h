@@ -23,7 +23,7 @@ namespace cs::features::true_pbr
 
 	struct Ingested
 	{
-		const MaterialRecord* record;
+		const MaterialRecord* record;  // null when no id is left
 		IngestOutcome outcome;
 		std::vector<std::string> warnings;
 	};
