@@ -341,9 +341,12 @@ namespace cs::render
 				a_reason = "DLSS frame generation needs the latency hooks, which failed to install.";
 			} else if (!provider->IsAvailable()) {
 				const auto capability = streamline.GetFidelityFXCapabilities().fsr4FrameGeneration;
+				const auto dlssg = temporal::presentation::DescribeUnavailableDLSSG(streamline.GetDLSSGCapabilities().unavailableReason);
 				if (method == temporal::FrameGenerationMethod::kFSR4 &&
 					capability.availability != temporal::CapabilityAvailability::kUnknown && !capability.IsAvailable()) {
 					a_reason = "FSR 4 frame generation is unavailable on this GPU: " + temporal::presentation::FidelityFXReason(capability.unavailableReason);
+				} else if (method == temporal::FrameGenerationMethod::kDLSSG && !dlssg.action.empty()) {
+					a_reason = "DLSS frame generation is unavailable: " + dlssg.reason + " " + dlssg.action;
 				} else {
 					a_reason = name + " frame generation is unavailable; see the log.";
 				}

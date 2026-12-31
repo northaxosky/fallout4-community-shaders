@@ -422,9 +422,13 @@ namespace cs::features
 				}
 			}
 			field.Choice(&Settings::frameGenerationMethod, methods, { .label = "Method" });
+			const auto selected = availability(_live.Draft().frameGenerationMethod);
+			if (!selected.action.empty())
+				ui::Text(selected.action, { .tone = ui::Tone::kWarning, .wrap = true });
 
 			if (_live.Draft().frameGenerationMethod ==
-				static_cast<std::uint32_t>(Method::kDLSSG)) {
+					static_cast<std::uint32_t>(Method::kDLSSG) &&
+				selected.kind != render::temporal::presentation::AvailabilityKind::kUnavailable) {
 				constexpr std::uint32_t kDynamicChoice = 1;
 				const auto currentGeneration =
 					_live.Draft().dlssgMode == 1 ? kDynamicChoice : _live.Draft().dlssgFixedMultiplier;
@@ -470,7 +474,7 @@ namespace cs::features
 						generationOptions.begin(),
 						{ _live.Draft().dlssgFixedMultiplier,
 							std::format(
-								"{}x — {}",
+								"{}x: {}",
 								_live.Draft().dlssgFixedMultiplier,
 								reason),
 							false });
@@ -485,7 +489,7 @@ namespace cs::features
 				}
 				generationOptions.push_back(
 					{ kDynamicChoice,
-						dynamicSupported ? "Dynamic" : std::format("Dynamic — {}", dynamicReason),
+						dynamicSupported ? "Dynamic" : std::format("Dynamic: {}", dynamicReason),
 						dynamicSupported });
 				const auto enabledOptions = std::ranges::count_if(
 					generationOptions,
@@ -564,7 +568,9 @@ namespace cs::features
 				field(&Settings::frameLimitMode, { .label = "Match refresh rate" });
 			}
 
-			if (status.pending.required) {
+			// The startup fallback repeats the action shown under Method.
+			if (status.pending.required &&
+				(selected.action.empty() || status.pending.reason != status.session.frameGenerationFallback)) {
 				ui::Text(status.pending.reason, { .wrap = true });
 			}
 		}
@@ -596,7 +602,7 @@ namespace cs::features
 				dlssCapabilities.providerStatus));
 		if (currentStatus.pending.required)
 			ui::DrawTextField({ "fg-restart-required", { .label = "Restart required" } }, currentStatus.pending.reason, ui::Tone::kWarning);
-		if (!currentStatus.failure.empty())
+		if (!currentStatus.failure.empty() && currentStatus.failure != currentStatus.pending.reason)
 			ui::Text(currentStatus.failure, { .tone = ui::Tone::kDisabled, .wrap = true });
 		Upscaling::DrawDebugSnapshotRefresh(pipeline.Renderer().FrameGenerationSnapshot());
 	}

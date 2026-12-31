@@ -93,6 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Frames no longer wait for the display with VSync off, so variable refresh rate works in borderless mode without High FPS Physics Fix.
 - **Frame Rate Limit** works on every graphics card. It did nothing on NVIDIA cards with FSR frame generation.
 - DLSS and FSR fill the screen at the waterline. The view above the water used to shrink into the top left corner.
+- Frame Generation says why DLSS is unavailable, for example that GPU scheduling is off in Windows, and what to do about it.
 - DLSS and FSR show as unavailable when their D3D12 device cannot start, and TAA runs instead. The menu shows the step that failed and its error code.
 - VATS, workshop highlights and item previews no longer turn off upscaling and frame generation until a restart while Windows HDR is on.
 - Changing the upscaling quality mode no longer hitches.

@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace cs::render::temporal::presentation
 {
@@ -20,6 +21,7 @@ namespace cs::render::temporal::presentation
 	{
 		AvailabilityKind kind = AvailabilityKind::kAvailable;
 		std::string reason;
+		std::string action;
 
 		[[nodiscard]] bool Selectable() const noexcept
 		{
@@ -82,6 +84,34 @@ namespace cs::render::temporal::presentation
 		default:
 			return "The provider reported that this method is unavailable.";
 		}
+	}
+
+	[[nodiscard]] inline Availability DescribeUnavailableDLSSG(
+		FrameGenerationUnavailableReason a_reason)
+	{
+		using Reason = FrameGenerationUnavailableReason;
+		const auto [reason, action] = [&]() -> std::pair<std::string_view, std::string_view> {
+			switch (a_reason) {
+			case Reason::kHardwareSchedulingOff:
+				return { "GPU scheduling is off.",
+					"Turn on hardware-accelerated GPU scheduling in Windows graphics settings, then restart the PC." };
+			case Reason::kWindowsOutOfDate:
+				return { "Windows is too old.", "Update Windows, then restart the PC." };
+			case Reason::kDriverOutOfDate:
+				return { "The graphics driver is too old.", "Update the NVIDIA graphics driver, then restart the game." };
+			case Reason::kUnsupportedAdapter:
+				return { "This graphics card is not supported.",
+					"DLSS frame generation needs a GeForce RTX 40 series card or newer. Pick FSR 3 instead." };
+			case Reason::kUnknown:
+				break;
+			}
+			return { "The runtime reported DLSS frame generation unsupported.", {} };
+		}();
+		return {
+			.kind = AvailabilityKind::kUnavailable,
+			.reason = std::string(reason),
+			.action = std::string(action)
+		};
 	}
 
 	// Device creation admits the session, so it is final once D3D11 is ready.
@@ -175,10 +205,7 @@ namespace cs::render::temporal::presentation
 				};
 			}
 			if (a_dlss.availability == CapabilityAvailability::kUnsupported) {
-				return {
-					.kind = AvailabilityKind::kUnavailable,
-					.reason = "The runtime reported DLSS frame generation unsupported."
-				};
+				return DescribeUnavailableDLSSG(a_dlss.unavailableReason);
 			}
 		}
 		if (a_method == FrameGenerationMethod::kFSR4) {
@@ -201,6 +228,6 @@ namespace cs::render::temporal::presentation
 		if (a_availability.kind == AvailabilityKind::kAvailable) {
 			return std::string(a_name);
 		}
-		return std::format("{} — {}", a_name, a_availability.reason);
+		return std::format("{}: {}", a_name, a_availability.reason);
 	}
 }

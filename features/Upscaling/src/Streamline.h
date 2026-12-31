@@ -280,6 +280,7 @@ namespace cs::features
 			_dlssGAvailability{
 				render::temporal::CapabilityAvailability::kUnknown
 			};
+		std::atomic<sl::Result> _dlssGSupport{ sl::Result::eErrorNotInitialized };
 		std::atomic_bool _dlssGConfigurationKnown{ false };
 		std::atomic_bool _dlssGConfigurationQueryFailed{ false };
 		std::atomic_uint32_t _dlssGMaxGeneratedFrames{ 0 };
