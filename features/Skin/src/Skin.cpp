@@ -8,7 +8,10 @@
 #include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
+#include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
+#include "Render/FrameBoundary.h"
+#include "Render/FrameState.h"
 #include "Render/GBufferViews.h"
 #include "Render/PrepassLane.h"
 #include "Render/PrepassTechnique.h"
@@ -18,6 +21,10 @@
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/DDSTexture.h"
+
+#include "RE/A/Actor.h"
+#include "RE/B/BSLightingShaderProperty.h"
+#include "RE/B/BSTimer.h"
 
 namespace cs::features
 {
@@ -51,13 +58,40 @@ namespace cs::features
 				if (a_registration.targetId != Target::kDeferredPrepass)
 					a_registration.bind = &cs::engine::BindGBufferViews;
 				else
-					a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindDetailNormal(a_context); };
+					a_registration.bind = [this](ID3D11DeviceContext* a_context) { BindPrepass(a_context); };
 			})) {
 			FailLoad("Advanced Skin shader contribution registration failed.");
 			return;
 		}
 		if (!cs::engine::RegisterPrepassDrawClassifier(*this, cs::engine::PrepassDrawFlag::kFaceOnlySkin, &IsFaceOnlySkin))
 			FailLoad("Advanced Skin draw classifier could not register.");
+		else if (!cs::engine::RegisterPrepassActorClassifier(*this, &Skin::ActorSlot) || !cs::render::RegisterPreSwap(*this, [this] { UpdateActorWetness(); }))
+			FailLoad("Advanced Skin actor wetness could not register.");
+	}
+
+	std::uint16_t Skin::ActorSlot(cs::engine::PrepassDrawContext& a_draw) noexcept
+	{
+		// The actor search walks the parents; statics are never skinned.
+		const auto* property = a_draw.LightingProperty();
+		if (!property || !property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned))
+			return 0;
+		const auto* actor = a_draw.Actor();
+		return actor ? GetSingleton()->_actorWetness.Slot(actor->GetFormID()) : std::uint16_t{};
+	}
+
+	void Skin::UpdateActorWetness()
+	{
+		const auto frame = cs::render::GetFrameState();
+		if (!IsEnabled() || frame.paused || frame.mainOrLoading)
+			return;
+		const auto* timer = RE::BSTimer::GetSingleton();
+		_actorWetness.Update(_settings, timer ? timer->delta : 0.0f);
+	}
+
+	void Skin::Prepass()
+	{
+		if (IsEnabled())
+			_actorWetness.Upload(cs::engine::GetImmediateContext());
 	}
 
 	void Skin::OnDataLoaded()
@@ -69,6 +103,7 @@ namespace cs::features
 	void Skin::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
 		try {
+			_actorWetness.Create();
 			_detailNormal = cs::util::LoadDDSTexture(a_device, kDetailNormalPath, "Skin/DetailNormal.SRV");
 			// Pores tile, but a skin material may clamp its own textures.
 			D3D11_SAMPLER_DESC sampler{};
@@ -82,12 +117,16 @@ namespace cs::features
 		} catch (const std::exception& e) {
 			_detailNormal = nullptr;
 			_detailSampler = nullptr;
-			Log()->error("Skin detail normal unavailable: {}", e.what());
+			Log()->error("Skin prepass resources unavailable: {}", e.what());
 		}
 	}
 
-	void Skin::BindDetailNormal(ID3D11DeviceContext* a_context) const
+	void Skin::BindPrepass(ID3D11DeviceContext* a_context) const
 	{
+		if (cs::engine::ActiveShaderInjectionVariantBinds(cs::engine::ShaderInjectionTarget::kDeferredPrepass, cs::render::kSkinActorWetnessSlot)) {
+			auto* rows = _actorWetness.SRV();
+			cs::engine::BindInjectionShaderResources(a_context, cs::render::kSkinActorWetnessSlot.first, 1, &rows);
+		}
 		if (!cs::engine::ActiveShaderInjectionVariantBinds(cs::engine::ShaderInjectionTarget::kDeferredPrepass, cs::render::kSkinDetailNormalSlot))
 			return;
 		auto* view = _detailNormal.get();
@@ -100,12 +139,13 @@ namespace cs::features
 	{
 		a_sink.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassDrawFlag::kFaceOnlySkin, "face_only");
+		a_sink.Field("actor_slots", _actorWetness.SlotsUsed()).Field("wet_actors", _actorWetness.WetActors());
 	}
 
 	bool Skin::ValidateInjectionPrerequisites(std::string& a_error)
 	{
-		if (!_detailNormal || !_detailSampler) {
-			a_error = "the skin detail normal is unavailable";
+		if (!_detailNormal || !_detailSampler || !_actorWetness.SRV()) {
+			a_error = "the skin prepass resources are unavailable";
 			return false;
 		}
 		return RequireSharedData(a_error, "b6 carries no skin settings");
@@ -122,12 +162,12 @@ namespace cs::features
 		// Upstream's MakeData layout; the unported values stay zero.
 		return {
 			.skinParams = { _settings.Roughness, _settings.SecondaryRoughness, _settings.SpecularTextureMultiplier, 1.0f },
-			.skinParams2 = { _settings.SecondarySpecularStrength, 0.0f, _settings.Reflectance, _settings.BaseColorMultiplier },
+			.skinParams2 = { _settings.SecondarySpecularStrength, _settings.ExtraSkinWetness, _settings.Reflectance, _settings.BaseColorMultiplier },
 			.skinDetailParams = { _settings.DetailTiling * _settings.BodyTilingMultiplier, _settings.BodyTilingMultiplier, _settings.DetailStrength, _settings.DetailEnabled ? 1.0f : 0.0f },
 			.sssParams = { 0.0f, 0.0f, _settings.SSSAmount, 0.0f },
 			.fuzzParams = { _settings.Fuzz, _settings.FuzzRoughness, _settings.FuzzF0, _settings.ExtraEdgeRoughness },
 			.physicalParams = { 0.0f, 0.0f, 0.0f, _settings.WetResponse },
-			.wetParams = {}
+			.wetParams = { _settings.WetParams[0], _settings.WetParams[1], _settings.WetParams[2], _settings.WetParams[3] }
 		};
 	}
 
@@ -158,6 +198,19 @@ namespace cs::features
 		if (const ui::Section section{ "skin-response", "Scattering and Wetness" }; section) {
 			field(&Settings::SSSAmount, { .format = "%.2f" });
 			field(&Settings::WetResponse, { .format = "%.2f" });
+			field(&Settings::ExtraSkinWetness, { .format = "%.2f" });
+			field(&Settings::WetFadeTime, { .format = "%.1f s" });
+			field(&Settings::StartSweat, { .format = "%.2f" });
+			field(&Settings::FullSweat, { .format = "%.2f" });
+			// One schema array edited as four sliders.
+			const Settings defaults = _live.DefaultSettings();
+			const auto wetParam = [&](std::size_t a_index, const ui::FieldSpec& a_spec, float a_maximum) {
+				edit.Apply(ui::EditSetting(a_spec, field.Values().WetParams[a_index], defaults.WetParams[a_index], settings::Range{ 0.0f, a_maximum }));
+			};
+			wetParam(0, { "WetNoiseScale", { .label = "Wetness Perlin Noise Scale", .help = "Droplets per texture width; higher makes them smaller.", .format = "%.1f" } }, 1024.0f);
+			wetParam(1, { "WetNoiseLacunarity", { .label = "Wetness Perlin Noise Lacunarity", .help = "Scale of each finer noise layer against the one before.", .format = "%.2f" } }, 2.0f);
+			wetParam(2, { "WetNoisePersistence", { .label = "Wetness Perlin Noise Persistence", .help = "Strength of each noise layer against the one before.", .format = "%.2f" } }, 20.0f);
+			wetParam(3, { "WetNormalScale", { .label = "Wetness Normal Scale", .help = "How far droplets stand out from the skin.", .format = "%.2f" } }, 20.0f);
 		}
 	}
 

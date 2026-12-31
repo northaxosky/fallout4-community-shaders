@@ -97,6 +97,8 @@ namespace cs::render
 	inline constexpr SlotBlock kHairTangentShiftSlot{ SlotKind::kTexture, kSlotPixel, true, 73, { "TexTangentShift" } };
 	inline constexpr SlotBlock kSkinDetailNormalSlot{ SlotKind::kTexture, kSlotPixel, true, 74, { "TexSkinDetailNormal" } };
 	inline constexpr SlotBlock kSkinDetailSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 15, { "DetailSampler" } };
+	// Rows of the actor slots in the prepass lane.
+	inline constexpr SlotBlock kSkinActorWetnessSlot{ SlotKind::kTexture, kSlotPixel, true, 75, { "ActorWetness" } };
 	inline constexpr SlotBlock kCloudOverlayConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8, { "Overlay" } };
 	// Reflections, environment, then the cube water and SSLR name themselves.
 	inline constexpr SlotBlock kDynamicCubemapsSlot{ SlotKind::kTexture, kSlotPixel, true, 30,
@@ -189,7 +191,7 @@ namespace cs::render
 	inline constexpr std::array kSlotTable{
 		&kSubstrateBuffers, &kCanonicalDepthSlot, &kFullscreenDebugTextureSlot, &kForwardDrawSlot,
 		&kLinearClampSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
-		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kSkinDetailNormalSlot, &kSkinDetailSamplerSlot,
+		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kSkinDetailNormalSlot, &kSkinDetailSamplerSlot, &kSkinActorWetnessSlot,
 		&kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kRaindropSlot, &kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,

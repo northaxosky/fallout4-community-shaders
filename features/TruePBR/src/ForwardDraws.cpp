@@ -74,7 +74,7 @@ namespace cs::features::true_pbr
 				if (!renderer || !renderer->srView)
 					continue;
 				t_draw.textures[index] = reinterpret_cast<ID3D11ShaderResourceView*>(renderer->srView);
-				lane.texturesBound |= 1u << index;
+				lane.texturesBound |= static_cast<std::uint16_t>(1u << index);
 			}
 			if (const auto* geometry = a_draw.pass->geometry; geometry && !LightsInWorldSpace(a_draw.pass->passEnum)) {
 				const auto& rotate = geometry->world.rotate;

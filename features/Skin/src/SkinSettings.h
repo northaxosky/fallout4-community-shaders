@@ -22,6 +22,12 @@ namespace cs::features::skin
 		float DetailStrength = 0.25f;
 		float DetailTiling = 10.0f;
 		float BodyTilingMultiplier = 2.0f;
+		float ExtraSkinWetness = 0.0f;
+		float WetFadeTime = 10.0f;
+		float StartSweat = 0.75f;
+		float FullSweat = 0.15f;
+		// Noise scale, lacunarity and persistence, then the normal scale.
+		settings::Color4 WetParams{ 512.0f, 0.7f, 10.0f, 4.0f };
 	};
 
 	inline constexpr settings::Schema kSchema{
@@ -41,6 +47,11 @@ namespace cs::features::skin
 			settings::Field{ "DetailEnabled", "Allow Detail", &Settings::DetailEnabled }.Help("Adds pores."),
 			settings::Field{ "DetailStrength", "Detail Strength", &Settings::DetailStrength, settings::Range{ -2.0f, 2.0f } },
 			settings::Field{ "DetailTiling", "Detail Tiling", &Settings::DetailTiling, settings::Range{ 0.1f, 100.0f } },
-			settings::Field{ "BodyTilingMultiplier", "Body Tiling Multiplier", &Settings::BodyTilingMultiplier, settings::Range{ 0.1f, 5.0f } }.Help("Size of the pores on the body. Higher makes them smaller.") }
+			settings::Field{ "BodyTilingMultiplier", "Body Tiling Multiplier", &Settings::BodyTilingMultiplier, settings::Range{ 0.1f, 5.0f } }.Help("Size of the pores on the body. Higher makes them smaller."),
+			settings::Field{ "ExtraSkinWetness", "Extra skin wetness", &Settings::ExtraSkinWetness, settings::Range{ 0.0f, 2.0f } }.Help("Keeps all skin and hair wet. Needs Wetness Effects."),
+			settings::Field{ "WetFadeTime", "Wetness fade time", &Settings::WetFadeTime, settings::Range{ 0.0f, 50.0f } }.Help("How long sweat takes to dry. Water takes twice as long."),
+			settings::Field{ "StartSweat", "Sweat starts below action points", &Settings::StartSweat, settings::Range{ 0.0f, 1.0f } }.Help("Characters start to sweat below this share of action points."),
+			settings::Field{ "FullSweat", "Full sweat below action points", &Settings::FullSweat, settings::Range{ 0.0f, 1.0f } }.Help("Characters are covered in sweat below this share of action points."),
+			settings::ColorField<Settings>{ "WetParams", "Droplet noise scale, lacunarity and persistence, and normal scale.", &Settings::WetParams } }
 	};
 }

@@ -751,6 +751,13 @@ namespace cs
 		});
 	}
 
+	void FeatureManager::GameResetAll()
+	{
+		DispatchRuntimeCallbacks(*this, "GameReset", [](Feature& a_feature) {
+			a_feature.GameReset();
+		});
+	}
+
 	void FeatureManager::OnPostPostLoadAll()
 	{
 		DispatchRuntimeCallbacks(*this, "OnPostPostLoad", [](Feature& a_feature) {

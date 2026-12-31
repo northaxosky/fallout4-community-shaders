@@ -5,7 +5,7 @@
 #	include <cstdint>
 #endif
 
-// cb2 pad lane: .x flags, .y record id, .z emissive or canopy, .w textures.
+// cb2 pad lane: .x flags, .y record, .z emissive or canopy, .w textures, actor.
 namespace PrepassLaneTexture
 {
 #ifdef __cplusplus
@@ -19,6 +19,17 @@ namespace PrepassLaneTexture
 		Features0 = 2,
 		Features1 = 4,
 		Emissive = 8;
+}
+
+namespace PrepassLaneActor
+{
+#ifdef __cplusplus
+	inline constexpr std::uint32_t
+#else
+	static const uint
+#endif
+		// The upper half of .w: the owning actor's slot, 0 for none.
+		SlotShift = 16;
 }
 
 namespace PrepassLaneFlag

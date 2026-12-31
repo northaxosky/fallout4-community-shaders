@@ -70,10 +70,13 @@ static void OnMessage(F4SE::MessagingInterface::Message* a_msg)
 		cs::forms::FormEdits::Get().OnDataLoaded();
 		break;
 	case F4SE::MessagingInterface::kNewGame:
+		cs::FeatureManager::Get().GameResetAll();
 		cs::forms::FormEdits::Get().Reapply();
 		break;
-	case F4SE::MessagingInterface::kPreSaveGame:
 	case F4SE::MessagingInterface::kPreLoadGame:
+		cs::FeatureManager::Get().GameResetAll();
+		[[fallthrough]];
+	case F4SE::MessagingInterface::kPreSaveGame:
 		cs::FeatureManager::Get().OnBeforeSaveOrLoadAll();
 		break;
 	default:

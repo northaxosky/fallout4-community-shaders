@@ -26,6 +26,7 @@ namespace FO4Wetness
 		float3 filmNormal;
 		float3 waterNormal;  // upstream's, for a film with its own lobe
 		float filmGloss;
+		float filmSpecular;    // upstream's gloss before its roughness floor
 		float darkening;       // upstream wet albedo amount
 		float filmFacing;      // NdotV of the rippled film
 		float filmReflection;  // water's environment lobe weight at this view angle
@@ -43,6 +44,7 @@ namespace FO4Wetness
 		surface.filmNormal = float3(0.0, 0.0, 1.0);
 		surface.waterNormal = float3(0.0, 0.0, 1.0);
 		surface.filmGloss = 0.0;
+		surface.filmSpecular = 0.0;
 		surface.darkening = 0.0;
 		surface.filmFacing = 1.0;
 		surface.filmReflection = 0.0;
@@ -284,8 +286,10 @@ namespace FO4Wetness
 		float3 worldPosition;
 		float3 modelPosition;
 		float3 shadingNormal;
+		float3 waterNormal;  // the base of the water; shadingNormal without droplets
 		float3 vertexNormal;
 		float viewDepth;
+		float wetnessAdd;  // sweat and water on the actor's clothes and hair
 		bool skin;
 		bool hair;         // opaque hair, whose film the light passes shade
 		bool firstPerson;  // gun, hands and Pip-Boy take beads without a film
@@ -295,12 +299,6 @@ namespace FO4Wetness
 		float2 parallaxOffset;
 		float2 surfaceHeight;
 	};
-
-	// The Skin port adds its dynamic wetness here.
-	float SkinWetnessAdd()
-	{
-		return 0.0;
-	}
 
 	// Upstream Lighting.hlsl EvaluateWallRain, with the occlusion already known.
 	WetnessEffects::WallRainState ResolveRainFlow(Inputs input, float3 rainPosition, float3 worldDx, float3 worldDy, float3 rainDx, float3 rainDy, float occlusion, float nearFactor, bool splashes)
@@ -337,7 +335,7 @@ namespace FO4Wetness
 		                                                  -1.0;
 		WetnessEffects::WallRainState rainFlow = ResolveRainFlow(input, ripplePosition, worldDx, worldDy, rainDx, rainDy, occlusion, nearFactor, rainWetnessOverride < 0.0);
 		WetnessEffects::SurfaceWetnessState state = WetnessEffects::GetSurfaceWetnessState(input.worldPosition, ripplePosition, puddlePosition,
-			input.shadingNormal, input.vertexNormal, waterHeight, occlusion, nearFactor, rainWetnessOverride, SkinWetnessAdd(),
+			input.waterNormal, input.vertexNormal, waterHeight, occlusion, nearFactor, rainWetnessOverride, input.wetnessAdd,
 			input.puddles, input.rainFlow, rainFlow, input.surfaceHeight);
 		state.roughness = input.hair ? max(state.roughness, HairFilmRoughness) : state.roughness;
 		float reach = Shelter(occlusion) * smoothstep(-0.35, 0.0, input.vertexNormal.z);
@@ -353,6 +351,7 @@ namespace FO4Wetness
 		surface.filmNormal = normalize(lerp(input.shadingNormal, state.normal, relief));
 		surface.waterNormal = state.normal;
 		surface.filmGloss = saturate(1.0 - state.roughness);
+		surface.filmSpecular = state.glossinessSpecular;
 		surface.filmFacing = FilmFacing(state.normal, input.vertexNormal, normalize(-input.worldPosition));
 		surface.filmReflection = FilmReflection(state.roughness, surface.filmFacing);
 		surface.lightScale = lerp(1.0, reach, nearFactor);
@@ -373,11 +372,12 @@ namespace FO4Wetness
 		normal = normalize(float3(film.xy, min(film.z, 0.0)));
 	}
 
-	// For skin, whose light passes shade the film; response scales its water.
-	void StoreFilm(inout Surface surface, float3 shadingNormal, float response)
+	// Lighting.hlsl:2857-2867, for skin, whose light passes shade the film.
+	void StoreFilm(inout Surface surface, float3 shadingNormal, float response, float droplets)
 	{
-		surface.lightScale = surface.filmGloss * response;
+		surface.lightScale = 0.0;
 		[branch] if (!surface.water) return;
+		surface.lightScale = 1.0 - WetnessEffects::GetSurfaceWetnessRoughness(max(surface.filmSpecular * response, droplets));
 		surface.albedo *= response;
 		surface.filmNormal = normalize(lerp(shadingNormal, surface.filmNormal, response));
 	}

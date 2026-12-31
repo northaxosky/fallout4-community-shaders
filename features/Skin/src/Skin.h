@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActorWetness.h"
 #include "Feature.h"
 #include "FeatureCategories.h"
 #include "Render/SharedFeatureData.h"
@@ -16,6 +17,11 @@ struct ID3D11SamplerState;
 struct ID3D11ShaderResourceView;
 struct IDXGIAdapter;
 
+namespace cs::engine
+{
+	class PrepassDrawContext;
+}
+
 namespace cs::features
 {
 	class Skin : public ShaderFeature<skin_shader::kShaderDefines>
@@ -28,11 +34,13 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Realistic skin with natural shine, pores and soft edges.";
+			return "Realistic skin with natural shine, pores, soft edges, sweat and water.";
 		}
 
 		void Load() override;
 		void OnDataLoaded() override;
+		void GameReset() override { _actorWetness.Reset(); }
+		void Prepass() override;
 		void DrawSettings() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		bool ProducesTelemetry() const override { return true; }
@@ -48,13 +56,16 @@ namespace cs::features
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
 		Skin() = default;
 
-		void BindDetailNormal(ID3D11DeviceContext* a_context) const;
+		static std::uint16_t ActorSlot(engine::PrepassDrawContext& a_draw) noexcept;
+		void UpdateActorWetness();
+		void BindPrepass(ID3D11DeviceContext* a_context) const;
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
 		settings::LiveSettings<skin::kSchema> _live;
 		const Settings& _settings = _live.Get();
 
+		skin::ActorWetness _actorWetness;
 		winrt::com_ptr<ID3D11ShaderResourceView> _detailNormal;
 		winrt::com_ptr<ID3D11SamplerState> _detailSampler;
 	};

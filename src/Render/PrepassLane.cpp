@@ -47,15 +47,20 @@ namespace cs::engine
 		return *_lightingProperty;
 	}
 
-	const RE::TESRace* PrepassDrawContext::Race() noexcept
+	const RE::Actor* PrepassDrawContext::Actor() noexcept
 	{
-		if (!_race) {
+		if (!_actor) {
 			// FO4: the actor is the geometry's scene-graph owner; there is no user data.
 			const auto* reference = RE::TESObjectREFR::FindReferenceFor3D(pass->geometry);
-			const auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
-			_race = actor ? actor->race : nullptr;
+			_actor = reference ? reference->As<RE::Actor>() : nullptr;
 		}
-		return *_race;
+		return *_actor;
+	}
+
+	const RE::TESRace* PrepassDrawContext::Race() noexcept
+	{
+		const auto* actor = Actor();
+		return actor ? actor->race : nullptr;
 	}
 
 	namespace
@@ -82,6 +87,7 @@ namespace cs::engine
 		std::array<Registered<PrepassDrawClassifier>, kPrepassFlagSlots> g_flagClassifiers{};
 		Registered<PrepassRecordClassifier> g_recordClassifier;
 		Registered<PrepassGrassClassifier> g_grassClassifier;
+		Registered<PrepassActorClassifier> g_actorClassifier;
 		PrepassLandClassifier g_landClassifier = nullptr;
 		const ScopedShaderDefine* g_recordVariant = nullptr;
 		std::uint32_t g_activeFlags = 0;
@@ -208,7 +214,7 @@ namespace cs::engine
 				if (!renderer)
 					continue;
 				a_request.textures[index] = renderer;
-				a_request.payload.texturesBound |= 1u << index;
+				a_request.payload.texturesBound |= static_cast<std::uint16_t>(1u << index);
 			}
 			if (a_request.payload.texturesBound == 0)
 				return;
@@ -309,6 +315,8 @@ namespace cs::engine
 				if (flagged)
 					request.payload.flags |= 1u << slot;
 			}
+			if (Runs(g_actorClassifier, a_path))
+				request.payload.actorSlot = g_actorClassifier.classify(draw);
 			const bool grass = (request.descriptor & prepass_technique::kGrass) != 0;
 			if (grass && a_path == PrepassBakePath::kImmediate && g_grassClassifier.classify && g_grassClassifier.owner->IsEnabled())
 				request.payload.scalarBits = std::bit_cast<std::uint32_t>(g_grassClassifier.classify(draw));
@@ -514,6 +522,15 @@ namespace cs::engine
 		if (!InstallLaneHooks() || !a_classifier || g_grassClassifier.classify)
 			return false;
 		g_grassClassifier = { a_classifier, &a_owner };
+		g_prepassLaneActive = true;
+		return true;
+	}
+
+	bool RegisterPrepassActorClassifier(Feature& a_owner, PrepassActorClassifier a_classifier)
+	{
+		if (!InstallLaneHooks() || !a_classifier || g_actorClassifier.classify)
+			return false;
+		g_actorClassifier = { a_classifier, &a_owner };
 		g_prepassLaneActive = true;
 		return true;
 	}

@@ -110,6 +110,8 @@ namespace cs
 		virtual void OnDataLoaded() {}
 		// Main thread, before the game saves or loads.
 		virtual void OnBeforeSaveOrLoad() {}
+		// Main thread, before a save loads or a new game starts.
+		virtual void GameReset() {}
 		virtual void Prepass() {}
 		virtual void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB&) {}
 		// Fills the b5 frame block the host built; the b6 and b8 writers cannot reach it.
@@ -376,6 +378,7 @@ namespace cs
 		void ActivateAll();
 		void OnDataLoadedAll();
 		void OnBeforeSaveOrLoadAll();
+		void GameResetAll();
 		void OnPostPostLoadAll();
 		void PrepassAll();
 

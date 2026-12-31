@@ -164,6 +164,15 @@
 #			define FO4_WETNESS_DECAL
 #		endif
 #	endif
+// Sweat and water of the owning actor; its clothes and hair take them too.
+#	if defined(CS_SKIN) && defined(FO4_WETNESS)
+#		if FO4_WETNESS_SKINNED && !LANDSCAPE
+#			define FO4_ACTOR_WETNESS
+#		endif
+#		if !defined(FO4_SKIN) && (defined(FO4_ACTOR_WETNESS) || HAIR)
+#			define FO4_MESH_WETNESS
+#		endif
+#	endif
 // FO4: every pair carries the lane, since the PS may omit the skinned bit.
 #	if defined(WETNESS_EFFECTS) && !TESSELLATE_DISP_HEIGHT
 #		define FO4_WETNESS_MODEL_POSITION
@@ -229,7 +238,7 @@
 #		include "FO4/LandscapeSeams.hlsli"
 #	endif
 #	include "FO4/HairSpecularConsumer.hlsli"
-#	if defined(FO4_SKIN)
+#	if defined(FO4_SKIN) || defined(FO4_MESH_WETNESS)
 #		include "FO4/Skin/Prepass.hlsli"
 #	endif
 #	include "FO4/PrepassLane.h"
@@ -1628,6 +1637,7 @@ struct PS_OUTPUT
 #		endif
 #	endif
 #	if defined(FO4_SKIN) && !MODELSPACENORMALS
+		const float3 skinBaseNormal = nts;
 		FO4Skin::ApplyDetail(nts, uv, FO4_SKIN_FACE, g_sNormalMap);
 #	endif
 #	if DISMEMBERMENT_MEATCUFF
@@ -1704,7 +1714,8 @@ struct PS_OUTPUT
 #		endif
 #	endif
 #	if defined(FO4_SKIN) && MODELSPACENORMALS
-		float3 skinNormal = float3(axisX, axisY, axisZ);
+		const float3 skinBaseNormal = float3(axisX, axisY, axisZ);
+		float3 skinNormal = skinBaseNormal;
 		FO4Skin::ApplyDetail(skinNormal, worldToShading, shadingToWorld, input.curr_pos_u.xyz, uv, FO4_SKIN_FACE, g_sNormalMap);
 		axisX = skinNormal.x;
 		axisY = skinNormal.y;
@@ -1793,10 +1804,46 @@ struct PS_OUTPUT
 		wetInputs.parallaxOffset = 0.0;
 		wetInputs.surfaceHeight = float2(0.5, 0.0);
 #		endif
+		wetInputs.waterNormal = wetInputs.shadingNormal;
+		wetInputs.wetnessAdd = 0.0;
+#		if defined(FO4_SKIN) || defined(FO4_MESH_WETNESS)
+#			if defined(FO4_SKIN)
+		float droplets = 0.0;
+#			endif
+		[branch] if (FO4Skin::Enabled() && FO4Wetness::Enabled())
+		{
+			float2 actorWetness = 0.0;
+#			if defined(FO4_ACTOR_WETNESS)
+			actorWetness = FO4Skin::GetActorWetness(PrepassFeatureLane.w, wetInputs.worldPosition.z + FrameBuffer::CameraPosAdjust.z, wetInputs.shadingNormal);
+#			endif
+#			if defined(FO4_MESH_WETNESS)
+#				if defined(FO4_TRUE_PBR_BRANCH)
+			// Lighting.hlsl:2823: metal does not sweat.
+			actorWetness.x *= pbrPixel ? 1.0 - saturate(TruePBRPrepass::ScaleRmaos(materialSample, pbrRow).y) : 1.0;
+#				endif
+			wetInputs.wetnessAdd = FO4Skin::MeshWetness(actorWetness, HAIR || wetInputs.hair);
+#			else
+			droplets = FO4Skin::Droplets(uv, FO4_SKIN_FACE, actorWetness);
+#				if MODELSPACENORMALS
+			const float3x3 skinBasis = Skin::SurfaceBasis(input.curr_pos_u.xyz, normalize(mul(shadingToWorld, skinBaseNormal)), uv);
+			const float3 skinTangentNormal = mul(skinBasis, normalize(mul(shadingToWorld, skinNormal)));
+			const float3 dropletNormal = mul(FO4Skin::DropletNormal(float3(0.0, 0.0, 1.0), skinTangentNormal, droplets, uv), skinBasis);
+#				else
+			const float3 dropletAxes = mul(float3x3(tNorm, bNorm, nGeom), FO4Skin::DropletNormal(skinBaseNormal, nts, droplets, uv));
+			const float3 dropletNormal = normalize(mul(shadingToWorld, dropletAxes));
+#				endif
+			wetInputs.waterNormal = normalize(lerp(wetInputs.shadingNormal, dropletNormal, saturate(droplets)));
+#				if EYE && DISMEMBERMENT
+			// The cut cap has its own normal.
+			wetInputs.waterNormal = dismembered ? wetInputs.shadingNormal : wetInputs.waterNormal;
+#				endif
+#			endif
+		}
+#		endif
 		FO4Wetness::Surface wet = FO4Wetness::Resolve(wetInputs);
 #		if defined(FO4_SKIN)
 		[branch] if (FO4Skin::Enabled())
-			FO4Wetness::StoreFilm(wet, wetInputs.shadingNormal, SharedData::skinData.physicalParams.w);
+			FO4Wetness::StoreFilm(wet, wetInputs.shadingNormal, SharedData::skinData.physicalParams.w, droplets);
 #		endif
 #	else
 	FO4Wetness::Surface wet = FO4Wetness::Native(WorldWetnessAndRainTransition.x);
