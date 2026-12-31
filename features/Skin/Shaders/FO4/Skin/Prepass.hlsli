@@ -56,7 +56,7 @@ namespace FO4Skin
 		}
 	}
 
-	// Writes what the light passes cannot read from the row; b marks a controls map.
+	// Stores what the row lacks for the light passes; b marks a controls map.
 	void StoreMaterial(inout float4 a_material, inout float4 a_aux, inout float4 a_record)
 	{
 		[branch] if (Record != 0)
@@ -156,7 +156,7 @@ namespace FO4Skin
 		return droplets * WetResponse();
 	}
 
-	// Lighting.hlsl:2202,2227-2236, in tangent space. Back faces store a negative z.
+	// Lighting.hlsl:2202,2227-2236, in tangent space. Back faces have negative z.
 	float3 DropletNormal(float3 a_baseNormal, float3 a_detailedNormal, float a_droplets, float2 a_uv)
 	{
 		const SharedData::SkinData skin = Material;

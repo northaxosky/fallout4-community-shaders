@@ -75,7 +75,7 @@ namespace cs::features::skin
 			using enum RE::BSShaderProperty::TextureTypeEnum;
 			const auto* character = a_library.Characters().Find(a_surface.owner);
 			std::optional<std::string> name;
-			SurfaceMaterial file;
+			RecordId file = 0;
 			for (const auto type : { kNormal, kBase }) {
 				const char* path = a_surface.textures ? a_surface.textures->GetTextureFilename(type) : nullptr;
 				auto candidate = path ? MaterialFileName(path) : std::nullopt;
@@ -83,10 +83,10 @@ namespace cs::features::skin
 					continue;
 				name = std::move(candidate);
 				file = a_library.Find(*name);
-				if (file.id != 0 || (character && character->materials.contains(*name)))
+				if (file != 0 || (character && character->materials.contains(*name)))
 					break;
 			}
-			return name && character ? a_library.Compose(*name, file, *character) : file;
+			return a_library.Show(name && character ? a_library.Compose(*name, file, *character) : file);
 		}
 	}
 

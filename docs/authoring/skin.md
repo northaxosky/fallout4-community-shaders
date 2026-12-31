@@ -2,7 +2,7 @@
 
 A skin material file gives one skin texture its own look. Advanced Skin reads it for every character that
 shows the texture. The mesh, plugin and `.bgsm` stay as they are. Files made for Skyrim Community Shaders
-load, if their textures exist.
+load; a missing texture is skipped.
 
 ## Name the file
 

@@ -118,13 +118,16 @@ namespace cs::features
 		cs::engine::PrepassRecord record{ .neverBake = true };
 		auto* geometry = a_draw.pass->GetGeometry();
 		const auto* property = a_draw.LightingProperty();
-		if (a_draw.path == cs::engine::PrepassBakePath::kCommandBuffer || !geometry || !property)
+		auto* self = GetSingleton();
+		if (!self->IsEnabled() || a_draw.path == cs::engine::PrepassBakePath::kCommandBuffer || !geometry || !property)
 			return record;
-		// The surface cache and the library keep the textures alive.
-		const auto material = GetSingleton()->_surfaces.Lookup(*geometry, *property, (a_draw.pass->passEnum & cs::engine::prepass_technique::kFace) != 0);
+		// The surface cache keeps the textures alive.
+		const auto material = self->_surfaces.Lookup(*geometry, *property, (a_draw.pass->passEnum & cs::engine::prepass_technique::kFace) != 0);
 		record.layers[0].id = material.id;
-		for (std::size_t i = 0; i < material.textures.size(); ++i)
-			record.layers[0].textures[i] = material.textures[i].get();
+		if (material.textures) {
+			for (std::size_t i = 0; i < skin::kTextureCount; ++i)
+				record.layers[0].textures[i] = material.textures->loaded[i].get();
+		}
 		return record;
 	}
 
@@ -135,8 +138,12 @@ namespace cs::features
 
 	void Skin::UpdateCharacters()
 	{
+		if (!IsEnabled()) {
+			_surfaces.Clear();
+			return;
+		}
 		const auto frame = cs::render::GetFrameState();
-		if (!IsEnabled() || frame.mainOrLoading)
+		if (frame.mainOrLoading)
 			return;
 		// Menus that pause the game can still show and change a face.
 		_surfaces.Update(_library);
