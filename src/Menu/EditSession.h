@@ -1,11 +1,14 @@
 #pragma once
 
+#include "Feature.h"
 #include "Menu/SettingField.h"
 #include "Settings/FeatureConfig.h"
+#include "Utils/UndoHistory.h"
 
 #include <functional>
 #include <map>
 #include <string>
+#include <utility>
 
 namespace cs::ui
 {
@@ -22,6 +25,25 @@ namespace cs::ui
 		void SaveUndrawn();
 		// Shows why a change was not saved, if so.
 		static void Report(const feature_config::WriteResult& a_saved);
+
+		// Saves a_shown as one undo step, which a_label names. a_saved reads the saved
+		// value; a_save saves a value and shows it.
+		template <class Value>
+		static feature_config::WriteResult Commit(std::string a_label, std::function<Value()> a_saved, std::function<util::UndoHistory::Result(const Value&)> a_save, const Value& a_shown)
+		{
+			if (a_saved() == a_shown)
+				return { .success = true };
+			util::UndoHistory::Target target{
+				.label = std::move(a_label),
+				.capture = [a_saved] { return util::UndoHistory::Capture(a_saved()); },
+				.restore = [a_save](const util::UndoHistory::Snapshot& a_snapshot) { return a_save(util::UndoHistory::Get<Value>(a_snapshot)); }
+			};
+			util::UndoHistory::Result saved;
+			FeatureManager::Get().History().Change(std::move(target), [&] { saved = a_save(a_shown); });
+			if (!saved)
+				return { false, std::move(saved.error()) };
+			return { .success = true };
+		}
 
 	private:
 		struct Unsaved

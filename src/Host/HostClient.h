@@ -27,6 +27,11 @@ namespace cs
 	class Feature;
 }
 
+namespace cs::ui
+{
+	class EditSession;
+}
+
 namespace cs::host
 {
 	class HostClient
@@ -54,7 +59,7 @@ namespace cs::host
 		void ResetWindow(const Feature& a_feature) noexcept;
 		void SelectPage(HostPageKind a_kind) noexcept;
 		// Inside another feature's page; a failure stops a_feature alone.
-		void DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view);
+		void DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view, ui::EditSession& a_edits);
 		// Saves one on/off setting; a_key must outlive the frame.
 		static void PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on);
 

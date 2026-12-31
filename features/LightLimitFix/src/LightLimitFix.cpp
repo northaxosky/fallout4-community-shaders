@@ -583,7 +583,6 @@ namespace cs::features
 		g_state.store.SetFiles(std::move(documents.definitions));
 		g_state.store.SetEditor(documents.editor);
 		g_edits.Load(std::move(documents.editor), std::move(documents.editorError));
-		render::RegisterPostSwap(*this, [] { g_editor.SaveUndrawn(); });
 		render::forward_draw::Subscribe(this, "LLF strict lights",
 			{ engine::ShaderInjectionTarget::kEffect, engine::ShaderInjectionTarget::kBsWater }, &OnForwardDraw);
 		if (!engine::RegisterFeatureShaderBindings(*this, [](engine::ShaderReplacementRegistration& registration) {
@@ -791,9 +790,9 @@ namespace cs::features
 			field(&Settings::localShadowFilterScale, { .label = "Shadow Filter Scale" });
 		}
 	}
-	void LightLimitFix::DrawEditor(const std::optional<host::WorldView>& a_view)
+	void LightLimitFix::DrawEditor(const std::optional<host::WorldView>& a_view, ui::EditSession& a_edits)
 	{
-		g_editor.Draw(a_view);
+		g_editor.Draw(a_view, a_edits);
 	}
 	std::string LightLimitFix::GetStartupNotice() const
 	{

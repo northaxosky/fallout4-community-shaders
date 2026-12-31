@@ -50,6 +50,11 @@ namespace cs
 		struct WorldView;
 	}
 
+	namespace ui
+	{
+		class EditSession;
+	}
+
 	namespace telemetry
 	{
 		class Sink;
@@ -167,7 +172,8 @@ namespace cs
 		// A page in the CS Editor; an empty title adds none.
 		virtual std::string_view GetEditorTitle() const { return {}; }
 		// a_view holds the game picture while a window draws the page.
-		virtual void DrawEditor(const std::optional<host::WorldView>&) {}
+		// a_edits saves what the page changes.
+		virtual void DrawEditor(const std::optional<host::WorldView>&, ui::EditSession&) {}
 
 		// Pinned values Remote Control can set; the Debug section draws them.
 		virtual std::span<FeatureDebugOverride> GetDebugOverrides() noexcept { return {}; }

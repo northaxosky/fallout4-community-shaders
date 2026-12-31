@@ -107,7 +107,7 @@ namespace cs::features
 		const bool editable = !render::IsAnyMenuOpen({ render::TrackedMenu::kLoading });
 		if (const auto page = PickPage(); page.feature || page.records) {
 			if (editable && page.feature)
-				host::HostClient::Get().DrawFeatureEditor(*page.feature, _window.GetWorldView());
+				host::HostClient::Get().DrawFeatureEditor(*page.feature, _window.GetWorldView(), _edits);
 			else if (editable)
 				_records.Draw(_edits);
 			return;

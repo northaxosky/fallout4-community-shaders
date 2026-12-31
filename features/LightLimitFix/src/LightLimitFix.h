@@ -35,7 +35,7 @@ namespace cs::features
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
 		void DrawSettings() override;
 		std::string_view GetEditorTitle() const override { return "Lights"; }
-		void DrawEditor(const std::optional<host::WorldView>& a_view) override;
+		void DrawEditor(const std::optional<host::WorldView>& a_view, ui::EditSession& a_edits) override;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 		// Applies at the next launch: the boot value gates light creation.
 		bool DeriveUnauthoredLights() const noexcept { return _settings.deriveUnauthoredLights; }

@@ -20,7 +20,6 @@
 #include <array>
 #include <cmath>
 #include <format>
-#include <limits>
 #include <utility>
 
 namespace cs::features::light_limit_fix
@@ -116,7 +115,6 @@ namespace cs::features::light_limit_fix
 		const float radius = dmui::ui::GetFontSize() * 0.3f;
 		constexpr dmui::ui::Color32 outline = 0x000000FF;
 		const auto accent = dmui::ui::GetColorU32(&DMUI_ThemeColors::accent);
-		float nearest = std::numeric_limits<float>::max();
 		for (const auto& light : a_lights) {
 			const auto at = a_view.Project(light.position);
 			if (!at)
@@ -127,14 +125,9 @@ namespace cs::features::light_limit_fix
 				list.AddCircleFilled(*at, radius * 2.2f, accent);
 			list.AddCircleFilled(*at, radius * 1.4f, outline);
 			list.AddCircleFilled(*at, radius, dmui::ui::ColorConvertFloat4ToU32({ color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, 1.0f }));
-			if (!a_view.click)
-				continue;
-			const float distance = std::hypot(at->x - a_view.click->x, at->y - a_view.click->y);
-			if (distance < nearest) {
-				nearest = distance;
-				_selected = row;
-			}
 		}
+		if (const auto* clicked = a_view.FindClicked(a_lights, [](const TrackedLight& a_light) { return std::optional(a_light.position); }))
+			_selected = LightKey::Of(clicked->data);
 	}
 
 	void LightEditor::DrawTable(const std::vector<TrackedLight>& a_lights)
@@ -292,7 +285,7 @@ namespace cs::features::light_limit_fix
 		return completed;
 	}
 
-	void LightEditor::DrawSelected(const TrackedLight& a_light)
+	void LightEditor::DrawSelected(const TrackedLight& a_light, ui::EditSession& a_edits)
 	{
 		const auto& data = a_light.data;
 		const auto name = engine::DescribeForm(RE::TESForm::GetFormByID(data.formID));
@@ -323,12 +316,12 @@ namespace cs::features::light_limit_fix
 			else
 				found->data = target.data;
 		}
-		_session.Update(
+		a_edits.Update(
 			id, { changed, completed }, [&](std::string&) { _edits.Preview(std::move(definitions)); return true; },
 			[this, label = "Light " + name] { return _edits.Commit(label); });
 	}
 
-	void LightEditor::Draw(const std::optional<host::WorldView>& a_view)
+	void LightEditor::Draw(const std::optional<host::WorldView>& a_view, ui::EditSession& a_edits)
 	{
 		_view.blinking = nullptr;
 		const auto lights = GetTrackedLights();
@@ -345,13 +338,13 @@ namespace cs::features::light_limit_fix
 		}
 		if (a_view && _showMarkers)
 			DrawMarkers(*a_view, listed);
-		DrawSelection(lights);
+		DrawSelection(lights, a_edits);
 		if (const ui::Section section{ "llf-editor-view", "View" }; section)
 			DrawView(a_view.has_value());
 		SetLightView(_view);
 	}
 
-	void LightEditor::DrawSelection(const std::vector<TrackedLight>& a_lights)
+	void LightEditor::DrawSelection(const std::vector<TrackedLight>& a_lights, ui::EditSession& a_edits)
 	{
 		const auto selected = std::ranges::find_if(a_lights, [&](const TrackedLight& a_light) {
 			return _selected == LightKey::Of(a_light.data);
@@ -363,7 +356,7 @@ namespace cs::features::light_limit_fix
 			if (_edits.Error().empty()) {
 				// An active text box must not carry over to another light.
 				dmui::ui::PushID(std::format("{:08X}{:08X}", _selected.form, _selected.reference).c_str());
-				DrawSelected(*selected);
+				DrawSelected(*selected, a_edits);
 				dmui::ui::PopID();
 			} else
 				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "Fix this file, then restart: %s", _edits.Error().c_str());

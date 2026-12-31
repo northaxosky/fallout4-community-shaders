@@ -1,6 +1,6 @@
 #include "LightEdits.h"
 
-#include "Feature.h"
+#include "Menu/EditSession.h"
 #include "Render/FrameDispatcher.h"
 
 namespace cs::features::light_limit_fix
@@ -28,21 +28,14 @@ namespace cs::features::light_limit_fix
 
 	feature_config::WriteResult LightEdits::Commit(std::string a_label)
 	{
-		feature_config::WriteResult saved{ .success = true };
-		if (_live == _saved)
-			return saved;
-		util::UndoHistory::Target target{
-			.label = std::move(a_label),
-			.capture = [this] { return util::UndoHistory::Capture(_saved); },
-			.restore = [this](const util::UndoHistory::Snapshot& a_snapshot) -> util::UndoHistory::Result {
-				const auto& definitions = util::UndoHistory::Get<Definitions>(a_snapshot);
-				if (auto restored = Save(definitions); !restored)
-					return std::unexpected(std::move(restored.error));
-				Preview(definitions);
+		return ui::EditSession::Commit<Definitions>(
+			std::move(a_label), [this] { return _saved; },
+			[this](const Definitions& a_definitions) -> util::UndoHistory::Result {
+				if (auto saved = Save(a_definitions); !saved)
+					return std::unexpected(std::move(saved.error));
+				Preview(a_definitions);
 				return {};
-			}
-		};
-		FeatureManager::Get().History().Change(std::move(target), [&] { saved = Save(_live); });
-		return saved;
+			},
+			_live);
 	}
 }

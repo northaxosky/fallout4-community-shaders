@@ -101,9 +101,10 @@ Shaders).
 
 A feature with a `GetEditorTitle()` also gets a page inside the CS Editor page, picked from a
 dropdown. `DrawFeatureEditor` runs its `DrawEditor()` with that feature's own draft, A/B lock and
-quarantine, so a failure there leaves the CS Editor running. The CS Editor window draws the same
-page as a focused overlay. A window with `FeatureWindow::wantsInput` gets the mouse and keyboard
-while that returns true, hides while the menu is open, and closes on Escape.
+quarantine, so a failure there leaves the CS Editor running. The page saves through the CS Editor's
+`ui::EditSession`. The CS Editor window draws the same page as a focused overlay. A window with
+`FeatureWindow::wantsInput` gets the mouse and keyboard while that returns true, hides while the
+menu is open, and closes on Escape.
 
 The Performance Overlay frame graphs are host annotated plots with 30/60/120 FPS reference lines
 in theme colors.

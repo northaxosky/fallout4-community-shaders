@@ -671,12 +671,12 @@ namespace cs::host
 		}
 	}
 
-	void HostClient::DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view)
+	void HostClient::DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view, ui::EditSession& a_edits)
 	{
 		if (auto* previous = std::exchange(_editorFeature, &a_feature); previous && previous != &a_feature)
 			FlushEdits(*previous);
 		FeatureManager::Get().RunRuntimeCallback(a_feature, "DearModdingUI::DrawEditor", [&] {
-			DrawHostedControls(a_feature, [&] { a_feature.DrawEditor(a_view); });
+			DrawHostedControls(a_feature, [&] { a_feature.DrawEditor(a_view, a_edits); });
 		});
 	}
 
