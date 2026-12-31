@@ -1,6 +1,7 @@
 #include "SkinMaterial.h"
 
 #include "Materials/CanonicalName.h"
+#include "World/FormKey.h"
 
 #include <nlohmann/json.hpp>
 
@@ -16,7 +17,9 @@ namespace cs::features::skin
 		using Json = nlohmann::ordered_json;
 
 		constexpr std::string_view kFormat = "CommunityShaders.SkinMaterial";
+		constexpr std::string_view kCharacterFormat = "CommunityShaders.SkinCharacter";
 		constexpr int kVersion = 1;
+		constexpr std::size_t kMaxCharacterMaterials = 256;
 		constexpr std::string_view kTexturesRoot = "textures\\";
 		constexpr std::string_view kTextureExtension = ".dds";
 
@@ -82,14 +85,51 @@ namespace cs::features::skin
 			return *found;
 		}
 
-		Json ParseRoot(std::string_view a_text)
+		Json ParseRoot(std::string_view a_text, std::string_view a_format = kFormat)
 		{
 			auto root = Json::parse(a_text, nullptr, true, true);
-			if (!root.is_object() || !root.contains("format") || root["format"] != Json(kFormat))
-				throw std::runtime_error(std::format("\"format\" must be \"{}\"", kFormat));
+			if (!root.is_object() || !root.contains("format") || root["format"] != Json(a_format))
+				throw std::runtime_error(std::format("\"format\" must be \"{}\"", a_format));
 			if (!root.contains("version") || root["version"] != Json(kVersion))
 				throw std::runtime_error("the version is not supported");
 			return root;
+		}
+
+		Material ReadMaterial(const Json& a_root)
+		{
+			Material material;
+			for (const auto& [name, value] : Member(a_root, "parameters").items()) {
+				const auto found = std::ranges::find(kParameters, name, &Parameter::key);
+				if (found == kParameters.end())
+					throw std::runtime_error(std::format("unknown parameter '{}'", name));
+				material.parameters[static_cast<std::size_t>(found - kParameters.begin())] = ReadParameter(*found, value);
+			}
+			for (const auto& [name, value] : Member(a_root, "textures").items()) {
+				const auto found = std::ranges::find(kTextureNames, name);
+				if (found == kTextureNames.end())
+					throw std::runtime_error(std::format("unknown texture '{}'", name));
+				material.textures[static_cast<std::size_t>(found - kTextureNames.begin())] = ReadTexture(name, value);
+			}
+			return material;
+		}
+
+		// "player" or "0xID~Plugin.esm"; upstream drops a load order prefix.
+		std::string ReadTarget(const Json& a_root)
+		{
+			const auto found = a_root.find("target");
+			auto text = found != a_root.end() && found->is_string() ? util::ToLowerAscii(found->get_ref<const std::string&>()) : std::string{};
+			text.erase(0, text.find_first_not_of(" \t"));
+			text.erase(text.find_last_not_of(" \t") + 1);
+			if (text == kPlayerTarget)
+				return text;
+			if (text.starts_with("0x"))
+				text.erase(0, 2);
+			if (text.find('~') == 8)
+				text.erase(0, 2);
+			auto key = engine::NormalizeFormKey(text);
+			if (key.empty())
+				throw std::runtime_error("\"target\" must be \"player\" or an NPC record such as \"0x2F1E~Fallout4.esm\"");
+			return key;
 		}
 	}
 
@@ -102,24 +142,54 @@ namespace cs::features::skin
 		return a_common;
 	}
 
+	Material Material::With(const Material& a_upper) const
+	{
+		auto result = *this;
+		const auto apply = [](auto& a_values, const auto& a_changes) {
+			for (std::size_t i = 0; i < a_values.size(); ++i) {
+				if (a_changes[i])
+					a_values[i] = a_changes[i];
+			}
+		};
+		apply(result.parameters, a_upper.parameters);
+		apply(result.textures, a_upper.textures);
+		return result;
+	}
+
 	std::expected<Material, std::string> ParseMaterial(std::string_view a_text)
 	{
 		try {
 			const auto root = ParseRoot(a_text);
-			Material material;
-			for (const auto& [name, value] : Member(root, "parameters").items()) {
-				const auto found = std::ranges::find(kParameters, name, &Parameter::key);
-				if (found == kParameters.end())
-					throw std::runtime_error(std::format("unknown parameter '{}'", name));
-				material.parameters[static_cast<std::size_t>(found - kParameters.begin())] = ReadParameter(*found, value);
-			}
-			for (const auto& [name, value] : Member(root, "textures").items()) {
-				const auto found = std::ranges::find(kTextureNames, name);
-				if (found == kTextureNames.end())
-					throw std::runtime_error(std::format("unknown texture '{}'", name));
-				material.textures[static_cast<std::size_t>(found - kTextureNames.begin())] = ReadTexture(name, value);
+			auto material = ReadMaterial(root);
+			// Below a file there is no texture to take away.
+			for (auto& texture : material.textures) {
+				if (texture && texture->empty())
+					texture.reset();
 			}
 			return material;
+		} catch (const std::exception& e) {
+			return std::unexpected(e.what());
+		}
+	}
+
+	std::expected<Character, std::string> ParseCharacter(std::string_view a_text)
+	{
+		try {
+			const auto root = ParseRoot(a_text, kCharacterFormat);
+			Character character{ .target = ReadTarget(root), .all = ReadMaterial(Member(root, "all")) };
+			if (std::ranges::any_of(character.all.textures, [](const auto& a_texture) { return a_texture.has_value(); }))
+				throw std::runtime_error("\"all\" cannot hold textures; put them under \"materials\"");
+			const auto& materials = Member(root, "materials");
+			if (materials.size() > kMaxCharacterMaterials)
+				throw std::runtime_error(std::format("\"materials\" holds more than {} skin textures", kMaxCharacterMaterials));
+			for (const auto& [texture, value] : materials.items()) {
+				const auto name = MaterialFileName(texture);
+				if (!name || !value.is_object())
+					throw std::runtime_error(std::format("'{}' must be a skin texture path with an object", texture));
+				if (auto material = ReadMaterial(value); !material.Empty())
+					character.materials.insert_or_assign(*name, std::move(material));
+			}
+			return character;
 		} catch (const std::exception& e) {
 			return std::unexpected(e.what());
 		}
@@ -139,7 +209,7 @@ namespace cs::features::skin
 			}
 			auto& textures = root["textures"] = Json::object();
 			for (std::size_t i = 0; i < kTextureCount; ++i) {
-				auto path = a_material.textures[i];
+				auto path = a_material.textures[i].value_or("");
 				std::ranges::replace(path, '\\', '/');
 				if (!path.empty())
 					textures[std::string(kTextureNames[i])] = path;

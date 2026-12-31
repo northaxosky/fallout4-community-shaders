@@ -14,6 +14,7 @@
 | Divergence | An actor out of view keeps its wetness until it is drawn again | It keeps drying | Baked draws have no per-draw update, so all rows update once per frame |
 | Divergence | Stubble and brows sit on skin that uses the model | Pixels under blended hair keep native light | Blended hair overwrites the material class |
 | Divergence | A material file validates `authoredFor` against its texture | The member is kept and not checked | It only warns the author in upstream's editor |
+| Divergence | A character file needs its plugin installed | It needs the NPC record too | A mistyped form ID is reported instead of doing nothing |
 | Divergence | Skin draws are recorded as any other | They stay out of baked command buffers | A material file can load or change after the draw is baked |
 | N/A | Horizon term on the skin reflection | | The G-buffer holds one normal |
 | N/A | Specular fades with the material LOD | | The deferred lights have no material LOD value |
@@ -21,5 +22,4 @@
 | N/A | Material files in path tracing | | Path tracing uses the common settings for all skin |
 | N/A | Channel packer for skin maps (TextureTools) | | External texture tools do the same work |
 | Pending | Forward blended skin uses the model | Fading actors keep native light | `Lighting.hlsl` is a separate forward path |
-| Pending | Material layers per character | Characters that show the same texture share its file | The file lookup already knows the character |
-| Pending | Skin editor page with character pick, texture browser and new files | Material Settings edits the values of files that exist | It follows the character layers |
+| Pending | Skin editor page with character pick, texture browser and new files | Material Settings edits the values of files that exist | Character files are written by hand until then |

@@ -11,6 +11,7 @@
 #include "RE/T/TESRace.h"
 
 #include <algorithm>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -68,16 +69,24 @@ namespace cs::features::skin
 			return surface;
 		}
 
-		// Upstream's rule: the normal map's file wins over the diffuse map's.
+		// Upstream's rule: the normal map's file or entry wins over the diffuse map's.
 		SurfaceMaterial MaterialOf(const Surface& a_surface, SkinLibrary& a_library)
 		{
 			using enum RE::BSShaderProperty::TextureTypeEnum;
+			const auto* character = a_library.Characters().Find(a_surface.owner);
+			std::optional<std::string> name;
+			SurfaceMaterial file;
 			for (const auto type : { kNormal, kBase }) {
 				const char* path = a_surface.textures ? a_surface.textures->GetTextureFilename(type) : nullptr;
-				if (auto material = path ? a_library.Find(path) : SurfaceMaterial{}; material.id != 0)
-					return material;
+				auto candidate = path ? MaterialFileName(path) : std::nullopt;
+				if (!candidate)
+					continue;
+				name = std::move(candidate);
+				file = a_library.Find(*name);
+				if (file.id != 0 || (character && character->materials.contains(*name)))
+					break;
 			}
-			return {};
+			return name && character ? a_library.Compose(*name, file, *character) : file;
 		}
 	}
 

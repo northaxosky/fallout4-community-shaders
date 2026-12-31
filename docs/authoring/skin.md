@@ -74,7 +74,39 @@ that Skyrim should load too, because Skyrim rejects the unknown name.
 
 With the default `TransmissionDepth` of 0.2, only skin near pure white shows light. Raise it for gray maps.
 
+## Give one character its own look
+
+A character file changes the skin of one character and leaves everyone else alone. Put it in
+`Data\F4SE\Plugins\FO4CommunityShaders\AdvancedSkin\Characters`, under any name that ends in `.json`:
+
+```json
+{
+    "format": "CommunityShaders.SkinCharacter",
+    "version": 1,
+    "target": "0x2F1E~Fallout4.esm",
+    "name": "Piper",
+    "all": {
+        "parameters": { "Fuzz": 0.6 }
+    },
+    "materials": {
+        "textures/actors/character/midagedfemale/midagefemalehead_n.dds": {
+            "parameters": { "Roughness": 0.55 },
+            "textures": { "detail": "textures/mymod/piper_pores_n.dds" }
+        }
+    }
+}
+```
+
+- `target` is `"player"`, or the form ID and plugin of the NPC. `name` is only a note.
+- `all` changes every skin texture of the character. It holds parameters only.
+- `materials` changes one skin texture. An empty path there takes the material file's texture away.
+- Later values win: the Advanced Skin page, the texture's material file, `all`, then `materials`.
+- Of two files for one character, the last by name wins.
+- An NPC from a leveled list uses the file of the record that its face comes from.
+
+A file with a fault is not used at all. Material Settings lists it with the reason.
+
 ## Edit in the game
 
 Advanced Skin > Material Settings lists the files of characters seen this session. Changes show at once,
-and Save writes the file. Reload reads all files again.
+and Save writes the file. Reload reads all files again, character files included.

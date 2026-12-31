@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <expected>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -84,19 +85,33 @@ namespace cs::features::skin
 	inline constexpr auto kTextureCount = static_cast<std::size_t>(MaterialTexture::kCount);
 	inline constexpr std::array<std::string_view, kTextureCount> kTextureNames{ "controls", "wet", "detail", "thickness" };
 
-	// Unset values keep the common settings; an empty path is no texture.
+	// Unset values keep those of the layer below; an empty path is no texture.
 	struct Material
 	{
 		std::array<std::optional<float>, kParameters.size()> parameters;
-		std::array<std::string, kTextureCount> textures;
+		std::array<std::optional<std::string>, kTextureCount> textures;
 
 		bool operator==(const Material&) const = default;
 		[[nodiscard]] bool Empty() const { return *this == Material{}; }
 		[[nodiscard]] Settings Over(Settings a_common) const;
+		// The values of a_upper over these.
+		[[nodiscard]] Material With(const Material& a_upper) const;
+	};
+
+	inline constexpr std::string_view kPlayerTarget = "player";
+
+	// One character's layers over the material files of the skin it shows.
+	struct Character
+	{
+		std::string target;                         // "player" or a form key
+		Material all;                               // parameters only, since a texture fits one UV layout
+		std::map<std::string, Material> materials;  // by MaterialFileName
 	};
 
 	// Upstream's format; any fault rejects the whole file with its reason.
 	[[nodiscard]] std::expected<Material, std::string> ParseMaterial(std::string_view a_text);
+	// Upstream's character format, under the same rule.
+	[[nodiscard]] std::expected<Character, std::string> ParseCharacter(std::string_view a_text);
 	// Keeps the other members of a_previous, an earlier text of the file or empty.
 	[[nodiscard]] std::expected<std::string, std::string> EncodeMaterial(std::string_view a_previous, const Material& a_material);
 

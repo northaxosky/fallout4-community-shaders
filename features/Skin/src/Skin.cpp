@@ -179,6 +179,8 @@ namespace cs::features
 	{
 		if (const auto missing = g_faceOnlySkinRaces.Resolve(); !missing.empty())
 			Log()->warn("{} keyword is unavailable; super mutant and synth faces take the full rain film", missing);
+		// A target names a record, so its plugin must be loaded.
+		_library.Reload();
 	}
 
 	void Skin::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
@@ -224,7 +226,7 @@ namespace cs::features
 		a_sink.Field("operational", _injectionsOperational.load(std::memory_order_relaxed));
 		cs::engine::WritePrepassLaneTelemetry(a_sink, cs::engine::PrepassDrawFlag::kFaceOnlySkin, "face_only");
 		a_sink.Field("actor_slots", _actorWetness.SlotsUsed()).Field("wet_actors", _actorWetness.WetActors());
-		a_sink.Field("materials", _library.Records().Count()).Field("materials_rejected", _library.Rejected()).Field("surfaces", _surfaces.Count());
+		a_sink.Field("materials", _library.Records().Count()).Field("materials_rejected", _library.Rejected()).Field("characters", _library.Characters().Count()).Field("surfaces", _surfaces.Count());
 	}
 
 	bool Skin::ValidateInjectionPrerequisites(std::string& a_error)

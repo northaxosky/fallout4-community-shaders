@@ -121,6 +121,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### For Mod Authors
 - A `.csskin.json` file beside a skin texture gives it its own look in Advanced Skin. Files made for Skyrim CS load too, and the page edits and saves them.
 - A `thickness` texture in a skin material file lets light shine through thin skin such as ears.
+- A character file gives the player or one NPC their own skin settings and textures. `docs/authoring/skin.md` has the format of both files.
 - **Reload shaders on save** in Advanced > Shader Cache shows edited shader files in the running game. A file that fails to compile keeps the last working shader and names the error.
 - Advanced > Shader Blocking lists the shaders in view and draws one as the game's own.
 - The Performance Overlay's draw-call table can switch the custom shaders of one shader type off and on. While the overlay is hidden, draw calls are not timed.
