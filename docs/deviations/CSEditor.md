@@ -25,7 +25,7 @@
 | Forced | Weather values for 4 times of day | 8 times of day | FO4 weathers store 8 |
 | Superseded | Godray, imagespace, lens flare and precipitation editors; the weather editor's sky, sunlight, fog, cloud and effect lighting settings | Not ported; rain density and box size stay | Physical Sky, Post Processing and Real Rain replace them |
 | Divergence | A docked editor window draws a copy of the frame in a viewport and pauses time itself | One window over the live, running game with the same content as the menu page | The menu library gives a mod one window at a time, and the live game needs no copy |
-| Divergence | Free camera and play mode previews with a lock key | Fly starts the free camera; the window hotkey returns the mouse, and closing the window, dying, saving or loading returns the camera | A save made in the free camera loads in the free camera |
+| Divergence | Free camera and play mode previews with a lock key | Fly starts the free camera and Walk keeps the player's; the window hotkey returns the mouse, and closing the window, dying, saving or loading returns the camera | A save made in the free camera loads in the free camera |
 | Divergence | A location transition length per setting | One per place and feature, `__transition` in the entry | One place needs one length |
 | Pending | Weather parents with inherit switches | Copy from takes the values of another record once | Not very useful right now |
 | Pending | Visual effect editor (art object, effect shader and flags) | A weather can pick another visual effect; the effect itself is not editable | Not very useful right now |

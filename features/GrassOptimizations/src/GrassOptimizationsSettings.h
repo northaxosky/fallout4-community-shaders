@@ -34,10 +34,10 @@ namespace cs::features::grass_optimizations
 		std::tuple{
 			settings::Field{ "RenderDistanceOverride", "Grass Render Distance", &Settings::RenderDistanceOverride, settings::Range{ 0.0f, 100000.0f } }.Help("Where grass ends, in game units. It can only shorten the game's own distance. 0 uses the game's."),
 			settings::Field{ "EnableEdgeFade", "Soften Grass Edge", &Settings::EnableEdgeFade }.Help("Grass fades out at its far edge."),
-			settings::Field{ "EdgeFadeFraction", "Edge Fade Width", &Settings::EdgeFadeFraction, settings::Range{ 0.0f, 1.0f } }.Help("How much of the grass distance is used to fade out. At 0.25, the last quarter fades."),
-			settings::Field{ "MinDensity", "Minimum Density", &Settings::MinDensity, settings::Range{ 0.0f, 1.0f } }.Help("How much grass stays in the distance. Lower is faster. 1 keeps all of it."),
+			settings::Field{ "EdgeFadeFraction", "Edge Fade Width", &Settings::EdgeFadeFraction, settings::Range{ 0.0f, 1.0f } }.Help("How much of the grass distance is used to fade out. At 25%, the last quarter fades."),
+			settings::Field{ "MinDensity", "Minimum Density", &Settings::MinDensity, settings::Range{ 0.0f, 1.0f } }.Help("How much grass stays in the distance. Lower is faster. 100% keeps all of it."),
 			settings::Field{ "FullDetailPixelSize", "Full-Detail Pixel Size", &Settings::FullDetailPixelSize, settings::Range{ 4.0f, 128.0f } }.Help("Clumps smaller than this on screen, in pixels, start to thin out. Higher is faster."),
-			settings::Field{ "FarClumpPixelSize", "Far Clump Pixel Size", &Settings::FarClumpPixelSize, settings::Range{ 0.0f, 64.0f } }.Help("Clumps smaller than this on screen, in pixels, use a simpler model. Higher is faster. 0 is off."),
+			settings::Field{ "FarClumpPixelSize", "Far Clump Pixel Size", &Settings::FarClumpPixelSize, settings::Range{ 0.0f, 64.0f } }.Help("Clumps smaller than this on screen, in pixels, use meshes\\LOD\\Grass\\<mesh name>_LOD0.nif, or a simpler version built from the grass mesh. Higher is faster, 0 is off."),
 			settings::Field{ "MeshCostBias", "Mesh Cost Bias", &Settings::MeshCostBias, settings::Range{ 0.0f, 1.0f } }.Help("Thins out detailed grass sooner than simple grass. 0 treats all grass the same."),
 			settings::Field{ "CostBiasStartDistance", "Cost Bias Start Distance", &Settings::CostBiasStartDistance, settings::Range{ 0.0f, 20000.0f } }.Help("How far away Mesh Cost Bias starts, in game units. It reaches full strength at twice this distance."),
 			settings::Field{ "InvisibleFadeCull", "Invisible Fade Cull", &Settings::InvisibleFadeCull, settings::Range{ 0.0f, 0.5f } }.Help("Skips grass that has faded to this opacity. 0 only skips grass you can't see at all."),

@@ -39,6 +39,13 @@ namespace cs::features
 			return NvAPI_GetErrorMessage(a_status, message) == NVAPI_OK ? message : "unknown";
 		}
 
+		// Statuses that mean the GPU or driver lacks Reflex, unlike a failed start.
+		bool IsUnsupported(NvAPI_Status a_status) noexcept
+		{
+			return a_status == NVAPI_NOT_SUPPORTED || a_status == NVAPI_NO_IMPLEMENTATION ||
+			       a_status == NVAPI_LIBRARY_NOT_FOUND || a_status == NVAPI_NVIDIA_DEVICE_NOT_FOUND;
+		}
+
 		NV_LATENCY_MARKER_TYPE ToNvMarker(LatencyMarker a_marker) noexcept
 		{
 			switch (a_marker) {
@@ -229,7 +236,7 @@ namespace cs::features
 			diagnostics.effective = _applied.value_or(LatencyOptions{});
 			diagnostics.initializeResult = _initializeStatus;
 			if (_initializationFailed) {
-				diagnostics.unavailableReason = _adapterVendorId != kNvidiaVendorId ? Reason::kUnsupportedAdapter : Reason::kInitializeFailed;
+				diagnostics.unavailableReason = _adapterVendorId != kNvidiaVendorId || IsUnsupported(static_cast<NvAPI_Status>(_initializeStatus)) ? Reason::kUnsupportedAdapter : Reason::kInitializeFailed;
 			}
 		}
 		diagnostics.latencyReportAvailable = _reportAvailable.load(std::memory_order_relaxed);

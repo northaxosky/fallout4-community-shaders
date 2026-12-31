@@ -326,11 +326,17 @@ namespace cs::features
 																			   "This display does not report HDR.",
 					{ .tone = ui::Tone::kDisabled, .wrap = true });
 			field(&Settings::enableHDR);
-			field(&Settings::paperWhite, { .format = "%d nits", .clamp = true });
+			const bool hdrOff = !field.Values().enableHDR;
+			{
+				// Windows HDR shows the SDR picture at paper white too.
+				const ui::Disabled unused{ hdrOff && !_windowsHdrOn.load(std::memory_order_acquire) };
+				field(&Settings::paperWhite, { .format = "%d nits", .clamp = true });
+			}
+			const ui::Disabled off{ hdrOff };
 			field(&Settings::peakNits, { .format = "%d nits", .logarithmic = true, .clamp = true });
 			if (const float peak = _displayPeakNits.load(std::memory_order_acquire); peak > 0.0f)
 				ui::Text(std::format("Your display reports a peak of {:.0f} nits.", peak), { .tone = ui::Tone::kDisabled, .wrap = true });
-			field(&Settings::uiBrightness, { .format = "%.2f", .clamp = true });
+			field(&Settings::uiBrightness, { .format = "%.2fx", .clamp = true });
 		}
 	}
 

@@ -98,6 +98,7 @@ namespace cs::features::cs_editor
 					.size = { screen.x * 0.35f, screen.y * 0.85f },
 					.minimumSize = { 360.0f, 240.0f },
 					.opacity = 0.9f,
+					.contentScale = CSEditor::GetSingleton()->GetSettings().editorSize,
 					.allowArrangement = true,
 					.keepGameRunning = true
 				}; },
@@ -112,24 +113,46 @@ namespace cs::features::cs_editor
 		};
 	}
 
+	void EditorWindow::DrawHistory()
+	{
+		ui::DrawActionField({ "cs-editor-history", { .label = "Changes", .help = "Ctrl+Z undoes the last change. Ctrl+Y or Ctrl+Shift+Z redoes it." } }, [] {
+			const ui::Layout row{ "buttons", { ui::Fit(), ui::Fit() } };
+			if (!row)
+				return;
+			const auto step = [&](const char* a_name, std::size_t a_count, bool a_undo) {
+				row.Next();
+				const auto label = a_count ? std::format("{} ({})", a_name, a_count) : std::string(a_name);
+				if (ui::Button({ .label = label, .id = a_name, .enabled = a_count != 0 }))
+					host::HostClient::StepHistory(a_undo);
+			};
+			const auto& history = FeatureManager::Get().History();
+			step("Undo", history.UndoCount(), true);
+			step("Redo", history.RedoCount(), false);
+		});
+	}
+
 	void EditorWindow::DrawButtons()
 	{
 		if (_drawing) {
-			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "The mouse wheel sets the speed. Ctrl+F10 (default) returns the mouse." } }, [&] {
-				const ui::Layout row{ "buttons", { ui::Fit(), ui::Fit(), ui::Fit() } };
+			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "Fly frees the camera, Walk lets you play. Ctrl+F10 (default) returns the mouse." } }, [&] {
+				const ui::Layout row{ "buttons", { ui::Fit(), ui::Fit(), ui::Fit(), ui::Fit() } };
 				if (!row)
 					return;
 				row.Next();
 				if (ui::Button({ .label = "Fly" }))
 					Fly();
 				row.Next();
+				if (ui::Button({ .label = "Walk" }))
+					Walk();
+				row.Next();
 				if (ui::Button({ .label = "Close Window" }))
 					Close();
 				if (_state.load() == State::kFlying) {
 					row.Next();
-					ui::Text(std::format("Speed {:.0f}", _speed.Get()));
+					ui::Text(std::format("Speed {:.0f} (mouse wheel)", _speed.Get()));
 				}
 			});
+			DrawHistory();
 			return;
 		}
 		const bool loaded = CanBeOpen();
@@ -156,6 +179,15 @@ namespace cs::features::cs_editor
 				_ownsCamera = true;
 			}
 			_state.store(State::kFlying);
+		});
+	}
+
+	void EditorWindow::Walk()
+	{
+		// Update ends a free camera of ours.
+		render::PostToFrame([this] {
+			auto editing = State::kEditing;
+			_state.compare_exchange_strong(editing, State::kWalking);
 		});
 	}
 
@@ -195,7 +227,7 @@ namespace cs::features::cs_editor
 				StopFreeCamera(*camera);
 			}
 		}
-		if (_ownsCamera && state == State::kClosed && IsFreeCameraOnTop(*camera)) {
+		if (_ownsCamera && (state == State::kClosed || state == State::kWalking) && IsFreeCameraOnTop(*camera)) {
 			ToggleFreeCamera(*camera);
 			_ownsCamera = false;
 		}

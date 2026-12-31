@@ -25,6 +25,9 @@ namespace cs::features
 	{
 		auto* L = cs::log::Get("cs.feature.screenshot");
 
+		// The game's own screenshot key, by the menu library's name.
+		constexpr const char* kGameKey = "PrintScreen";
+
 		// Non-blocking read; DXGI_ERROR_WAS_STILL_DRAWING while the copy is in flight.
 		HRESULT ReadStaging(ID3D11DeviceContext& a_context, ID3D11Texture2D& a_staging,
 			DXGI_FORMAT a_format, UINT a_width, UINT a_height, DirectX::ScratchImage& a_image)
@@ -182,9 +185,29 @@ namespace cs::features
 		return scene ? _scene->resource.get() : engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kScreenshot);
 	}
 
+	std::span<const host::FeatureHotkey> Screenshot::GetHotkeys()
+	{
+		static const std::array hotkeys{
+			host::FeatureHotkey{ "dearmodding.cs.screenshot.take", "Take Screenshot", kGameKey, [this] {
+									if (const auto* controls = RE::MenuControls::GetSingleton(); controls && controls->QueueScreenshot())
+										_keyPressed = true;
+								} }
+		};
+		return hotkeys;
+	}
+
+	bool Screenshot::OwnsQueued()
+	{
+		// The menu misses Print Screen with a modifier held; the game does not.
+		return std::exchange(_keyPressed, false) || _requested.load(std::memory_order_acquire) != 0 ||
+		       host::HostClient::Get().HotkeyChord(GetHotkeys().front()) == kGameKey;
+	}
+
 	bool Screenshot::OnTakeScreenShot()
 	{
 		_queuedThisFrame = false;
+		if (!OwnsQueued())
+			return _settings.disableVanillaScreenshot;
 		const bool captured = Capture();
 		// A failed capture leaves the engine's file as the fallback.
 		return captured && _settings.disableVanillaScreenshot;
@@ -362,7 +385,8 @@ namespace cs::features
 		const auto field = edit.Bind(_live);
 
 		if (const ui::Section section{ "screenshot-capture", { .title = "Capture" } }; section) {
-			ui::Text("Print Screen captures with this feature; saving runs in the background.", { .wrap = true });
+			const auto key = host::HostClient::Get().HotkeyChord(GetHotkeys().front());
+			ui::DrawTextField({ "screenshot-key", { .label = "Screenshot key", .help = "To change it, open Settings in this menu and find Take Screenshot under Client hotkeys." } }, key.empty() ? "Not set" : key);
 			if (ui::DrawButtonField({ "screenshot-take", { .label = "Take Screenshot Now", .help = "Saves the scene without this menu and the HUD." } }, "Take"))
 				static_cast<void>(RequestCapture(Range::kDisplay, false));
 			field(&Settings::captureWithoutInterface);

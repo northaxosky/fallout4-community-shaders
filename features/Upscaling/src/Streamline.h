@@ -255,6 +255,8 @@ namespace cs::features
 		sl::Result ApplyLatencyOptions() noexcept;
 		bool SetLatencyConstraint(bool& a_flag, bool a_value) noexcept;
 		void PollReflexState() noexcept;
+		[[nodiscard]] render::temporal::LatencyUnavailableReason LatencyUnavailable() const noexcept;
+		sl::Result _reflexSupport = sl::Result::eErrorNotInitialized;
 		bool _dlssGFeatureRequested = false;
 		mutable std::mutex _latencyMutex;
 		render::temporal::LatencyOptions _latencyRequested;

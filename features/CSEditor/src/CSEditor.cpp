@@ -9,12 +9,14 @@
 #include "World/EditorIDs.h"
 #include "World/GameTime.h"
 #include "World/SceneResolver.h"
+#include "World/Sky.h"
 #include "World/WeatherControl.h"
 
 #include "RE/S/Sky.h"
 
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <vector>
 
 namespace cs::features
@@ -37,7 +39,7 @@ namespace cs::features
 		RE::Sky* DrawFullSky()
 		{
 			auto* sky = RE::Sky::GetSingleton();
-			if (sky && sky->mode.get() == RE::Sky::Mode::kFull)
+			if (engine::IsFullSky())
 				return sky;
 			ui::Text(sky ? "Sky not in full mode" : "Sky not available", { .tone = ui::Tone::kError });
 			return nullptr;
@@ -84,6 +86,12 @@ namespace cs::features
 		engine::MaintainWeatherLock();
 	}
 
+	std::string CSEditor::Page::Key() const
+	{
+		return feature ? feature->GetConfigKey() : records ? "Records" :
+		                                                     "";
+	}
+
 	CSEditor::Page CSEditor::PickPage()
 	{
 		using Option = ui::Option<Page>;
@@ -92,10 +100,28 @@ namespace cs::features
 			if (const auto title = feature->GetEditorTitle(); !title.empty())
 				options.push_back({ { feature }, std::string(title) });
 		}
+		if (!std::exchange(_pageRestored, true)) {
+			const auto saved = feature_config::GetRoot().at_path("menu.cs_editor.page").value_or(std::string{});
+			if (const auto option = std::ranges::find(options, saved, [](const Option& a_option) { return a_option.value.Key(); }); option != options.end())
+				_page = option->value;
+		}
 		if (!std::ranges::contains(options, _page, &Option::value))
 			_page = {};
-		ui::PickChoice<Page>({ "cs-editor-page", { .label = "Editor" } }, _page, options);
+		if (ui::PickChoice<Page>({ "cs-editor-page", { .label = "Editor" } }, _page, options))
+			ui::EditSession::Report(feature_config::UpdateOwnedSettings(cs_editor::kPagePath, settings::SerializeFull(cs_editor::kPageSchema, { _page.Key() })));
 		return _page;
+	}
+
+	void CSEditor::DrawTimeAndWeather()
+	{
+		if (render::GetFrameState().mainOrLoading)
+			return;
+		const ui::Section section{ "cs-editor-now", { .title = "Time and Weather" } };
+		if (!section)
+			return;
+		_weather.DrawGameTime();
+		if (engine::IsFullSky())
+			_weather.DrawWeather(*RE::Sky::GetSingleton());
 	}
 
 	void CSEditor::DrawSettings()
@@ -103,7 +129,9 @@ namespace cs::features
 		_window.DrawButtons();
 		// FO4: another thread presents loading screens; edits need the main one.
 		const bool editable = !render::IsAnyMenuOpen({ render::TrackedMenu::kLoading });
-		if (const auto page = PickPage(); page.feature || page.records) {
+		const auto page = PickPage();
+		DrawTimeAndWeather();
+		if (page.feature || page.records) {
 			if (editable && page.feature)
 				host::HostClient::Get().DrawFeatureEditor(*page.feature, _window.GetWorldView(), _edits);
 			else if (editable)
@@ -112,7 +140,7 @@ namespace cs::features
 		}
 
 		if (const ui::Section section{ "cs-editor-time", { .title = "Time" } }; section) {
-			_weather.DrawTimeControls();
+			_weather.DrawTimeSpeed();
 			_weather.DrawDevelopmentConditions();
 		}
 
@@ -125,8 +153,10 @@ namespace cs::features
 			field(&cs_editor::Settings::transitionEase, { .format = "%.2f" });
 		}
 
-		if (const ui::Section section{ "cs-editor-window", { .title = "Weather Window" } }; section)
+		if (const ui::Section section{ "cs-editor-window", { .title = "Windows" } }; section) {
 			field(&cs_editor::Settings::showWeatherWindow, { .label = "Show Weather Window" });
+			field(&cs_editor::Settings::editorSize, { .format = "%.2fx" });
+		}
 
 		auto* sky = DrawFullSky();
 		if (sky) {

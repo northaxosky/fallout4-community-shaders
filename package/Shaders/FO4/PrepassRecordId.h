@@ -16,10 +16,7 @@ namespace PrepassRecordId
 		TruePBRFirst = 1,
 		TruePBRLast = 24575,
 		SkinFirst = 24576,
-		SkinLast = 32764,
-		// Past the target's 15 bits: TruePBR records that write no id there.
-		TruePBROverflowFirst = 32768,
-		TruePBROverflowLast = 65535;
+		SkinLast = 32764;
 
 #ifndef __cplusplus
 	// The record target's alpha, a 16-bit unorm; the top bit is the owner's.

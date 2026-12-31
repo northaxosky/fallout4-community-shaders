@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "Log.h"
@@ -63,6 +65,61 @@ namespace cs::features
 				return found;
 			}();
 			return dlls;
+		}
+
+		using QualityScales = std::array<float, 5>;
+
+		// The share of the output width each quality preset renders; 0 is unknown.
+		const QualityScales& GetQualityScales(render::temporal::SuperResolutionMethod a_method, render::Extent a_output)
+		{
+			auto& pipeline = render::TemporalPipeline::Get();
+			const auto key = std::tuple{ a_method, a_output, pipeline.IsSuperResolutionAdmitted(a_method) };
+			// The provider remembers one size, and the renderer needs it each frame.
+			static std::optional<std::remove_const_t<decltype(key)>> queried;
+			static QualityScales scales;
+			if (queried == key)
+				return scales;
+			queried = key;
+			for (std::uint32_t mode = 0; mode < scales.size(); ++mode) {
+				const auto size = pipeline.QuerySuperResolutionRenderSize(
+					a_method, { .outputWidth = a_output.width, .outputHeight = a_output.height, .qualityMode = mode });
+				scales[mode] = size.Succeeded() ? static_cast<float>(size.renderWidth) / static_cast<float>(a_output.width) : 0.0f;
+			}
+			return scales;
+		}
+
+		// Why no latency backend runs.
+		std::string DescribeLatencyFailure(const render::TemporalPipelineStatus& a_status, bool a_requested)
+		{
+			using Reason = render::temporal::LatencyUnavailableReason;
+			const auto failed = std::ranges::find_if(a_status.latencyBackends, [](const auto& a_backend) {
+				const auto reason = a_backend.diagnostics.unavailableReason;
+				return reason != Reason::kNone && reason != Reason::kUnsupportedAdapter;
+			});
+			if (failed == a_status.latencyBackends.end()) {
+				// Anti-Lag 2 starts only once latency reduction is on.
+				if (!a_requested)
+					return "Turn Latency Reduction on to detect a supported backend";
+				return a_status.latency.unavailableReason == Reason::kUnsupportedAdapter ? "Not supported by this GPU or driver" : "Not running";
+			}
+			const auto name = render::temporal::Name(failed->backend);
+			switch (failed->diagnostics.unavailableReason) {
+			case Reason::kPresentationFailed:
+				return "Inactive because Direct3D 12 presentation failed";
+			case Reason::kUpdateFailing:
+				return std::format("The driver is rejecting {} updates", name);
+			default:
+				break;
+			}
+			// Only frame generation sessions reach Reflex through these.
+			if (failed->backend == render::temporal::LatencyBackend::kReflex &&
+				a_status.session.activeFg != render::temporal::FrameGenerationMethod::kOff) {
+				for (const std::string_view dll : { "sl.reflex.dll", "sl.pcl.dll" }) {
+					if (!std::ranges::contains(InstalledDlls(), dll, &InstalledDll::name))
+						return std::format("{} is missing. Reinstall Community Shaders.", dll);
+				}
+			}
+			return std::format("{} could not start. See FO4CommunityShaders.log.", name);
 		}
 
 		void DrawInstalledDlls(const char* a_title, bool a_fidelityFx)
@@ -179,18 +236,17 @@ namespace cs::features
 			const bool externalMethod =
 				render::temporal::IsExternalUpscaler(static_cast<render::temporal::SuperResolutionMethod>(_live.Draft().upscaleMethod));
 			if (externalMethod) {
+				const auto method = static_cast<render::temporal::SuperResolutionMethod>(_live.Draft().upscaleMethod);
+				const auto& scales = GetQualityScales(method, output);
+				const auto quality = [&](std::uint32_t a_mode, std::string_view a_name) {
+					return ui::Option<std::uint32_t>{ a_mode, scales[a_mode] > 0.0f ? std::format("{} ({:.0f}%)", a_name, scales[a_mode] * 100.0f) : std::string(a_name) };
+				};
 				const std::array qualityModes{
-					ui::Option<std::uint32_t>{
-						0,
-						_live.Draft().upscaleMethod ==
-								static_cast<std::uint32_t>(
-									render::temporal::SuperResolutionMethod::kDLSS) ?
-							"DLAA" :
-							"Native AA" },
-					ui::Option<std::uint32_t>{ 1, "Quality" },
-					ui::Option<std::uint32_t>{ 2, "Balanced" },
-					ui::Option<std::uint32_t>{ 3, "Performance" },
-					ui::Option<std::uint32_t>{ 4, "Ultra Performance" }
+					quality(0, method == render::temporal::SuperResolutionMethod::kDLSS ? "DLAA" : "Native AA"),
+					quality(1, "Quality"),
+					quality(2, "Balanced"),
+					quality(3, "Performance"),
+					quality(4, "Ultra Performance")
 				};
 				field.Choice(&Settings::qualityMode, qualityModes, { .label = "Quality" });
 
@@ -255,14 +311,13 @@ namespace cs::features
 
 		if (const ui::Section section{ "upscaling-latency", { .title = "Latency" } }; section) {
 			using render::temporal::LatencyBackend;
-			using render::temporal::LatencyUnavailableReason;
 			const auto& latency = status.latency;
 			const bool reflexActive = status.latencyBackend == LatencyBackend::kReflex;
 			const bool dlssgForcesLatency =
 				status.effective.frameGenerationEnabled &&
 				status.effective.frameGeneration ==
 					render::temporal::FrameGenerationMethod::kDLSSG;
-			const char* latencyStatus = "Unavailable on this GPU or driver";
+			std::string latencyStatus;
 			switch (status.latencyBackend) {
 			case LatencyBackend::kReflex:
 				latencyStatus = dlssgForcesLatency ?
@@ -273,22 +328,7 @@ namespace cs::features
 				latencyStatus = "Using AMD Radeon Anti-Lag 2 (Experimental)";
 				break;
 			case LatencyBackend::kNone:
-				switch (latency.unavailableReason) {
-				case LatencyUnavailableReason::kPresentationFailed:
-					latencyStatus = "Inactive because Direct3D 12 presentation failed";
-					break;
-				case LatencyUnavailableReason::kUpdateFailing:
-					latencyStatus = "The driver is rejecting Anti-Lag 2 updates";
-					break;
-				case LatencyUnavailableReason::kNone:
-					if (_live.Draft().latencyReduction == 0) {
-						latencyStatus = "Turn Latency Reduction on to detect a supported backend";
-					}
-					break;
-				case LatencyUnavailableReason::kUnsupportedAdapter:
-				case LatencyUnavailableReason::kInitializeFailed:
-					break;
-				}
+				latencyStatus = DescribeLatencyFailure(status, _live.Draft().latencyReduction != 0);
 				break;
 			}
 			ui::Text(latencyStatus, { .tone = ui::Tone::kDisabled, .wrap = true });
@@ -305,6 +345,8 @@ namespace cs::features
 			}
 			const ui::Disabled noMarkers{ !latency.markersAvailable };
 			field(&Settings::latencyUseMarkers, { .label = "Use Markers To Optimize" });
+			if (!latency.markersAvailable)
+				ui::Text("Markers need NVIDIA Reflex, which is not running.", { .tone = ui::Tone::kDisabled, .wrap = true });
 		}
 	}
 

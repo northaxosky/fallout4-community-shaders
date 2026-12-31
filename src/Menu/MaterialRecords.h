@@ -20,9 +20,8 @@ namespace cs::ui
 			const auto* selected = a_registry.Get(a_selected);
 			const auto picked = PickFromList(std::string(a_spec.id), selected ? selected->name : "Select a material", static_cast<std::uint64_t>(a_selected), [&] {
 				std::vector<ListRow> rows;
-				for (std::size_t index = 0; index < a_registry.IdCount(); ++index) {
-					// A moved record is listed once, under its new id.
-					if (const auto* record = a_registry.Get(a_registry.IdAt(index)); record && record->id == a_registry.IdAt(index))
+				for (std::size_t index = 0; index < a_registry.Count(); ++index) {
+					if (const auto* record = a_registry.Get(static_cast<materials::RecordId>(a_registry.First() + index)))
 						rows.push_back({ .value = static_cast<std::uint64_t>(record->id), .label = record->name });
 				}
 				return rows;

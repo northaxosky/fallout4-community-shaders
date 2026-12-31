@@ -273,8 +273,8 @@ namespace cs::features::skin
 				row(std::format("{}, {}", name, ShortName(file)), std::format("{}, {}", character.target, TextureOf(file)), material);
 		}
 		const auto& records = _library.Records();
-		for (std::size_t i = 0; i < records.IdCount(); ++i) {
-			if (const auto* record = records.Get(records.IdAt(i)); record && SkinLibrary::IsFile(*record))
+		for (std::size_t i = 0; i < records.Count(); ++i) {
+			if (const auto* record = records.Get(static_cast<RecordId>(records.First() + i)); record && SkinLibrary::IsFile(*record))
 				row(ShortName(record->name), TextureOf(record->name), _library.Shown(record->name));
 		}
 		return rows;

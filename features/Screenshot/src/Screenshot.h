@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -68,6 +69,7 @@ namespace cs::features
 
 		void Load() override;
 		void DrawSettings() override;
+		std::span<const host::FeatureHotkey> GetHotkeys() override;
 
 		// Queues the engine screenshot; the completion carries the id.
 		[[nodiscard]] std::expected<RequestId, CaptureRefusal> RequestCapture(Range a_range = Range::kDisplay, bool a_interface = true);
@@ -105,6 +107,8 @@ namespace cs::features
 		// Before the interface draws: keeps the scene when the capture excludes it.
 		void OnSceneFinal();
 		void OnFrameBoundary();
+		// Whether the queued capture is this feature's to save.
+		[[nodiscard]] bool OwnsQueued();
 		[[nodiscard]] bool Capture();
 		[[nodiscard]] ID3D11Texture2D* SelectSource(bool a_interface, Range a_range, bool& a_hdr);
 		void PollReadbacks();
@@ -118,6 +122,7 @@ namespace cs::features
 		const Settings& _settings = _live.Get();
 		// Render thread only.
 		bool _queuedThisFrame = false;
+		bool _keyPressed = false;
 		std::unique_ptr<buffer::Texture2D> _scene;
 		bool _sceneKept = false;
 		// The capture targets are screen size, so idle ones are freed.

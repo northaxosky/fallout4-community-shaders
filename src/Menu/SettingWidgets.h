@@ -38,7 +38,7 @@ namespace cs::ui
 	Edit EditColor(const std::string& a_id, util::Rgb& a_rgb);
 	// The same for channels from 0 to 1.
 	Edit EditColor(const std::string& a_id, settings::Float3& a_color);
-	// Where the popup's favorites are saved.
+	// Where the popup's favorites and recent colors are saved.
 	settings::Section ColorPaletteSection();
 
 	// The control alone, for custom field bodies; the field supplies the label.

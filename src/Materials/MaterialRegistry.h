@@ -2,7 +2,6 @@
 
 #include "Utils/StringCompare.h"
 
-#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -27,7 +26,6 @@ namespace cs::materials
 		RecordId id;
 		std::string name;
 		Material material;
-		RecordId movedFrom = 0;  // an older id that draws may still hold
 	};
 
 	enum class IngestOutcome : std::uint8_t
@@ -37,15 +35,7 @@ namespace cs::materials
 		kChangedOnDisk  // differs from the kept record
 	};
 
-	// A second id range, used once a_after ids of the main one are taken.
-	struct OverflowIds
-	{
-		RecordId first = 0;
-		RecordId last = 0;
-		std::size_t after = 0;
-	};
-
-	// Named materials under one owner's ids, handed out in order per range.
+	// Named materials under consecutive ids, inside one owner's id range.
 	template <class Material>
 	class MaterialRegistry
 	{
@@ -54,43 +44,28 @@ namespace cs::materials
 
 		struct Published
 		{
-			const Record* record = nullptr;  // null when no id is left
+			const Record* record = nullptr;  // null when the range is full
 			IngestOutcome outcome = IngestOutcome::kPublished;
 		};
 
-		MaterialRegistry(RecordId a_first, RecordId a_last, OverflowIds a_overflow = {}) :
-			_first(a_first), _last(a_last), _overflow(a_overflow), _next(a_first), _nextOverflow(a_overflow.first),
-			_slotCount(static_cast<std::size_t>((std::max)(a_last, a_overflow.last) - a_first) + 1),
-			_slots(std::make_unique<std::atomic<const Record*>[]>(_slotCount)),
-			_order(std::make_unique<RecordId[]>(_slotCount))
+		MaterialRegistry(RecordId a_first, RecordId a_last) :
+			_first(a_first), _capacity(static_cast<std::size_t>(a_last - a_first) + 1),
+			_slots(std::make_unique<std::atomic<const Record*>[]>(_capacity))
 		{}
 
-		// Keeps the first material of a name. a_mayOverflow allows either range.
-		[[nodiscard]] Published Publish(std::string_view a_name, Material a_material, bool a_mayOverflow = false)
+		// Keeps the first material of a name.
+		[[nodiscard]] Published Publish(std::string_view a_name, Material a_material)
 		{
 			const auto key = util::ToLowerAscii(a_name);
 			std::unique_lock lock(_lock);
 			if (const auto found = _byName.find(key); found != _byName.end())
 				return { found->second, found->second->material == a_material ? IngestOutcome::kReused : IngestOutcome::kChangedOnDisk };
-			const bool overflow = a_mayOverflow && _nextOverflow <= _overflow.last && _next - _first >= _overflow.after;
-			if (!overflow && _next > _last)
+			const auto index = Count();
+			if (index >= _capacity)
 				return {};
-			const auto id = static_cast<RecordId>(overflow ? _nextOverflow++ : _next++);
-			const auto* record = Append({ id, key, std::move(a_material) });
-			_count.fetch_add(1, std::memory_order_release);
+			const auto* record = Store({ static_cast<RecordId>(_first + index), key, std::move(a_material) });
+			_count.store(index + 1, std::memory_order_release);
 			return { record };
-		}
-
-		// Gives an overflow record a main id. Null when none is left.
-		[[nodiscard]] const Record* MoveToMain(const Record& a_record)
-		{
-			std::unique_lock lock(_lock);
-			const auto& current = *_byName.at(a_record.name);
-			if (current.id <= _last)
-				return &current;
-			if (_next > _last)
-				return nullptr;
-			return Append({ static_cast<RecordId>(_next++), current.name, current.material, current.id });
 		}
 
 		// Publishes a saved edit under a_id; earlier pointers stay valid.
@@ -98,7 +73,7 @@ namespace cs::materials
 		{
 			std::unique_lock lock(_lock);
 			if (const auto* record = Get(a_id))
-				Store({ record->id, record->name, std::move(a_material), record->movedFrom });
+				Store({ a_id, record->name, std::move(a_material) });
 		}
 
 		[[nodiscard]] const Record* Find(std::string_view a_name) const
@@ -109,50 +84,28 @@ namespace cs::materials
 		}
 
 		// Lock-free; null for 0, another owner's ids and unpublished ids.
-		// A moved id gives the record under its new one.
 		[[nodiscard]] const Record* Get(RecordId a_id) const noexcept
 		{
-			if (a_id < _first || a_id - _first >= _slotCount)
+			if (a_id < _first || a_id - _first >= Count())
 				return nullptr;
 			return _slots[a_id - _first].load(std::memory_order_acquire);
 		}
 
-		// The id published a_index-th, below IdCount().
-		[[nodiscard]] RecordId IdAt(std::size_t a_index) const noexcept { return _order[a_index]; }
-		// A moved record holds two ids.
-		[[nodiscard]] std::size_t IdCount() const noexcept { return _idCount.load(std::memory_order_acquire); }
+		[[nodiscard]] RecordId First() const noexcept { return _first; }
 		[[nodiscard]] std::size_t Count() const noexcept { return _count.load(std::memory_order_acquire); }
 
 	private:
-		const Record* Append(Record a_record)
-		{
-			const auto* record = Store(std::move(a_record));
-			const auto index = IdCount();
-			_order[index] = record->id;
-			_idCount.store(index + 1, std::memory_order_release);
-			return record;
-		}
-
 		const Record* Store(Record a_record)
 		{
 			const auto* record = _owned.emplace_back(std::make_unique<const Record>(std::move(a_record))).get();
 			_byName[record->name] = record;
 			_slots[record->id - _first].store(record, std::memory_order_release);
-			if (record->movedFrom != 0)
-				_slots[record->movedFrom - _first].store(record, std::memory_order_release);
 			return record;
 		}
 
 		const RecordId _first;
-		const RecordId _last;
-		const OverflowIds _overflow;
-		// Wider than an id, so they can pass the last one.
-		std::size_t _next;
-		std::size_t _nextOverflow;
-		const std::size_t _slotCount;
+		const std::size_t _capacity;
 		std::unique_ptr<std::atomic<const Record*>[]> _slots;
-		std::unique_ptr<RecordId[]> _order;
-		std::atomic<std::size_t> _idCount{ 0 };
 		std::atomic<std::size_t> _count{ 0 };
 		mutable std::shared_mutex _lock;
 		std::unordered_map<std::string, const Record*> _byName;

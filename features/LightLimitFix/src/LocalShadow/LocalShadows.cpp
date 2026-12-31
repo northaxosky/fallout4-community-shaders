@@ -9,6 +9,8 @@
 #include <RE/B/BSShaderManager.h>
 #include <RE/N/NiCamera.h>
 
+#include <DirectXTex.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -93,19 +95,17 @@ namespace cs::features::light_limit_fix
 		ReleaseResources();
 	}
 
-	void LocalShadows::Ensure(const LocalShadowConfig& a_config)
+	std::optional<LocalShadows::Layout> LocalShadows::Plan(const LocalShadowConfig& a_config)
 	{
 		auto* manager = engine::GetRenderTargetManager();
 		auto* device = engine::GetDevice();
 		if (!manager || !device)
-			return;
+			return std::nullopt;
 		const auto& properties = manager->GetDepthStencilTargetProperties(
 			RE::BSGraphics::RenderTargetManager::QShadowMapArrayDepthStencil());
 		// Omni lights use slices 0 and 1 of the engine array.
-		if (properties.width == 0 || properties.arraySize < 2) {
-			ReleaseResources();
-			return;
-		}
+		if (properties.width == 0 || properties.arraySize < 2)
+			return std::nullopt;
 
 		const std::uint32_t engineSize = properties.width;
 		const std::uint32_t cacheSize = std::clamp(a_config.resolution, std::min(kMinCacheSize, engineSize), engineSize);
@@ -114,13 +114,26 @@ namespace cs::features::light_limit_fix
 		if (properties.use16BitsDepth && SUCCEEDED(device->CheckFormatSupport(DXGI_FORMAT_R16_UNORM, &support)) &&
 			(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW))
 			format = DXGI_FORMAT_R16_UNORM;
-		const Layout wanted{
-			std::clamp(a_config.slots, kMinLocalShadowSlots, kMaxLocalShadowSlots), cacheSize, engineSize, format
-		};
+		return Layout{ std::clamp(a_config.slots, kMinLocalShadowSlots, kMaxLocalShadowSlots), cacheSize, engineSize, format };
+	}
+
+	std::uint64_t LocalShadows::CacheBytes(const LocalShadowConfig& a_config)
+	{
+		const auto layout = Plan(a_config);
+		return layout ? std::uint64_t{ layout->slots } * layout->cacheSize * layout->cacheSize * DirectX::BitsPerPixel(layout->format) / 8 : 0;
+	}
+
+	void LocalShadows::Ensure(const LocalShadowConfig& a_config)
+	{
+		const auto planned = Plan(a_config);
+		if (!planned)
+			return ReleaseResources();
+		const auto& wanted = *planned;
 		if (wanted == _requested)
 			return;
 		ReleaseResources();
 		_requested = wanted;
+		const auto [_, cacheSize, engineSize, format] = wanted;
 
 		D3D11_TEXTURE2D_DESC desc{};
 		desc.Width = cacheSize;

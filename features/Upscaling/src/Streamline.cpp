@@ -618,6 +618,7 @@ namespace cs::features
 		}
 		if (_reflexFeatureRequested) {
 			checkFeatureAvailability(sl::kFeatureReflex, "Reflex", featureReflex);
+			_reflexSupport = slIsFeatureSupported(sl::kFeatureReflex, adapterInfo);
 			checkFeatureAvailability(sl::kFeaturePCL, "PCL", featurePCL);
 		}
 		if (_dlssGFeatureRequested) {

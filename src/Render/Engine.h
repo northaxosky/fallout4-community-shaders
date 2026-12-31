@@ -70,6 +70,33 @@ namespace cs::engine
 	// Exponent the light shaders decode light colors with.
 	inline constexpr float kLightGamma = 2.2f;
 
+	// World-space directional ambient: channel c is pow(max(0, dot(rows[c], float4(N, 1))), 2.2).
+	[[nodiscard]] inline bool TryGetDirectionalAmbientRows(DirectX::XMFLOAT4 (&a_rows)[3]) noexcept
+	{
+		const auto* state = RE::BSShaderManager::State::GetSingleton();
+		if (!state)
+			return false;
+		const auto* transform = &state->GetDirectionalAmbientTransform();
+		// BSDFLightShader::SetupGeometry scales rotation by scale, appends (translate, 1), and evaluates (N, 1) * M.
+		const auto& rotate = transform->rotate.entry;
+		const float scale = transform->scale;
+		const float translate[3]{ transform->translate.x, transform->translate.y, transform->translate.z };
+		const auto column = [&](const RE::NiPoint4& a_row, std::size_t a_channel) {
+			return (a_channel == 0 ? a_row.x : a_channel == 1 ? a_row.y :
+																a_row.z) *
+			       scale;
+		};
+		for (std::size_t channel = 0; channel < 3; ++channel) {
+			a_rows[channel] = {
+				column(rotate[0], channel),
+				column(rotate[1], channel),
+				column(rotate[2], channel),
+				translate[channel]
+			};
+		}
+		return std::isfinite(scale);
+	}
+
 	// Adds linear light from above to the ambient Sky::UpdateColors just wrote.
 	inline void AddOverheadAmbient(const DirectX::XMFLOAT3& a_light) noexcept
 	{

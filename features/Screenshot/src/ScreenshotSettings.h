@@ -53,7 +53,7 @@ namespace cs::features::screenshot_settings
 			settings::Field{ "HdrPngBitDepth", "HDR PNG bit depth", &Settings::hdrPngBitDepth, settings::Range{ kHdrPngBitDepthMin, kHdrPngBitDepthMax } }.Help("Higher keeps smoother colors but makes bigger files."),
 			settings::Field{ "FixDiscordHdr", "Fix Discord HDR screenshots", &Settings::fixDiscordHdr }.Help("Stops Discord from showing HDR screenshots washed out."),
 			settings::Field{ "CopyToClipboard", "Copy saved file to clipboard", &Settings::copyToClipboard }.Help("Paste it straight into a chat or a folder."),
-			settings::Field{ "DisableVanillaScreenshot", "Disable vanilla screenshot", &Settings::disableVanillaScreenshot }.Help("Print Screen then saves one file, without the game's own copy.") }
+			settings::Field{ "DisableVanillaScreenshot", "Disable vanilla screenshot", &Settings::disableVanillaScreenshot }.Help("The game then saves no copy of its own.") }
 	};
 
 	struct AspectRatio

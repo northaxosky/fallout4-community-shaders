@@ -10,6 +10,7 @@
 #include "Render/FrameDispatcher.h"
 #include "Render/ShaderInjection.h"
 #include "Render/ShaderReload.h"
+#include "Render/TemporalPipeline.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/LiveSettings.h"
 #include "Settings/SettingsRegistry.h"
@@ -19,6 +20,8 @@
 #include "Utils/PathUtf8.h"
 #include "Utils/ShaderCache/CacheStorage.h"
 #include "Utils/StringCompare.h"
+
+#include <DirectXTex.h>
 
 #include <algorithm>
 #include <array>
@@ -224,6 +227,21 @@ namespace cs
 				telemetry::pump::RequestDump();
 		}
 
+		std::string DescribeSwapChain()
+		{
+			const auto* renderer = RE::BSGraphics::GetRendererData();
+			auto* chain = renderer ? reinterpret_cast<IDXGISwapChain*>(renderer->renderWindow[0].swapChain) : nullptr;
+			DXGI_SWAP_CHAIN_DESC desc{};
+			if (!chain || FAILED(chain->GetDesc(&desc)))
+				return "Unknown";
+			// Our own chain shows the game an SDR, non-flip description.
+			const auto& pipeline = render::TemporalPipeline::Get();
+			const bool flip = pipeline.IsFrameGenerationProxyActive() || desc.SwapEffect >= DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+			return std::format("{} x {}, {}, {} {}", desc.BufferDesc.Width, desc.BufferDesc.Height,
+				pipeline.IsHdrContainerActive() ? "HDR" : std::format("{}-bit", DirectX::BitsPerColor(desc.BufferDesc.Format)),
+				pipeline.IsFrameGenerationPresenterActive() ? "D3D12" : "D3D11", flip ? "flip" : "blit");
+		}
+
 		void DrawDiagnostics()
 		{
 			const ui::Section section{ "section-diagnostics", { .title = "Diagnostics" } };
@@ -237,6 +255,10 @@ namespace cs
 				static_cast<void>(render::frame_annotations::SetRequested(requested));
 			ui::DrawTextField({ "diagnostic-version", { .label = "Plugin version" } }, Plugin::VERSION.string("."));
 			ui::DrawTextField({ "diagnostic-build", { .label = "Build" } }, CS_BUILD_DESCRIBE);
+			// Each read opens the executable's version resource.
+			static const auto gameVersion = REX::FModule::GetExecutingModule().GetFileVersion().string(".");
+			ui::DrawTextField({ "diagnostic-game", { .label = "Game version" } }, gameVersion);
+			ui::DrawTextField({ "diagnostic-swap-chain", { .label = "Swap chain" } }, DescribeSwapChain());
 			ui::DrawTextField({ "diagnostic-adapter", { .label = "GPU adapter" } }, util::AdapterDescription(engine::GetDevice()));
 		}
 	}

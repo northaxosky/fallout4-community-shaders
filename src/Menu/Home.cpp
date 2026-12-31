@@ -2,6 +2,7 @@
 
 #include "Compat/Compat.h"
 #include "Feature.h"
+#include "Host/HostClient.h"
 #include "Host/ShaderCompileOverlay.h"
 #include "Integrity.h"
 #include "Menu/SettingWidgets.h"
@@ -94,20 +95,20 @@ namespace cs
 		struct FeatureStatus
 		{
 			const char* text;
-			ui::Tone tone;
+			std::uint32_t ui::ThemeTokens::* color;
 		};
 
 		FeatureStatus StatusOf(FeatureRuntimeState a_state)
 		{
 			switch (a_state) {
 			case FeatureRuntimeState::kActive:
-				return { "Loaded", ui::Tone::kSuccess };
+				return { "Loaded", &ui::ThemeTokens::success };
 			case FeatureRuntimeState::kDegraded:
-				return { "Unavailable", ui::Tone::kWarning };
+				return { "Unavailable", &ui::ThemeTokens::warning };
 			case FeatureRuntimeState::kFailed:
-				return { "Failed", ui::Tone::kError };
+				return { "Failed", &ui::ThemeTokens::error };
 			default:
-				return { "Not loaded", ui::Tone::kInfo };
+				return { "Not loaded", &ui::ThemeTokens::info };
 			}
 		}
 
@@ -121,11 +122,25 @@ namespace cs
 					continue;
 				const auto& state = feature->GetState();
 				const auto status = StatusOf(state.runtimeState);
-				ui::DrawActionField({ std::format("feature-status-{}", feature->GetName()), { .label = feature->GetDisplayName() } }, [&] {
-					ui::Text(status.text, { .tone = status.tone });
-					if (!state.detail.empty())
-						ui::Text(state.detail, { .wrap = true });
+				const std::string name(feature->GetDisplayName());
+				const ui::Field field{ std::format("feature-status-{}", feature->GetName()), { .fullSpan = true } };
+				if (!field)
+					continue;
+				// A field's own label takes no clicks, so the row draws the name.
+				const auto row = ui::Canvas("row", { .heightUnits = 1.6f, .focusable = true });
+				if (row.pressed)
+					host::HostClient::Get().SelectPage(*feature);
+				ui::Draw([&](ui::Shapes& a_shapes) {
+					const auto theme = ui::Theme();
+					const auto metrics = ui::Metrics();
+					const float top = row.At(0.0f, 0.5f).y - metrics.fontSize * 0.5f;
+					if (row.hovered || row.focused)
+						a_shapes.RectFilled(row.min, row.max, ui::Fade(theme.accent, 0.12f), metrics.frameRounding);
+					a_shapes.Text({ row.min.x, top }, theme.text, name);
+					a_shapes.Text({ row.At(0.6f, 0.0f).x, top }, theme.*status.color, status.text);
 				});
+				if (!state.detail.empty())
+					ui::Text(state.detail, { .tone = ui::Tone::kMuted, .wrap = true });
 			}
 		}
 	}
@@ -164,6 +179,7 @@ namespace cs
 		DrawRestarts();
 		DrawFailedShaders();
 		DrawShaderFiles();
+		DrawEnabledPresets();
 		DrawWhatsNew();
 		DrawCompatibility();
 		DrawFeatureOverview();

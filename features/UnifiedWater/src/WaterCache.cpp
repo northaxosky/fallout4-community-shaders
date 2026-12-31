@@ -294,13 +294,14 @@ namespace cs::features::unified_water
 			L->warn("Could not persist load-order hash; caches will regenerate next launch");
 	}
 
-	void WaterCache::ScheduleRegeneration()
+	bool WaterCache::ScheduleRegeneration()
 	{
 		// FO4: cell reads are startup-only, so a rebuild waits for the next launch.
 		std::error_code ec;
 		std::filesystem::remove(HashPath(), ec);
 		if (ec)
 			L->warn("Could not schedule cache regeneration: {}", ec.message());
+		return !ec;
 	}
 
 	void WaterCache::RegenerateCaches()

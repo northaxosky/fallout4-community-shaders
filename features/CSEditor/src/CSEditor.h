@@ -52,10 +52,13 @@ namespace cs::features
 			bool records = false;
 
 			bool operator==(const Page&) const = default;
+			// Names the page in the settings file.
+			std::string Key() const;
 		};
 		Page PickPage();
+		void DrawTimeAndWeather();
 
-		settings::LiveSettings<cs_editor::kSchema> _live{ { .finalize = [](const cs_editor::Settings&) { ApplyTransitions(); }, .notComparable = { "showWeatherWindow" } } };
+		settings::LiveSettings<cs_editor::kSchema> _live{ { .finalize = [](const cs_editor::Settings&) { ApplyTransitions(); }, .notComparable = { "showWeatherWindow", "editorSize" } } };
 		cs_editor::WeatherLock _weatherLock;
 		cs_editor::TimePause _timePause;
 		cs_editor::EditorWindow _window{ _weatherLock, _timePause };
@@ -64,5 +67,6 @@ namespace cs::features
 		cs_editor::RecordEditor _records;
 		cs_editor::SceneOverrideEditor _overrides;
 		Page _page;
+		bool _pageRestored = false;
 	};
 }

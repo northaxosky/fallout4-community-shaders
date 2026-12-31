@@ -3,6 +3,7 @@
 #include "Render/SharedDataLayout.h"
 
 #include "Log.h"
+#include "Menu/Menu.h"
 #include "Menu/SettingWidgets.h"
 #include "RE/B/BSModelDB.h"
 #include "RE/N/NiCloningProcess.h"
@@ -449,8 +450,20 @@ namespace cs::features
 
 	void UnifiedWater::DrawSettings()
 	{
-		if (ui::DrawButtonField({ "unified-water-caches", { .label = "Water Caches", .help = "Rebuilds them at the next launch." } }, "Regenerate"))
-			_cache.ScheduleRegeneration();
+		ui::DrawActionField({ "unified-water-caches", { .label = "Water Caches", .help = "Rebuilds them at the next launch." } }, [&] {
+			const ui::Layout row{ "regenerate", { ui::Fit(), ui::Fill() } };
+			if (!row)
+				return;
+			row.Next();
+			if (ui::Button({ .label = "Regenerate", .enabled = !_regenerationScheduled })) {
+				_regenerationScheduled = _cache.ScheduleRegeneration();
+				if (!_regenerationScheduled)
+					Menu::ShowToast("Could not schedule the rebuild. See FO4CommunityShaders.log.", 4.0f, dmui::Severity::kError, std::string(GetDisplayName()));
+			}
+			row.Next();
+			if (_regenerationScheduled)
+				ui::Text("Scheduled for the next launch.", { .tone = ui::Tone::kDisabled, .wrap = true });
+		});
 		ui::Text("Activation changes require a restart.", { .wrap = true });
 	}
 

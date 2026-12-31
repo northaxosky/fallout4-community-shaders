@@ -208,36 +208,49 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
+		const auto& draft = field.Values();
 		if (const ui::Section section{ "wetness-general", { .title = "Wetness Effects" } }; section) {
 			field(&Settings::EnableWetnessEffects);
+			const ui::Disabled dry{ !draft.EnableWetnessEffects };
 			field(&Settings::MaxRainWetness, { .format = "%.2f" });
 			field(&Settings::MaxPuddleWetness, { .format = "%.2f" });
 			field(&Settings::MaxShoreWetness, { .format = "%.2f" });
 		}
 		if (const ui::Section section{ "wetness-raindrops", { .title = "Raindrop Effects" } }; section) {
+			const ui::Disabled dry{ !draft.EnableWetnessEffects };
 			field(&Settings::EnableRaindropFx);
-			field(&Settings::EnableSplashes);
-			field(&Settings::EnableRipples);
+			{
+				const ui::Disabled noRaindrops{ !draft.EnableRaindropFx };
+				field(&Settings::EnableSplashes);
+				field(&Settings::EnableRipples);
+				field(&Settings::RaindropFxRange, { .format = ui::DistanceFormat(draft.RaindropFxRange).c_str() });
+				const ui::Disabled noImpacts{ !draft.EnableSplashes && !draft.EnableRipples };
+				field(&Settings::RaindropGridSize, { .format = ui::DistanceFormat(draft.RaindropGridSize, "%.1f").c_str() });
+				field(&Settings::RaindropInterval, { .format = "%.1f sec" });
+				field(&Settings::RaindropChance, { .format = "%.2f" });
+			}
 			field(&Settings::EnableVanillaRipples);
-			field(&Settings::RaindropFxRange, { .format = "%.0f units" });
-			field(&Settings::RaindropGridSize, { .format = "%.1f units" });
-			field(&Settings::RaindropInterval, { .format = "%.1f sec" });
-			field(&Settings::RaindropChance, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "wetness-splashes", { .title = "Splashes" } }; section) {
+		if (const ui::Section section{ "wetness-splashes", { .title = "Splashes", .collapsible = true, .collapsed = true } }; section) {
+			const ui::Disabled noSplashes{ !draft.EnableWetnessEffects || !draft.EnableRaindropFx || !draft.EnableSplashes };
 			field(&Settings::SplashesStrength, { .format = "%.2f" });
 			field(&Settings::SplashesMinRadius, { .format = "%.2f" });
 			field(&Settings::SplashesMaxRadius, { .format = "%.2f" });
 			field(&Settings::SplashesLifetime, { .format = "%.1f" });
 		}
-		if (const ui::Section section{ "wetness-ripples", { .title = "Ripples" } }; section) {
+		if (const ui::Section section{ "wetness-ripples", { .title = "Ripples", .collapsible = true, .collapsed = true } }; section) {
+			const ui::Disabled noRipples{ !draft.EnableWetnessEffects || !draft.EnableRaindropFx || !draft.EnableRipples };
 			field(&Settings::RippleStrength, { .format = "%.2f" });
 			field(&Settings::RippleRadius, { .format = "%.2f" });
 			field(&Settings::RippleBreadth, { .format = "%.2f" });
-			field(&Settings::RippleLifetime, { .format = "%.2f sec" });
+			// WriteSharedData caps the lifetime at the interval.
+			edit.Apply(ui::EditSetting(ui::SpecFor(wetness_effects::kSchema.Find(&Settings::RippleLifetime), { .format = "%.2f sec" }),
+				field.Values().RippleLifetime, _live.DefaultSettings().RippleLifetime, settings::Range{ 0.0f, draft.RaindropInterval }));
 		}
-		if (const ui::Section section{ "wetness-rain-flow", { .title = "Surface Rain Flow" } }; section) {
+		if (const ui::Section section{ "wetness-rain-flow", { .title = "Surface Rain Flow", .collapsible = true, .collapsed = true } }; section) {
+			const ui::Disabled noRaindrops{ !draft.EnableWetnessEffects || !draft.EnableRaindropFx };
 			field(&Settings::EnableWallRain);
+			const ui::Disabled noFlow{ !draft.EnableWallRain };
 			field(&Settings::WallRainDensity, { .format = "%.2f" });
 			field(&Settings::WallRainDropSize, { .format = "%.2f" });
 			field(&Settings::WallRainTrailLength, { .format = "%.2f" });
@@ -247,10 +260,11 @@ namespace cs::features
 			field(&Settings::WallRainWetness, { .format = "%.2f" });
 			field(&Settings::WallRainDarkening, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "wetness-advanced", { .title = "Advanced" } }; section) {
+		if (const ui::Section section{ "wetness-advanced", { .title = "Advanced", .collapsible = true, .collapsed = true } }; section) {
+			const ui::Disabled dry{ !draft.EnableWetnessEffects };
 			field(&Settings::MinRainWetness, { .format = "%.2f" });
 			field(&Settings::SkinWetness, { .format = "%.2f" });
-			field(&Settings::ShoreRange);
+			field(&Settings::ShoreRange, { .format = ui::DistanceFormat(static_cast<float>(draft.ShoreRange), "%u").c_str() });
 			field(&Settings::PuddleRadius, { .format = "%.2f" });
 			field(&Settings::PuddleMaxAngle, { .format = "%.2f" });
 			field(&Settings::PuddleMinWetness, { .format = "%.2f" });

@@ -36,15 +36,18 @@ namespace cs::features::cs_editor
 		{
 			kClosed,
 			kEditing,
-			// The game has the input; the window stays visible.
-			kFlying
+			// The game has the input in both; the window stays visible.
+			kFlying,
+			kWalking
 		};
 
 		// In a loaded game with a living player. Main thread only.
 		static bool CanBeOpen();
+		static void DrawHistory();
 		void Open() noexcept { _state.store(State::kEditing); }
 		void Toggle();
 		void Fly();
+		void Walk();
 		void Update();
 
 		WeatherLock& _weatherLock;

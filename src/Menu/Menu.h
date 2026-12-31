@@ -108,6 +108,7 @@ namespace cs
 		void DrawPresetChoice();
 		void DrawPresetDetails();
 		void DrawPresetExport();
+		static void DrawEnabledPresets();
 		static void DrawPresetPictureChoices(PresetExport& a_form);
 		static void RunPresetChange(std::string a_done, std::function<bool(PresetManager&, std::string&)> a_run);
 		static void EnablePreset(const std::string& a_identity);

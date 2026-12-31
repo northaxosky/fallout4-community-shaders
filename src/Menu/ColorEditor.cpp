@@ -21,10 +21,13 @@ namespace cs::ui
 		struct PaletteSettings
 		{
 			settings::StringList favorites;
+			settings::StringList recents;
 		};
 
 		constexpr settings::Schema kPaletteSchema{
-			std::tuple{ settings::StringListField{ "favorites", "Favorite colors in every color popup, as #RRGGBB; the first 16 show.", &PaletteSettings::favorites } }
+			std::tuple{
+				settings::StringListField{ "favorites", "Favorite colors in every color popup, as #RRGGBB; the first 16 show.", &PaletteSettings::favorites },
+				settings::StringListField{ "recents", "Recent colors in every color popup, newest first.", &PaletteSettings::recents } }
 		};
 
 		// UI thread only.
@@ -53,13 +56,12 @@ namespace cs::ui
 				recents.insert(recents.begin(), a_color);
 				if (recents.size() > kPaletteSize)
 					recents.pop_back();
+				Save();
 			}
 
 			void Save() const
 			{
-				PaletteSettings values;
-				for (const auto& color : favorites)
-					values.favorites.push_back(util::FormatHexColor(color));
+				const PaletteSettings values{ Format(favorites), Format(recents) };
 				const std::array path{ std::string_view("menu"), kPaletteKey };
 				if (const auto saved = feature_config::UpdateOwnedSettings(path, settings::SerializeFull(kPaletteSchema, values)); !saved)
 					cs::Menu::ShowToast(saved.error, 6.0f, dmui::Severity::kError);
@@ -72,10 +74,27 @@ namespace cs::ui
 				const auto* menu = root["menu"].as_table();
 				if (!menu)
 					return;
-				for (const auto& text : settings::ParseCoreSection(kPaletteSchema, *menu, kPaletteKey).favorites) {
-					if (const auto color = util::ParseHexColor(text); color && favorites.size() < kPaletteSize)
-						favorites.push_back(*color);
+				const auto saved = settings::ParseCoreSection(kPaletteSchema, *menu, kPaletteKey);
+				favorites = Parse(saved.favorites);
+				recents = Parse(saved.recents);
+			}
+
+			static settings::StringList Format(const std::vector<util::Rgb>& a_colors)
+			{
+				settings::StringList texts;
+				for (const auto& color : a_colors)
+					texts.push_back(util::FormatHexColor(color));
+				return texts;
+			}
+
+			static std::vector<util::Rgb> Parse(const settings::StringList& a_texts)
+			{
+				std::vector<util::Rgb> colors;
+				for (const auto& text : a_texts) {
+					if (const auto color = util::ParseHexColor(text); color && colors.size() < kPaletteSize)
+						colors.push_back(*color);
 				}
+				return colors;
 			}
 		};
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Menu/UI.h"
+#include "Utils/Units.h"
 
 #include <format>
 #include <functional>
@@ -27,6 +28,13 @@ namespace cs::ui
 		// Sliders show the stored value times this, for units like percent.
 		float scale = 1.0f;
 	};
+
+	// A slider format that adds meters to a length in game units.
+	[[nodiscard]] inline std::string DistanceFormat(float a_units, std::string_view a_number = "%.0f")
+	{
+		const float meters = a_units * util::kUnitsToMeters;
+		return std::format("{} units ({:.{}f} m)", a_number, meters, meters < 10.0f ? 2 : 0);
+	}
 
 	// Identity and presentation of one field row.
 	struct FieldSpec

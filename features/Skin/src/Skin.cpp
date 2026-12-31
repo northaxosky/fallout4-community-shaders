@@ -260,45 +260,45 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 		if (const ui::Section section{ "skin-surface", { .title = "Surface" } }; section) {
-			field(&Settings::Roughness, { .format = "%.2f" });
-			field(&Settings::SecondaryRoughness, { .format = "%.2f" });
-			field(&Settings::SpecularTextureMultiplier, { .format = "%.2f" });
-			field(&Settings::SecondarySpecularStrength, { .format = "%.2f" });
+			field(&Settings::Roughness, { .format = "%.3f" });
+			field(&Settings::SecondaryRoughness, { .format = "%.3f" });
+			field(&Settings::SpecularTextureMultiplier, { .format = "%.3f" });
+			field(&Settings::SecondarySpecularStrength, { .format = "%.3f" });
 			field(&Settings::Reflectance, { .format = "%.4f" });
-			field(&Settings::ExtraEdgeRoughness, { .format = "%.2f" });
-			field(&Settings::BaseColorMultiplier, { .format = "%.2f" });
-			field(&Settings::PhysicalMainRoughnessMultiplier, { .format = "%.2f" });
-			field(&Settings::PhysicalSecondRoughnessMultiplier, { .format = "%.2f" });
-			field(&Settings::PhysicalSpecularStrength, { .format = "%.2f" });
+			field(&Settings::ExtraEdgeRoughness, { .format = "%.3f" });
+			field(&Settings::BaseColorMultiplier, { .format = "%.3f" });
+			field(&Settings::PhysicalMainRoughnessMultiplier, { .format = "%.3f" });
+			field(&Settings::PhysicalSecondRoughnessMultiplier, { .format = "%.3f" });
+			field(&Settings::PhysicalSpecularStrength, { .format = "%.3f" });
 		}
 		if (const ui::Section section{ "skin-fuzz", { .title = "Fuzz" } }; section) {
-			field(&Settings::Fuzz, { .format = "%.2f" });
-			field(&Settings::FuzzRoughness, { .format = "%.2f" });
+			field(&Settings::Fuzz, { .format = "%.3f" });
+			field(&Settings::FuzzRoughness, { .format = "%.3f" });
 			field(&Settings::FuzzF0, { .format = "%.3f" });
 		}
 		if (const ui::Section section{ "skin-detail", { .title = "Detail" } }; section) {
 			field(&Settings::DetailEnabled);
-			field(&Settings::DetailStrength, { .format = "%.2f" });
+			field(&Settings::DetailStrength, { .format = "%.3f" });
 			field(&Settings::DetailTiling, { .format = "%.1f" });
-			field(&Settings::BodyTilingMultiplier, { .format = "%.1f" });
+			field(&Settings::BodyTilingMultiplier, { .format = "%.3f" });
 		}
 		if (const ui::Section section{ "skin-response", { .title = "Scattering and Wetness" } }; section) {
-			field(&Settings::SSSAmount, { .format = "%.2f" });
+			field(&Settings::SSSAmount, { .format = "%.3f" });
 			field(&Settings::TransmissionEnabled);
-			field(&Settings::Transmission, { .format = "%.2f" });
-			field(&Settings::TransmissionDepth, { .format = "%.2f" });
-			field(&Settings::WetResponse, { .format = "%.2f" });
-			field(&Settings::ExtraSkinWetness, { .format = "%.2f" });
+			field(&Settings::Transmission, { .format = "%.3f" });
+			field(&Settings::TransmissionDepth, { .format = "%.3f" });
+			field(&Settings::WetResponse, { .format = "%.3f" });
+			field(&Settings::ExtraSkinWetness, { .format = "%.3f" });
 			field(&Settings::WetFadeTime, { .format = "%.1f s" });
-			field(&Settings::StartSweat, { .format = "%.2f" });
-			field(&Settings::FullSweat, { .format = "%.2f" });
+			field(&Settings::StartSweat, { .format = "%.3f" });
+			field(&Settings::FullSweat, { .format = "%.3f" });
 			// One schema array edited as four sliders.
 			const Settings defaults = _live.DefaultSettings();
 			const auto wetParam = [&](std::size_t a_index, const ui::FieldSpec& a_spec, float a_maximum) {
 				edit.Apply(ui::EditSetting(a_spec, field.Values().WetParams[a_index], defaults.WetParams[a_index], settings::Range{ 0.0f, a_maximum }));
 			};
 			wetParam(0, { "WetNoiseScale", { .label = "Wetness Perlin Noise Scale", .help = "Droplets per texture width; higher makes them smaller.", .format = "%.1f" } }, 1024.0f);
-			wetParam(1, { "WetNoiseLacunarity", { .label = "Wetness Perlin Noise Lacunarity", .help = "Scale of each finer noise layer against the one before.", .format = "%.2f" } }, 2.0f);
+			wetParam(1, { "WetNoiseLacunarity", { .label = "Wetness Perlin Noise Lacunarity", .help = "Scale of each finer noise layer against the one before.", .format = "%.3f" } }, 2.0f);
 			wetParam(2, { "WetNoisePersistence", { .label = "Wetness Perlin Noise Persistence", .help = "Strength of each noise layer against the one before.", .format = "%.2f" } }, 20.0f);
 			wetParam(3, { "WetNormalScale", { .label = "Wetness Normal Scale", .help = "How far droplets stand out from the skin.", .format = "%.2f" } }, 20.0f);
 		}

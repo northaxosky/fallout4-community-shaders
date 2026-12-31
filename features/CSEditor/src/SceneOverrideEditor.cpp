@@ -146,23 +146,57 @@ namespace cs::features::cs_editor
 		if (!ui::PickChoice<Entry>({ "cs-editor-overrides-copy", { .label = "Copy from", .help = "Adds the overrides of another scene to this one." } }, from, options))
 			return;
 
-		std::vector<std::pair<Feature*, toml::table>> copies;
-		std::vector<Feature*> features;
+		Entries copies;
 		for (auto* feature : live) {
-			if (auto merged = feature->GetLiveSettings()->overrides.Merge(from.layer, from.key, _layer, a_key)) {
-				copies.emplace_back(feature, std::move(*merged));
-				features.push_back(feature);
-			}
+			if (auto merged = feature->GetLiveSettings()->overrides.Merge(from.layer, from.key, _layer, a_key))
+				copies.emplace_back(feature, std::move(merged));
 		}
-		if (copies.empty()) {
+		if (copies.empty())
 			ui::EditSession::Report({ false, "This scene cannot take any of those overrides." });
-			return;
+		else
+			SaveEntries(a_key, copies);
+	}
+
+	void SceneOverrideEditor::DrawClear(const std::string& a_key)
+	{
+		Entries own;
+		for (auto* feature : FeatureManager::Get().GetAll()) {
+			if (const auto* live = feature->GetLiveSettings(); live && live->overrides.IsOwn(_layer, a_key))
+				own.emplace_back(feature, std::nullopt);
 		}
-		FeatureManager::Get().RecordChange("Scene overrides", std::move(features), [&] {
-			for (const auto& [feature, entry] : copies) {
+		ui::DrawActionField({ "cs-editor-overrides-clear", { .label = "Clear scene", .help = "Removes your overrides here from every feature. Preset overrides stay." } }, [&] {
+			if (ui::Button({ .label = "Clear All", .enabled = !own.empty() }))
+				_clearing = a_key;
+			if (_clearing != a_key)
+				return;
+			// A host dialog needs the open menu; the editor window has none.
+			bool open = true, confirmed = false;
+			if (const ui::Popup popup{ "confirm", open }; popup) {
+				if (const ui::Layout width{ "width", { ui::Units(18.0f) } }; width) {
+					width.Next();
+					ui::Text(std::format("Remove your overrides of {} from {} feature{}?", scene::DescribeEntry(_layer, a_key), own.size(), own.size() == 1 ? "" : "s"), { .wrap = true });
+				}
+				if (const ui::Layout row{ "buttons", { ui::Fit(), ui::Fit() } }; row) {
+					row.Next();
+					confirmed = ui::Button({ .label = "Clear", .style = ui::ButtonStyle::kPrimary });
+					row.Next();
+					open &= !ui::Button({ .label = "Cancel" });
+				}
+			}
+			if (confirmed)
+				SaveEntries(a_key, own);
+			if (confirmed || !open)
+				_clearing.clear();
+		});
+	}
+
+	void SceneOverrideEditor::SaveEntries(const std::string& a_key, const Entries& a_entries) const
+	{
+		FeatureManager::Get().RecordChange("Scene overrides", a_entries | std::views::keys | std::ranges::to<std::vector>(), [&] {
+			for (const auto& [feature, entry] : a_entries) {
 				auto& overrides = feature->GetLiveSettings()->overrides;
 				feature_config::WriteResult saved;
-				saved.success = overrides.Set(_layer, a_key, &entry, saved.error);
+				saved.success = overrides.Set(_layer, a_key, entry ? &*entry : nullptr, saved.error);
 				ui::EditSession::Report(saved ? overrides.Save(_layer) : saved);
 			}
 		});
@@ -177,6 +211,7 @@ namespace cs::features::cs_editor
 		if (key.empty())
 			return;
 		DrawCopy(key);
+		DrawClear(key);
 		const bool periodic = _layer != scene::Layer::kInterior && !_period.empty();
 
 		for (auto* feature : FeatureManager::Get().GetAll()) {

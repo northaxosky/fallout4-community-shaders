@@ -555,9 +555,14 @@ namespace cs::features
 				}
 			}
 
-			field(&Settings::frameGenerationAllowInMenus, { .label = "Allow in menus" });
-			field(&Settings::frameGenerationInterpolateUi, { .label = "Interpolate UI" });
-			field(&Settings::frameLimitMode, { .label = "Match refresh rate" });
+			{
+				// Off waits for a restart, so a running method still reads these.
+				const ui::Disabled off{ _live.Draft().frameGenerationMethod == static_cast<std::uint32_t>(Method::kOff) &&
+										!status.effective.frameGenerationEnabled };
+				field(&Settings::frameGenerationAllowInMenus, { .label = "Allow in menus" });
+				field(&Settings::frameGenerationInterpolateUi, { .label = "Interpolate UI" });
+				field(&Settings::frameLimitMode, { .label = "Match refresh rate" });
+			}
 
 			if (status.pending.required) {
 				ui::Text(status.pending.reason, { .wrap = true });

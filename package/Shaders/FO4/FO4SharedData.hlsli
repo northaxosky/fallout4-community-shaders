@@ -46,7 +46,6 @@ namespace FO4SharedData
 		float GrassSwayScale;
 		float GrassStormTime;
 		float GrassStormTimePrevious;
-		float4 SunGlareDirection;
 	};
 #if defined(FO4CS_SUBSTRATE) && (defined(TERRAIN_SHADOWS_FULLSCREEN_DEBUG) || defined(WATER_EFFECTS_FULLSCREEN_DEBUG) || defined(SKYLIGHTING_FULLSCREEN_DEBUG))
 	Texture2D<float4> DebugTexture : register(t61);

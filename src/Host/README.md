@@ -21,9 +21,9 @@ one. It then registers all categories before any page that references their stab
   `Feature::GetWindow()` (`FeatureWindow.h`): the Performance Overlay and the CS Editor window;
 - frame and page-activity observers;
 - actions, which the menu's search lists: Clear Shader Cache (the title bar button), each
-  `Feature::GetHotkeys()` entry such as the Weather Window toggle, the custom shaders toggle, the
+  `Feature::GetHotkeys()` entry such as the Weather Window toggle and Take Screenshot, the custom shaders toggle, the
   RenderDoc captures and the log dump;
-- Undo and Redo, enabled while the menu or the CS Editor window is open. Their keys act only on a
+- Undo and Redo (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z), enabled while the menu or the CS Editor window is open. Their keys act only on a
   Community Shaders page, and a text field keeps Ctrl+Z for itself;
 - the block previous and block next shader actions, enabled only while Advanced > Shader Blocking is
   on.
@@ -47,7 +47,7 @@ Only categories referenced by pages are registered. The client explicitly reques
 and Lighting requests `sun-horizon` without changing its label or ID. Other categories retain
 host-inferred defaults, including the gear icon for General.
 
-Folder actions pass the absolute UTF-8 path of the configuration, log or cache identity file to
+Folder actions pass the absolute UTF-8 path of the configuration, log, preset or cache identity file to
 `Client::OpenExternal` with `DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT`. The host resolves that
 existing file's physical backing location through MO2/USVFS before opening its containing folder;
 Community Shaders neither resolves the backing path nor launches Explorer itself. Configuration

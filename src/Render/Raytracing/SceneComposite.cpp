@@ -131,8 +131,9 @@ namespace cs::render::raytracing
 		PackFog(state->fogState, constants);
 
 		// The composite's glare is view space; world space gives the same dot product.
-		if (const auto glare = cs::engine::GetSunGlare(); glare.intensity > 0.0f) {
-			constants.sunDirection = { glare.direction.x, glare.direction.y, glare.direction.z, glare.intensity };
+		float sunX = 0.0f, sunY = 0.0f, sunZ = 0.0f;
+		if (const auto glare = cs::engine::GetSunGlare(); glare.intensity > 0.0f && cs::engine::TryGetSunDirectionWS(sunX, sunY, sunZ)) {
+			constants.sunDirection = { -sunX, -sunY, -sunZ, glare.intensity };
 			constants.sunColor = { glare.color.x, glare.color.y, glare.color.z, kSunGlarePower };
 		} else {
 			constants.sunColor.w = kSunGlarePower;

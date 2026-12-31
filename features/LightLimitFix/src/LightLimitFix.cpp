@@ -783,7 +783,15 @@ namespace cs::features
 		}
 		if (const ui::Section section{ "llf-local-shadows", { .title = "Local Shadows" } }; section) {
 			field(&Settings::enableLocalShadows, { .label = "Enable Local Shadows" });
-			field(&Settings::localShadowSlots, { .label = "Shadow Cache Slots" });
+			const auto& draft = field.Values();
+			const ui::Disabled off{ !draft.enableLocalShadows };
+			const auto cacheBytes = LocalShadows::CacheBytes({ .enabled = draft.enableLocalShadows,
+				.slots = draft.localShadowSlots,
+				.resolution = static_cast<std::uint32_t>(draft.localShadowResolution),
+				.samples = static_cast<std::uint32_t>(draft.localShadowSamples),
+				.filterScale = draft.localShadowFilterScale });
+			const auto slots = cacheBytes ? std::format("%u ({} MB)", cacheBytes >> 20) : "%u";
+			field(&Settings::localShadowSlots, { .label = "Shadow Cache Slots", .format = slots.c_str() });
 			field.Choice(&Settings::localShadowResolution, { .label = "Shadow Cache Resolution" });
 			field.Choice(&Settings::localShadowSamples, { .label = "Shadow Filter Samples" });
 			field(&Settings::localShadowFilterScale, { .label = "Shadow Filter Scale" });

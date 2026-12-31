@@ -30,7 +30,7 @@ namespace cs::features::wind
 		std::tuple{
 			settings::Field{ "GustFrequency", "Gust frequency", &Settings::GustFrequency, settings::Range{ 0.25f, 4.0f } }.Help("How often gusts can come. 1 is up to one every 14 seconds, 2 is twice as often."),
 			settings::Field{ "Shifts", "Wind shifts", &Settings::Shifts }.Help("In rain and dust storms, the wind changes direction and sometimes drops for a moment."),
-			settings::Field{ "Turbulence", "Turbulence", &Settings::Turbulence, settings::Range{ 0.0f, 2.0f } }.Help("How much the wind wanders in storms. 0 is off."),
+			settings::Field{ "Turbulence", "Turbulence", &Settings::Turbulence, settings::Range{ 0.0f, 2.0f } }.Help("How far the wind wanders in storms. 1 is up to 20 degrees in dust storms and 10 in rain, 0 is off."),
 			settings::Field{ "TurnChance", "Turn chance", &Settings::TurnChance, settings::Range{ 0.0f, 2.0f } }.Help("How often a gust turns the wind. 0 is never."),
 			settings::Field{ "MaxAngle", "Max turn angle", &Settings::MaxAngle, settings::Range{ 0.0f, 150.0f } }.Help("The most a gust can turn the wind, in degrees."),
 			settings::Field{ "SnapMix", "Snap mix", &Settings::SnapMix, settings::Range{ 0.0f, 1.0f } }.Help("How many turns are sudden. 0 makes all of them smooth, 1 makes all of them sudden."),

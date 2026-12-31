@@ -1,4 +1,5 @@
 #include "BuildIdentity.h"
+#include "CSEditorSettings.h"
 #include "Compat/Compat.h"
 #include "Feature.h"
 #include "Host/HostClient.h"
@@ -95,6 +96,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::forms::FormEdits::Get().Bind();
 	auto registry = cs::FeatureManager::Get().BuildRegistry();
 	registry.push_back(cs::ui::ColorPaletteSection());
+	registry.push_back(cs::features::cs_editor::PageSection());
 	const auto config = cs::feature_config::Initialize(std::move(registry));
 	if (!config.error.empty())
 		L->error("Settings initialization: {}", config.error);

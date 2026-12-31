@@ -127,6 +127,23 @@ namespace cs
 		});
 	}
 
+	void Menu::DrawEnabledPresets()
+	{
+		const auto& enabled = PresetManager::Get().Enabled();
+		if (enabled.empty())
+			return;
+		ui::DrawActionField({ "home-presets", { .label = "Enabled presets" } }, [&] {
+			const ui::Layout row{ "presets", { ui::Fill(), ui::Fit() } };
+			if (!row)
+				return;
+			row.Next();
+			ui::Text(Join(enabled | std::views::reverse | std::views::transform(PresetName) | std::ranges::to<std::vector>()), { .wrap = true });
+			row.Next();
+			if (ui::Button({ .label = "Browse" }))
+				host::HostClient::Get().SelectPage(host::HostPageKind::kPresets);
+		});
+	}
+
 	void Menu::DrawPresetStack()
 	{
 		const ui::Section section{ "section-preset-stack", { .title = "Enabled Presets" } };
@@ -256,6 +273,8 @@ namespace cs
 			const std::array links{ ui::Link{ .label = "Open web page", .open = { .target = manifest.url } } };
 			ui::LinkRow("preset-link", links);
 		}
+		if (ui::DrawButtonField({ "preset-folder", { .label = "Preset folder" } }, "Open"))
+			OpenPath(preset.path, DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT);
 
 		const ui::Layout buttons{ "preset-buttons", { ui::Fit(), ui::Fit(), ui::Fit(), ui::Fit(), ui::Fit() } };
 		if (!buttons)

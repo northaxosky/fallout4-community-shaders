@@ -604,12 +604,21 @@ namespace cs::features
 				Preset{ "Extreme", 4, 8, 0, true },
 				Preset{ "Reference", 8, 10, 0, true }
 			};
+			static constexpr std::array resolutionNames{ "full", "half", "quarter" };
+			// Both sides of a slice are sampled; each step down quarters the pixels.
+			const auto describe = [&](const Preset& a_preset) {
+				const int resolution = a_preset.resolution < 0 ? _live.Draft().resolutionMode : a_preset.resolution;
+				return std::format("{} slice{}, {} steps, {} resolution, {}. {:g} samples per screen pixel.",
+					a_preset.slices, a_preset.slices == 1 ? "" : "s", a_preset.steps, resolutionNames[resolution],
+					a_preset.gi ? "with indirect lighting" : "no indirect lighting",
+					static_cast<float>(2 * a_preset.slices * a_preset.steps) / static_cast<float>(1 << 2 * resolution));
+			};
 			// Presets are shortcuts; any other combination reads as Custom.
 			std::uint32_t current = 0;
 			std::vector<ui::Option<std::uint32_t>> presetOptions{ { 0, "Custom", false } };
 			for (std::uint32_t i = 0; i < presets.size(); ++i) {
 				const auto& p = presets[i];
-				presetOptions.push_back({ i + 1, p.label });
+				presetOptions.push_back({ i + 1, p.label, true, describe(p) });
 				if (!current && _live.Draft().numSlices == p.slices && _live.Draft().numSteps == p.steps &&
 					_live.Draft().enableGI == p.gi && _live.Draft().enableBlur &&
 					(p.resolution < 0 || _live.Draft().resolutionMode == p.resolution))

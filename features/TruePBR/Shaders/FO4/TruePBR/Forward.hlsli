@@ -75,7 +75,7 @@ namespace TruePBRForward
 		draw.backFace = !a_input.isFrontFace;
 		draw.faceNormal = FO4TruePBR::PBR::GetThinSurfaceFaceNormal(a_input.worldPosition.xyz, a_viewDirection, a_viewDirection);
 		[branch] if (FO4SharedData::EnabledTruePBR != 0 && ForwardLane.y != 0)
-			draw.row = TruePBRRecord::Records[ForwardLane.y & 0xFFFF];
+			draw.row = TruePBRRecord::Records[ForwardLane.y & TruePBRRecord::IdMask];
 		draw.active = (draw.row.flags & TruePBRRecord::Valid) != 0;
 		// Lighting.hlsl:1379-1403: the normalized fade flips at half its range.
 		draw.flip = draw.backFace && ((draw.row.flags & TruePBRRecord::ThinNormals) != 0 || a_input.worldPosition.w < 5120.0);

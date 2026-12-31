@@ -64,6 +64,9 @@ namespace cs::util
 		std::expected<std::optional<std::string>, std::string> Undo() { return Step(_undo, _redo); }
 		std::expected<std::optional<std::string>, std::string> Redo() { return Step(_redo, _undo); }
 
+		std::size_t UndoCount() const noexcept { return _undo.size(); }
+		std::size_t RedoCount() const noexcept { return _redo.size(); }
+
 		void Clear() noexcept;
 
 	private:

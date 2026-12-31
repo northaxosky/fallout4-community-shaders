@@ -236,11 +236,10 @@ namespace cs::features::cs_editor
 			render::PostToFrame([this] { ApplyDevelopmentConditions(_lock, _time); });
 	}
 
-	void WeatherPanel::DrawTimeControls()
+	void WeatherPanel::DrawGameTime()
 	{
 		const auto hour = engine::GetGameHour();
-		const auto scale = engine::GetTimeScale();
-		if (!hour || !scale)
+		if (!hour)
 			return;
 		const bool paused = engine::IsGameTimePaused();
 		ui::DrawActionField({ "cs-editor-game-time", { .label = "Game Time", .help = "Adjust the current game time" } }, [&] {
@@ -271,7 +270,14 @@ namespace cs::features::cs_editor
 			if (edit.completed)
 				engine::RequestTimeJumpTransition();
 		});
+	}
 
+	void WeatherPanel::DrawTimeSpeed()
+	{
+		const auto scale = engine::GetTimeScale();
+		if (!scale)
+			return;
+		const bool paused = engine::IsGameTimePaused();
 		// Sync slider with actual value.
 		if (paused)
 			_timeScaleSlider = std::max(*scale, kTimeScaleMin);
@@ -321,7 +327,7 @@ namespace cs::features::cs_editor
 
 	void WeatherPanel::DrawControls(RE::Sky& a_sky)
 	{
-		ui::DrawActionField({ "cs-editor-weather-filter", { .label = "Filter by Weather Type" } }, [&] {
+		ui::DrawActionField({ "cs-editor-weather-filter", { .label = "Filter by Weather Type", .help = "Limits the Weather list at the top." } }, [&] {
 			if (const ui::Layout row{ "all", { ui::Fit(), ui::Fit() } }; row) {
 				row.Next();
 				if (ui::Button({ .label = "Select All" }))
@@ -348,30 +354,41 @@ namespace cs::features::cs_editor
 		});
 
 		ui::PickToggle({ "cs-editor-weather-instant", { .label = "Accelerate Weather Change", .help = "Changes weather at once." } }, _instantChange);
-		if (const ui::Layout row{ "cs-editor-weather-buttons", { ui::Fit(), ui::Fit() } }; row) {
-			row.Next();
-			if (ui::Button({ .label = "Reset Weather", .tooltip = "Unlocks the weather and returns to the climate's own." })) {
-				engine::ResetWeather();
-				// Update the selection to reflect the reset weather without double-applying.
-				_selected = a_sky.defaultWeather;
-			}
-			row.Next();
-			const bool locked = _lock.IsPlayerLock();
-			const char* tooltip = !engine::AreWeatherLockHooksInstalled() ? "The lock works, but the weather may flash briefly." :
-			                      locked                                  ? "Lets the weather change again." :
-			                                                                "Keeps this weather.";
-			if (ui::Button({ .label = locked ? "Unlock Weather" : "Lock Weather", .id = "lock", .tooltip = tooltip, .style = locked ? ui::ButtonStyle::kPrimary : ui::ButtonStyle::kDefault })) {
-				if (locked)
-					_lock.ReleasePlayerLock();
-				else
-					_lock.LockForPlayer(a_sky.currentWeather);
-			}
+		if (ui::DrawButtonField({ "cs-editor-weather-reset", { .label = "Reset Weather", .help = "Unlocks the weather and returns to the climate's own." } }, "Reset")) {
+			engine::ResetWeather();
+			// Update the selection to reflect the reset weather without double-applying.
+			_selected = a_sky.defaultWeather;
 		}
-
-		DrawWeatherCombo();
 	}
 
-	void WeatherPanel::DrawWeatherCombo()
+	void WeatherPanel::DrawWeather(RE::Sky& a_sky)
+	{
+		ui::DrawActionField({ "cs-editor-weather", { .label = "Weather", .help = "Changes the weather. The lock keeps it until you unlock it." } }, [&] {
+			const ui::Layout row{ "weather", { ui::Fit(), ui::Fill() } };
+			if (!row)
+				return;
+			row.Next();
+			DrawLock(a_sky);
+			row.Next();
+			DrawPicker(a_sky);
+		});
+	}
+
+	void WeatherPanel::DrawLock(RE::Sky& a_sky)
+	{
+		const bool locked = _lock.IsPlayerLock();
+		const char* tooltip = !engine::AreWeatherLockHooksInstalled() ? "The lock works, but the weather may flash briefly." :
+		                      locked                                  ? "Lets the weather change again." :
+		                                                                "Keeps this weather.";
+		if (!ui::Button({ .label = locked ? "Unlock Weather" : "Lock Weather", .id = "lock", .tooltip = tooltip, .style = locked ? ui::ButtonStyle::kPrimary : ui::ButtonStyle::kDefault }))
+			return;
+		if (locked)
+			_lock.ReleasePlayerLock();
+		else
+			_lock.LockForPlayer(a_sky.currentWeather);
+	}
+
+	void WeatherPanel::DrawPicker(const RE::Sky& a_sky)
 	{
 		const auto shown = [this](const RE::TESForm* a_form) {
 			const auto flags = Flags(static_cast<const RE::TESWeather&>(*a_form));
@@ -380,20 +397,18 @@ namespace cs::features::cs_editor
 			       (flags & _flagFilter & kTrackedFlags) != 0 ||
 			       ((_flagFilter & kUnclassifiedFlag) && (flags & kTrackedFlags) == 0);
 		};
-		ui::DrawActionField({ "cs-editor-weather", { .label = "Weather" } }, [&] {
-			const auto picked = PickRecord("cs-editor-weather", _selected,
-				{ .records = [&] {
-					 auto weathers = engine::GetRecords(RE::TESWeather::FORM_ID);
-					 std::erase_if(weathers, std::not_fn(shown));
-					 return weathers; },
-					.placeholder = "Select Weather",
-					.label = [](const RE::TESForm& a_form) { return FormatWeather(static_cast<const RE::TESWeather*>(&a_form)); },
-					.color = [](const RE::TESForm& a_form) { return WeatherColor(static_cast<const RE::TESWeather&>(a_form)); } });
-			if (picked) {
-				_selected = static_cast<RE::TESWeather*>(*picked);
-				engine::ApplyWeather(_selected, _instantChange);
-			}
-		});
+		const auto picked = PickRecord("cs-editor-weather", GetTargetWeather(a_sky),
+			{ .records = [&] {
+				 auto weathers = engine::GetRecords(RE::TESWeather::FORM_ID);
+				 std::erase_if(weathers, std::not_fn(shown));
+				 return weathers; },
+				.placeholder = "Select Weather",
+				.label = [](const RE::TESForm& a_form) { return FormatWeather(static_cast<const RE::TESWeather*>(&a_form)); },
+				.color = [](const RE::TESForm& a_form) { return WeatherColor(static_cast<const RE::TESWeather&>(a_form)); } });
+		if (picked) {
+			_selected = static_cast<RE::TESWeather*>(*picked);
+			engine::ApplyWeather(_selected, _instantChange);
+		}
 	}
 
 	void WeatherPanel::DrawInformation(RE::Sky& a_sky)

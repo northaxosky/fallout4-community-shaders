@@ -29,6 +29,7 @@
 #include "Sidecar/InverseSquareMath.h"
 #include "Skylighting.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/Units.h"
 #include "World/Weather.h"
 
 #include "RE/B/BGSShaderParticleGeometryData.h"
@@ -49,7 +50,7 @@ namespace cs::features
 
 		constexpr const wchar_t* kRaindropsPath = L"Data\\Shaders\\RealRain\\Raindrops.png";
 
-		constexpr float kUnitsToMeters = 0.01428f;
+		using util::kUnitsToMeters;
 		constexpr float kMetersToUnits = 1.0f / kUnitsToMeters;
 		// Side of the rain volume Drop Density counts, in meters.
 		constexpr float kReferenceBoxSize = 18.5f;

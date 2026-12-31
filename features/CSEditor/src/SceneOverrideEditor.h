@@ -2,12 +2,19 @@
 
 #include "Settings/SceneOverrides.h"
 
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace RE
 {
 	class TESWeather;
+}
+
+namespace cs
+{
+	class Feature;
 }
 
 namespace cs::ui
@@ -35,6 +42,11 @@ namespace cs::features::cs_editor
 		void DrawPeriodPicker(bool a_periodOnly);
 		// Lists every other entry and copies the picked one to a_key.
 		void DrawCopy(const std::string& a_key);
+		// Clears a_key in every feature once the player confirms.
+		void DrawClear(const std::string& a_key);
+		// Saves a_key in each feature as one undo step; no table removes it.
+		using Entries = std::vector<std::pair<Feature*, std::optional<toml::table>>>;
+		void SaveEntries(const std::string& a_key, const Entries& a_entries) const;
 
 		scene::Layer _layer = scene::Layer::kWeather;
 		// The layer to return to when the player leaves an interior.
@@ -46,5 +58,7 @@ namespace cs::features::cs_editor
 		float _periodHour = -1.0f;
 		bool _periodEdited = false;
 		std::string _location;
+		// The entry whose clear waits for a confirmation.
+		std::string _clearing;
 	};
 }

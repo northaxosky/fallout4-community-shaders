@@ -20,14 +20,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Grass Collision**: Grass bends under the player and nearby actors and eases back after they pass.
 - **Shader Fixes**: Fixes bugs in the game's own shaders. It loads by default.
 - **Scene Overrides**: The CS Editor can change feature settings by time of day, in interiors and by place. Your own settings return when you leave.
-- **CS Editor window**: **CS Editor Window** on its page, or Ctrl+F10, opens the editor over the running game, with a free camera and light markers you can click. The weather holds while it is open, and closing it returns to the menu if you came from there. Opening the menu closes the editor.
+- **CS Editor window**: **CS Editor Window** on its page, or Ctrl+F10, opens the editor over the running game, with a free camera, a walk mode and light markers you can click. The weather holds while it is open, and closing it returns to the menu if you came from there. Opening the menu closes the editor.
 - **CS Editor Lights page**: Edits loaded lights live, one at a time or every light of a form. It needs Light Limit Fix and saves to `Lights\CSEditor.toml`.
 - **CS Editor Skin page**: Changes a skin texture on everyone, all skin of one person, or one texture on one person, while you look at them. It needs Advanced Skin and writes the material and character files.
 - **CS Editor Records page**: Edits weathers, interior lighting and precipitation. Presets can include the edits.
 - Weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering, Wetness Effects and Real Rain.
 - Several presets can be on at once, in an order you pick. Your own changes always win over them.
 - Presets can be exported with the features you pick, an author, a version, a description and pictures. The Presets page can be searched and filtered by tag.
-- Undo and Redo step through setting changes on every feature page. Ctrl+Z and Ctrl+Y do the same.
+- Undo and Redo step through setting changes on every feature page. Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z, do the same.
 - Lamps, candles and fires cast small contact shadows. This is part of Screen Space Shadows and needs Light Limit Fix.
 - **Match refresh rate** in Frame Generation caps real frames so that generated output matches the display. It is on by default, applies with VSync off and never goes below 60 FPS.
 - **Interpolate UI** in Frame Generation makes the interface move at the output frame rate.
@@ -43,6 +43,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Advanced sets whether you can play while shaders compile and how large the shader cache can get. It also opens the log folder for bug reports.
 - The menu warns when DLSS is selected above 8192 pixels on either side, and when the display runs below 120 Hz with Frame Generation.
 - HDR Display shows the peak brightness your display reports.
+- The screenshot key can be changed in the menu's Settings, under Client hotkeys.
+- Home lists the enabled presets.
+- A click on a feature on Home opens its page.
+- **Preset folder** on the Presets page opens the folder of the selected preset.
+- Advanced shows the game version and the swap chain, for bug reports.
+- Upscaling shows the render scale of each quality preset.
+- Upscaling says why NVIDIA Reflex or Anti-Lag 2 is not running.
+- Screen Space GI lists what each preset runs.
+- Light Limit Fix shows how much video memory **Shadow Cache Slots** takes.
 - A failed water cache build shows a message on screen.
 - Checking **Wumbo** on Home throws a party.
 
@@ -50,6 +59,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The menu needs DearModdingUI 0.3.1 or newer. With 0.2.x, Community Shaders runs without a menu.
 - The menu remembers which sections you left open.
 - Home names the features waiting for a restart.
+- Settings that do nothing while their switch is off are grayed out on more pages.
+- **Regenerate** in Unified Water shows that the rebuild is scheduled for the next launch.
 - A feature's page names the scene overrides that replace its settings right now.
 - A message about failed shaders stays on screen until you hide it on Home.
 - **Take Screenshot Now** leaves out the menu and the HUD.
@@ -102,7 +113,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Effects on the held weapon, such as the Cryolator's vapor, take light from where the weapon is instead of the wall behind it.
 - Shadows move at once after a time change and after fast travel. Terrain shadows took a few seconds to catch up.
 - Light and shadows come from the sun again in sky-lit interiors with a north rotation.
-- Glass, smoke and reflections no longer glow in dark interiors with a view of the outside, such as the Museum of Freedom.
 - Light and shadows no longer come from overhead at dawn after a moonless night.
 - Lightning no longer moves shadows, and its flash lights the scene from the sky.
 - Godrays no longer dip between the sun and the moon with **Fade Volumetric Lighting** off.

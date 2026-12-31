@@ -54,6 +54,22 @@ namespace cs::features::light_limit_fix
 			return { channel(a_color.r), channel(a_color.g), channel(a_color.b) };
 		}
 
+		// The library's vector control has no drag style.
+		ui::Edit DrawOffset(settings::Float3& a_offset)
+		{
+			constexpr std::array kFormats{ "X %.1f", "Y %.1f", "Z %.1f" };
+			ui::Edit result;
+			const ui::Layout row{ "offset", { ui::Fill(), ui::Fill(), ui::Fill() } };
+			for (std::size_t i = 0; row && i < a_offset.size(); ++i) {
+				row.Next();
+				const ui::Id axis{ i };
+				const auto edit = ui::Numeric("value", a_offset[i], { .format = kFormats[i], .style = ui::NumericStyle::kDrag, .dragSpeed = 0.25f });
+				result.changed |= edit.changed;
+				result.completed |= edit.completed;
+			}
+			return result;
+		}
+
 		// Falloff of its own ends the derivation; start from the look it had.
 		void KeepDerivedLook(const RuntimeLightData& a_data, const AuthoredLight& a_shown, AuthoredLight& a_own)
 		{
@@ -222,9 +238,8 @@ namespace cs::features::light_limit_fix
 		slider({ "llf-editor-radius", { .label = "Radius", .help = "With Inverse Square, intensity, size and cutoff set this.", .format = "%.0f" } },
 			a_own.radius, inverse ? data.shaderData.radius : a_shown.radius.value_or(data.native.radius), { 1.0f, 4096.0f }, !inverse);
 		if (a_placed) {
-			const ui::FieldSpec spec{ "llf-editor-offset", { .label = "Position Offset", .help = "Moves the light, not the lamp." } };
-			row(spec, a_own.offset, a_shown.offset.value_or(settings::Float3{}),
-				[](settings::Float3& a_edited) { return ui::Vector("value", a_edited, { .format = "%.1f" }); });
+			const ui::FieldSpec spec{ "llf-editor-offset", { .label = "Position Offset", .help = "Moves the light, not the lamp. Drag a number sideways." } };
+			row(spec, a_own.offset, a_shown.offset.value_or(settings::Float3{}), &DrawOffset);
 		}
 		toggle({ "llf-editor-inverse-square", { .label = "Inverse Square" } }, a_own.inverseSquare, inverse);
 		slider({ "llf-editor-size", { .label = "Source Size", .help = "In meters. Larger is softer up close.", .format = "%.2f" } },
@@ -272,7 +287,10 @@ namespace cs::features::light_limit_fix
 		const auto shown = GetAuthoredLight(data.formID, target.reference ? data.referenceID : 0);
 		target.data = before;
 		const auto id = std::format("{}-{:X}", target.identity.plugin, target.identity.formID);
-		const bool completed = DrawFields(a_light, target.reference, shown, target.data);
+		const bool reset = ui::DrawButtonField({ "llf-editor-reset", { .label = "Reset light", .help = "Removes all your edits here from the file. Edits from other mods stay." } }, "Reset", before != AuthoredLight{});
+		const bool completed = DrawFields(a_light, target.reference, shown, target.data) || reset;
+		if (reset)
+			target.data = {};
 		const bool changed = target.data != before;
 		if (changed) {
 			KeepDerivedLook(data, shown, target.data);

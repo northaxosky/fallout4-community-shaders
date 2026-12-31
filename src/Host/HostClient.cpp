@@ -142,20 +142,6 @@ namespace cs::host
 				HostClient::PostSwitch(a_feature, "enabled", enabled);
 		}
 
-		void StepHistory(bool a_undo)
-		{
-			render::PostToFrame([a_undo] {
-				auto& history = FeatureManager::Get().History();
-				const auto stepped = a_undo ? history.Undo() : history.Redo();
-				if (!stepped)
-					Menu::ShowToast(stepped.error(), 6.0f, dmui::Severity::kError);
-				else if (*stepped)
-					Menu::ShowToast(std::format("{}: {}", a_undo ? "Undid" : "Redid", **stepped), 2.5f);
-				else
-					Menu::ShowToast(a_undo ? "Nothing to undo" : "Nothing to redo", 2.5f);
-			});
-		}
-
 		void DrawDebugOverrides(std::span<FeatureDebugOverride> a_overrides)
 		{
 			for (auto& value : a_overrides) {
@@ -224,6 +210,20 @@ namespace cs::host
 					a_feature, toml::table{ { a_key, a_on } }, settings::Scope::kImmediate,
 					settings::Persist::kNow, "DearModdingUI::PostSwitch", error))
 				L->warn("{} {} switch failed: {}", a_feature.GetName(), a_key, error);
+		});
+	}
+
+	void HostClient::StepHistory(bool a_undo)
+	{
+		render::PostToFrame([a_undo] {
+			auto& history = FeatureManager::Get().History();
+			const auto stepped = a_undo ? history.Undo() : history.Redo();
+			if (!stepped)
+				Menu::ShowToast(stepped.error(), 6.0f, dmui::Severity::kError);
+			else if (*stepped)
+				Menu::ShowToast(std::format("{}: {}", a_undo ? "Undid" : "Redid", **stepped), 2.5f);
+			else
+				Menu::ShowToast(a_undo ? "Nothing to undo" : "Nothing to redo", 2.5f);
 		});
 	}
 
@@ -367,7 +367,7 @@ namespace cs::host
 			L->warn("DearModdingUI rejected action '{}'", a_info.name.c_str());
 			return;
 		}
-		auto& channel = _actions.emplace_back(a_info.name.c_str(), action);
+		auto& channel = _actions.emplace_back(a_info.id.c_str(), a_info.name.c_str(), action);
 		channel.enabled = std::move(a_enabled);
 		channel.bindable = !a_info.chord.empty();
 		SetEnabled(channel);
@@ -399,6 +399,7 @@ namespace cs::host
 		};
 		addStep("dearmodding.cs.settings.undo", "Undo Setting Change", "arrow-u-up-left", "Undo the last change to a feature's settings", "Ctrl+Z", true);
 		addStep("dearmodding.cs.settings.redo", "Redo Setting Change", "arrow-u-up-right", "Redo the change you undid", "Ctrl+Y", false);
+		addStep("dearmodding.cs.settings.redo-alternate", "Redo Setting Change (alternate)", "arrow-u-up-right", "Redo the change you undid", "Ctrl+Shift+Z", false);
 
 		auto* renderDoc = features::RenderDoc::GetSingleton();
 		const auto capturing = [renderDoc] { return renderDoc->IsHealthy() && renderDoc->CaptureHotkeysEnabled(); };
@@ -618,6 +619,24 @@ namespace cs::host
 		}
 		channel->window->open();
 		SyncWindows();
+	}
+
+	void HostClient::SelectPage(const Feature& a_feature) noexcept
+	{
+		if (const auto page = std::ranges::find(_pages, &a_feature, &Page::feature); page != _pages.end())
+			Check("select page", _client.SelectPage((*page)->handle));
+	}
+
+	void HostClient::SelectPage(HostPageKind a_kind) noexcept
+	{
+		if (const auto page = std::ranges::find(_pages, a_kind, [](const auto& a_page) { return a_page->descriptor.kind; }); page != _pages.end())
+			Check("select page", _client.SelectPage((*page)->handle));
+	}
+
+	std::string HostClient::HotkeyChord(const FeatureHotkey& a_hotkey) const
+	{
+		const auto action = std::ranges::find(_actions, std::string_view(a_hotkey.id), &ActionChannel::id);
+		return action == _actions.end() ? a_hotkey.chord : std::string(_client.ActionBinding(action->action).chord);
 	}
 
 	void HostClient::DrawShaderCompileOverlayPage()

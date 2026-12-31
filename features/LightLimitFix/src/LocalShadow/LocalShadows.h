@@ -36,6 +36,9 @@ namespace cs::features::light_limit_fix
 		void Release(const RE::BSLight& a_light);
 		void Clear();
 
+		// Video memory the cache takes with a_config; 0 without engine shadow maps.
+		static std::uint64_t CacheBytes(const LocalShadowConfig& a_config);
+
 		bool Ready() const noexcept { return _ready.load(std::memory_order_acquire); }
 		std::uint32_t Samples() const noexcept { return _samples.load(std::memory_order_acquire); }
 		float TexelSize() const noexcept { return _texelSize.load(std::memory_order_acquire); }
@@ -78,6 +81,7 @@ namespace cs::features::light_limit_fix
 			bool omni;
 		};
 
+		static std::optional<Layout> Plan(const LocalShadowConfig& a_config);
 		void Ensure(const LocalShadowConfig& a_config);
 		void ReleaseResources();
 		std::uint32_t Find(const RE::BSLight* a_owner) const;

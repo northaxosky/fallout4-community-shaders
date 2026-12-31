@@ -2,7 +2,6 @@
 
 #include "LoadNotices.h"
 #include "Log.h"
-#include "LogThrottle.h"
 #include "Render/Engine.h"
 #include "TextureSetHooks.h"
 
@@ -64,11 +63,6 @@ namespace cs::features::true_pbr
 	const MaterialRecord* FindLandscapeRecord(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos)
 	{
 		const auto* record = FindTextureSetRecord(a_set);
-		// The landscape lane holds 15 bits; live draws keep the old id's row.
-		if (record && record->id > PrepassLandscapeLane::IdMask && !(record = Records().MoveToMain(*record))) {
-			CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, 0, "Too many PBR materials: ground texture sets such as '{}' keep the game's shading.", a_set.materialData.materialPath.c_str());
-			return nullptr;
-		}
 		if (record)
 			a_rmaos = RequestRecordTexture(*record, PbrTexture::kRmaos, false);
 		return a_rmaos ? record : nullptr;

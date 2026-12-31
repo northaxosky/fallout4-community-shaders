@@ -95,6 +95,7 @@ namespace cs::features
 		std::unordered_set<Chunk*> _attached;
 		std::atomic_bool _appliedEnabled{ true };
 		bool _applying = false;
+		bool _regenerationScheduled = false;
 		std::atomic_bool _ready{ false };
 		std::atomic_bool _hooks{ false };
 		std::atomic_bool _tilesHidden{ true };

@@ -2517,7 +2517,7 @@ struct PS_OUTPUT
 #				else
 				output.auxA.w = TruePBRRecord::ThinClassTag / 255.0;
 #				endif
-			output.f0.w = TruePBRRecord::PackLobes(lobeFlags != 0 ? PrepassFeatureLane.y & 0xFFFF : 0, input.isFrontFace != 0);
+			output.f0.w = TruePBRRecord::PackId(lobeFlags != 0 ? PrepassFeatureLane.y & TruePBRRecord::IdMask : 0, input.isFrontFace != 0);
 #			endif
 #		endif
 			output.material = 0.0;

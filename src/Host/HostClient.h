@@ -50,6 +50,11 @@ namespace cs::host
 			std::string a_message,
 			float a_durationSeconds,
 			std::string a_title = {}) noexcept;
+		// Opens the menu on the page that holds a_feature's settings.
+		void SelectPage(const Feature& a_feature) noexcept;
+		void SelectPage(HostPageKind a_kind) noexcept;
+		// The player's key, empty when unbound; the suggested one without a host.
+		[[nodiscard]] std::string HotkeyChord(const FeatureHotkey& a_hotkey) const;
 		// Draw or action callback only; closing the window returns to the menu.
 		void OpenWindow(const Feature& a_feature);
 		// Discards the player's placement of a_feature's window.
@@ -58,6 +63,8 @@ namespace cs::host
 		void DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view, ui::EditSession& a_edits);
 		// Saves one on/off setting; a_key must outlive the frame.
 		static void PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on);
+		// One undo or redo at the frame boundary; a toast names the change.
+		static void StepHistory(bool a_undo);
 
 	private:
 		HostClient();
@@ -97,6 +104,7 @@ namespace cs::host
 
 		struct ActionChannel
 		{
+			std::string id;
 			// For the log.
 			std::string name;
 			dmui::Action action;

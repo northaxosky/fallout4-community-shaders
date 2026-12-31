@@ -26,7 +26,11 @@ namespace cs::features::cs_editor
 		WeatherPanel(WeatherLock& a_lock, TimePause& a_time) noexcept : _lock(a_lock), _time(a_time) {}
 
 		void DrawDevelopmentConditions();
-		void DrawTimeControls();
+		// The clock with its pause.
+		void DrawGameTime();
+		void DrawTimeSpeed();
+		// The picker with its lock.
+		void DrawWeather(RE::Sky& a_sky);
 		void DrawStatus(RE::Sky& a_sky);
 		void DrawControls(RE::Sky& a_sky);
 		void DrawInformation(RE::Sky& a_sky);
@@ -37,7 +41,8 @@ namespace cs::features::cs_editor
 		RE::TESWeather* GetTargetWeather(const RE::Sky& a_sky) const;
 
 	private:
-		void DrawWeatherCombo();
+		void DrawLock(RE::Sky& a_sky);
+		void DrawPicker(const RE::Sky& a_sky);
 
 		WeatherLock& _lock;
 		TimePause& _time;

@@ -131,19 +131,18 @@ namespace cs::render
 			float sunX = 0.0f;
 			float sunY = 0.0f;
 			float sunZ = 0.0f;
-			if (engine::TryGetSceneSunDirectionWS(sunX, sunY, sunZ))
+			if (engine::TryGetSunDirectionWS(sunX, sunY, sunZ))
 				data.DirLightDirection = { -sunX, -sunY, -sunZ, 0.0f };
 			data.SunDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
 			if (float discX, discY, discZ; engine::TryGetSunDiscDirectionWS(discX, discY, discZ))
 				data.SunDirection = { discX, discY, discZ, 0.0f };
 
 			DirectX::XMFLOAT3 sunColor{};
-			if (engine::TryGetSceneSunLightColor(sunColor))
+			if (engine::TryGetSunLightColor(sunColor))
 				data.DirLightColor = { sunColor.x, sunColor.y, sunColor.z, 1.0f };
 			const auto glare = engine::GetSunGlare();
 			a_fo4.SunGlareColor = { glare.color.x, glare.color.y, glare.color.z, glare.intensity };
-			a_fo4.SunGlareDirection = { glare.direction.x, glare.direction.y, glare.direction.z, 0.0f };
-			if (engine::TryGetSceneAmbientRows(a_fo4.DirectionalAmbient))
+			if (engine::TryGetDirectionalAmbientRows(a_fo4.DirectionalAmbient))
 				PackLinearAmbient(a_fo4.DirectionalAmbient, data);
 			data.HideSky = engine::IsSkyHidden() ? 1u : 0u;
 
@@ -185,8 +184,7 @@ namespace cs::render
 				.DebugMode = state.fo4.DebugMode,
 				.DeltaTime = state.fo4.DeltaTime,
 				.DebugParams = state.fo4.DebugParams,
-				.SunGlareColor = state.fo4.SunGlareColor,
-				.SunGlareDirection = state.fo4.SunGlareDirection
+				.SunGlareColor = state.fo4.SunGlareColor
 			};
 			std::ranges::copy(state.fo4.DirectionalAmbient, a_data.fo4.DirectionalAmbient);
 			FeatureManager::Get().WriteSharedDataAll(a_data.feature, a_data.fo4);

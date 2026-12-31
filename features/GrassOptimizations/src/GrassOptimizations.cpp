@@ -361,18 +361,15 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
+		const auto& draft = field.Values();
 		if (const ui::Section section{ "grass-distance", { .title = "Distance" } }; section) {
-			field(&Settings::RenderDistanceOverride, { .format = "%.0f" });
+			field(&Settings::RenderDistanceOverride, { .format = ui::DistanceFormat(draft.RenderDistanceOverride).c_str() });
 			field(&Settings::EnableEdgeFade);
-			field(&Settings::EdgeFadeFraction, { .format = "%.2f" });
-			field(&Settings::InvisibleFadeCull, { .format = "%.2f" });
 		}
 		if (const ui::Section section{ "grass-density", { .title = "Density" } }; section) {
-			field(&Settings::MinDensity, { .format = "%.2f" });
-			field(&Settings::FullDetailPixelSize, { .format = "%.1f px" });
+			field(&Settings::MinDensity, { .format = "%.1f%%", .scale = 100.0f });
 			field(&Settings::FarClumpPixelSize, { .format = "%.1f px" });
-			field(&Settings::MeshCostBias, { .format = "%.2f" });
-			field(&Settings::CostBiasStartDistance, { .format = "%.0f" });
+			field(&Settings::MeshCostBias, { .format = "%.1f%%", .scale = 100.0f });
 		}
 		if (const ui::Section section{ "grass-far", { .title = "Far Grass" } }; section) {
 			field(&Settings::FarGrassRadius);
@@ -380,14 +377,25 @@ namespace cs::features
 			if (_farGrass.GetStats().memoryFull.load(std::memory_order_relaxed))
 				ui::Text("Far grass hit its memory limit, so the farthest cells stay bare.", { .wrap = true });
 		}
-		if (const ui::Section section{ "grass-occlusion", { .title = "Occlusion" } }; section) {
+		if (const ui::Section section{ "grass-culling", { .title = "Culling" } }; section) {
 			field(&Settings::EnableOcclusionCulling);
-			field(&Settings::OcclusionDepthBias, { .format = "%.1f%%", .scale = 100.0f });
-			field(&Settings::OcclusionTightness, { .format = "%.2f" });
-		}
-		if (const ui::Section section{ "grass-objects", { .title = "Objects" } }; section) {
 			field(&Settings::EnableObjectClipping);
-			field(&Settings::ObjectClearance, { .format = "%.0f" });
+		}
+		if (const ui::Section section{ "grass-advanced", { .title = "Advanced", .collapsible = true, .collapsed = true } }; section) {
+			{
+				const ui::Disabled noFade{ !draft.EnableEdgeFade };
+				field(&Settings::EdgeFadeFraction, { .format = "%.1f%%", .scale = 100.0f });
+			}
+			field(&Settings::InvisibleFadeCull, { .format = "%.2f" });
+			field(&Settings::FullDetailPixelSize, { .format = "%.1f px" });
+			field(&Settings::CostBiasStartDistance, { .format = ui::DistanceFormat(draft.CostBiasStartDistance).c_str() });
+			{
+				const ui::Disabled noOcclusion{ !draft.EnableOcclusionCulling };
+				field(&Settings::OcclusionDepthBias, { .format = "%.1f%%", .scale = 100.0f });
+				field(&Settings::OcclusionTightness, { .format = "%.2f" });
+			}
+			const ui::Disabled noClipping{ !draft.EnableObjectClipping };
+			field(&Settings::ObjectClearance, { .format = ui::DistanceFormat(draft.ObjectClearance).c_str() });
 		}
 	}
 
