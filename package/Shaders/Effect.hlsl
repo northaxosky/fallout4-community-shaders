@@ -318,6 +318,10 @@ PSOutput main(PSInput input)
 	}
 #		endif
 #		if defined(VC)
+#			if defined(SHADER_FIXES)
+	// The pow below turns a negative color into NaN.
+	input.Color = max(input.Color, 0.0);
+#			endif
 #			if defined(MEMBRANE) && defined(GRAYSCALE_TO_COLOR) && defined(IGNORE_TEX_ALPHA) && !defined(GRAYSCALE_TO_ALPHA) && !defined(ALPHA_TEST)
 	float2 membraneVertexColor =
 		pow(input.Color.wx, float2(2.2, 1.0));
