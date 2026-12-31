@@ -12,11 +12,11 @@ archives=(dist/*.zip)
 notes="Source: $GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA"
 if [[ "$CHANNEL" == stable ]]; then
     [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-    if ! changelog=$(awk -v heading="## ${TAG#v}" '
+    if ! changelog=$(awk -v heading="## [${TAG#v}] - " '
         { sub(/\r$/, "") }
         /^## / {
             if (found) exit
-            if ($0 == heading) found = 1
+            if (index($0, heading) == 1) found = 1
             next
         }
         found { print }

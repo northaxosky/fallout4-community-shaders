@@ -49,7 +49,6 @@ namespace cs
 			(void)Save();
 
 		DrawShaderFiles(a_client);
-		DrawWhatsNew(a_client);
 		DrawCompatibility(a_client);
 		DrawFeatureOverview(a_client);
 		DrawLinks(a_client);
@@ -82,6 +81,8 @@ namespace cs
 			a_client,
 			a_client.DrawLinkRow("community-shaders-links", links),
 			"draw project links");
+		if (dmui::ui::Button("What's new"))
+			host::HostClient::Get().SelectPage(host::HostPageKind::kChangelog);
 	}
 
 	void Menu::DrawFaq(dmui::Client& a_client)

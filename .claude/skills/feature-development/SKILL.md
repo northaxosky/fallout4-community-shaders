@@ -85,7 +85,7 @@ feature.
    skill). Use `runtime-render-diagnostics` when the failure depends on GPU state.
 5. Update the feature's row in `docs\FEATURES.md` while it has one. A finished feature leaves that
    map. Update its `docs\deviations\<Feature>.md` file, and list a new file in
-   `docs\deviations\README.md`. Add one line under `## Unreleased` in `CHANGELOG.md`.
+   `docs\deviations\README.md`. Add one line under `## [Unreleased]` in `CHANGELOG.md`.
 
 ## New feature
 

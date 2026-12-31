@@ -111,13 +111,11 @@ namespace cs
 		};
 
 		void SetDebugViewSelection(const Feature& a_feature, std::string_view a_view);
-		void DrawWhatsNew(dmui::Client& a_client);
 		void DrawShaderFiles(dmui::Client& a_client);
 		void DrawCompatibility(dmui::Client& a_client);
 		void DrawFeatureOverview(dmui::Client& a_client);
 		void DrawLinks(dmui::Client& a_client);
 		void DrawFaq(dmui::Client& a_client);
-		void DrawBulletList(dmui::Client& a_client, const std::vector<std::string>& a_items);
 		void DrawShaderSettings(dmui::Client& a_client);
 		void DrawShaderBlocking();
 		void DrawPresetStack();

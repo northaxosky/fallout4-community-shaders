@@ -109,16 +109,21 @@ CI runs `scripts\format.ps1 -Check` on C++ and HLSL. Run
   accepts `feat`, `fix`, `perf`, `refactor`, `build`, `ci`, `docs`, `chore`, `revert` and `test`.
 - CI runs script syntax checks, `scripts\format.ps1 -Check`, the build, and the `unit` and
   `shaders` test groups.
-- A user-visible change adds one `- Feature: effect.` line under `## Unreleased` in `CHANGELOG.md`.
+- A user-visible change adds one line under `## [Unreleased]` in `CHANGELOG.md`.
 
 ## Changelog
 
 `CHANGELOG.md` is the only maintained release history. It feeds the in-game
 **General > Changelog** page and stable release notes. Keep versions newest first.
-The in-game parser reads only `## MAJOR.MINOR.PATCH` headings, single-line `- `
-bullets, and `### Highlights` / `### Changes` (bullets before either belong to
-Changes); everything else is ignored. A release that leads with 3-5 highlight
-bullets puts them under `### Highlights`; Home shows the newest such release.
+Each version is `## [X.Y.Z] - YYYY-MM-DD`, with its changes grouped under `### Added`,
+`### Changed`, `### Fixed` and `### Removed`. `### For Mod Authors` holds changes for shader and
+tool authors; it is in the release notes and stays out of the menu.
+
+- One change per line, in short sentences that say what the player notices.
+- The page shows the first sentence as the change and the rest as muted detail.
+- A new feature leads with its name: `- **Wind**: Gusts sweep across the grass.`
+- Setting names are bold. File, key and tool names are in backticks.
+
 Builds embed the file directly in the DLL.
 
 ## Install or deploy
