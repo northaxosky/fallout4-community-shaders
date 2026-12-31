@@ -46,6 +46,8 @@ namespace cs::features
 		void GameReset() override;
 		void Prepass() override;
 		void DrawSettings() override;
+		std::string_view GetEditorTitle() const override { return "Skin"; }
+		void DrawEditor(const std::optional<host::WorldView>& a_view, ui::EditSession& a_edits) override { _editor.Draw(a_view, a_edits); }
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;
@@ -76,7 +78,7 @@ namespace cs::features
 		skin::ActorWetness _actorWetness;
 		skin::SkinLibrary _library;
 		skin::SkinSurfaces _surfaces;
-		skin::SkinEditor _editor;
+		skin::SkinEditor _editor{ _library, _surfaces, _settings };
 		// The common settings in the uploaded rows.
 		render::SkinData _uploadedCommon{};
 		winrt::com_ptr<ID3D11ShaderResourceView> _detailNormal;

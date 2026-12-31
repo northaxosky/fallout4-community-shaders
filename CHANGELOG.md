@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Scene Overrides**: The CS Editor can change feature settings by time of day, in interiors and by place. Your own settings return when you leave.
 - **CS Editor window**: Ctrl+F10 opens the editor over the running game, with a free camera and light markers you can click.
 - **CS Editor Lights page**: Edits loaded lights live, one at a time or every light of a form. It needs Light Limit Fix and saves to `Lights\CSEditor.toml`.
+- **CS Editor Skin page**: Changes a skin texture on everyone, all skin of one person, or one texture on one person, while you look at them. It needs Advanced Skin and writes the material and character files.
 - **CS Editor Records page**: Edits weathers, interior lighting and precipitation. Presets can include the edits.
 - Weather overrides also cover Cloud Shadows, Screen Space GI, Screen Space Shadows, Skylighting, Subsurface Scattering, Wetness Effects and Real Rain.
 - Several presets can be on at once, in an order you pick. Your own changes always win over them.
@@ -119,7 +120,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Terrain Variation's option for distant terrain.
 
 ### For Mod Authors
-- A `.csskin.json` file beside a skin texture gives it its own look in Advanced Skin. Files made for Skyrim CS load too, and the page edits and saves them.
+- A `.csskin.json` file beside a skin texture gives it its own look in Advanced Skin. Files made for Skyrim CS load too.
 - A `thickness` texture in a skin material file lets light shine through thin skin such as ears.
 - A character file gives the player or one NPC their own skin settings and textures. `docs/authoring/skin.md` has the format of both files.
 - **Reload shaders on save** in Advanced > Shader Cache shows edited shader files in the running game. A file that fails to compile keeps the last working shader and names the error.

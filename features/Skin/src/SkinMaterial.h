@@ -104,8 +104,11 @@ namespace cs::features::skin
 	struct Character
 	{
 		std::string target;                         // "player" or a form key
+		std::string name;                           // a note for people
 		Material all;                               // parameters only, since a texture fits one UV layout
 		std::map<std::string, Material> materials;  // by MaterialFileName
+
+		bool operator==(const Character&) const = default;
 	};
 
 	// Upstream's format; any fault rejects the whole file with its reason.
@@ -114,7 +117,12 @@ namespace cs::features::skin
 	[[nodiscard]] std::expected<Character, std::string> ParseCharacter(std::string_view a_text);
 	// Keeps the other members of a_previous, an earlier text of the file or empty.
 	[[nodiscard]] std::expected<std::string, std::string> EncodeMaterial(std::string_view a_previous, const Material& a_material);
+	[[nodiscard]] std::expected<std::string, std::string> EncodeCharacter(std::string_view a_previous, const Character& a_character);
 
+	// The lowercase path of a DDS file under Data; an empty path stays empty.
+	[[nodiscard]] std::expected<std::string, std::string> TexturePath(std::string_view a_text);
 	// The file beside a skin texture; nullopt for a name that is no DDS file.
 	[[nodiscard]] std::optional<std::string> MaterialFileName(std::string_view a_texture);
+	// The skin texture of a MaterialFileName.
+	[[nodiscard]] std::string TextureOf(std::string_view a_fileName);
 }

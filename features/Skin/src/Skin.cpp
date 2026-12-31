@@ -303,7 +303,6 @@ namespace cs::features
 			wetParam(2, { "WetNoisePersistence", { .label = "Wetness Perlin Noise Persistence", .help = "Strength of each noise layer against the one before.", .format = "%.2f" } }, 20.0f);
 			wetParam(3, { "WetNormalScale", { .label = "Wetness Normal Scale", .help = "How far droplets stand out from the skin.", .format = "%.2f" } }, 20.0f);
 		}
-		_editor.Draw(_library, _surfaces, _settings);
 	}
 
 	namespace

@@ -78,6 +78,11 @@ namespace
 		CHECK(settings.Roughness == 0.9f && settings.Fuzz == 0.6f && settings.FuzzF0 == 0.2f && settings.SSSAmount == 0.5f);
 		CHECK(composed.textures[0] == "textures\\c.dds" && composed.textures[1] == "");
 
+		// The editor writes what it read, the emptied texture included.
+		const auto saved = EncodeCharacter(file("player", "", "").insert(1, "\"note\": 5,"), *character);
+		CHECK(saved && saved->contains("note") && ParseCharacter(*saved) == character);
+		CHECK(!EncodeCharacter("{", *character));
+
 		CHECK(ParseCharacter(file(" Player ", "", ""))->target == "player");
 		CHECK(!ParseCharacter(File("\"Roughness\": 0.5")));
 		CHECK(!ParseCharacter(file("Piper", "", "")));

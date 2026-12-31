@@ -5,7 +5,6 @@
 #include "RE/B/BSResource.h"
 #include "RE/B/BSResource_Stream.h"
 
-#include <filesystem>
 #include <system_error>
 
 namespace cs::materials
@@ -27,12 +26,11 @@ namespace cs::materials
 		return text;
 	}
 
-	std::expected<void, std::string> WriteMaterialFile(const std::string& a_path, std::string_view a_text)
+	std::expected<void, std::string> WriteMaterialFile(const std::filesystem::path& a_path, std::string_view a_text)
 	{
-		const std::filesystem::path target(a_path);
 		std::error_code ec;
-		std::filesystem::create_directories(target.parent_path(), ec);
-		if (ec || !util::WriteFileAtomically(target, a_text))
+		std::filesystem::create_directories(a_path.parent_path(), ec);
+		if (ec || !util::WriteFileAtomically(a_path, a_text))
 			return std::unexpected("the loose file cannot be written");
 		return {};
 	}

@@ -5,8 +5,6 @@
 #include "Render/Engine.h"
 #include "Render/PrepassLane.h"
 
-#include "RE/B/BSShaderManager.h"
-
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -18,11 +16,6 @@ namespace cs::features::skin
 		auto* L = cs::log::Get("cs.feature.skin");
 
 		constexpr std::size_t kMaxFileSize = 1024 * 1024;
-
-		std::string DataPath(const std::string& a_name)
-		{
-			return "Data\\" + a_name;
-		}
 
 		// A two-channel map has no roughness set or wetness mask to give.
 		bool HasFourChannels(const RE::NiTexture& a_texture)
@@ -40,9 +33,8 @@ namespace cs::features::skin
 			const auto& path = a_material.textures[a_index];
 			if (!path || path->empty())
 				return nullptr;
-			RE::NiPointer<RE::NiTexture> texture;
-			RE::BSShaderManager::GetTexture(path->c_str(), true, texture, false, false, false);
-			if (!texture || engine::IsEngineDefaultTexture(texture.get())) {
+			auto texture = engine::LoadGameTexture(*path, false);
+			if (!texture) {
 				L->log(a_level, "Skin material '{}': the {} texture '{}' did not load; it renders without it.", a_name, kTextureNames[a_index], *path);
 				return nullptr;
 			}
@@ -96,7 +88,7 @@ namespace cs::features::skin
 
 	RecordId SkinLibrary::Load(const std::string& a_name)
 	{
-		const auto text = materials::ReadMaterialFile(DataPath(a_name));
+		const auto text = materials::ReadMaterialFile(File(a_name));
 		if (!text)
 			return 0;
 		auto material = !*text                         ? std::unexpected(text->error()) :
@@ -110,14 +102,19 @@ namespace cs::features::skin
 		// An empty file overrides nothing, so the diffuse file may still apply.
 		if (material->Empty())
 			return 0;
-		const auto published = _registry.Publish(a_name, *material);
+		return Publish(a_name, *std::move(material));
+	}
+
+	RecordId SkinLibrary::Publish(const std::string& a_name, Material a_material)
+	{
+		const auto published = _registry.Publish(a_name, a_material);
 		if (!published.record) {
 			L->warn("Skin material '{}' is not applied: the material record table is full", a_name);
 			return 0;
 		}
 		const auto id = published.record->id;
 		if (published.outcome == materials::IngestOutcome::kChangedOnDisk) {
-			_registry.Replace(id, std::move(*material));
+			_registry.Replace(id, std::move(a_material));
 			_rows.MarkRow(id);
 		}
 		L->debug("Skin material '{}' is record {}.", a_name, id);
@@ -151,6 +148,11 @@ namespace cs::features::skin
 	void SkinLibrary::Reload()
 	{
 		_characters.Load();
+		// A file that is gone must not keep its old values.
+		for (const auto& [name, id] : _files) {
+			if (id != 0)
+				_registry.Replace(id, {});
+		}
 		_composed.clear();
 		_files.clear();
 		_textures.clear();
@@ -163,18 +165,54 @@ namespace cs::features::skin
 		return std::ranges::count_if(_files, [](const auto& a_file) { return a_file.second != 0; });
 	}
 
-	std::expected<void, std::string> SkinLibrary::Save(const MaterialRecord& a_record, const Material& a_material)
+	std::string SkinLibrary::File(const std::string& a_name)
 	{
-		const auto path = DataPath(a_record.name);
+		return "Data\\" + a_name;
+	}
+
+	Material SkinLibrary::Shown(const std::string& a_name)
+	{
+		const auto* material = _rows.Shaded(Find(a_name));
+		return material ? *material : Material{};
+	}
+
+	Material SkinLibrary::Saved(const std::string& a_name)
+	{
+		// After a reload the record is blank until the file is read again.
+		static_cast<void>(Find(a_name));
+		const auto* record = _registry.Find(a_name);
+		return record ? record->material : Material{};
+	}
+
+	void SkinLibrary::Preview(const std::string& a_name, Material a_material)
+	{
+		auto& id = _files[a_name];
+		const bool empty = a_material.Empty();
+		if (id == 0 && !empty)
+			id = Publish(a_name, Saved(a_name));
+		if (id != 0)
+			_rows.Edit(id, std::move(a_material));
+		// As in Load, an empty file overrides nothing.
+		if (empty)
+			id = 0;
+	}
+
+	std::expected<void, std::string> SkinLibrary::Save(const std::string& a_name, const Material& a_material)
+	{
+		const auto path = File(a_name);
 		const auto previous = materials::ReadMaterialFile(path);
 		if (previous && !*previous)
 			return std::unexpected(previous->error());
-		const auto text = EncodeMaterial(previous ? std::string_view(**previous) : std::string_view(), a_material);
-		if (!text)
-			return std::unexpected(text.error());
-		if (const auto written = materials::WriteMaterialFile(path, *text); !written)
-			return written;
-		_registry.Replace(a_record.id, a_material);
+		if (previous || !a_material.Empty()) {
+			const auto text = EncodeMaterial(previous ? std::string_view(**previous) : std::string_view(), a_material);
+			if (!text)
+				return std::unexpected(text.error());
+			if (const auto written = materials::WriteMaterialFile(path, *text); !written)
+				return written;
+		}
+		Preview(a_name, a_material);
+		if (const auto* record = _registry.Find(a_name))
+			_registry.Replace(record->id, a_material);
 		return {};
 	}
 }

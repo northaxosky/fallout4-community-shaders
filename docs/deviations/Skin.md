@@ -22,4 +22,10 @@
 | N/A | Material files in path tracing | | Path tracing uses the common settings for all skin |
 | N/A | Channel packer for skin maps (TextureTools) | | External texture tools do the same work |
 | Pending | Forward blended skin uses the model | Fading actors keep native light | `Lighting.hlsl` is a separate forward path |
-| Pending | Skin editor page with character pick, texture browser and new files | Material Settings edits the values of files that exist | Character files are written by hand until then |
+| Divergence | The editor keeps a draft until it is saved | Each change saves when the control is released, with undo | The CS Editor's other pages work this way |
+| Divergence | The editor lists the diffuse and the normal texture of each skin shape | It lists the one whose material the shape uses | The other one's values do nothing |
+| Divergence | The editor picks the player or the console's selection | It lists the people whose skin is on screen, and a click in the game picks one | The CS Editor window has clicks in the game |
+| Pending | The editor previews a fixed wetness on the edited skin | Not available; the debug overrides of Wetness Effects wet the whole scene | They do nearly the same work |
+| Pending | The editor warns when a skin texture changed after its material was made | Not available | It only warns, and it reads the whole texture to compare |
+| Pending | The editor imports and exports character files | Not available; the file can be copied by hand, and Copy values from takes another person's numbers | One small text file holds one character |
+| Pending | The editor can write into a chosen mod folder | It writes into `Data`, which a mod manager redirects, such as to Overwrite in Mod Organizer | The game may not see files added to a mod folder until it restarts |

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -70,7 +71,7 @@ namespace cs::features::skin
 		}
 
 		// Upstream's rule: the normal map's file or entry wins over the diffuse map's.
-		SurfaceMaterial MaterialOf(const Surface& a_surface, SkinLibrary& a_library)
+		SurfaceMaterial MaterialOf(const Surface& a_surface, SkinLibrary& a_library, ShownSkin& a_shown)
 		{
 			using enum RE::BSShaderProperty::TextureTypeEnum;
 			const auto* character = a_library.Characters().Find(a_surface.owner);
@@ -86,6 +87,8 @@ namespace cs::features::skin
 				if (file != 0 || (character && character->materials.contains(*name)))
 					break;
 			}
+			if (name && a_surface.owner)
+				a_shown = { a_surface.owner->GetFormID(), *name };
 			return a_library.Show(name && character ? a_library.Compose(*name, file, *character) : file);
 		}
 	}
@@ -109,6 +112,7 @@ namespace cs::features::skin
 			RE::NiPointer<RE::BSGeometry> geometry;
 			Source source;
 			SurfaceMaterial material;
+			ShownSkin shown;
 		};
 		std::vector<Job> jobs;
 		// Released outside the lock, where a last reference may destroy a shape.
@@ -131,13 +135,14 @@ namespace cs::features::skin
 		if (jobs.empty())
 			return;
 		for (auto& job : jobs)
-			job.material = MaterialOf(Describe(*job.geometry, job.source.face), a_library);
+			job.material = MaterialOf(Describe(*job.geometry, job.source.face), a_library, job.shown);
 		std::scoped_lock lock(_mutex);
 		for (auto& job : jobs) {
 			const auto found = _entries.find(job.geometry.get());
 			if (found == _entries.end() || found->second.source != job.source)
 				continue;
 			found->second.material = std::move(job.material);
+			found->second.shown = std::move(job.shown);
 			found->second.resolved = _frame;
 			found->second.pending = false;
 		}
@@ -155,6 +160,17 @@ namespace cs::features::skin
 		decltype(_entries) dropped;
 		std::scoped_lock lock(_mutex);
 		dropped.swap(_entries);
+	}
+
+	std::vector<ShownSkin> SkinSurfaces::Shown() const
+	{
+		std::set<ShownSkin> shown;
+		std::scoped_lock lock(_mutex);
+		for (const auto& [shape, entry] : _entries) {
+			if (entry.shown.actor != 0)
+				shown.insert(entry.shown);
+		}
+		return { shown.begin(), shown.end() };
 	}
 
 	std::size_t SkinSurfaces::Count() const

@@ -50,13 +50,21 @@ namespace cs::features::skin
 		[[nodiscard]] SurfaceMaterial Show(RecordId a_id);
 		// Drops unsaved edits; every file is read again when it is next shown.
 		void Reload();
-		// Writes the loose file and publishes the material.
-		[[nodiscard]] std::expected<void, std::string> Save(const MaterialRecord& a_record, const Material& a_material);
+
+		// A file's material, unsaved edits included; empty without a usable file.
+		[[nodiscard]] Material Shown(const std::string& a_name);
+		// As last read or written.
+		[[nodiscard]] Material Saved(const std::string& a_name);
+		void Preview(const std::string& a_name, Material a_material);
+		// Writes the loose file and shows the material.
+		[[nodiscard]] std::expected<void, std::string> Save(const std::string& a_name, const Material& a_material);
+		[[nodiscard]] static std::string File(const std::string& a_name);
 
 		// Whether a record is a file, and not a character's layers over one.
 		[[nodiscard]] static bool IsFile(const MaterialRecord& a_record) { return !a_record.name.contains(kCharacterMark); }
 
 		[[nodiscard]] const SkinCharacters& Characters() const noexcept { return _characters; }
+		[[nodiscard]] SkinCharacters& Characters() noexcept { return _characters; }
 		[[nodiscard]] const MaterialRegistry& Records() const noexcept { return _registry; }
 		[[nodiscard]] std::size_t FileCount() const;
 		[[nodiscard]] MaterialRows& Rows() noexcept { return _rows; }
@@ -67,6 +75,8 @@ namespace cs::features::skin
 		static constexpr char kCharacterMark = '|';
 
 		[[nodiscard]] RecordId Load(const std::string& a_name);
+		// The record of a file, now holding a_material; 0 when the table is full.
+		[[nodiscard]] RecordId Publish(const std::string& a_name, Material a_material);
 
 		MaterialRegistry _registry;
 		MaterialRows _rows;

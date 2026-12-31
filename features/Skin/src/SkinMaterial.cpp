@@ -23,6 +23,7 @@ namespace cs::features::skin
 		constexpr std::size_t kMaxCharacterMaterials = 256;
 		constexpr std::string_view kTexturesRoot = "textures\\";
 		constexpr std::string_view kTextureExtension = ".dds";
+		constexpr std::string_view kMaterialExtension = ".csskin.json";
 
 		// a_path is lowercase with backslashes.
 		bool IsTexturePath(std::string_view a_path)
@@ -45,13 +46,37 @@ namespace cs::features::skin
 		{
 			if (!a_value.is_string())
 				throw std::runtime_error(std::format("texture '{}' must be a path", a_name));
-			auto path = util::ToLowerAscii(a_value.get_ref<const std::string&>());
-			std::ranges::replace(path, '/', '\\');
-			if (path.starts_with("data\\"))
-				path.erase(0, 5);
-			if (!path.empty() && !IsTexturePath(path))
-				throw std::runtime_error(std::format("texture '{}' must be a DDS file inside textures/", a_name));
-			return path;
+			auto path = TexturePath(a_value.get_ref<const std::string&>());
+			if (!path)
+				throw std::runtime_error(std::format("texture '{}': {}", a_name, path.error()));
+			return *std::move(path);
+		}
+
+		std::string ForwardSlashes(std::string a_path)
+		{
+			std::ranges::replace(a_path, '\\', '/');
+			return a_path;
+		}
+
+		void WriteMaterial(Json& a_root, const Material& a_material)
+		{
+			auto& parameters = a_root["parameters"] = Json::object();
+			for (std::size_t i = 0; i < kParameters.size(); ++i) {
+				if (const auto value = a_material.parameters[i]; value && kParameters[i].toggle)
+					parameters[std::string(kParameters[i].key)] = *value != 0.0f;
+				else if (value)
+					// Four decimals keep hand edits without float noise.
+					parameters[std::string(kParameters[i].key)] = std::round(static_cast<double>(*value) * 10000.0) / 10000.0;
+			}
+			auto textures = Json::object();
+			for (std::size_t i = 0; i < kTextureCount; ++i) {
+				if (const auto& path = a_material.textures[i])
+					textures[std::string(kTextureNames[i])] = ForwardSlashes(*path);
+			}
+			if (textures.empty())
+				a_root.erase("textures");
+			else
+				a_root["textures"] = std::move(textures);
 		}
 
 		float ReadParameter(const Parameter& a_parameter, const Json& a_value)
@@ -171,6 +196,8 @@ namespace cs::features::skin
 		try {
 			const auto root = ParseRoot(a_text, kCharacterFormat);
 			Character character{ .target = ReadTarget(root), .all = ReadMaterial(Member(root, "all")) };
+			if (const auto name = root.find("name"); name != root.end() && name->is_string())
+				character.name = name->get<std::string>();
 			if (std::ranges::any_of(character.all.textures, [](const auto& a_texture) { return a_texture.has_value(); }))
 				throw std::runtime_error("\"all\" cannot hold textures; put them under \"materials\"");
 			const auto& materials = Member(root, "materials");
@@ -193,25 +220,43 @@ namespace cs::features::skin
 	{
 		try {
 			auto root = a_previous.empty() ? Json{ { "format", kFormat }, { "version", kVersion } } : ParseRoot(a_previous);
-			auto& parameters = root["parameters"] = Json::object();
-			for (std::size_t i = 0; i < kParameters.size(); ++i) {
-				if (const auto value = a_material.parameters[i]; value && kParameters[i].toggle)
-					parameters[std::string(kParameters[i].key)] = *value != 0.0f;
-				else if (value)
-					// Four decimals keep hand edits without float noise.
-					parameters[std::string(kParameters[i].key)] = std::round(static_cast<double>(*value) * 10000.0) / 10000.0;
-			}
-			auto& textures = root["textures"] = Json::object();
-			for (std::size_t i = 0; i < kTextureCount; ++i) {
-				auto path = a_material.textures[i].value_or("");
-				std::ranges::replace(path, '\\', '/');
-				if (!path.empty())
-					textures[std::string(kTextureNames[i])] = path;
-			}
+			WriteMaterial(root, a_material);
 			return root.dump(4) + "\n";
 		} catch (const std::exception& e) {
 			return std::unexpected(e.what());
 		}
+	}
+
+	std::expected<std::string, std::string> EncodeCharacter(std::string_view a_previous, const Character& a_character)
+	{
+		try {
+			auto root = a_previous.empty() ? Json{ { "format", kCharacterFormat }, { "version", kVersion } } : ParseRoot(a_previous, kCharacterFormat);
+			root["target"] = a_character.target;
+			root["name"] = a_character.name;
+			WriteMaterial(root["all"] = Json::object(), a_character.all);
+			auto& materials = root["materials"] = Json::object();
+			for (const auto& [name, material] : a_character.materials)
+				WriteMaterial(materials[ForwardSlashes(TextureOf(name))] = Json::object(), material);
+			return root.dump(4) + "\n";
+		} catch (const std::exception& e) {
+			return std::unexpected(e.what());
+		}
+	}
+
+	std::expected<std::string, std::string> TexturePath(std::string_view a_text)
+	{
+		auto path = util::ToLowerAscii(a_text);
+		std::ranges::replace(path, '/', '\\');
+		if (path.starts_with("data\\"))
+			path.erase(0, 5);
+		if (!path.empty() && !IsTexturePath(path))
+			return std::unexpected("the path must be a DDS file inside textures/");
+		return path;
+	}
+
+	std::string TextureOf(std::string_view a_fileName)
+	{
+		return std::string(a_fileName.substr(0, a_fileName.size() - kMaterialExtension.size())).append(kTextureExtension);
 	}
 
 	std::optional<std::string> MaterialFileName(std::string_view a_texture)
@@ -222,6 +267,6 @@ namespace cs::features::skin
 			name = materials::CanonicalName(std::string(kTexturesRoot).append(a_texture), kTexturesRoot);
 		if (!name || !IsTexturePath(*name))
 			return std::nullopt;
-		return name->substr(0, name->size() - kTextureExtension.size()) + ".csskin.json";
+		return name->substr(0, name->size() - kTextureExtension.size()).append(kMaterialExtension);
 	}
 }

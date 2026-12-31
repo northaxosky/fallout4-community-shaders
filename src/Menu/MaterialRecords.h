@@ -13,9 +13,9 @@
 
 namespace cs::ui
 {
-	// A searchable dropdown of the records that pass a_shown, by name.
+	// A searchable dropdown of the records, by name.
 	template <class Material>
-	void DrawRecordPick(const FieldSpec& a_spec, const materials::MaterialRegistry<Material>& a_registry, materials::RecordId& a_selected, std::string& a_search, bool (*a_shown)(const materials::MaterialRecord<Material>&) = nullptr)
+	void DrawRecordPick(const FieldSpec& a_spec, const materials::MaterialRegistry<Material>& a_registry, materials::RecordId& a_selected, std::string& a_search)
 	{
 		DrawActionField(a_spec, [&](const char* a_label) {
 			const auto* selected = a_registry.Get(a_selected);
@@ -26,7 +26,7 @@ namespace cs::ui
 			static_cast<void>(host::HostClient::Get().Client().DrawSearchInput(std::format("##{}-search", a_spec.id).c_str(), "Search", a_search));
 			for (std::size_t index = 0; index < a_registry.Count(); ++index) {
 				const auto* record = a_registry.Get(static_cast<materials::RecordId>(a_registry.First() + index));
-				if (!record || (a_shown && !a_shown(*record)) || !dmui::ContainsFolded(record->name, a_search))
+				if (!record || !dmui::ContainsFolded(record->name, a_search))
 					continue;
 				if (dmui::ui::Selectable(record->name.c_str(), record->id == a_selected))
 					a_selected = record->id;

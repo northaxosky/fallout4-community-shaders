@@ -104,9 +104,23 @@ A character file changes the skin of one character and leaves everyone else alon
 - Of two files for one character, the last by name wins.
 - An NPC from a leveled list uses the file of the record that its face comes from.
 
-A file with a fault is not used at all. Material Settings lists it with the reason.
+A file with a fault is not used at all. The Skin page of the CS Editor lists it with the reason.
 
 ## Edit in the game
 
-Advanced Skin > Material Settings lists the files of characters seen this session. Changes show at once,
-and Save writes the file. Reload reads all files again, character files included.
+Press Ctrl+F10 to open the CS Editor window and pick **Skin** under Editor. The page writes both kinds of
+file for you.
+
+1. Pick a person from the list, or click them in the game.
+2. Pick one of the skin textures they show.
+3. Pick what the change applies to: the texture on everyone, all skin of the person, or the texture on that
+   person.
+4. Change values. The help text of each value says where it comes from.
+
+- A change shows at once and saves when you let go of the slider. Undo and Redo step through the changes.
+- Reset takes a value out of the file, so it follows the layer below again.
+- Textures take a path under `Data`. Browse lists loose files; type the path of a file inside an archive.
+- Clear a texture's path under the last choice to take the material file's texture away.
+- Copy values from takes the numbers of another texture or person, and leaves the textures alone.
+- New files go into `Data`. Mod Organizer puts them into Overwrite.
+- Reload reads all files again, after you changed one outside the game.
