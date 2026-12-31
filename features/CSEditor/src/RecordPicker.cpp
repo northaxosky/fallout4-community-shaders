@@ -1,79 +1,36 @@
 #include "RecordPicker.h"
 
-#include "Host/HostClient.h"
-#include "Menu/SettingWidgets.h"
-#include "Utils/StringCompare.h"
+#include "Menu/SearchList.h"
 #include "World/EditorIDs.h"
-
-#include "RE/T/TESObjectCELL.h"
 
 #include <algorithm>
 #include <format>
-#include <ranges>
+#include <utility>
 
 namespace cs::features::cs_editor
 {
-	std::optional<RE::TESForm*> PickRecord(const char* a_label, const RE::TESForm* a_current, const RecordChoices& a_choices)
+	std::optional<RE::TESForm*> PickRecord(const std::string& a_id, const RE::TESForm* a_current, const RecordChoices& a_choices)
 	{
-		struct Row
-		{
-			RE::TESForm* form;
-			std::string label;
-			// Lowercase, without what the label adds to the name.
-			std::string search;
-			bool edited = false;
-		};
-		// Only one dropdown is open at a time.
-		struct List
-		{
-			std::string owner;
-			std::string search;
-			bool editedOnly = false;
-			std::vector<Row> rows;
-		};
-		static List list;
-
 		const auto isEdited = [&](const RE::TESForm& a_form) { return a_choices.edited && a_choices.edited(a_form); };
 		const auto describe = [&](const RE::TESForm& a_form) {
 			return (a_choices.label ? a_choices.label(a_form) : engine::DescribeForm(&a_form)) + (isEdited(a_form) ? " [edited]" : "");
 		};
-		const auto preview = a_current ? describe(*a_current) : a_choices.placeholder;
-		if (!dmui::ui::BeginCombo(a_label, preview.c_str())) {
-			if (list.owner == a_label)
-				list = {};
-			return std::nullopt;
-		}
-		if (list.owner != a_label) {
-			list = { .owner = a_label };
-			for (auto* form : a_choices.records()) {
+		const auto rows = [&] {
+			std::vector<ui::ListRow> list;
+			for (const auto* form : a_choices.records()) {
+				const auto id = form->GetFormID();
 				auto label = describe(*form);
-				auto search = util::ToLowerAscii(std::format("{} {:08X} {}", engine::DescribeForm(form), form->GetFormID(), a_choices.searchLabel ? label : ""));
-				list.rows.push_back({ form, std::move(label), std::move(search), isEdited(*form) });
+				auto search = std::format("{} {:08X} {}", engine::DescribeForm(form), id, a_choices.searchLabel ? label : "");
+				list.push_back({ .value = id, .label = std::move(label), .search = std::move(search), .tooltip = std::format("Form ID: 0x{:08X}", id), .color = a_choices.color ? a_choices.color(*form) : 0, .marked = isEdited(*form) });
 			}
-			std::ranges::sort(list.rows, {}, &Row::label);
+			std::ranges::sort(list, {}, &ui::ListRow::label);
 			if (a_choices.optional)
-				list.rows.insert(list.rows.begin(), Row{ nullptr, a_choices.placeholder, {} });
-		}
-		static_cast<void>(host::HostClient::Get().Client().DrawSearchInput("##record-search", "Search", list.search));
-		if (a_choices.edited)
-			static_cast<void>(dmui::ui::Checkbox("Edited only", &list.editedOnly));
-		const auto search = util::ToLowerAscii(list.search);
-		std::optional<RE::TESForm*> picked;
-		for (const auto& row : list.rows | std::views::filter([&](const Row& a_row) { return a_row.search.contains(search) && (a_row.edited || !list.editedOnly); })) {
-			const auto id = row.form ? row.form->GetFormID() : 0;
-			const bool colored = row.form && a_choices.color;
-			if (colored)
-				dmui::ui::PushStyleColor(dmui::ui::Color::kText, a_choices.color(*row.form));
-			if (dmui::ui::Selectable(std::format("{}##{:08X}", row.label, id).c_str(), row.form == a_current))
-				picked = row.form;
-			if (colored)
-				dmui::ui::PopStyleColor();
-			if (row.form)
-				ui::Tooltip("Form ID: 0x%08X", id);
-			if (row.form == a_current)
-				dmui::ui::SetItemDefaultFocus();
-		}
-		dmui::ui::EndCombo();
-		return picked;
+				list.insert(list.begin(), { .label = a_choices.placeholder });
+			return list;
+		};
+		const auto picked = ui::PickFromList(a_id, a_current ? describe(*a_current) : a_choices.placeholder, a_current ? a_current->GetFormID() : 0, rows, a_choices.edited ? "Edited only" : nullptr);
+		if (!picked)
+			return std::nullopt;
+		return RE::TESForm::GetFormByID(static_cast<RE::TESFormID>(*picked));
 	}
 }

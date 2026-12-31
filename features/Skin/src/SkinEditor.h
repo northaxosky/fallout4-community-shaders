@@ -2,6 +2,7 @@
 
 #include "Host/WorldView.h"
 #include "Menu/EditSession.h"
+#include "Menu/SearchList.h"
 #include "Menu/TexturePicker.h"
 #include "SkinLibrary.h"
 
@@ -42,15 +43,17 @@ namespace cs::features::skin
 		void DrawTextures(const std::vector<std::string>& a_files);
 		void DrawLayer();
 		void DrawValues(ui::EditSession& a_edits);
-		ui::EditResult DrawParameter(std::size_t a_index, const Layers& a_layers, const Material& a_below, Material& a_material);
-		ui::EditResult DrawTexture(std::size_t a_index, const Layers& a_layers, const Material& a_below, Material& a_material);
-		ui::EditResult DrawCopy(Material& a_material);
+		ui::Edit DrawParameter(std::size_t a_index, const Layers& a_layers, const Material& a_below, Material& a_material);
+		ui::Edit DrawTexture(std::size_t a_index, const Layers& a_layers, const Material& a_below, Material& a_material);
+		ui::Edit DrawCopy(Material& a_material);
+		// Every file that sets a number; fills _copySources.
+		std::vector<ui::ListRow> ListSources();
 
 		[[nodiscard]] Layers GetLayers(const std::string& a_file) const;
 		[[nodiscard]] std::string LayerName(std::size_t a_layer) const;
 		// Says which layer sets a value; a_has tells whether one does.
 		[[nodiscard]] std::string SourceOf(const std::array<bool, kLayerCount>& a_has, std::string_view a_unset) const;
-		void Update(ui::EditResult a_edit, const Material& a_material, ui::EditSession& a_edits);
+		void Update(ui::Edit a_edit, const Material& a_material, ui::EditSession& a_edits);
 
 		SkinLibrary& _library;
 		SkinSurfaces& _surfaces;
@@ -62,6 +65,7 @@ namespace cs::features::skin
 		std::string _target;
 		std::string _file;
 		Layer _layer = Layer::kTexture;
-		std::string _search;
+		// What the open list of DrawCopy offers.
+		std::vector<Material> _copySources;
 	};
 }

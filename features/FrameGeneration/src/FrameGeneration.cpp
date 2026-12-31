@@ -8,12 +8,10 @@
 #include <utility>
 #include <vector>
 
-#include <DearModdingUI/Client.h>
-
 #include "Log.h"
 #include "Menu/Menu.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/TemporalPipeline.h"
 #include "Render/TemporalPresentation.h"
 #include "Render/TemporalRenderer.h"
@@ -397,32 +395,30 @@ namespace cs::features
 				dlssCapabilities,
 				fidelityFx);
 		};
-		const auto methodOption = [&](std::uint32_t a_method,
-									  std::string_view a_key) {
+		const auto methodOption = [&](std::uint32_t a_method) {
 			const auto methodAvailability = availability(a_method);
-			return dmui::ChoiceOption<std::uint32_t>{
+			return ui::Option<std::uint32_t>{
 				a_method,
 				render::temporal::presentation::OptionLabel(
 					MethodName(a_method), methodAvailability),
-				std::string(a_key),
 				methodAvailability.Selectable()
 			};
 		};
 		const std::array methods{
-			methodOption(0, "off"),
-			methodOption(1, "fsr-3"),
-			methodOption(2, "dlss"),
-			methodOption(3, "fsr-4")
+			methodOption(0),
+			methodOption(1),
+			methodOption(2),
+			methodOption(3)
 		};
-		if (const ui::Section section{ "frame-generation-method", "Frame Generation" }; section) {
-			dmui::ui::TextDisabled("Needs windowed or borderless mode. Exclusive fullscreen turns it off.");
+		if (const ui::Section section{ "frame-generation-method", { .title = "Frame Generation" } }; section) {
+			ui::Text("Needs windowed or borderless mode. Exclusive fullscreen turns it off.", { .tone = ui::Tone::kDisabled, .wrap = true });
 			if (status.refreshRate > 0.0) {
 				// Windows reports 119.88 Hz modes as 119.
 				constexpr double kLowRefreshRate = 119.0;
-				dmui::ui::TextDisabled("Detected refresh rate: %.0f Hz", status.refreshRate);
+				ui::DrawTextField({ "detected_refresh_rate", { .label = "Detected refresh rate" } }, std::format("{:.0f} Hz", status.refreshRate));
 				if (status.refreshRate < kLowRefreshRate) {
-					dmui::ui::TextColored(dmui::ui::GetThemeColors().warning,
-						"Below 120 Hz, VSync halves the real frame rate. Turn VSync off to avoid this.");
+					ui::Text("Below 120 Hz, VSync halves the real frame rate. Turn VSync off to avoid this.",
+						{ .tone = ui::Tone::kWarning, .wrap = true });
 				}
 			}
 			field.Choice(&Settings::frameGenerationMethod, methods, { .label = "Method" });
@@ -432,7 +428,7 @@ namespace cs::features
 				constexpr std::uint32_t kDynamicChoice = 1;
 				const auto currentGeneration =
 					_live.Draft().dlssgMode == 1 ? kDynamicChoice : _live.Draft().dlssgFixedMultiplier;
-				std::vector<dmui::ChoiceOption<std::uint32_t>>
+				std::vector<ui::Option<std::uint32_t>>
 					generationOptions;
 				const bool capabilitiesCurrent =
 					dlssCapabilities.availability ==
@@ -456,9 +452,7 @@ namespace cs::features
 						++generated) {
 						const auto multiplier = generated + 1;
 						generationOptions.push_back(
-							{ multiplier,
-								std::to_string(multiplier) + "x",
-								std::to_string(multiplier) + "x" });
+							{ multiplier, std::format("{}x", multiplier) });
 					}
 				}
 				const bool currentFixedSupported =
@@ -479,9 +473,6 @@ namespace cs::features
 								"{}x — {}",
 								_live.Draft().dlssgFixedMultiplier,
 								reason),
-							std::format(
-								"{}x-current",
-								_live.Draft().dlssgFixedMultiplier),
 							false });
 				}
 				const bool dynamicSupported =
@@ -495,7 +486,6 @@ namespace cs::features
 				generationOptions.push_back(
 					{ kDynamicChoice,
 						dynamicSupported ? "Dynamic" : std::format("Dynamic — {}", dynamicReason),
-						"dynamic",
 						dynamicSupported });
 				const auto enabledOptions = std::ranges::count_if(
 					generationOptions,
@@ -506,7 +496,7 @@ namespace cs::features
 					currentGeneration == 2 &&
 					generationOptions.front().value == 2 &&
 					generationOptions.front().enabled) {
-					dmui::ui::TextDisabled("Generation: 2x");
+					ui::DrawTextField({ "dlssg_generation", { .label = "Generation" } }, "2x");
 				} else {
 					// One dropdown over the mode and the fixed multiplier.
 					auto generation = currentGeneration;
@@ -514,7 +504,7 @@ namespace cs::features
 						defaults.dlssgMode == 1 ? kDynamicChoice : defaults.dlssgFixedMultiplier;
 					if (edit.Apply(ui::EditChoice(
 							{ "dlssg_generation", { .label = "Generation", .help = "Frames shown per real frame. Dynamic adjusts it to reach your target." } },
-							generation, defaultGeneration, std::span<const dmui::ChoiceOption<std::uint32_t>>{ generationOptions }))) {
+							generation, defaultGeneration, std::span<const ui::Option<std::uint32_t>>{ generationOptions }))) {
 						if (generation == kDynamicChoice) {
 							field.Values().dlssgMode = 1;
 						} else {
@@ -528,16 +518,14 @@ namespace cs::features
 					const std::uint32_t currentTarget =
 						_live.Draft().dlssgDynamicTargetFps > 0.0f ? 1u : 0u;
 					static const std::array targets{
-						dmui::ChoiceOption<std::uint32_t>{
-							0, "Display refresh", "display" },
-						dmui::ChoiceOption<std::uint32_t>{
-							1, "Custom", "custom" }
+						ui::Option<std::uint32_t>{ 0, "Display refresh" },
+						ui::Option<std::uint32_t>{ 1, "Custom" }
 					};
 					auto targetKind = currentTarget;
 					const std::uint32_t defaultTarget = defaults.dlssgDynamicTargetFps > 0.0f ? 1u : 0u;
 					if (edit.Apply(ui::EditChoice(
 							{ "dlssg_dynamic_target", { .label = "Dynamic target", .help = "The frame rate Dynamic aims for. Pick your display's refresh rate or your own number." } },
-							targetKind, defaultTarget, std::span<const dmui::ChoiceOption<std::uint32_t>>{ targets }))) {
+							targetKind, defaultTarget, std::span<const ui::Option<std::uint32_t>>{ targets }))) {
 						field.Values().dlssgDynamicTargetFps =
 							targetKind == 0 ? 0.0f : 60.0f;
 					}
@@ -546,12 +534,7 @@ namespace cs::features
 							_live.Draft().dlssgDynamicTargetFps;
 						const auto input = ui::DrawActionField(
 							{ "dlssg_dynamic_target_fps", { .label = "Custom target FPS", .help = "In FPS. Ignored while VSync is on." } },
-							[&](const char* a_label) {
-								ui::EditResult result;
-								result.changed = dmui::ui::InputScalar(a_label, &customTarget);
-								result.completed = dmui::ui::IsItemDeactivatedAfterEdit();
-								return result;
-							});
+							[&] { return ui::Numeric("value", customTarget); });
 						if (edit.Apply(input)) {
 							if (std::isfinite(customTarget) &&
 								customTarget > 0.0f) {
@@ -560,14 +543,13 @@ namespace cs::features
 							} else {
 								Menu::ShowToast(
 									"Custom target must be a finite positive number.",
-									4.0,
-									DMUI_STATUS_SEVERITY_INFO,
+									4.0f,
+									dmui::Severity::kInfo,
 									std::string(GetDisplayName()));
 							}
 						}
 						if (dlssCapabilities.vsyncEnabled) {
-							dmui::ui::TextDisabled(
-								"VSync is enabled; DLSS ignores the custom target.");
+							ui::Text("VSync is enabled; DLSS ignores the custom target.", { .tone = ui::Tone::kDisabled, .wrap = true });
 						}
 					}
 				}
@@ -578,7 +560,7 @@ namespace cs::features
 			field(&Settings::frameLimitMode, { .label = "Match refresh rate" });
 
 			if (status.pending.required) {
-				dmui::ui::TextWrapped("%s", status.pending.reason.c_str());
+				ui::Text(status.pending.reason, { .wrap = true });
 			}
 		}
 	}
@@ -593,35 +575,24 @@ namespace cs::features
 		const auto diagnostics =
 			pipeline.GetFrameGenerationDiagnostics();
 		edit.Bind(_live)(&Settings::detailedDiagnostics, { .label = "Detailed diagnostics" });
-		dmui::ui::TextDisabled(
-			"Ready: %s | active: %s | dispatches: %llu | failures: %llu",
-			diagnostics.ready ? "yes" : "no",
-			diagnostics.active ? "yes" : "no",
-			static_cast<unsigned long long>(diagnostics.dispatches),
-			static_cast<unsigned long long>(diagnostics.failures));
-		if (diagnostics.generatedFrameCountAvailable) {
-			dmui::ui::TextDisabled(
-				"Provider generated frames: %llu",
-				static_cast<unsigned long long>(
-					diagnostics.generatedFrames));
-		}
-		dmui::ui::TextDisabled(
-			"DLSS-G: %s | current: %s | max generation: %ux | dynamic: %s | status: %u",
-			AvailabilityName(dlssCapabilities.availability),
-			dlssCapabilities.IsCurrent() ? "yes" : "no",
-			dlssCapabilities.maxGeneratedFrames ? dlssCapabilities.maxGeneratedFrames + 1 : 0,
-			dlssCapabilities.dynamicModeSupported ? "yes" : "no",
-			dlssCapabilities.providerStatus);
-		if (currentStatus.pending.required) {
-			dmui::ui::TextDisabled(
-				"Restart required: %s",
-				currentStatus.pending.reason.c_str());
-		}
-		if (!currentStatus.failure.empty()) {
-			dmui::ui::TextDisabled(
-				"%s",
-				currentStatus.failure.c_str());
-		}
+		const auto yesNo = [](bool a_value) { return a_value ? "yes" : "no"; };
+		ui::DrawTextField({ "fg-ready", { .label = "Ready" } }, yesNo(diagnostics.ready));
+		ui::DrawTextField({ "fg-active", { .label = "Active" } }, yesNo(diagnostics.active));
+		ui::DrawTextField({ "fg-dispatches", { .label = "Dispatches" } }, std::to_string(diagnostics.dispatches));
+		ui::DrawTextField({ "fg-failures", { .label = "Failures" } }, std::to_string(diagnostics.failures));
+		if (diagnostics.generatedFrameCountAvailable)
+			ui::DrawTextField({ "fg-generated-frames", { .label = "Provider generated frames" } }, std::to_string(diagnostics.generatedFrames));
+		ui::DrawTextField({ "fg-dlssg", { .label = "DLSS-G" } },
+			std::format("{} | current: {} | max generation: {}x | dynamic: {} | status: {}",
+				AvailabilityName(dlssCapabilities.availability),
+				yesNo(dlssCapabilities.IsCurrent()),
+				dlssCapabilities.maxGeneratedFrames ? dlssCapabilities.maxGeneratedFrames + 1 : 0,
+				yesNo(dlssCapabilities.dynamicModeSupported),
+				dlssCapabilities.providerStatus));
+		if (currentStatus.pending.required)
+			ui::DrawTextField({ "fg-restart-required", { .label = "Restart required" } }, currentStatus.pending.reason, ui::Tone::kWarning);
+		if (!currentStatus.failure.empty())
+			ui::Text(currentStatus.failure, { .tone = ui::Tone::kDisabled, .wrap = true });
 		Upscaling::DrawDebugSnapshotRefresh(pipeline.Renderer().FrameGenerationSnapshot());
 	}
 

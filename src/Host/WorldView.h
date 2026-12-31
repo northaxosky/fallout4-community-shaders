@@ -1,6 +1,6 @@
 #pragma once
 
-#include <DearModdingUI/UI.h>
+#include "Menu/UI.h"
 
 #include <cmath>
 #include <limits>
@@ -17,12 +17,12 @@ namespace cs::host
 	// The game picture around an editor window, in screen pixels.
 	struct WorldView
 	{
-		dmui::ui::Vec2 size;
+		ui::Vec2 size;
 		// Where the mouse clicked the game this frame.
-		std::optional<dmui::ui::Vec2> click;
+		std::optional<ui::Vec2> click;
 
 		// Null for a point behind the camera.
-		std::optional<dmui::ui::Vec2> Project(const RE::NiPoint3& a_point) const;
+		std::optional<ui::Vec2> Project(const RE::NiPoint3& a_point) const;
 
 		// The item nearest to the click, null without one. a_position gives an item's
 		// optional world position; a_items refers to items that outlive the call.

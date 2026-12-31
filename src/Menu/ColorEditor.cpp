@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace cs::ui
@@ -16,7 +17,6 @@ namespace cs::ui
 	{
 		constexpr std::string_view kPaletteKey = "color_palette";
 		constexpr std::size_t kPaletteSize = 16;
-		constexpr std::size_t kSwatchesPerRow = 8;
 
 		struct PaletteSettings
 		{
@@ -34,9 +34,9 @@ namespace cs::ui
 			std::vector<util::Rgb> recents;
 			// The open popup already holds the newest recent color.
 			bool tracked = false;
-			bool removing = false;
-			// The control whose popup holds an edit that is not finished.
-			std::string editing;
+			// The control whose popup is open, and whether it holds an unfinished edit.
+			std::string open;
+			bool editing = false;
 
 			static Palette& Get()
 			{
@@ -62,7 +62,7 @@ namespace cs::ui
 					values.favorites.push_back(util::FormatHexColor(color));
 				const std::array path{ std::string_view("menu"), kPaletteKey };
 				if (const auto saved = feature_config::UpdateOwnedSettings(path, settings::SerializeFull(kPaletteSchema, values)); !saved)
-					cs::Menu::ShowToast(saved.error, 6.0, DMUI_STATUS_SEVERITY_ERROR);
+					cs::Menu::ShowToast(saved.error, 6.0f, dmui::Severity::kError);
 			}
 
 		private:
@@ -79,94 +79,28 @@ namespace cs::ui
 			}
 		};
 
-		bool DrawSwatch(const char* a_id, const util::Rgb& a_color, dmui::ui::Vec2 a_size)
-		{
-			using dmui::ui::Color;
-			const dmui::ui::Vec4 color{ a_color[0] / 255.0f, a_color[1] / 255.0f, a_color[2] / 255.0f, 1.0f };
-			dmui::ui::PushStyleColor(Color::kButton, color);
-			dmui::ui::PushStyleColor(Color::kButtonHovered, color);
-			dmui::ui::PushStyleColor(Color::kButtonActive, color);
-			// The border keeps a color near the background visible.
-			dmui::ui::PushStyleVar(dmui::ui::StyleVar::kFrameBorderSize, 1.0f);
-			const bool pressed = dmui::ui::Button(a_id, a_size);
-			dmui::ui::PopStyleVar();
-			dmui::ui::PopStyleColor(3);
-			Tooltip([&] { return util::FormatHexColor(a_color); });
-			return pressed;
-		}
-
-		// The index of the swatch pressed this frame, if any.
-		std::optional<std::size_t> DrawSwatches(const char* a_id, const std::vector<util::Rgb>& a_colors)
-		{
-			std::optional<std::size_t> pressed;
-			const float side = dmui::ui::GetFrameHeight();
-			dmui::ui::PushID(a_id);
-			for (std::size_t i = 0; i < a_colors.size(); ++i) {
-				if (i % kSwatchesPerRow != 0)
-					dmui::ui::SameLine();
-				if (DrawSwatch(("##" + std::to_string(i)).c_str(), a_colors[i], { side, side }))
-					pressed = i;
-			}
-			dmui::ui::PopID();
-			return pressed;
-		}
-
-		EditResult EditChannels(util::Rgb& a_rgb)
-		{
-			EditResult result;
-			constexpr const char* channels[]{ "R", "G", "B" };
-			constexpr std::uint8_t minimum = 0, maximum = 255;
-			for (std::size_t i = 0; i < a_rgb.size(); ++i) {
-				result.changed |= dmui::ui::SliderScalar(channels[i], &a_rgb[i], &minimum, &maximum);
-				result.completed |= dmui::ui::IsItemDeactivatedAfterEdit();
-			}
-			auto text = util::FormatHexColor(a_rgb);
-			char buffer[16]{};
-			text.copy(buffer, sizeof(buffer) - 1);
-			if (dmui::ui::InputText("Hex", buffer, sizeof(buffer))) {
-				if (const auto typed = util::ParseHexColor(buffer); typed && *typed != a_rgb) {
-					a_rgb = *typed;
-					result.changed = true;
-				}
-			}
-			result.completed |= dmui::ui::IsItemDeactivatedAfterEdit();
-			return result;
-		}
-
-		// The palette color picked this frame, if any.
-		std::optional<util::Rgb> DrawPalette(const util::Rgb& a_rgb)
+		Edit DrawPicker(util::Rgb& a_rgb)
 		{
 			auto& palette = Palette::Get();
+			std::vector<ColorPreset> presets;
+			for (const auto& color : palette.favorites)
+				presets.push_back({ "Favorite", util::PackRgba(color) });
+			for (const auto& color : palette.recents)
+				presets.push_back({ "Recent", util::PackRgba(color) });
+			auto packed = util::PackRgba(a_rgb);
+			const auto edit = ColorEdit("color", packed, { .presets = presets });
+			a_rgb = util::UnpackRgb(packed);
+
 			auto& favorites = palette.favorites;
-			std::optional<util::Rgb> picked;
-
-			dmui::ui::Text("Favorites");
-			if (const auto index = DrawSwatches("favorites", favorites)) {
-				if (palette.removing) {
-					favorites.erase(favorites.begin() + static_cast<std::ptrdiff_t>(*index));
-					palette.Save();
-				} else {
-					picked = favorites[*index];
-				}
-			}
-			{
-				const dmui::DisabledScope disabled{ favorites.size() >= kPaletteSize || std::ranges::contains(favorites, a_rgb) };
-				if (dmui::ui::Button("Save")) {
+			const bool saved = std::ranges::contains(favorites, a_rgb);
+			if (Button({ .label = saved ? "Remove from Favorites" : "Add to Favorites", .id = "favorite", .enabled = saved || favorites.size() < kPaletteSize })) {
+				if (saved)
+					std::erase(favorites, a_rgb);
+				else
 					favorites.push_back(a_rgb);
-					palette.Save();
-				}
+				palette.Save();
 			}
-			Tooltip("Save this color (up to %u)", static_cast<unsigned>(kPaletteSize));
-			dmui::ui::SameLine();
-			static_cast<void>(dmui::ui::Checkbox("Remove", &palette.removing));
-			Tooltip("Click a favorite to remove it");
-
-			if (!palette.recents.empty()) {
-				dmui::ui::Text("Recent");
-				if (const auto index = DrawSwatches("recent", palette.recents))
-					picked = palette.recents[*index];
-			}
-			return picked;
+			return edit;
 		}
 	}
 
@@ -175,34 +109,54 @@ namespace cs::ui
 		return { { "menu", std::string(kPaletteKey) }, settings::MakeSchemaView(kPaletteSchema) };
 	}
 
-	EditResult EditColor(const char* a_id, util::Rgb& a_rgb)
+	Edit EditColor(const std::string& a_id, util::Rgb& a_rgb)
 	{
-		EditResult result;
 		auto& palette = Palette::Get();
-		dmui::ui::PushID(a_id);
-		if (DrawSwatch("##color", a_rgb, { -1.0f, 0.0f })) {
-			palette.tracked = palette.removing = false;
-			dmui::ui::OpenPopup("popup");
+		const Id scope{ a_id };
+		const auto swatch = Canvas("swatch", { .heightUnits = 1.3f, .focusable = true });
+		Draw([&](Shapes& a_shapes) {
+			const float rounding = Metrics().frameRounding;
+			a_shapes.RectFilled(swatch.min, swatch.max, util::PackRgba(a_rgb), rounding);
+			// The border keeps a color near the background visible.
+			a_shapes.Rect(swatch.min, swatch.max, Fade(Theme().text, swatch.hovered ? 0.8f : 0.4f), rounding);
+		});
+		TooltipText(util::FormatHexColor(a_rgb));
+		if (swatch.pressed) {
+			palette.open = a_id;
+			palette.tracked = palette.editing = false;
 		}
-		if (const dmui::ui::PopupScope popup{ "popup" }; popup) {
-			result = EditChannels(a_rgb);
-			if (result.completed)
-				palette.Track(a_rgb);
-			if (const auto picked = DrawPalette(a_rgb); picked && *picked != a_rgb) {
-				a_rgb = *picked;
-				result.changed = result.completed = true;
+		if (palette.open != a_id)
+			return {};
+
+		Edit result;
+		bool open = true;
+		if (const Popup popup{ "popup", open }; popup) {
+			if (const Layout width{ "width", { Units(16.0f) } }; width) {
+				width.Next();
+				result = DrawPicker(a_rgb);
 			}
-			if (result.completed)
-				palette.editing.clear();
-			else if (result.changed)
-				palette.editing = a_id;
-		} else if (palette.editing == a_id) {
-			// A click outside closes the popup before its control can report.
-			palette.editing.clear();
-			palette.Track(a_rgb);
-			result.completed = true;
 		}
-		dmui::ui::PopID();
+		palette.editing = (palette.editing || result.changed) && !result.completed;
+		if (!open) {
+			palette.open.clear();
+			// A click outside closes the popup before its control can report.
+			result.completed |= std::exchange(palette.editing, false);
+		}
+		if (result.completed)
+			palette.Track(a_rgb);
 		return result;
+	}
+
+	Edit EditColor(const std::string& a_id, settings::Float3& a_color)
+	{
+		const auto before = util::UnpackRgb(Pack({ a_color[0], a_color[1], a_color[2] }));
+		auto after = before;
+		const auto edit = EditColor(a_id, after);
+		// An unedited channel keeps its exact value.
+		for (std::size_t i = 0; i < a_color.size(); ++i) {
+			if (after[i] != before[i])
+				a_color[i] = static_cast<float>(after[i]) / 255.0f;
+		}
+		return edit;
 	}
 }

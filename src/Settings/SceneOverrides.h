@@ -33,6 +33,7 @@ namespace cs::scene
 
 	inline constexpr std::string_view kInteriorKey = "interior";
 	inline constexpr std::array<std::string_view, 6> kPeriods{ "dawn", "sunrise", "day", "sunset", "dusk", "night" };
+	inline constexpr std::array<const char*, kPeriods.size()> kPeriodNames{ "Dawn", "Sunrise", "Day", "Sunset", "Dusk", "Night" };
 
 	// A place's own transition length in seconds, kept in its entries.
 	inline constexpr std::string_view kTransitionKey = "__transition";
@@ -70,9 +71,19 @@ namespace cs::scene
 		bool operator==(const State&) const = default;
 	};
 
+	// An entry that decides a setting, ignoring the periods of a target.
+	struct Decider
+	{
+		Layer layer;
+		std::string entry;
+
+		auto operator<=>(const Decider&) const = default;
+	};
+
 	struct Resolved
 	{
 		Values values;
+		std::map<std::string, Decider, std::less<>> deciders;
 		// Settings a location decides, with its transition length if any.
 		std::map<std::string, std::optional<float>, std::less<>> located;
 	};

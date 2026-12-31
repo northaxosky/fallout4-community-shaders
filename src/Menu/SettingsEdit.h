@@ -3,8 +3,6 @@
 #include "Feature.h"
 #include "Menu/SettingWidgets.h"
 
-#include <DearModdingUI/UI.h>
-
 #include <span>
 #include <string>
 
@@ -19,7 +17,7 @@ namespace cs::settings
 	public:
 		explicit SettingsEdit(Feature& a_feature) noexcept : _feature(a_feature) {}
 
-		bool Apply(ui::EditResult a_result) noexcept
+		bool Apply(ui::Edit a_result) noexcept
 		{
 			if (auto* live = _feature.GetLiveSettings())
 				live->editCompleted |= a_result.completed;
@@ -51,14 +49,14 @@ namespace cs::settings
 
 		// Draws the field and returns whether it changed.
 		template <class T>
-		bool operator()(T Settings::* a_member, const ui::FieldOptions& a_options = {}) const
+		bool operator()(T Settings::* a_member, const ui::FieldPresentation& a_options = {}) const
 		{
 			return Edit(a_member, a_options).changed;
 		}
 
 		// As operator(), keeping whether the edit also finished.
 		template <class T>
-		ui::EditResult Edit(T Settings::* a_member, const ui::FieldOptions& a_options = {}) const
+		ui::Edit Edit(T Settings::* a_member, const ui::FieldPresentation& a_options = {}) const
 		{
 			const auto result = ui::EditSetting(_schema.Find(a_member), _settings, _defaults, a_options);
 			_edit.Apply(result);
@@ -66,15 +64,15 @@ namespace cs::settings
 		}
 
 		template <class T>
-		bool Choice(T Settings::* a_member, std::span<const dmui::ChoiceOption<std::type_identity_t<T>>> a_choices,
-			const ui::FieldOptions& a_options = {}) const
+		bool Choice(T Settings::* a_member, std::span<const ui::Option<std::type_identity_t<T>>> a_choices,
+			const ui::FieldPresentation& a_options = {}) const
 		{
 			return _edit.Apply(ui::EditChoice(_schema.Find(a_member), _settings, _defaults, a_choices, a_options));
 		}
 
 		// Offers the schema field's own choices.
 		template <class T>
-		bool Choice(T Settings::* a_member, const ui::FieldOptions& a_options = {}) const
+		bool Choice(T Settings::* a_member, const ui::FieldPresentation& a_options = {}) const
 		{
 			return _edit.Apply(ui::EditChoice(_schema.Find(a_member), _settings, _defaults, a_options));
 		}

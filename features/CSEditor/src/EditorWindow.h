@@ -3,6 +3,8 @@
 #include "FlySpeed.h"
 #include "Host/FeatureWindow.h"
 #include "Host/WorldView.h"
+#include "TimePause.h"
+#include "WeatherLock.h"
 
 #include <atomic>
 #include <functional>
@@ -13,6 +15,9 @@ namespace cs::features::cs_editor
 	class EditorWindow
 	{
 	public:
+		EditorWindow(WeatherLock& a_weatherLock, const TimePause& a_timePause) noexcept :
+			_weatherLock(a_weatherLock), _timePause(a_timePause) {}
+
 		// Feature::Load only; false when the frame callback was refused.
 		bool Install();
 		// a_draw draws the page that the menu shows.
@@ -35,15 +40,21 @@ namespace cs::features::cs_editor
 			kFlying
 		};
 
-		void Toggle() noexcept;
+		// In a loaded game with a living player. Main thread only.
+		static bool CanBeOpen();
+		void Open() noexcept { _state.store(State::kEditing); }
+		void Toggle();
 		void Fly();
 		void Update();
 
+		WeatherLock& _weatherLock;
+		const TimePause& _timePause;
 		std::atomic<State> _state{ State::kClosed };
 		FlySpeed _speed;
 		// Draw callback only.
 		bool _drawing = false;
 		// Main thread only.
+		bool _wasOpen = false;
 		bool _wasFlying = false;
 		bool _ownsCamera = false;
 	};

@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include <DearModdingUI/Client.h>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -11,8 +10,8 @@
 
 #include "Log.h"
 #include "LogThrottle.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "RE/D/DrawWorld.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
@@ -578,49 +577,47 @@ namespace cs::features
 			draft.enableGI = a_gi;
 			edit.Apply({ true, true });
 		};
-		if (const ui::Section section{ "ssgi-toggles", "Toggles" }; section) {
+		if (const ui::Section section{ "ssgi-toggles", { .title = "Toggles" } }; section) {
 			ui::EditSetting({ "ssgi-show-advanced", { .label = "Show Advanced Options" } }, showAdvanced, false);
-			dmui::ui::BeginDisabled(!IsSwitchedOn());
-			field(&Settings::enableGI, { .label = "Indirect Lighting (IL)" });
-			dmui::ui::EndDisabled();
+			{
+				const ui::Disabled off{ !IsSwitchedOn() };
+				field(&Settings::enableGI, { .label = "Indirect Lighting (IL)" });
+			}
 			field(&Settings::enableVanillaSSAO, { .label = "Vanilla SSAO" });
 			if (showAdvanced)
 				field(&Settings::enableExperimentalSpecularGI, { .label = "(Experimental) HQ Specular IL" });
 		}
-		if (const ui::Section section{ "ssgi-quality", "Quality/Performance" }; section) {
-			dmui::ui::BeginDisabled(!IsSwitchedOn());
+		if (const ui::Section section{ "ssgi-quality", { .title = "Quality/Performance" } }; section) {
+			const ui::Disabled off{ !IsSwitchedOn() };
 			struct Preset
 			{
 				const char* label;
-				const char* key;
 				int slices;
 				int steps;
 				int resolution;
 				bool gi;
 			};
 			static constexpr std::array presets{
-				Preset{ "AO only", "ao-only", 1, 6, -1, false },
-				Preset{ "Low", "low", 10, 12, 2, true },
-				Preset{ "Standard", "standard", 4, 8, 1, true },
-				Preset{ "Extreme", "extreme", 4, 8, 0, true },
-				Preset{ "Reference", "reference", 8, 10, 0, true }
+				Preset{ "AO only", 1, 6, -1, false },
+				Preset{ "Low", 10, 12, 2, true },
+				Preset{ "Standard", 4, 8, 1, true },
+				Preset{ "Extreme", 4, 8, 0, true },
+				Preset{ "Reference", 8, 10, 0, true }
 			};
 			// Presets are shortcuts; any other combination reads as Custom.
 			std::uint32_t current = 0;
-			std::vector<dmui::ChoiceOption<std::uint32_t>> presetOptions{ { 0, "Custom", "custom", false } };
+			std::vector<ui::Option<std::uint32_t>> presetOptions{ { 0, "Custom", false } };
 			for (std::uint32_t i = 0; i < presets.size(); ++i) {
 				const auto& p = presets[i];
-				presetOptions.push_back({ i + 1, p.label, p.key });
+				presetOptions.push_back({ i + 1, p.label });
 				if (!current && _live.Draft().numSlices == p.slices && _live.Draft().numSteps == p.steps &&
 					_live.Draft().enableGI == p.gi && _live.Draft().enableBlur &&
 					(p.resolution < 0 || _live.Draft().resolutionMode == p.resolution))
 					current = i + 1;
 			}
-			const auto chosen = ui::PickChoice<std::uint32_t>(
-				{ "ssgi-preset", { .label = "Preset", .help = "Sets quality, resolution and Indirect Lighting together." } },
-				current, presetOptions);
-			if (chosen && *chosen > 0) {
-				const auto& p = presets[*chosen - 1];
+			if (ui::PickChoice({ "ssgi-preset", { .label = "Preset", .help = "Sets quality, resolution and Indirect Lighting together." } },
+					current, presetOptions)) {
+				const auto& p = presets[current - 1];
 				preset(p.slices, p.steps, p.resolution, p.gi);
 			}
 			if (showAdvanced) {
@@ -628,23 +625,24 @@ namespace cs::features
 				field(&Settings::numSteps, { .label = "Steps Per Slice" });
 			}
 			static const std::array resolutions{
-				dmui::ChoiceOption<int>{ 0, "Full", "full" },
-				dmui::ChoiceOption<int>{ 1, "Half", "half" },
-				dmui::ChoiceOption<int>{ 2, "Quarter", "quarter" }
+				ui::Option<int>{ 0, "Full" },
+				ui::Option<int>{ 1, "Half" },
+				ui::Option<int>{ 2, "Quarter" }
 			};
 			field.Choice(&Settings::resolutionMode, resolutions, { .label = "Resolution", .help = "Resolution of the bounced light. Lower is faster." });
-			dmui::ui::EndDisabled();
 		}
-		if (const ui::Section section{ "ssgi-visual", "Visual" }; section) {
-			dmui::ui::BeginDisabled(!IsSwitchedOn());
+		if (const ui::Section section{ "ssgi-visual", { .title = "Visual" } }; section) {
+			const ui::Disabled off{ !IsSwitchedOn() };
 			field(&Settings::aoPower, { .label = "AO Power", .format = "%.2f" });
-			dmui::ui::BeginDisabled(!_live.Draft().enableGI);
-			field(&Settings::giStrength, { .label = "IL Source Brightness", .format = "%.2f" });
-			dmui::ui::EndDisabled();
+			{
+				const ui::Disabled noGI{ !_live.Draft().enableGI };
+				field(&Settings::giStrength, { .label = "IL Source Brightness", .format = "%.2f" });
+			}
 			field(&Settings::aoRadius, { .label = "AO radius", .format = "%.1f units" });
-			dmui::ui::BeginDisabled(!_live.Draft().enableGI);
-			field(&Settings::giRadius, { .label = "IL radius", .format = "%.1f units" });
-			dmui::ui::EndDisabled();
+			{
+				const ui::Disabled noGI{ !_live.Draft().enableGI };
+				field(&Settings::giRadius, { .label = "IL radius", .format = "%.1f units" });
+			}
 			if (showAdvanced)
 				field(&Settings::minScreenRadius, { .label = "Min Screen Radius", .format = "%.3f" });
 			// One schema array edited as two sliders.
@@ -656,32 +654,30 @@ namespace cs::features
 				field.Values().depthFadeRange[1], defaults.depthFadeRange[1], fade));
 			if (showAdvanced)
 				field(&Settings::thickness, { .label = "Thickness", .format = "%.1f units" });
-			dmui::ui::EndDisabled();
 		}
-		if (const ui::Section section{ "ssgi-visual-il", "Visual - IL" }; section) {
-			dmui::ui::BeginDisabled(!IsSwitchedOn() || !_live.Draft().enableGI);
+		if (const ui::Section section{ "ssgi-visual-il", { .title = "Visual - IL" } }; section) {
+			const ui::Disabled off{ !IsSwitchedOn() || !_live.Draft().enableGI };
 			if (showAdvanced)
 				field(&Settings::giDistanceCompensation, { .label = "IL Distance Compensation", .format = "%.1f" });
 			field(&Settings::giSaturation, { .label = "IL Saturation", .format = "%.1f%%", .scale = 100.0f });
-			dmui::ui::EndDisabled();
 		}
-		if (const ui::Section section{ "ssgi-denoising", "Denoising" }; section) {
-			dmui::ui::BeginDisabled(!IsSwitchedOn());
+		if (const ui::Section section{ "ssgi-denoising", { .title = "Denoising" } }; section) {
+			const ui::Disabled off{ !IsSwitchedOn() };
 			field(&Settings::enableTemporalDenoiser, { .label = "Temporal Denoiser" });
 			field(&Settings::enableBlur, { .label = "Blur" });
 			if (showAdvanced) {
-				dmui::ui::BeginDisabled(!_live.Draft().enableTemporalDenoiser);
-				field(&Settings::maxAccumFrames, { .label = "Max Frame Accumulation" });
-				dmui::ui::EndDisabled();
-				dmui::ui::BeginDisabled(!_live.Draft().enableTemporalDenoiser && !_live.Draft().enableGI);
-				field(&Settings::depthDisocclusion, { .label = "Movement Disocclusion", .format = "%.1f%%", .scale = 100.0f });
-				dmui::ui::EndDisabled();
-				dmui::ui::BeginDisabled(!_live.Draft().enableBlur);
+				{
+					const ui::Disabled noTemporal{ !_live.Draft().enableTemporalDenoiser };
+					field(&Settings::maxAccumFrames, { .label = "Max Frame Accumulation" });
+				}
+				{
+					const ui::Disabled unused{ !_live.Draft().enableTemporalDenoiser && !_live.Draft().enableGI };
+					field(&Settings::depthDisocclusion, { .label = "Movement Disocclusion", .format = "%.1f%%", .scale = 100.0f });
+				}
+				const ui::Disabled noBlur{ !_live.Draft().enableBlur };
 				field(&Settings::blurRadius, { .label = "Blur Radius", .format = "%.1f px" });
 				field(&Settings::distanceNormalisation, { .label = "Geometry Weight", .format = "%.2f" });
-				dmui::ui::EndDisabled();
 			}
-			dmui::ui::EndDisabled();
 		}
 	}
 

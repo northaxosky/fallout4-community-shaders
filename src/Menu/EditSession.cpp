@@ -6,7 +6,7 @@
 
 namespace cs::ui
 {
-	void EditSession::Update(const std::string& a_id, EditResult a_edit, const Preview& a_preview, Save a_save)
+	void EditSession::Update(const std::string& a_id, Edit a_edit, const Preview& a_preview, Save a_save)
 	{
 		if (a_edit.changed) {
 			std::string error;
@@ -38,6 +38,6 @@ namespace cs::ui
 	void EditSession::Report(const feature_config::WriteResult& a_saved)
 	{
 		if (!a_saved)
-			Menu::ShowToast(a_saved.error, 6.0, DMUI_STATUS_SEVERITY_ERROR);
+			Menu::ShowToast(a_saved.error, 6.0f, dmui::Severity::kError);
 	}
 }

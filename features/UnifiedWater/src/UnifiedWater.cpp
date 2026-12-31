@@ -3,6 +3,7 @@
 #include "Render/SharedDataLayout.h"
 
 #include "Log.h"
+#include "Menu/SettingWidgets.h"
 #include "RE/B/BSModelDB.h"
 #include "RE/N/NiCloningProcess.h"
 #include "RE/N/NiUpdateData.h"
@@ -14,9 +15,6 @@
 #include "RE/B/BSShaderResourceManager.h"
 
 #include <bit>
-
-#include <DearModdingUI/Client.h>
-#include <DearModdingUI/UI.h>
 
 namespace cs::features
 {
@@ -451,9 +449,9 @@ namespace cs::features
 
 	void UnifiedWater::DrawSettings()
 	{
-		if (dmui::ui::Button("Regenerate Caches on Next Launch"))
+		if (ui::DrawButtonField({ "unified-water-caches", { .label = "Water Caches", .help = "Rebuilds them at the next launch." } }, "Regenerate"))
 			_cache.ScheduleRegeneration();
-		dmui::ui::Text("%s", "Activation changes require a restart.");
+		ui::Text("Activation changes require a restart.", { .wrap = true });
 	}
 
 	bool UnifiedWater::IsOverlayActive() const
@@ -466,12 +464,12 @@ namespace cs::features
 	{
 		const auto progress = _cache.GetProgress();
 		if (progress.active) {
-			dmui::ui::Text("%s", "Generating Water Cache:");
+			ui::Text("Generating Water Cache:");
 			const auto text = std::format("{}/{} ({:.1f}%)", progress.completed, progress.total,
 				progress.total ? 100.0f * progress.completed / progress.total : 0.0f);
-			dmui::ui::ProgressBar(progress.total ? static_cast<float>(progress.completed) / progress.total : 0.0f, {}, text.c_str());
+			ui::ProgressBar(progress.total ? static_cast<float>(progress.completed) / progress.total : 0.0f, { .overlayText = text });
 		} else if (progress.failed) {
-			dmui::ui::Text("ERROR: Water cache generation failed for %u WorldSpaces. Check FO4CommunityShaders.log", progress.failed);
+			ui::Text(std::format("ERROR: Water cache generation failed for {} WorldSpaces. Check FO4CommunityShaders.log", progress.failed));
 		}
 	}
 

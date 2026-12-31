@@ -13,7 +13,7 @@ namespace cs::engine
 
 	// Instant changes skip the transition; both retarget an active lock.
 	void ApplyWeather(RE::TESWeather* a_weather, bool a_instant);
-	// Returns to the climate's weather.
+	// Returns to the climate's weather and ends a lock.
 	void ResetWeather();
 
 	void LockWeather(RE::TESWeather* a_weather);

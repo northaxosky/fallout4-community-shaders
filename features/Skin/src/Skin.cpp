@@ -6,7 +6,6 @@
 #include <cstring>
 #include <exception>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
@@ -260,7 +259,7 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "skin-surface", "Surface" }; section) {
+		if (const ui::Section section{ "skin-surface", { .title = "Surface" } }; section) {
 			field(&Settings::Roughness, { .format = "%.2f" });
 			field(&Settings::SecondaryRoughness, { .format = "%.2f" });
 			field(&Settings::SpecularTextureMultiplier, { .format = "%.2f" });
@@ -272,18 +271,18 @@ namespace cs::features
 			field(&Settings::PhysicalSecondRoughnessMultiplier, { .format = "%.2f" });
 			field(&Settings::PhysicalSpecularStrength, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "skin-fuzz", "Fuzz" }; section) {
+		if (const ui::Section section{ "skin-fuzz", { .title = "Fuzz" } }; section) {
 			field(&Settings::Fuzz, { .format = "%.2f" });
 			field(&Settings::FuzzRoughness, { .format = "%.2f" });
 			field(&Settings::FuzzF0, { .format = "%.3f" });
 		}
-		if (const ui::Section section{ "skin-detail", "Detail" }; section) {
+		if (const ui::Section section{ "skin-detail", { .title = "Detail" } }; section) {
 			field(&Settings::DetailEnabled);
 			field(&Settings::DetailStrength, { .format = "%.2f" });
 			field(&Settings::DetailTiling, { .format = "%.1f" });
 			field(&Settings::BodyTilingMultiplier, { .format = "%.1f" });
 		}
-		if (const ui::Section section{ "skin-response", "Scattering and Wetness" }; section) {
+		if (const ui::Section section{ "skin-response", { .title = "Scattering and Wetness" } }; section) {
 			field(&Settings::SSSAmount, { .format = "%.2f" });
 			field(&Settings::TransmissionEnabled);
 			field(&Settings::Transmission, { .format = "%.2f" });

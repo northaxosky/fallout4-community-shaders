@@ -5,7 +5,7 @@
 
 namespace cs::host
 {
-	std::optional<dmui::ui::Vec2> WorldView::Project(const RE::NiPoint3& a_point) const
+	std::optional<ui::Vec2> WorldView::Project(const RE::NiPoint3& a_point) const
 	{
 		const auto* camera = RE::Main::WorldRootCamera();
 		if (!camera)
@@ -16,6 +16,6 @@ namespace cs::host
 		if (row[0] * a_point.x + row[1] * a_point.y + row[2] * a_point.z + row[3] <= 0.0f ||
 			!camera->WorldPtToScreenPt3(a_point, x, y, z, 1e-5f))
 			return std::nullopt;
-		return dmui::ui::Vec2{ x * size.x, (1.0f - y) * size.y };
+		return ui::Vec2{ x * size.x, (1.0f - y) * size.y };
 	}
 }

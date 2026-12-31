@@ -1,18 +1,10 @@
 #pragma once
 
-#include "Host/HostClient.h"
-#include "Log.h"
 #include "Menu/SettingField.h"
 #include "Settings/SettingsSchema.h"
 #include "Utils/HexColor.h"
 
-#include <DearModdingUI/Client.h>
-#include <DearModdingUI/Presentation.h>
-#include <DearModdingUI/UI.h>
-
-#include <cmath>
-#include <concepts>
-#include <cstring>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,126 +16,78 @@
 
 namespace cs::ui
 {
-	// The one item-tooltip path: the host's hover delay and gamepad focus apply.
-	inline void Tooltip(const char* a_text)
-	{
-		if (dmui::ui::IsItemHovered(dmui::ui::HoveredFlags::kForTooltip))
-			dmui::ui::SetTooltip("%s", a_text);
-	}
-
-	template <class... Args>
-		requires(sizeof...(Args) > 0)
-	void Tooltip(const char* a_format, Args... a_args)
-	{
-		if (dmui::ui::IsItemHovered(dmui::ui::HoveredFlags::kForTooltip))
-			dmui::ui::SetTooltip(a_format, a_args...);
-	}
-
-	// Wrapped styled text; a failed draw is logged to a_log.
-	inline void DrawStatusText(spdlog::logger* a_log, std::string_view a_text, dmui::TextTone a_tone)
-	{
-		auto& client = host::HostClient::Get().Client();
-		if (!dmui::DrawStyledText(client, a_text, { .tone = a_tone, .wrapped = true }))
-			a_log->warn("DearModdingUI draw failed: {}", DMUI_ResultToString(client.LastResult()));
-	}
-
-	// Builds the text only while the tooltip shows.
-	template <std::invocable Make>
-	void Tooltip(Make&& a_make)
-	{
-		if (dmui::ui::IsItemHovered(dmui::ui::HoveredFlags::kForTooltip))
-			dmui::ui::SetTooltip("%s", std::string(a_make()).c_str());
-	}
-
 	namespace detail
 	{
 		template <class T>
-		inline constexpr bool kIsFloatArray = std::same_as<T, settings::Float3> || std::same_as<T, settings::Color4>;
+		inline constexpr bool kIsFloatArray = std::same_as<T, settings::Float2> || std::same_as<T, settings::Color4>;
+
+		// A range without limits draws a typed input in place of a slider.
+		template <class T>
+		NumericOptions<T> NumericFor(const FieldPresentation& a_look, const settings::Range<T>& a_edit)
+		{
+			NumericOptions<T> options{ .format = a_look.format, .clamp = a_look.clamp, .logarithmic = a_look.logarithmic };
+			if (std::unsigned_integral<T> || a_edit.min > std::numeric_limits<T>::lowest())
+				options.min = a_edit.min;
+			if (a_edit.max < std::numeric_limits<T>::max())
+				options.max = a_edit.max;
+			return options;
+		}
 	}
+
+	// A swatch that opens the color popup, as wide as its cell.
+	Edit EditColor(const std::string& a_id, util::Rgb& a_rgb);
+	// The same for channels from 0 to 1.
+	Edit EditColor(const std::string& a_id, settings::Float3& a_color);
+	// Where the popup's favorites are saved.
+	settings::Section ColorPaletteSection();
 
 	// The control alone, for custom field bodies; the field supplies the label.
 	template <class T>
-	EditResult EditControl(const char* a_label, const FieldSpec& a_spec, T& a_value, const settings::Range<T>& a_edit)
+	Edit EditControl(const FieldSpec& a_spec, T& a_value, const settings::Range<T>& a_edit)
 	{
-		EditResult result;
 		if constexpr (std::same_as<T, settings::StringList>) {
-			// One removable row per entry, then a text box that appends on Add.
-			static std::unordered_map<std::string, std::string> pending;
-			const std::string id(a_spec.id);
-			for (std::size_t i = 0; i < a_value.size(); ++i) {
-				const std::string remove = "X##" + id + std::to_string(i);
-				dmui::ui::Text("%s", a_value[i].c_str());
-				dmui::ui::SameLine();
-				if (dmui::ui::Button(remove.c_str())) {
-					a_value.erase(a_value.begin() + static_cast<std::ptrdiff_t>(i));
-					result.changed = result.completed = true;
-					break;
-				}
-			}
-			auto& entry = pending[id];
-			char buffer[128]{};
-			entry.copy(buffer, sizeof(buffer) - 1);
-			// The frame height covers the Add button's padding and the gap.
-			dmui::ui::SetNextItemWidth(dmui::ui::GetContentRegionAvail().x - dmui::ui::CalcTextSize("Add").x - dmui::ui::GetFrameHeight());
-			if (dmui::ui::InputText(("##add" + id).c_str(), buffer, sizeof(buffer)))
-				entry = buffer;
-			dmui::ui::SameLine();
-			if (dmui::ui::Button(("Add##add" + id).c_str()) && !entry.empty()) {
-				a_value.push_back(entry);
-				entry.clear();
-				result.changed = result.completed = true;
-			}
+			return StringList("value", a_value, { .addHint = "Add" });
+		} else if constexpr (std::same_as<T, settings::Float3>) {
+			// Every described Float3 is a color.
+			return EditColor(std::string(a_spec.id), a_value);
 		} else if constexpr (detail::kIsFloatArray<T>) {
-			// The forwarding ABI exposes scalar inputs but no vector or color editor.
-			constexpr const char* components[]{ "R", "G", "B", "A" };
-			constexpr const char* axes[]{ "X", "Y", "Z" };
-			for (std::size_t i = 0; i < a_value.size(); ++i) {
-				const char* name = std::same_as<T, settings::Color4> ? components[i] : axes[i];
-				const std::string component = std::string(name) + "##" + std::string(a_spec.id);
-				float candidate = a_value[i];
-				if (dmui::ui::InputScalar(component.c_str(), &candidate)) {
-					if (std::isfinite(candidate)) {
-						a_value[i] = candidate;
-						result.changed = true;
-					} else {
-						log::Get("cs.menu")->warn("Rejected non-finite {} component {}", a_spec.id, name);
-					}
-				}
-				result.completed |= dmui::ui::IsItemDeactivatedAfterEdit();
-			}
+			return Vector("value", a_value, { .format = a_spec.look.format });
 		} else if constexpr (std::same_as<T, std::string>) {
-			char buffer[512]{};
-			strncpy_s(buffer, a_value.c_str(), _TRUNCATE);
-			if (dmui::ui::InputText(a_label, buffer, sizeof(buffer))) {
-				a_value = buffer;
-				result.changed = true;
-			}
-			result.completed = dmui::ui::IsItemDeactivatedAfterEdit();
+			// The library's buffer must outlive the frame.
+			static std::unordered_map<std::string, dmui::TextInputValue> buffers;
+			auto& text = buffers[std::string(a_spec.id)];
+			if (text.Text() != a_value)
+				text.Replace(a_value);
+			const auto edit = TextInput("value", text);
+			if (edit.changed)
+				a_value = text.Text();
+			return edit;
 		} else if constexpr (std::same_as<T, bool>) {
-			result.changed = result.completed = dmui::ui::Checkbox(a_label, &a_value);
-		} else if constexpr (std::unsigned_integral<T>) {
-			if (a_edit.min == 0 && a_edit.max == 1) {
-				bool enabled = a_value != 0;
-				result.changed = result.completed = dmui::ui::Checkbox(a_label, &enabled);
-				if (result.changed)
-					a_value = enabled ? 1 : 0;
-			} else {
-				result.changed = dmui::ui::SliderScalar(a_label, &a_value, &a_edit.min, &a_edit.max, a_spec.look.format ? a_spec.look.format : "%u", a_spec.look.flags);
-				result.completed = dmui::ui::IsItemDeactivatedAfterEdit();
-			}
-		} else if constexpr (std::floating_point<T>) {
-			const T scale = static_cast<T>(a_spec.look.scale);
-			T shown = a_value * scale;
-			const T minimum = a_edit.min * scale, maximum = a_edit.max * scale;
-			result.changed = dmui::ui::SliderScalar(a_label, &shown, &minimum, &maximum, a_spec.look.format, a_spec.look.flags);
-			if (result.changed)
-				a_value = shown / scale;
-			result.completed = dmui::ui::IsItemDeactivatedAfterEdit();
+			return Toggle("value", a_value);
 		} else {
-			result.changed = dmui::ui::SliderScalar(a_label, &a_value, &a_edit.min, &a_edit.max, a_spec.look.format, a_spec.look.flags);
-			result.completed = dmui::ui::IsItemDeactivatedAfterEdit();
+			if constexpr (std::unsigned_integral<T>) {
+				if (a_edit.min == 0 && a_edit.max == 1) {
+					bool enabled = a_value != 0;
+					const auto edit = Toggle("value", enabled);
+					if (edit.changed)
+						a_value = enabled ? 1 : 0;
+					return edit;
+				}
+			}
+			auto options = detail::NumericFor(a_spec.look, a_edit);
+			if constexpr (std::floating_point<T>) {
+				const T scale = static_cast<T>(a_spec.look.scale);
+				T shown = a_value * scale;
+				options.min.value *= scale;
+				options.max.value *= scale;
+				const auto edit = Numeric("value", shown, options);
+				if (edit.changed)
+					a_value = shown / scale;
+				return edit;
+			} else {
+				return Numeric("value", a_value, options);
+			}
 		}
-		return result;
 	}
 
 	// The slider bounds of a described field.
@@ -161,88 +105,79 @@ namespace cs::ui
 	}
 
 	// The control of a described number, toggle or vector.
-	inline EditResult EditValue(const settings::FieldView& a_field, settings::Value& a_value)
+	inline Edit EditValue(const settings::FieldView& a_field, settings::Value& a_value)
 	{
 		const FieldSpec spec{ a_field.key };
-		const std::string hidden = "##" + a_field.key;
-		return std::visit([&](auto& a_v) -> EditResult {
+		return std::visit([&](auto& a_v) -> Edit {
 			using T = std::remove_cvref_t<decltype(a_v)>;
 			if constexpr (std::same_as<T, std::string> || std::same_as<T, settings::Float2> || std::same_as<T, settings::StringList>) {
-				dmui::ui::TextDisabled("Not editable here");
+				Text("Not editable here", { .tone = Tone::kDisabled });
 				return {};
 			} else {
-				return EditControl(hidden.c_str(), spec, a_v, EditRange<T>(a_field));
+				return EditControl(spec, a_v, EditRange<T>(a_field));
 			}
 		},
 			a_value);
 	}
 
-	// Opens the color popup; fills the width left, so it fits a table cell.
-	EditResult EditColor(const char* a_id, util::Rgb& a_rgb);
-	// Where the popup's favorites are saved.
-	settings::Section ColorPaletteSection();
-
 	// One value as a field row with a Reset to a_default; a_edit bounds sliders.
 	template <class T>
-	EditResult EditSetting(const FieldSpec& a_spec, T& a_value, const T& a_default, const settings::Range<T>& a_edit = {})
+	Edit EditSetting(const FieldSpec& a_spec, T& a_value, const T& a_default, const settings::Range<T>& a_edit = {})
 	{
 		return DrawField(
 			a_spec, a_value != a_default,
-			[&](const char* a_label) { return EditControl(a_label, a_spec, a_value, a_edit); },
+			[&] { return EditControl(a_spec, a_value, a_edit); },
 			[&] { a_value = a_default; });
 	}
 
-	// The dropdown control for a field body; the value picked this frame, if any.
-	template <class T>
-	std::optional<T> DrawPick(std::string_view a_id, const T& a_current,
-		std::span<const dmui::ChoiceOption<std::type_identity_t<T>>> a_options)
+	// A checkbox field row without a Reset.
+	inline Edit PickToggle(const FieldSpec& a_spec, bool& a_value)
 	{
-		const auto pick = dmui::DrawChoice<T>(a_id, a_current, a_options);
-		return pick.changed ? pick.selected : std::nullopt;
+		return DrawActionField(a_spec, [&] { return Toggle("value", a_value); });
+	}
+
+	// The dropdown for a field body.
+	template <class T>
+	Edit EditPick(T& a_value, std::span<const Option<std::type_identity_t<T>>> a_options)
+	{
+		std::vector<ChoiceOption<T>> choices;
+		choices.reserve(a_options.size());
+		for (const auto& option : a_options)
+			choices.push_back({ option.value, option.label, option.tooltip, option.enabled });
+		return Choice("value", a_value, choices);
 	}
 
 	// A dropdown field row; a_options may disable entries.
 	template <class T>
-	EditResult EditChoice(const FieldSpec& a_spec, T& a_value, const T& a_default,
-		std::span<const dmui::ChoiceOption<std::type_identity_t<T>>> a_options)
+	Edit EditChoice(const FieldSpec& a_spec, T& a_value, const T& a_default, std::span<const Option<std::type_identity_t<T>>> a_options)
 	{
 		return DrawField(
-			a_spec, a_value != a_default,
-			[&](const char*) {
-				EditResult result;
-				if (const auto pick = DrawPick<T>(a_spec.id, a_value, a_options)) {
-					a_value = *pick;
-					result.changed = result.completed = true;
-				}
-				return result;
-			},
-			[&] { a_value = a_default; });
+			a_spec, a_value != a_default, [&] { return EditPick(a_value, a_options); }, [&] { a_value = a_default; });
 	}
 
-	// A dropdown field row without a Reset; the value picked this frame, if any.
+	// A dropdown field row without a Reset.
 	template <class T>
-	std::optional<T> PickChoice(const FieldSpec& a_spec, const T& a_current,
-		std::span<const dmui::ChoiceOption<std::type_identity_t<T>>> a_options)
+	Edit PickChoice(const FieldSpec& a_spec, T& a_value, std::span<const Option<std::type_identity_t<T>>> a_options)
 	{
-		std::optional<T> picked;
-		DrawActionField(a_spec, [&](const char*) {
-			picked = DrawPick<T>(a_spec.id, a_current, a_options);
-			return EditResult{};
-		});
-		return picked;
+		return DrawActionField(a_spec, [&] { return EditPick(a_value, a_options); });
+	}
+
+	// Wrapped text beside a label.
+	inline void DrawTextField(const FieldSpec& a_spec, std::string_view a_text, Tone a_tone = Tone::kInherit)
+	{
+		DrawActionField(a_spec, [&] { Text(a_text, { .tone = a_tone, .wrap = true }); });
 	}
 
 	// A button as a field row; true when it is pressed.
-	inline bool DrawButtonField(const FieldSpec& a_spec, const char* a_text)
+	inline bool DrawButtonField(const FieldSpec& a_spec, const char* a_text, bool a_enabled = true)
 	{
-		return DrawActionField(a_spec, [&](const char* a_label) {
-			const bool pressed = dmui::ui::Button((std::string(a_text) + a_label).c_str());
-			return EditResult{ pressed, pressed };
-		}).changed;
+		bool pressed = false;
+		DrawActionField(a_spec, [&] { pressed = Button({ .label = a_text, .enabled = a_enabled }); });
+		return pressed;
 	}
 
 	template <class Field>
-	FieldSpec SpecFor(const Field& a_field, const FieldOptions& a_options)
+	FieldSpec SpecFor(const Field& a_field, const FieldPresentation& a_options)
 	{
 		const auto help = !a_field.help.empty() || a_options.label.empty() ? a_field.help : a_field.description;
 		FieldPresentation look = a_options;
@@ -256,7 +191,7 @@ namespace cs::ui
 	// A schema value as a field row with a Reset to a_defaults.
 	template <class Field, class Settings>
 		requires requires(const Field& a_field) { a_field.member; a_field.help; }
-	EditResult EditSetting(const Field& a_field, Settings& a_settings, const Settings& a_defaults, const FieldOptions& a_options)
+	Edit EditSetting(const Field& a_field, Settings& a_settings, const Settings& a_defaults, const FieldPresentation& a_options)
 	{
 		using Value = typename Field::ValueType;
 		settings::Range<Value> range{};
@@ -268,8 +203,8 @@ namespace cs::ui
 	// A schema value as a dropdown field row with a Reset to a_defaults.
 	template <class Field, class Settings>
 		requires requires(const Field& a_field) { a_field.member; a_field.help; }
-	EditResult EditChoice(const Field& a_field, Settings& a_settings, const Settings& a_defaults,
-		std::span<const dmui::ChoiceOption<typename Field::ValueType>> a_options, const FieldOptions& a_dropdown)
+	Edit EditChoice(const Field& a_field, Settings& a_settings, const Settings& a_defaults,
+		std::span<const Option<typename Field::ValueType>> a_options, const FieldPresentation& a_dropdown)
 	{
 		return EditChoice(SpecFor(a_field, a_dropdown), a_settings.*a_field.member, a_defaults.*a_field.member, a_options);
 	}
@@ -277,12 +212,12 @@ namespace cs::ui
 	// A choice field's own choices as a dropdown row.
 	template <class Field, class Settings>
 		requires requires(const Field& a_field) { a_field.member; a_field.help; a_field.choices; }
-	EditResult EditChoice(const Field& a_field, Settings& a_settings, const Settings& a_defaults, const FieldOptions& a_dropdown)
+	Edit EditChoice(const Field& a_field, Settings& a_settings, const Settings& a_defaults, const FieldPresentation& a_dropdown)
 	{
 		using Value = typename Field::ValueType;
-		std::vector<dmui::ChoiceOption<Value>> options;
+		std::vector<Option<Value>> options;
 		for (const auto& choice : a_field.choices)
-			options.push_back({ choice.value, std::string(choice.text), std::string(choice.text), true });
-		return EditChoice(a_field, a_settings, a_defaults, std::span<const dmui::ChoiceOption<Value>>{ options }, a_dropdown);
+			options.push_back({ choice.value, std::string(choice.text) });
+		return EditChoice(a_field, a_settings, a_defaults, std::span<const Option<Value>>{ options }, a_dropdown);
 	}
 }

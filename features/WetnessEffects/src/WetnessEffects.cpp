@@ -1,14 +1,12 @@
 #include "WetnessEffects.h"
 #include "Render/SharedDataLayout.h"
 
-#include <DearModdingUI/Client.h>
-
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameState.h"
@@ -210,13 +208,13 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "wetness-general", "Wetness Effects" }; section) {
+		if (const ui::Section section{ "wetness-general", { .title = "Wetness Effects" } }; section) {
 			field(&Settings::EnableWetnessEffects);
 			field(&Settings::MaxRainWetness, { .format = "%.2f" });
 			field(&Settings::MaxPuddleWetness, { .format = "%.2f" });
 			field(&Settings::MaxShoreWetness, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "wetness-raindrops", "Raindrop Effects" }; section) {
+		if (const ui::Section section{ "wetness-raindrops", { .title = "Raindrop Effects" } }; section) {
 			field(&Settings::EnableRaindropFx);
 			field(&Settings::EnableSplashes);
 			field(&Settings::EnableRipples);
@@ -226,19 +224,19 @@ namespace cs::features
 			field(&Settings::RaindropInterval, { .format = "%.1f sec" });
 			field(&Settings::RaindropChance, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "wetness-splashes", "Splashes" }; section) {
+		if (const ui::Section section{ "wetness-splashes", { .title = "Splashes" } }; section) {
 			field(&Settings::SplashesStrength, { .format = "%.2f" });
 			field(&Settings::SplashesMinRadius, { .format = "%.2f" });
 			field(&Settings::SplashesMaxRadius, { .format = "%.2f" });
 			field(&Settings::SplashesLifetime, { .format = "%.1f" });
 		}
-		if (const ui::Section section{ "wetness-ripples", "Ripples" }; section) {
+		if (const ui::Section section{ "wetness-ripples", { .title = "Ripples" } }; section) {
 			field(&Settings::RippleStrength, { .format = "%.2f" });
 			field(&Settings::RippleRadius, { .format = "%.2f" });
 			field(&Settings::RippleBreadth, { .format = "%.2f" });
 			field(&Settings::RippleLifetime, { .format = "%.2f sec" });
 		}
-		if (const ui::Section section{ "wetness-rain-flow", "Surface Rain Flow" }; section) {
+		if (const ui::Section section{ "wetness-rain-flow", { .title = "Surface Rain Flow" } }; section) {
 			field(&Settings::EnableWallRain);
 			field(&Settings::WallRainDensity, { .format = "%.2f" });
 			field(&Settings::WallRainDropSize, { .format = "%.2f" });
@@ -249,7 +247,7 @@ namespace cs::features
 			field(&Settings::WallRainWetness, { .format = "%.2f" });
 			field(&Settings::WallRainDarkening, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "wetness-advanced", "Advanced" }; section) {
+		if (const ui::Section section{ "wetness-advanced", { .title = "Advanced" } }; section) {
 			field(&Settings::MinRainWetness, { .format = "%.2f" });
 			field(&Settings::SkinWetness, { .format = "%.2f" });
 			field(&Settings::ShoreRange);

@@ -6,7 +6,8 @@
 #include "Render/FrameAnnotations.h"
 #include "RenderDocSettings.h"
 
-#include <array>
+#include <DearModdingUI/TextInput.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -168,8 +169,6 @@ namespace cs::features
 		std::optional<AwaitedFiles> _awaited;
 		Observers _observers;
 
-		std::array<char, 1024> _commentsBuf{};
-		int _fileSort = 2;
-		bool _fileSortDescending = true;
+		dmui::TextInputValue _comments;
 	};
 }

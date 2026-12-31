@@ -9,6 +9,7 @@
 
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace cs::ui
@@ -18,31 +19,30 @@ namespace cs::ui
 	{
 	public:
 		// For a field body: a path box and a Browse button; keeps the path as typed.
-		EditResult DrawPath(const std::string& a_label, std::string& a_path);
-		// The open file list; once per frame after the fields.
-		void DrawList();
+		// a_id is unique on the page.
+		Edit DrawPath(const std::string& a_id, std::string& a_path);
 
 	private:
 		struct Preview
 		{
 			std::string path;
 			RE::NiPointer<RE::NiTexture> texture;
-			dmui::ImageResource image;
+			dmui::Image image;
 		};
 
+		// The path picked this frame, if any.
+		std::optional<std::string> DrawList();
 		void Enter(std::string a_folder);
 		void DrawPreview(const std::string& a_path);
 
-		// The path box in use, and its unfinished text.
+		std::unordered_map<std::string, dmui::TextInputValue> _texts;
+		// The path box in use, which keeps its unfinished text.
 		std::string _typing;
-		std::string _text;
-		// The field that opened the list, and the file picked for it.
+		// The field whose file list is open.
 		std::string _owner;
-		std::optional<std::string> _picked;
 
-		bool _opening = false;
 		std::string _folder;
-		std::string _search;
+		dmui::TextInputValue _search;
 		std::vector<std::string> _folders;
 		std::vector<std::string> _files;
 		Preview _preview;

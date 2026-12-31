@@ -20,7 +20,7 @@ namespace cs::ui
 		using Save = std::function<feature_config::WriteResult()>;
 
 		// For each control drawn, by what it edits; a_save can run on a later frame.
-		void Update(const std::string& a_id, EditResult a_edit, const Preview& a_preview, Save a_save);
+		void Update(const std::string& a_id, Edit a_edit, const Preview& a_preview, Save a_save);
 		// Once per frame after the page: an edit without a drawn control is over.
 		void SaveUndrawn();
 		// Shows why a change was not saved, if so.

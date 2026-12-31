@@ -1,7 +1,5 @@
 #include "SkinEditor.h"
 
-#include "Log.h"
-#include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "SkinSurfaces.h"
 #include "Utils/PathUtf8.h"
@@ -21,8 +19,6 @@ namespace cs::features::skin
 {
 	namespace
 	{
-		auto* L = cs::log::Get("cs.feature.skin");
-
 		// Runs of kParameters.
 		struct Group
 		{
@@ -75,9 +71,9 @@ namespace cs::features::skin
 	void SkinEditor::DrawFiles()
 	{
 		const auto& characters = _library.Characters();
-		ui::DrawStatusText(L, std::format("{} material files loaded, {} rejected. {} character files.", _library.FileCount(), _library.Rejected(), characters.Count()), dmui::TextTone::kInherit);
+		ui::Text(std::format("{} material files loaded, {} rejected. {} character files.", _library.FileCount(), _library.Rejected(), characters.Count()), { .wrap = true });
 		for (const auto& problem : characters.Problems())
-			ui::DrawStatusText(L, problem, dmui::TextTone::kWarning);
+			ui::Text(problem, { .tone = ui::Tone::kWarning, .wrap = true });
 		if (ui::DrawButtonField({ "skin-editor-reload", { .label = "Skin files", .help = "Reads all files again, after you changed one outside the game." } }, "Reload")) {
 			_library.Reload();
 			_surfaces.Refresh();
@@ -94,9 +90,9 @@ namespace cs::features::skin
 		if (!people.contains(_person))
 			_person = 0;
 
-		std::vector<dmui::ChoiceOption<RE::TESFormID>> options;
+		std::vector<ui::Option<RE::TESFormID>> options;
 		if (_person == 0)
-			options.push_back({ 0, people.empty() ? "Nobody in view" : "Pick a person", "none", true });
+			options.push_back({ 0, people.empty() ? "Nobody in view" : "Pick a person" });
 		std::map<std::string, std::size_t> uses;
 		for (const auto id : people | std::views::keys)
 			++uses[NameOf(id)];
@@ -105,10 +101,9 @@ namespace cs::features::skin
 			// The form ID tells two people of one name apart.
 			if (uses[name] > 1)
 				name += std::format(" ({:08X})", id);
-			options.push_back({ id, std::move(name), std::format("{:08X}", id), true });
+			options.push_back({ id, std::move(name) });
 		}
-		if (const auto pick = ui::PickChoice<RE::TESFormID>({ "skin-editor-person", { .label = "Person", .help = "Or click someone in the game around this window." } }, _person, options))
-			_person = *pick;
+		ui::PickChoice<RE::TESFormID>({ "skin-editor-person", { .label = "Person", .help = "Or click someone in the game around this window." } }, _person, options);
 
 		if (a_view) {
 			const auto* clicked = a_view->FindClicked(people | std::views::keys, [](RE::TESFormID a_id) {
@@ -129,39 +124,35 @@ namespace cs::features::skin
 	{
 		if (!std::ranges::contains(a_files, _file))
 			_file = a_files.front();
-		if (!dmui::ui::BeginTable("skin-editor-textures", 2, dmui::ui::TableFlags::kRowBg | dmui::ui::TableFlags::kSizingStretchProp | dmui::ui::TableFlags::kBordersInnerV))
+		const ui::Table table{ "skin-editor-textures", { .columns = { { .label = "Skin Texture" }, { .label = "Values Set", .cell = ui::Fit() } } } };
+		if (!table)
 			return;
-		dmui::ui::TableSetupColumn("Skin Texture");
-		dmui::ui::TableSetupColumn("Values Set");
-		dmui::ui::TableHeadersRow();
 		for (const auto& file : a_files) {
-			dmui::ui::TableNextRow();
-			static_cast<void>(dmui::ui::TableNextColumn());
-			if (dmui::ui::Selectable(std::format("{}##{}", ShortName(file), file).c_str(), file == _file, dmui::ui::SelectableFlags::kSpanAllColumns))
+			const ui::Id id{ file };
+			table.Next();
+			if (ui::Selectable(ShortName(file), file == _file))
 				_file = file;
-			ui::Tooltip([&] { return TextureOf(file); });
-			static_cast<void>(dmui::ui::TableNextColumn());
+			ui::TooltipText(TextureOf(file));
+			table.Next();
 			const auto layers = GetLayers(file);
-			dmui::ui::Text("%zu", std::transform_reduce(layers.begin(), layers.end(), std::size_t{}, std::plus{}, &CountValues));
+			ui::Text(std::to_string(std::transform_reduce(layers.begin(), layers.end(), std::size_t{}, std::plus{}, &CountValues)));
 		}
-		dmui::ui::EndTable();
 	}
 
 	void SkinEditor::DrawLayer()
 	{
 		if (_target.empty()) {
 			_layer = Layer::kTexture;
-			dmui::ui::TextDisabled("This person has no record of their own. Only the texture can be changed.");
+			ui::Text("This person has no record of their own. Only the texture can be changed.", { .tone = ui::Tone::kDisabled, .wrap = true });
 		}
 		const std::array options{
-			dmui::ChoiceOption<Layer>{ Layer::kTexture, "Everyone, this texture", "texture", true },
-			dmui::ChoiceOption<Layer>{ Layer::kPerson, std::format("{}, all skin", _personName), "person", !_target.empty() },
-			dmui::ChoiceOption<Layer>{ Layer::kPersonTexture, std::format("{}, this texture", _personName), "person-texture", !_target.empty() }
+			ui::Option<Layer>{ Layer::kTexture, "Everyone, this texture" },
+			ui::Option<Layer>{ Layer::kPerson, std::format("{}, all skin", _personName), !_target.empty() },
+			ui::Option<Layer>{ Layer::kPersonTexture, std::format("{}, this texture", _personName), !_target.empty() }
 		};
-		if (const auto pick = ui::PickChoice<Layer>({ "skin-editor-layer", { .label = "Applies to", .help = "The texture on one person wins, then all skin of that person, then the texture on everyone." } }, _layer, options))
-			_layer = *pick;
+		ui::PickChoice<Layer>({ "skin-editor-layer", { .label = "Applies to", .help = "The texture on one person wins, then all skin of that person, then the texture on everyone." } }, _layer, options);
 		const auto path = _layer == Layer::kTexture ? SkinLibrary::File(_file) : util::PathToUtf8(_library.Characters().File(_target));
-		ui::DrawStatusText(L, "Saves to " + path, dmui::TextTone::kMuted);
+		ui::DrawTextField({ "skin-editor-path", { .label = "Saves to" } }, path, ui::Tone::kMuted);
 	}
 
 	SkinEditor::Layers SkinEditor::GetLayers(const std::string& a_file) const
@@ -197,7 +188,7 @@ namespace cs::features::skin
 		return std::string{ a_unset };
 	}
 
-	ui::EditResult SkinEditor::DrawParameter(std::size_t a_index, const Layers& a_layers, const Material& a_below, Material& a_material)
+	ui::Edit SkinEditor::DrawParameter(std::size_t a_index, const Layers& a_layers, const Material& a_below, Material& a_material)
 	{
 		const auto& parameter = kParameters[a_index];
 		auto& own = a_material.parameters[a_index];
@@ -205,18 +196,18 @@ namespace cs::features::skin
 		std::ranges::transform(a_layers, has.begin(), [&](const Material& a_layer) { return a_layer.parameters[a_index].has_value(); });
 		const auto id = std::format("skin-editor-{}", parameter.key);
 		const auto help = std::format("{} {}", parameter.help, SourceOf(has, "Comes from the Advanced Skin page."));
-		const ui::FieldSpec spec{ id, { .label = parameter.label, .help = help, .format = parameter.range.max <= 0.1f ? "%.4f" : "%.3f", .flags = dmui::ui::SliderFlags::kAlwaysClamp } };
+		const ui::FieldSpec spec{ id, { .label = parameter.label, .help = help, .format = parameter.range.max <= 0.1f ? "%.4f" : "%.3f", .clamp = true } };
 		float value = own.value_or(parameter.Get(a_below.Over(_common)));
 		return ui::DrawField(
 			spec, own.has_value(),
-			[&](const char* a_label) {
-				ui::EditResult result;
+			[&] {
+				ui::Edit result;
 				if (parameter.toggle) {
 					bool enabled = value != 0.0f;
-					result = ui::EditControl(a_label, spec, enabled, {});
+					result = ui::EditControl(spec, enabled, {});
 					value = enabled ? 1.0f : 0.0f;
 				} else {
-					result = ui::EditControl(a_label, spec, value, parameter.range);
+					result = ui::EditControl(spec, value, parameter.range);
 				}
 				if (result.changed)
 					own = value;
@@ -225,7 +216,7 @@ namespace cs::features::skin
 			[&] { own.reset(); });
 	}
 
-	ui::EditResult SkinEditor::DrawTexture(std::size_t a_index, const Layers& a_layers, const Material& a_below, Material& a_material)
+	ui::Edit SkinEditor::DrawTexture(std::size_t a_index, const Layers& a_layers, const Material& a_below, Material& a_material)
 	{
 		auto& own = a_material.textures[a_index];
 		std::array<bool, kLayerCount> has{};
@@ -236,14 +227,14 @@ namespace cs::features::skin
 		auto path = own.value_or(a_below.textures[a_index].value_or(""));
 		return ui::DrawField(
 			{ id, { .label = kTextureLabels[a_index].label, .help = help } }, own.has_value(),
-			[&](const char* a_label) {
-				const auto result = _picker.DrawPath(a_label, path);
+			[&] {
+				const auto result = _picker.DrawPath(id, path);
 				if (!result.changed)
 					return result;
 				auto texture = TexturePath(path);
 				if (!texture) {
 					ui::EditSession::Report({ false, texture.error() });
-					return ui::EditResult{};
+					return ui::Edit{};
 				}
 				// Below the material file there is no texture to take away.
 				if (texture->empty() && _layer == Layer::kTexture)
@@ -255,44 +246,38 @@ namespace cs::features::skin
 			[&] { own.reset(); });
 	}
 
-	ui::EditResult SkinEditor::DrawCopy(Material& a_material)
+	ui::Edit SkinEditor::DrawCopy(Material& a_material)
 	{
-		return ui::DrawActionField({ "skin-editor-copy", { .label = "Copy values from", .help = "Copies the numbers another file sets. Textures fit one skin texture and stay." } }, [&](const char* a_label) {
-			if (!dmui::ui::BeginCombo(a_label, "Pick a texture or person")) {
-				_search.clear();
-				return ui::EditResult{};
-			}
-			static_cast<void>(host::HostClient::Get().Client().DrawSearchInput("##skin-editor-copy-search", "Search", _search));
-			bool copied = false;
-			bool any = false;
-			const auto row = [&](const std::string& a_name, const std::string& a_id, const Material& a_source) {
-				if (std::ranges::none_of(a_source.parameters, [](const auto& a_value) { return a_value.has_value(); }))
-					return;
-				any = true;
-				if (!dmui::ContainsFolded(a_name, _search))
-					return;
-				if (dmui::ui::Selectable(std::format("{}##{}", a_name, a_id).c_str(), false)) {
-					a_material = a_material.With({ .parameters = a_source.parameters });
-					copied = true;
-				}
-				ui::Tooltip([&] { return a_id; });
-			};
-			for (const auto& character : _library.Characters().All()) {
-				const auto& name = character.name.empty() ? character.target : character.name;
-				row(name, character.target, character.all);
-				for (const auto& [file, material] : character.materials)
-					row(std::format("{}, {}", name, ShortName(file)), std::format("{}, {}", character.target, TextureOf(file)), material);
-			}
-			const auto& records = _library.Records();
-			for (std::size_t i = 0; i < records.Count(); ++i) {
-				if (const auto* record = records.Get(static_cast<RecordId>(records.First() + i)); record && SkinLibrary::IsFile(*record))
-					row(ShortName(record->name), TextureOf(record->name), _library.Shown(record->name));
-			}
-			if (!any)
-				dmui::ui::TextDisabled("No file sets a value yet.");
-			dmui::ui::EndCombo();
-			return ui::EditResult{ copied, copied };
+		return ui::DrawActionField({ "skin-editor-copy", { .label = "Copy values from", .help = "Copies the numbers another file sets. Textures fit one skin texture and stay." } }, [&] {
+			const auto picked = ui::PickFromList("skin-editor-copy", "Pick a texture or person", std::nullopt, [&] { return ListSources(); });
+			if (picked)
+				a_material = a_material.With({ .parameters = _copySources[*picked].parameters });
+			return ui::Edit{ picked.has_value(), picked.has_value() };
 		});
+	}
+
+	std::vector<ui::ListRow> SkinEditor::ListSources()
+	{
+		std::vector<ui::ListRow> rows;
+		_copySources.clear();
+		const auto row = [&](std::string a_name, std::string a_path, const Material& a_source) {
+			if (std::ranges::none_of(a_source.parameters, [](const auto& a_value) { return a_value.has_value(); }))
+				return;
+			rows.push_back({ .value = _copySources.size(), .label = std::move(a_name), .tooltip = std::move(a_path) });
+			_copySources.push_back(a_source);
+		};
+		for (const auto& character : _library.Characters().All()) {
+			const auto& name = character.name.empty() ? character.target : character.name;
+			row(name, character.target, character.all);
+			for (const auto& [file, material] : character.materials)
+				row(std::format("{}, {}", name, ShortName(file)), std::format("{}, {}", character.target, TextureOf(file)), material);
+		}
+		const auto& records = _library.Records();
+		for (std::size_t i = 0; i < records.Count(); ++i) {
+			if (const auto* record = records.Get(static_cast<RecordId>(records.First() + i)); record && SkinLibrary::IsFile(*record))
+				row(ShortName(record->name), TextureOf(record->name), _library.Shown(record->name));
+		}
+		return rows;
 	}
 
 	void SkinEditor::DrawValues(ui::EditSession& a_edits)
@@ -304,8 +289,8 @@ namespace cs::features::skin
 			below = below.With(layers[i]);
 		auto material = layers[current];
 
-		ui::EditResult edit;
-		const auto add = [&](ui::EditResult a_edit) {
+		ui::Edit edit;
+		const auto add = [&](ui::Edit a_edit) {
 			edit.changed |= a_edit.changed;
 			edit.completed |= a_edit.completed;
 		};
@@ -314,24 +299,23 @@ namespace cs::features::skin
 		for (const auto& group : kGroups) {
 			const auto first = std::exchange(next, next + group.count);
 			const auto own = std::ranges::count_if(std::span(material.parameters).subspan(first, group.count), [](const auto& a_value) { return a_value.has_value(); });
-			const ui::Section section{ std::format("skin-editor-{}", group.title).c_str(), group.title,
-				ui::Collapsible{ .count = static_cast<std::size_t>(own), .expandedByDefault = first == 0, .framed = false } };
+			const ui::Section section{ std::format("skin-editor-{}", group.title),
+				{ .title = group.title, .count = static_cast<std::uint32_t>(own), .collapsible = true, .collapsed = first != 0 } };
 			for (std::size_t i = first; section && i < next; ++i)
 				add(DrawParameter(i, layers, below, material));
 		}
 		const auto own = std::ranges::count_if(material.textures, [](const auto& a_value) { return a_value.has_value(); });
-		if (const ui::Section section{ "skin-editor-maps", "Textures", ui::Collapsible{ .count = static_cast<std::size_t>(own), .expandedByDefault = true, .framed = false } }; section) {
+		if (const ui::Section section{ "skin-editor-maps", { .title = "Textures", .count = static_cast<std::uint32_t>(own), .collapsible = true } }; section) {
 			if (_layer == Layer::kPerson)
-				dmui::ui::TextDisabled("A map fits one skin texture. Pick another choice in Applies to.");
+				ui::Text("A map fits one skin texture. Pick another choice in Applies to.", { .tone = ui::Tone::kDisabled, .wrap = true });
 			else
 				for (std::size_t i = 0; i < kTextureCount; ++i)
 					add(DrawTexture(i, layers, below, material));
 		}
-		_picker.DrawList();
 		Update(edit, material, a_edits);
 	}
 
-	void SkinEditor::Update(ui::EditResult a_edit, const Material& a_material, ui::EditSession& a_edits)
+	void SkinEditor::Update(ui::Edit a_edit, const Material& a_material, ui::EditSession& a_edits)
 	{
 		if (_layer == Layer::kTexture) {
 			a_edits.Update(
@@ -371,7 +355,7 @@ namespace cs::features::skin
 	void SkinEditor::Draw(const std::optional<host::WorldView>& a_view, ui::EditSession& a_edits)
 	{
 		std::vector<std::string> files;
-		if (const ui::Section section{ "skin-editor-selection", "Person and Skin" }; section) {
+		if (const ui::Section section{ "skin-editor-selection", { .title = "Person and Skin" } }; section) {
 			files = DrawPerson(a_view);
 			if (!files.empty()) {
 				DrawTextures(files);
@@ -379,14 +363,13 @@ namespace cs::features::skin
 			}
 		}
 		if (!files.empty()) {
-			if (const ui::Section section{ "skin-editor-values", "Values" }; section) {
+			if (const ui::Section section{ "skin-editor-values", { .title = "Values" } }; section) {
 				// An active slider must not carry over to another texture or layer.
-				dmui::ui::PushID(std::format("{}{}{}", _target, _file, static_cast<std::size_t>(_layer)).c_str());
+				const ui::Id scope{ std::format("{}{}{}", _target, _file, static_cast<std::size_t>(_layer)) };
 				DrawValues(a_edits);
-				dmui::ui::PopID();
 			}
 		}
-		if (const ui::Section section{ "skin-editor-files", "Files" }; section)
+		if (const ui::Section section{ "skin-editor-files", { .title = "Files" } }; section)
 			DrawFiles();
 	}
 }

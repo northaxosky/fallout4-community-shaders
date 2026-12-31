@@ -1,7 +1,7 @@
 #include "WindFeature.h"
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBuffer.h"
@@ -187,37 +187,38 @@ namespace cs::features
 	{
 		constexpr float kDegrees = 57.29578f;
 		const auto [wind, cameraGust] = GetStatus();
-		dmui::ui::Text("Shared wind: angle %.0f deg   speed %.2f   storminess %.2f   gust %.2f", wind.angle * kDegrees, wind.speed, wind.storminess, cameraGust);
-		dmui::ui::Text("Storm shift: %+.0f deg   speed x%.2f   turn %.2f", wind.rawAngleOffset * kDegrees, wind.rawSpeedScale, wind.turn);
+		ui::DrawTextField({ "shared-wind", { .label = "Shared wind" } },
+			std::format("angle {:.0f} deg   speed {:.2f}   storminess {:.2f}   gust {:.2f}", wind.angle * kDegrees, wind.speed, wind.storminess, cameraGust));
+		ui::DrawTextField({ "storm-shift", { .label = "Storm shift" } },
+			std::format("{:+.0f} deg   speed x{:.2f}   turn {:.2f}", wind.rawAngleOffset * kDegrees, wind.rawSpeedScale, wind.turn));
 
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		constexpr auto clamped = dmui::ui::SliderFlags::kAlwaysClamp;
-		if (const ui::Section section{ "wind-gusts", "Gusts" }; section)
-			field(&Settings::GustFrequency, { .format = "%.2f", .flags = clamped });
-		if (const ui::Section section{ "wind-shifts", "Storm Wind Shifts" }; section) {
+		if (const ui::Section section{ "wind-gusts", { .title = "Gusts" } }; section)
+			field(&Settings::GustFrequency, { .format = "%.2f", .clamp = true });
+		if (const ui::Section section{ "wind-shifts", { .title = "Storm Wind Shifts" } }; section) {
 			field(&Settings::Shifts);
-			dmui::ui::BeginDisabled(!_live.Draft().Shifts);
-			field(&Settings::Turbulence, { .format = "%.2f", .flags = clamped });
-			field(&Settings::TurnChance, { .format = "%.2f", .flags = clamped });
-			field(&Settings::MaxAngle, { .format = "%.0f deg", .flags = clamped });
-			field(&Settings::SnapMix, { .format = "%.2f", .flags = clamped });
-			field(&Settings::Lulls, { .format = "%.2f", .flags = clamped });
-			field(&Settings::Smoothing, { .format = "%.1f s", .flags = clamped });
-			dmui::ui::EndDisabled();
+			const ui::Disabled disabled{ !_live.Draft().Shifts };
+			field(&Settings::Turbulence, { .format = "%.2f", .clamp = true });
+			field(&Settings::TurnChance, { .format = "%.2f", .clamp = true });
+			field(&Settings::MaxAngle, { .format = "%.0f deg", .clamp = true });
+			field(&Settings::SnapMix, { .format = "%.2f", .clamp = true });
+			field(&Settings::Lulls, { .format = "%.2f", .clamp = true });
+			field(&Settings::Smoothing, { .format = "%.1f s", .clamp = true });
 		}
-		if (const ui::Section section{ "wind-grass", "Grass" }; section) {
-			field(&Settings::WindGustStrength, { .format = "%.2f", .flags = clamped });
+		if (const ui::Section section{ "wind-grass", { .title = "Grass" } }; section) {
+			field(&Settings::WindGustStrength, { .format = "%.2f", .clamp = true });
 			field(&Settings::WindGustFront);
-			dmui::ui::BeginDisabled(!_live.Draft().WindGustFront);
-			field(&Settings::WindFrontSpeed, { .format = "%.0f", .flags = clamped });
-			dmui::ui::EndDisabled();
-			field(&Settings::WindFlutterStrength, { .format = "%.2f", .flags = clamped });
-			field(&Settings::WindFlutterSpeed, { .format = "%.1f", .flags = clamped });
-			field(&Settings::WindStormBoost, { .format = "%.2f", .flags = clamped });
-			field(&Settings::WindStormRipple, { .format = "%.2f", .flags = clamped });
-			field(&Settings::WindStormWaveSpeed, { .format = "%.2f", .flags = clamped });
-			field(&Settings::WindStormWaveVariation, { .format = "%.2f", .flags = clamped });
+			{
+				const ui::Disabled disabled{ !_live.Draft().WindGustFront };
+				field(&Settings::WindFrontSpeed, { .format = "%.0f", .clamp = true });
+			}
+			field(&Settings::WindFlutterStrength, { .format = "%.2f", .clamp = true });
+			field(&Settings::WindFlutterSpeed, { .format = "%.1f", .clamp = true });
+			field(&Settings::WindStormBoost, { .format = "%.2f", .clamp = true });
+			field(&Settings::WindStormRipple, { .format = "%.2f", .clamp = true });
+			field(&Settings::WindStormWaveSpeed, { .format = "%.2f", .clamp = true });
+			field(&Settings::WindStormWaveVariation, { .format = "%.2f", .clamp = true });
 		}
 	}
 

@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include <DearModdingUI/Client.h>
 #include <DirectXTex.h>
 #include <d3d11.h>
 
@@ -23,9 +22,9 @@
 
 #include <toml++/toml.hpp>
 
-#include "Host/HostClient.h"
 #include "Log.h"
 #include "LogThrottle.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -1357,22 +1356,10 @@ namespace cs::features
 			failed = _statusFailed;
 		}
 		if (failed) {
-			auto& client = host::HostClient::Get().Client();
-			const auto warning = std::format(
-				"Warning: Heightmap unavailable for '{}': {}. Terrain shadows "
-				"are doing nothing; regenerate "
-				"the map.",
-				worldspace.empty() ? "none" : worldspace,
-				detail.empty() ? "unknown failure" : detail);
-			if (!dmui::DrawStyledText(
-					client,
-					warning,
-					{ .tone = dmui::TextTone::kWarning,
-						.wrapped = true })) {
-				L->warn(
-					"DearModdingUI draw terrain warning failed: {}",
-					DMUI_ResultToString(client.LastResult()));
-			}
+			ui::Text(std::format("Warning: Heightmap unavailable for '{}': {}. Terrain shadows are doing nothing; regenerate the map.",
+						 worldspace.empty() ? "none" : worldspace,
+						 detail.empty() ? "unknown failure" : detail),
+				{ .tone = ui::Tone::kWarning, .wrap = true });
 		}
 	}
 

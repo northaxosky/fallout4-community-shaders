@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include <DearModdingUI/Client.h>
 #include <d3d11.h>
 
 #include <algorithm>
@@ -22,8 +21,8 @@
 
 #include "Log.h"
 #include "LogThrottle.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -1020,23 +1019,21 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 
-		if (const ui::Section section{ "skylighting-visibility", "Visibility" }; section) {
-			dmui::ui::Text("%s", "How dark places without sky can get. Diffuse is for objects, Specular is for reflections.");
+		if (const ui::Section section{ "skylighting-visibility", { .title = "Visibility" } }; section) {
+			ui::Text("How dark places without sky can get. Diffuse is for objects, Specular is for reflections.", { .wrap = true });
 			field(&Settings::MinDiffuseVisibility, { .format = "%.2f" });
 			field(&Settings::MinSpecularVisibility, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "skylighting-performance", "Performance" }; section) {
+		if (const ui::Section section{ "skylighting-performance", { .title = "Performance" } }; section) {
 			field(&Settings::BatchOccluders);
 			field(&Settings::StillCaptureInterval);
 		}
-		if (const ui::Section section{ "skylighting-rebuild", "Rebuild" }; section) {
-			if (dmui::ui::Button("Rebuild Skylighting"))
+		if (const ui::Section section{ "skylighting-rebuild", { .title = "Rebuild" } }; section) {
+			if (ui::DrawButtonField({ "skylighting-rebuild-now", { .label = "Rebuild Skylighting", .help = "The settings below apply after a rebuild, a loading screen, or once you move away." } }, "Rebuild"))
 				QueueReset(kResetRebuild);
 
-			ui::Tooltip("The settings below apply after a rebuild, a loading screen, or once you move away.");
-
 			// Stored in radians; the slider edits degrees like upstream's SliderAngle.
-			field(&Settings::MaxZenith, { .format = "%.0f deg", .flags = dmui::ui::SliderFlags::kAlwaysClamp, .scale = kRadiansToDegrees });
+			field(&Settings::MaxZenith, { .format = "%.0f deg", .clamp = true, .scale = kRadiansToDegrees });
 		}
 	}
 

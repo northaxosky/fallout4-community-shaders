@@ -26,20 +26,20 @@ namespace cs
 		struct Picture
 		{
 			std::filesystem::path file;
-			dmui::ImageResource image;
+			dmui::Image image;
 			// Zero until it can be drawn.
 			dmui::ui::Vec2 size{};
 			bool failed = false;
 		};
 
 		static void Load(Picture& a_picture);
-		// True on a click; an empty a_id takes none.
-		static bool DrawPicture(const Picture& a_picture, dmui::ui::Vec2 a_size, const std::string& a_id = {});
+		// Rows of pictures; the index of the one clicked, if any.
+		static std::optional<std::size_t> DrawPictures(const char* a_id, std::vector<const Picture*> a_pictures, const char* a_tooltip = nullptr);
 
 		std::string _identity;
 		std::uint32_t _revision{};
 		std::array<std::vector<Picture>, kPictureKinds> _pictures;
 		// The screenshot shown at the page's width.
-		std::optional<std::size_t> _opened;
+		const Picture* _opened{};
 	};
 }

@@ -26,7 +26,6 @@
 #include <mutex>
 #include <utility>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -776,13 +775,13 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "llf-general", "General" }; section) {
+		if (const ui::Section section{ "llf-general", { .title = "General" } }; section) {
 			const auto help = std::format(
 				"Off uses real falloff only for lights set up in {}\\*.toml. On uses it for every light. Needs a restart.",
 				kDirectory);
 			field(&Settings::deriveUnauthoredLights, { .help = help });
 		}
-		if (const ui::Section section{ "llf-local-shadows", "Local Shadows" }; section) {
+		if (const ui::Section section{ "llf-local-shadows", { .title = "Local Shadows" } }; section) {
 			field(&Settings::enableLocalShadows, { .label = "Enable Local Shadows" });
 			field(&Settings::localShadowSlots, { .label = "Shadow Cache Slots" });
 			field.Choice(&Settings::localShadowResolution, { .label = "Shadow Cache Resolution" });

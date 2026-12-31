@@ -2,14 +2,12 @@
 
 #include "RemoteControlTools.h"
 
-#include "Host/HostClient.h"
 #include "Log.h"
 #include "Menu/SettingWidgets.h"
 #include "Render/Annotation.h"
 #include "Render/FrameBoundary.h"
 #include "Utils/UI.h"
 
-#include <DearModdingUI/Client.h>
 #include <DevBenchAPI.h>
 
 #ifdef NVPERF_ENABLED
@@ -111,36 +109,32 @@ namespace cs::features
 
 	void RemoteControl::DrawHostStatus()
 	{
-		auto& client = host::HostClient::Get().Client();
-		const auto draw = [](std::string_view a_text, dmui::TextTone a_tone) { ui::DrawStatusText(L, a_text, a_tone); };
+		const auto draw = [](std::string_view a_text, ui::Tone a_tone) { ui::Text(a_text, { .tone = a_tone, .wrap = true }); };
 
 		if (!IsEnabled())
-			draw("Remote Control is disabled; every tool answers with an error.", dmui::TextTone::kStatusDisable);
+			draw("Remote Control is disabled; every tool answers with an error.", ui::Tone::kDisabled);
 		if (!_host.load(std::memory_order_acquire)) {
 			draw("DevBench host not detected. Install the DevBench plugin and restart; the tools register automatically.",
-				dmui::TextTone::kStatusWarning);
+				ui::Tone::kWarning);
 			return;
 		}
 
-		draw(std::format("DevBench host present (build {})", _hostBuild), dmui::TextTone::kStatusSuccess);
+		draw(std::format("DevBench host present (build {})", _hostBuild), ui::Tone::kSuccess);
 		if (const auto port = ReadHostPort(); port > 0) {
 			const auto endpoint = std::format("http://127.0.0.1:{}", port);
-			draw(std::format("Endpoint: {} (MCP clients add /mcp)", endpoint), dmui::TextTone::kInherit);
-			if (dmui::ui::Button("Copy endpoint"))
-				dmui::ui::SetClipboardText(endpoint.c_str());
+			if (ui::DrawButtonField({ "remote-endpoint", { .label = "Endpoint", .help = std::format("{} (MCP clients add /mcp)", endpoint) } }, "Copy"))
+				ui::SetClipboardText(endpoint);
 		} else
-			draw("Port unknown; DevBench writes it to %LOCALAPPDATA%\\devbench\\fo4\\runtime.json once it binds.", dmui::TextTone::kMuted);
+			draw("Port unknown; DevBench writes it to %LOCALAPPDATA%\\devbench\\fo4\\runtime.json once it binds.", ui::Tone::kMuted);
 
 		if (const auto request = remote_control::LastRequest())
-			draw(std::format("Last request: {}, {}", request->tool, Util::TimeAgoString(request->time)), dmui::TextTone::kInherit);
+			draw(std::format("Last request: {}, {}", request->tool, Util::TimeAgoString(request->time)), ui::Tone::kInherit);
 		else
-			draw("No requests yet this session.", dmui::TextTone::kMuted);
+			draw("No requests yet this session.", ui::Tone::kMuted);
 
-		draw("Registered tools:", dmui::TextTone::kInherit);
-		for (const auto tool : _registeredTools) {
-			if (!client.DrawBulletText(std::string(tool).c_str()))
-				L->warn("DearModdingUI draw failed: {}", DMUI_ResultToString(client.LastResult()));
-		}
+		draw("Registered tools:", ui::Tone::kInherit);
+		for (const auto tool : _registeredTools)
+			ui::Text(tool, { .bullet = true });
 	}
 
 	namespace

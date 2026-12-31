@@ -159,12 +159,12 @@ namespace cs::engine
 			const auto failed = a_features.failed + a_stock.failed;
 			if (failed == 0) {
 				L->info("{}", summary);
-				Menu::ShowToast(summary, 3.0);
+				Menu::ShowToast(summary);
 				return;
 			}
 			const auto error = FirstError(a_features.error.empty() ? a_stock.error : a_features.error);
 			L->error("{}, {} failed and keep the last working shader: {}", summary, failed, error);
-			Menu::ShowToast(std::format("{} shaders failed to reload: {}", failed, error), 10.0, DMUI_STATUS_SEVERITY_ERROR);
+			Menu::ShowToast(std::format("{} shaders failed to reload: {}", failed, error), 10.0f, dmui::Severity::kError);
 		}
 
 		void Reload(const std::set<std::filesystem::path>& a_edited)

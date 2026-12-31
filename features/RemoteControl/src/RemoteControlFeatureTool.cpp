@@ -127,7 +127,7 @@ namespace cs::features::remote_control
 				return Error("unknown shortName", { { "shortName", a_shortName } });
 			if (!feature->IsLoaded()) {
 				return Error("feature is not loaded", { { "shortName", a_shortName },
-														  { "hint", "enable Load on startup in Advanced and restart" } });
+														  { "hint", "turn on Load at Boot in the menu and restart" } });
 			}
 			if (!feature->SupportsEnableToggle())
 				return Error("feature does not support toggling", { { "shortName", a_shortName } });

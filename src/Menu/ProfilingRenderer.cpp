@@ -3,26 +3,18 @@
 #include "Render/FrameProfiler.h"
 #include "Utils/PerfUtils.h"
 
-#include <DearModdingUI/UI/Colors.h>
-#include <DearModdingUI/UI/DrawList.h>
-
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <format>
 #include <unordered_map>
 
 namespace cs
 {
 	namespace
 	{
-		using dmui::ui::Color32;
-		using dmui::ui::TableColumnFlags;
-		using dmui::ui::Vec2;
-		using dmui::ui::Vec4;
-
-		// FO4: DmUI packs colors as RRGGBBAA rather than IM_COL32's ABGR.
-		Color32 HslToColor32(float h, float s, float l)
+		std::uint32_t HslToRgba(float h, float s, float l)
 		{
 			auto hue2rgb = [](float p, float q, float t) -> float {
 				if (t < 0.0f)
@@ -44,28 +36,29 @@ namespace cs
 			float g = hue2rgb(p, q, h);
 			float b = hue2rgb(p, q, h - 1.0f / 3.0f);
 
-			return dmui::ui::ColorConvertFloat4ToU32(Vec4{ r, g, b, 1.0f });
+			return ui::Pack({ r, g, b });
 		}
 
 		constexpr float kGoldenRatio = 0.618033988749895f;
 		constexpr float kGraphHeadroomScale = 1.2f;
-		constexpr float kMainGraphLegendWidth = 260.0f;
-		constexpr float kFeatureGraphLegendWidth = 200.0f;
-		constexpr float kMinGraphWidth = 100.0f;
-		constexpr float kMainGraphHeight = 180.0f;
-		constexpr float kFeatureGraphHeight = 100.0f;
+		// Sizes in units of body text height.
+		constexpr float kMainGraphLegendUnits = 12.4f;
+		constexpr float kFeatureGraphLegendUnits = 9.5f;
+		constexpr float kMainGraphHeightUnits = 8.6f;
+		constexpr float kFeatureGraphHeightUnits = 4.8f;
 		constexpr float kMainGraphMinFrameTimeSec = 0.0001f;
 		constexpr float kFeatureGraphMinFrameTimeSec = 0.00001f;
-		constexpr float kTimingTableMetricColumnWidth = 55.0f;
-		constexpr float kTimingTablePercentColumnWidth = 45.0f;
+		// Timings sort slowest first on the first click, names A to Z.
+		constexpr std::array kTimingColumns{
+			ui::Column{ .label = "Pass" },
+			ui::Column{ .label = "Avg", .cell = ui::Units(3.0f), .descending = true },
+			ui::Column{ .label = "P95", .cell = ui::Units(3.0f), .descending = true },
+			ui::Column{ .label = "P99", .cell = ui::Units(3.0f), .descending = true },
+			ui::Column{ .label = "%", .cell = ui::Units(2.6f), .descending = true }
+		};
 		constexpr double kStatsRefreshSeconds = 1.0;
 		constexpr float kFeatureCostGoodMs = 1.0f;
 		constexpr float kFeatureCostWarningMs = 3.0f;
-
-		Vec4 DefaultTextColor()
-		{
-			return dmui::ui::GetStyleColor(dmui::ui::Color::kText);
-		}
 
 		// % is the average's share, so it sorts like Avg.
 		template <class Row, class NameOf, class MetricsOf>
@@ -89,70 +82,49 @@ namespace cs
 			return { byName, byMetric(0), byMetric(1), byMetric(2), byMetric(0) };
 		}
 
-		struct GraphLayout
-		{
-			float graphWidth;
-			float legendWidth;
-			float height;
-			float uiScale;
-		};
-
-		GraphLayout GetGraphLayout(float availableWidth, float baseLegendWidth, float baseHeight)
-		{
-			const float uiScale = Util::GetUIScale();
-			const float contentWidth = std::max(0.0f, availableWidth);
-			const float minGraphWidth = kMinGraphWidth * uiScale;
-			const float desiredLegendWidth = baseLegendWidth * uiScale;
-			const float legendWidth = contentWidth > minGraphWidth ?
-			                              std::min(desiredLegendWidth, contentWidth - minGraphWidth) :
-			                              0.0f;
-
-			return {
-				contentWidth - legendWidth,
-				legendWidth,
-				baseHeight * uiScale,
-				uiScale
-			};
-		}
-
 		bool IsHidden(std::span<const std::string> a_hidden, const std::string& a_group)
 		{
 			return std::ranges::find(a_hidden, a_group) != a_hidden.end();
 		}
 
-		// FO4: DmUI has no TreeNodeEx; a selectable with an arrow toggles the group.
 		bool GroupNode(const std::string& a_name, std::unordered_set<std::string>& a_expanded)
 		{
 			const bool open = a_expanded.contains(a_name);
-			const auto label = std::string(open ? "v " : "> ") + a_name + "##group";
-			if (dmui::ui::Selectable(label.c_str())) {
-				if (open)
-					a_expanded.erase(a_name);
-				else
-					a_expanded.insert(a_name);
-				return !open;
-			}
-			return open;
+			if (!ui::Selectable(std::format("{} {}##{}", open ? "v" : ">", a_name, a_name)))
+				return open;
+			if (open)
+				a_expanded.erase(a_name);
+			else
+				a_expanded.insert(a_name);
+			return !open;
+		}
+
+		void IndentedText(const std::string& a_text)
+		{
+			const ui::Layout indent{ "indent", { ui::Units(0.7f), ui::Fill() } };
+			indent.Next();
+			indent.Next();
+			ui::Text(a_text);
 		}
 	}
 
-	Color32 ProfilingRenderer::GetGroupColor(const std::string& groupName)
+	std::uint32_t ProfilingRenderer::GetGroupColor(const std::string& groupName)
 	{
 		auto it = groupColorMap.find(groupName);
 		if (it != groupColorMap.end())
 			return it->second;
 
 		float hue = std::fmod(nextColorIndex * kGoldenRatio, 1.0f);
-		Color32 color = HslToColor32(hue, 0.7f, 0.55f);
+		const auto color = HslToRgba(hue, 0.7f, 0.55f);
 		groupColorMap[groupName] = color;
 		nextColorIndex++;
 		return color;
 	}
 
-	Vec4 ProfilingRenderer::HeatColor(float value, float maxValue)
+	std::uint32_t ProfilingRenderer::HeatColor(float value, float maxValue)
 	{
 		if (maxValue <= 0.0f)
-			return DefaultTextColor();
+			return 0;
 
 		float x = std::clamp(value / maxValue, 0.0f, 1.0f);
 
@@ -165,49 +137,28 @@ namespace cs
 		float g = 0.09140261f + 2.19418839f * x + 4.84296658f * x2 - 14.18503333f * x3 + 4.27729857f * x4 + 2.82956604f * x5;
 		float b = 0.10667330f + 12.64194608f * x - 60.58204836f * x2 + 110.36276771f * x3 - 89.90310912f * x4 + 27.34824973f * x5;
 
-		float alpha = dmui::ui::GetStyleColor(dmui::ui::Color::kWindowBg).w;
-
-		return Vec4{ std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f), alpha };
+		return ui::Pack({ r, g, b, static_cast<float>(ui::Theme().windowBackground & 0xFFu) / 255.0f });
 	}
 
-	void ProfilingRenderer::TextHeat(const char* fmt, float value, float maxValue)
+	void ProfilingRenderer::HeatCell(const ui::Table& table, std::string_view text, float value, float maxValue)
 	{
-		const Vec4 bg = HeatColor(value, maxValue);
-		dmui::ui::TableSetBgColor(dmui::ui::TableBgTarget::kCell, dmui::ui::GetColorU32(bg));
-		dmui::ui::TextColored(DefaultTextColor(), fmt, value);
+		table.Next({ .background = HeatColor(value, maxValue) });
+		ui::Text(text, { .align = ui::TextAlign::kEnd });
+	}
+
+	void ProfilingRenderer::MillisecondsCell(const ui::Table& table, float value, float maxValue)
+	{
+		HeatCell(table, std::format("{:.3f}", value), value, maxValue);
 	}
 
 	void ProfilingRenderer::RenderTimingModeToggle()
 	{
-		// FO4: DmUI has no RadioButton; a two-button toggle picks the mode.
-		dmui::ui::PushID("ProfilingTimingMode");
-		const auto option = [](const char* a_label, TimingMode a_mode) {
-			const bool selected = timingMode == a_mode;
-			const auto fill = selected ? dmui::ui::Color::kButtonActive : dmui::ui::Color::kFrameBg;
-			dmui::ui::PushStyleColor(dmui::ui::Color::kButton, dmui::ui::GetStyleColor(fill));
-			if (dmui::ui::Button(a_label) && !selected) {
-				timingMode = a_mode;
-				timeSinceLastUpdate = kStatsRefreshSeconds;
-			}
-			dmui::ui::PopStyleColor();
+		static constexpr std::array kModes{
+			ui::ChoiceOption<TimingMode>{ TimingMode::GPU, "GPU" },
+			ui::ChoiceOption<TimingMode>{ TimingMode::CPU, "CPU" }
 		};
-		option("GPU", TimingMode::GPU);
-		dmui::ui::SameLine();
-		option("CPU", TimingMode::CPU);
-		dmui::ui::PopID();
-	}
-
-	void ProfilingRenderer::SetupTimingTableColumns(bool includePercentColumn)
-	{
-		const float scale = Util::GetUIScale();
-		// Timings sort slowest first on the first click, names A to Z.
-		constexpr auto metricFlags = TableColumnFlags::kWidthFixed | TableColumnFlags::kPreferSortDescending;
-		dmui::ui::TableSetupColumn("Pass", TableColumnFlags::kWidthStretch, 3.0f);
-		dmui::ui::TableSetupColumn("Avg", metricFlags, kTimingTableMetricColumnWidth * scale);
-		dmui::ui::TableSetupColumn("P95", metricFlags, kTimingTableMetricColumnWidth * scale);
-		dmui::ui::TableSetupColumn("P99", metricFlags, kTimingTableMetricColumnWidth * scale);
-		if (includePercentColumn)
-			dmui::ui::TableSetupColumn("%", metricFlags, kTimingTablePercentColumnWidth * scale);
+		if (ui::Choice("ProfilingTimingMode", timingMode, kModes, { .style = ui::ChoiceStyle::kButtons }))
+			timeSinceLastUpdate = kStatsRefreshSeconds;
 	}
 
 	std::vector<std::string> ProfilingRenderer::CurrentGroups()
@@ -256,34 +207,29 @@ namespace cs
 		}
 
 		if (!tasks.empty())
-			a_graph.Render(tasks, kMainGraphLegendWidth, kMainGraphHeight, kMainGraphMinFrameTimeSec);
+			a_graph.Render(tasks, kMainGraphLegendUnits, kMainGraphHeightUnits, kMainGraphMinFrameTimeSec);
 	}
 
-	void ProfilingRenderer::GraphState::Render(const std::vector<legit::ProfilerTask>& tasks, float baseLegendWidth, float baseHeight, float minFrameTimeSec)
+	void ProfilingRenderer::GraphState::Render(const std::vector<legit::ProfilerTask>& tasks, float legendUnits, float heightUnits, float minFrameTimeSec)
 	{
 		if (gate.ShouldSample())
 			graph.LoadFrameData(tasks.data(), tasks.size());
 
 		const float maxFrameTimeSec = std::max(graph.GetPeakFrameTime() * kGraphHeadroomScale, minFrameTimeSec);
-		const auto layout = GetGraphLayout(dmui::ui::GetContentRegionAvail().x, baseLegendWidth, baseHeight);
-
-		graph.RenderTimings(layout.graphWidth, layout.legendWidth, layout.height, 0, maxFrameTimeSec, layout.uiScale);
-
-		dmui::ui::Spacing();
+		graph.RenderTimings(legendUnits, heightUnits, 0, maxFrameTimeSec, Util::GetUIScale());
 	}
 
 	void ProfilingRenderer::RenderStatistics(Surface a_surface, std::span<const std::string> a_hiddenGroups)
 	{
 		const bool showTable = a_surface == Surface::kPage;
-		const bool showModeToggle = showTable;
 		render::profiling::KeepActive();
 		auto& profiler = render::profiling::GetProfiler();
 
 		bool cpuMode = (timingMode == TimingMode::CPU);
-		if (showModeToggle) {
+		if (showTable) {
 			RenderTimingModeToggle();
 			cpuMode = (timingMode == TimingMode::CPU);
-			dmui::ui::Separator();
+			ui::Separator();
 		}
 
 		const double currentTime = Util::GetNowSecs();
@@ -366,79 +312,61 @@ namespace cs
 		}
 
 		if (cachedGroups.empty()) {
-			dmui::ui::TextDisabled("%s", "No timing data available (enter game world)");
+			ui::Text("No timing data available (enter game world)", { .tone = ui::Tone::kDisabled });
 			return;
 		}
 
 		RenderGraph(showTable ? gpuGraph : overlayGraph, a_hiddenGroups);
 
-		if (showTable) {
-			float availHeight = dmui::ui::GetContentRegionAvail().y - dmui::ui::GetFrameHeight();
+		if (!showTable)
+			return;
+		const ui::Table table{ "Profiler", { .sortable = true, .sortClearable = true, .columns = kTimingColumns } };
+		if (!table)
+			return;
 
-			if (dmui::ui::BeginTable("##Profiler", 5,
-					dmui::ui::TableFlags::kBordersInnerV | dmui::ui::TableFlags::kSizingStretchProp | dmui::ui::TableFlags::kPadOuterX | dmui::ui::TableFlags::kScrollY |
-						dmui::ui::TableFlags::kSortable | dmui::ui::TableFlags::kSortTristate,
-					Vec2{ 0.0f, availHeight })) {
-				dmui::ui::TableSetupScrollFreeze(0, 1);
-				SetupTimingTableColumns(true);
-				dmui::ui::TableHeadersRow();
+		// Passes sort inside their group; unsorted keeps the order they ran in.
+		const auto groupSorts = TimingRowSorts<GroupEntry>([](const GroupEntry& a_group) -> const std::string& { return a_group.name; },
+			[](const GroupEntry& a_group) { return std::array{ a_group.totalAvgMs, a_group.totalP95Ms, a_group.totalP99Ms }; });
+		const auto passSorts = TimingRowSorts<PassEntry>([](const PassEntry& a_pass) -> const std::string& { return a_pass.label; },
+			[](const PassEntry& a_pass) { return std::array{ a_pass.avgMs, a_pass.p95Ms, a_pass.p99Ms }; });
+		std::vector<const GroupEntry*> groups;
+		groups.reserve(cachedGroups.size());
+		for (const auto& group : cachedGroups)
+			groups.push_back(&group);
+		Util::SortTableRows(groups, table, groupSorts);
 
-				// Groups sort among themselves and each group's passes within it. No
-				// active sort (the tristate's third click) keeps the order the passes ran in.
-				const Util::TableSortSpec sort = Util::ReadTableSortSpec();
-				const auto groupSorts = TimingRowSorts<GroupEntry>([](const GroupEntry& a_group) -> const std::string& { return a_group.name; },
-					[](const GroupEntry& a_group) { return std::array{ a_group.totalAvgMs, a_group.totalP95Ms, a_group.totalP99Ms }; });
-				const auto passSorts = TimingRowSorts<PassEntry>([](const PassEntry& a_pass) -> const std::string& { return a_pass.label; },
-					[](const PassEntry& a_pass) { return std::array{ a_pass.avgMs, a_pass.p95Ms, a_pass.p99Ms }; });
-				std::vector<const GroupEntry*> groups;
-				groups.reserve(cachedGroups.size());
-				for (const auto& group : cachedGroups)
-					groups.push_back(&group);
-				Util::SortTableRows(groups, sort, groupSorts);
+		const auto metrics = [&](float a_avg, float a_p95, float a_p99, bool a_external) {
+			const auto& max = a_external ? cachedExternalMax : cachedMax;
+			MillisecondsCell(table, a_avg, max.avgMs);
+			MillisecondsCell(table, a_p95, max.p95Ms);
+			MillisecondsCell(table, a_p99, max.p99Ms);
+			if (a_external || cachedTotalAvgMs <= 0.0f) {
+				table.Next();
+				return;
+			}
+			const float percent = a_avg / cachedTotalAvgMs * 100.0f;
+			HeatCell(table, std::format("{:.1f}", percent), percent, 100.0f);
+		};
 
-				const auto metrics = [](float a_avg, float a_p95, float a_p99, bool a_external = false) {
-					const auto& max = a_external ? cachedExternalMax : cachedMax;
-					(void)dmui::ui::TableNextColumn();
-					TextHeat("%.3f", a_avg, max.avgMs);
-					(void)dmui::ui::TableNextColumn();
-					TextHeat("%.3f", a_p95, max.p95Ms);
-					(void)dmui::ui::TableNextColumn();
-					TextHeat("%.3f", a_p99, max.p99Ms);
-					(void)dmui::ui::TableNextColumn();
-					if (!a_external && cachedTotalAvgMs > 0.0f)
-						TextHeat("%5.1f", (a_avg / cachedTotalAvgMs) * 100.0f, 100.0f);
-				};
-
-				for (const GroupEntry* groupRow : groups) {
-					const auto& group = *groupRow;
-					dmui::ui::TableNextRow();
-					(void)dmui::ui::TableNextColumn();
-
-					if (group.passes.empty()) {
-						dmui::ui::TextUnformatted(group.name.c_str());
-						metrics(group.totalAvgMs, group.totalP95Ms, group.totalP99Ms);
-					} else {
-						bool open = GroupNode(group.name, expandedGroups);
-						metrics(group.totalAvgMs, group.totalP95Ms, group.totalP99Ms, group.external);
-						if (open) {
-							std::vector<const PassEntry*> passes;
-							passes.reserve(group.passes.size());
-							for (const auto& pass : group.passes)
-								passes.push_back(&pass);
-							Util::SortTableRows(passes, sort, passSorts);
-							for (const PassEntry* passRow : passes) {
-								const auto& pass = *passRow;
-								dmui::ui::TableNextRow();
-								(void)dmui::ui::TableNextColumn();
-								dmui::ui::Indent();
-								dmui::ui::TextUnformatted(pass.label.c_str());
-								dmui::ui::Unindent();
-								metrics(pass.avgMs, pass.p95Ms, pass.p99Ms, pass.external);
-							}
-						}
-					}
-				}
-				dmui::ui::EndTable();
+		for (const GroupEntry* group : groups) {
+			table.Next();
+			bool open = false;
+			if (group->passes.empty())
+				ui::Text(group->name);
+			else
+				open = GroupNode(group->name, expandedGroups);
+			metrics(group->totalAvgMs, group->totalP95Ms, group->totalP99Ms, group->external);
+			if (!open)
+				continue;
+			std::vector<const PassEntry*> passes;
+			passes.reserve(group->passes.size());
+			for (const auto& pass : group->passes)
+				passes.push_back(&pass);
+			Util::SortTableRows(passes, table, passSorts);
+			for (const PassEntry* pass : passes) {
+				table.Next();
+				IndentedText(pass->label);
+				metrics(pass->avgMs, pass->p95Ms, pass->p99Ms, pass->external);
 			}
 		}
 	}
@@ -491,16 +419,15 @@ namespace cs
 	void ProfilingRenderer::RenderFeatureCost(const std::string& featurePrefix)
 	{
 		const auto timings = CollectFeatureTimings(featurePrefix);
-		const auto& theme = dmui::ui::GetThemeColors();
 		const float cost = timings.totalAvgMs;
-		const auto color = cost < kFeatureCostGoodMs ? theme.success : cost < kFeatureCostWarningMs ? theme.warning :
-		                                                                                              theme.error;
-		dmui::ui::TextColored(color, "%s", std::format("{} {:.{}f} ms", timingMode == TimingMode::CPU ? "CPU" : "GPU", cost, cost < 0.1f ? 3 : 2).c_str());
-		if (!dmui::ui::BeginItemTooltip())
-			return;
-		for (const auto& e : timings.entries)
-			dmui::ui::Text("%.3f ms  %s", e.avgMs, e.label.c_str());
-		dmui::ui::EndTooltip();
+		const auto tone = cost < kFeatureCostGoodMs ? ui::Tone::kSuccess : cost < kFeatureCostWarningMs ? ui::Tone::kWarning :
+		                                                                                                  ui::Tone::kError;
+		ui::Text(std::format("{} {:.{}f} ms", timingMode == TimingMode::CPU ? "CPU" : "GPU", cost, cost < 0.1f ? 3 : 2), { .tone = tone });
+		if (const ui::Tooltip tooltip{}; tooltip) {
+			ui::Text("Average time of this feature's own passes per frame.\nWork inside the game's shaders isn't counted.", { .tone = ui::Tone::kMuted });
+			for (const auto& e : timings.entries)
+				ui::Text(std::format("{:.3f} ms  {}", e.avgMs, e.label));
+		}
 	}
 
 	void ProfilingRenderer::RenderFeatureTimers(const std::string& featurePrefix)
@@ -510,7 +437,7 @@ namespace cs
 		const auto timings = CollectFeatureTimings(featurePrefix);
 		const auto& entries = timings.entries;
 		if (entries.empty()) {
-			dmui::ui::TextDisabled("%s", "No timing data");
+			ui::Text("No timing data", { .tone = ui::Tone::kDisabled });
 			return;
 		}
 
@@ -528,46 +455,34 @@ namespace cs
 			accumulated += e.timeMs;
 		}
 
-		featureGraphs[featurePrefix].Render(tasks, kFeatureGraphLegendWidth, kFeatureGraphHeight, kFeatureGraphMinFrameTimeSec);
+		featureGraphs[featurePrefix].Render(tasks, kFeatureGraphLegendUnits, kFeatureGraphHeightUnits, kFeatureGraphMinFrameTimeSec);
 
-		if (dmui::ui::BeginTable("##FeatureTimers", 4, dmui::ui::TableFlags::kBordersInnerV | dmui::ui::TableFlags::kSizingStretchProp | dmui::ui::TableFlags::kPadOuterX | dmui::ui::TableFlags::kSortable | dmui::ui::TableFlags::kSortTristate)) {
-			SetupTimingTableColumns(false);
-			dmui::ui::TableHeadersRow();
+		const ui::Table table{ "FeatureTimers", { .sortable = true, .sortClearable = true, .columns = std::span{ kTimingColumns }.first<4>() } };
+		if (!table)
+			return;
 
-			// The Total row stays last whatever the order.
-			std::vector<const FeatureTimerEntry*> rows;
-			rows.reserve(entries.size());
-			for (const auto& e : entries)
-				rows.push_back(&e);
-			Util::SortTableRows(rows, Util::ReadTableSortSpec(),
-				TimingRowSorts<FeatureTimerEntry>([](const FeatureTimerEntry& a_entry) -> const std::string& { return a_entry.label; },
-					[](const FeatureTimerEntry& a_entry) { return std::array{ a_entry.avgMs, a_entry.p95Ms, a_entry.p99Ms }; }));
+		// The Total row stays last whatever the order.
+		std::vector<const FeatureTimerEntry*> rows;
+		rows.reserve(entries.size());
+		for (const auto& e : entries)
+			rows.push_back(&e);
+		Util::SortTableRows(rows, table,
+			TimingRowSorts<FeatureTimerEntry>([](const FeatureTimerEntry& a_entry) -> const std::string& { return a_entry.label; },
+				[](const FeatureTimerEntry& a_entry) { return std::array{ a_entry.avgMs, a_entry.p95Ms, a_entry.p99Ms }; }));
 
-			for (const FeatureTimerEntry* row : rows) {
-				const auto& e = *row;
-				dmui::ui::TableNextRow();
-				(void)dmui::ui::TableNextColumn();
-				dmui::ui::TextUnformatted(e.label.c_str());
-				(void)dmui::ui::TableNextColumn();
-				TextHeat("%.3f", e.avgMs, timings.max.avgMs);
-				(void)dmui::ui::TableNextColumn();
-				TextHeat("%.3f", e.p95Ms, timings.max.p95Ms);
-				(void)dmui::ui::TableNextColumn();
-				TextHeat("%.3f", e.p99Ms, timings.max.p99Ms);
-			}
+		for (const FeatureTimerEntry* row : rows) {
+			table.Next();
+			ui::Text(row->label);
+			MillisecondsCell(table, row->avgMs, timings.max.avgMs);
+			MillisecondsCell(table, row->p95Ms, timings.max.p95Ms);
+			MillisecondsCell(table, row->p99Ms, timings.max.p99Ms);
+		}
 
-			dmui::ui::TableNextRow();
-			(void)dmui::ui::TableNextColumn();
-			const auto totalColor = dmui::ui::GetThemeColors().info;
-			dmui::ui::TextColored(totalColor, "%s", "Total");
-			(void)dmui::ui::TableNextColumn();
-			dmui::ui::TextColored(totalColor, "%.3f", timings.totalAvgMs);
-			(void)dmui::ui::TableNextColumn();
-			dmui::ui::TextColored(totalColor, "%.3f", timings.totalP95Ms);
-			(void)dmui::ui::TableNextColumn();
-			dmui::ui::TextColored(totalColor, "%.3f", timings.totalP99Ms);
-
-			dmui::ui::EndTable();
+		table.Next();
+		ui::Text("Total", { .tone = ui::Tone::kInfo });
+		for (const float total : { timings.totalAvgMs, timings.totalP95Ms, timings.totalP99Ms }) {
+			table.Next();
+			ui::Text(std::format("{:.3f}", total), { .tone = ui::Tone::kInfo, .align = ui::TextAlign::kEnd });
 		}
 	}
 

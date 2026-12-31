@@ -8,11 +8,9 @@
 #include <string>
 #include <vector>
 
-#include <DearModdingUI/Client.h>
-
 #include "Log.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/RenderHooks.h"
@@ -69,10 +67,10 @@ namespace cs::features
 
 		void DrawInstalledDlls(const char* a_title, bool a_fidelityFx)
 		{
-			dmui::ui::Text("%s", a_title);
+			ui::Text(a_title);
 			for (const auto& dll : InstalledDlls()) {
 				if (dll.fidelityFx == a_fidelityFx)
-					dmui::ui::TextDisabled("%s  %s", dll.name.c_str(), dll.version.c_str());
+					ui::DrawTextField({ dll.name, { .label = dll.name } }, dll.version);
 			}
 		}
 	}
@@ -149,56 +147,50 @@ namespace cs::features
 				status,
 				fidelityFx);
 		};
-		const auto methodOption = [&](std::uint32_t a_method,
-									  std::string_view a_key) {
+		const auto methodOption = [&](std::uint32_t a_method) {
 			const auto methodAvailability = availability(a_method);
-			return dmui::ChoiceOption<std::uint32_t>{
+			return ui::Option<std::uint32_t>{
 				a_method,
 				render::temporal::presentation::OptionLabel(
 					MethodName(a_method), methodAvailability),
-				std::string(a_key),
 				methodAvailability.Selectable()
 			};
 		};
 		const std::array methods{
-			methodOption(0, "off"),
-			methodOption(1, "taa"),
-			methodOption(2, "fsr-3"),
-			methodOption(3, "dlss"),
-			methodOption(4, "fsr-4")
+			methodOption(0),
+			methodOption(1),
+			methodOption(2),
+			methodOption(3),
+			methodOption(4)
 		};
-		if (const ui::Section section{ "upscaling-super-resolution", "Super Resolution" }; section) {
-			dmui::ui::TextDisabled("DLSS and FSR need windowed or borderless mode. Exclusive fullscreen uses TAA.");
+		if (const ui::Section section{ "upscaling-super-resolution", { .title = "Super Resolution" } }; section) {
+			ui::Text("DLSS and FSR need windowed or borderless mode. Exclusive fullscreen uses TAA.", { .tone = ui::Tone::kDisabled, .wrap = true });
 			field.Choice(&Settings::upscaleMethod, methods, { .label = "Method" });
 
 			constexpr auto kMaxExtent = Streamline::kMaxDLSSOutputExtent;
 			const auto& output = status.display.output;
 			if (_live.Draft().upscaleMethod == static_cast<std::uint32_t>(render::temporal::SuperResolutionMethod::kDLSS) &&
 				(output.width > kMaxExtent || output.height > kMaxExtent)) {
-				const auto& warning = dmui::ui::GetThemeColors().warning;
-				dmui::ui::TextColored(warning, "The resolution %ux%u is above the DLSS maximum of %ux%u.",
-					output.width, output.height, kMaxExtent, kMaxExtent);
-				dmui::ui::TextColored(warning, "DLSS will not work. Lower the resolution or pick another method.");
+				ui::Text(std::format("The resolution {}x{} is above the DLSS maximum of {}x{}.", output.width, output.height, kMaxExtent, kMaxExtent),
+					{ .tone = ui::Tone::kWarning, .wrap = true });
+				ui::Text("DLSS will not work. Lower the resolution or pick another method.", { .tone = ui::Tone::kWarning, .wrap = true });
 			}
 
 			const bool externalMethod =
 				render::temporal::IsExternalUpscaler(static_cast<render::temporal::SuperResolutionMethod>(_live.Draft().upscaleMethod));
 			if (externalMethod) {
 				const std::array qualityModes{
-					dmui::ChoiceOption<std::uint32_t>{
+					ui::Option<std::uint32_t>{
 						0,
 						_live.Draft().upscaleMethod ==
 								static_cast<std::uint32_t>(
 									render::temporal::SuperResolutionMethod::kDLSS) ?
 							"DLAA" :
-							"Native AA",
-						"native-aa" },
-					dmui::ChoiceOption<std::uint32_t>{ 1, "Quality", "quality" },
-					dmui::ChoiceOption<std::uint32_t>{ 2, "Balanced", "balanced" },
-					dmui::ChoiceOption<std::uint32_t>{
-						3, "Performance", "performance" },
-					dmui::ChoiceOption<std::uint32_t>{
-						4, "Ultra Performance", "ultra-performance" }
+							"Native AA" },
+					ui::Option<std::uint32_t>{ 1, "Quality" },
+					ui::Option<std::uint32_t>{ 2, "Balanced" },
+					ui::Option<std::uint32_t>{ 3, "Performance" },
+					ui::Option<std::uint32_t>{ 4, "Ultra Performance" }
 				};
 				field.Choice(&Settings::qualityMode, qualityModes, { .label = "Quality" });
 
@@ -224,20 +216,19 @@ namespace cs::features
 				if (_live.Draft().upscaleMethod ==
 					static_cast<std::uint32_t>(render::temporal::SuperResolutionMethod::kDLSS)) {
 					static const std::array presets{
-						dmui::ChoiceOption<std::uint32_t>{
-							0, "NVIDIA default", "default" },
-						dmui::ChoiceOption<std::uint32_t>{ 1, "J", "j" },
-						dmui::ChoiceOption<std::uint32_t>{ 2, "K", "k" },
-						dmui::ChoiceOption<std::uint32_t>{ 3, "L", "l" },
-						dmui::ChoiceOption<std::uint32_t>{ 4, "M", "m" }
+						ui::Option<std::uint32_t>{ 0, "NVIDIA default" },
+						ui::Option<std::uint32_t>{ 1, "J" },
+						ui::Option<std::uint32_t>{ 2, "K" },
+						ui::Option<std::uint32_t>{ 3, "L" },
+						ui::Option<std::uint32_t>{ 4, "M" }
 					};
 					field.Choice(&Settings::presetDLSS, presets, { .label = "DLSS preset" });
 					if (render::temporal::ray_reconstruction::IsSupported()) {
 						static const std::array rrPresets{
-							dmui::ChoiceOption<std::uint32_t>{ 0, "NVIDIA default", "default" },
-							dmui::ChoiceOption<std::uint32_t>{ 1, "D", "d" },
-							dmui::ChoiceOption<std::uint32_t>{ 2, "E", "e" },
-							dmui::ChoiceOption<std::uint32_t>{ 3, "F", "f" }
+							ui::Option<std::uint32_t>{ 0, "NVIDIA default" },
+							ui::Option<std::uint32_t>{ 1, "D" },
+							ui::Option<std::uint32_t>{ 2, "E" },
+							ui::Option<std::uint32_t>{ 3, "F" }
 						};
 						field.Choice(&Settings::presetDLSSRR, rrPresets,
 							{ .label = "Ray Reconstruction preset", .help = "Only used when Path Tracing's denoiser is DLSS Ray Reconstruction." });
@@ -250,31 +241,19 @@ namespace cs::features
 			const auto selectedName = MethodName(_live.Draft().upscaleMethod);
 			const auto selectedAvailability = availability(_live.Draft().upscaleMethod);
 			if (status.transitionInFlight) {
-				dmui::ui::TextDisabled(
-					"Switching to %.*s...",
-					static_cast<int>(selectedName.size()),
-					selectedName.data());
+				ui::Text(std::format("Switching to {}...", selectedName), { .tone = ui::Tone::kDisabled });
 			} else if (selectedAvailability.kind !=
 					   render::temporal::presentation::AvailabilityKind::kAvailable) {
-				dmui::ui::TextWrapped(
-					"%s %.*s remains active.",
-					selectedAvailability.reason.c_str(),
-					static_cast<int>(effectiveName.size()),
-					effectiveName.data());
+				ui::Text(std::format("{} {} remains active.", selectedAvailability.reason, effectiveName), { .wrap = true });
 			} else if (status.effective.superResolution !=
 						   static_cast<render::temporal::SuperResolutionMethod>(
 							   _live.Draft().upscaleMethod) &&
 					   !status.failure.empty()) {
-				dmui::ui::TextWrapped(
-					"Could not activate %.*s. %.*s remains active; see Debug.",
-					static_cast<int>(selectedName.size()),
-					selectedName.data(),
-					static_cast<int>(effectiveName.size()),
-					effectiveName.data());
+				ui::Text(std::format("Could not activate {}. {} remains active; see Debug.", selectedName, effectiveName), { .wrap = true });
 			}
 		}
 
-		if (const ui::Section section{ "upscaling-latency", "Latency" }; section) {
+		if (const ui::Section section{ "upscaling-latency", { .title = "Latency" } }; section) {
 			using render::temporal::LatencyBackend;
 			using render::temporal::LatencyUnavailableReason;
 			const auto& latency = status.latency;
@@ -312,20 +291,20 @@ namespace cs::features
 				}
 				break;
 			}
-			dmui::ui::TextDisabled("%s", latencyStatus);
+			ui::Text(latencyStatus, { .tone = ui::Tone::kDisabled, .wrap = true });
 			const std::array reductions{
-				dmui::ChoiceOption<std::uint32_t>{ 0, "Off", "off" },
-				dmui::ChoiceOption<std::uint32_t>{ 1, "On", "on" },
-				dmui::ChoiceOption<std::uint32_t>{ 2, "On + Boost", "on-boost", reflexActive }
+				ui::Option<std::uint32_t>{ 0, "Off" },
+				ui::Option<std::uint32_t>{ 1, "On" },
+				ui::Option<std::uint32_t>{ 2, "On + Boost", reflexActive }
 			};
 			field.Choice(&Settings::latencyReduction, reductions, { .label = "Latency Reduction" });
 			field(&Settings::latencyFpsLimitEnabled, { .label = "Frame Rate Limit" });
-			dmui::ui::BeginDisabled(!_live.Draft().latencyFpsLimitEnabled);
-			field(&Settings::latencyFpsLimit, { .label = "Limit", .help = "Counts real frames, before frame generation.", .format = "%.0f" });
-			dmui::ui::EndDisabled();
-			dmui::ui::BeginDisabled(!status.latency.markersAvailable);
+			{
+				const ui::Disabled unlimited{ !_live.Draft().latencyFpsLimitEnabled };
+				field(&Settings::latencyFpsLimit, { .label = "Limit", .help = "Counts real frames, before frame generation.", .format = "%.0f" });
+			}
+			const ui::Disabled noMarkers{ !latency.markersAvailable };
 			field(&Settings::latencyUseMarkers, { .label = "Use Markers To Optimize" });
-			dmui::ui::EndDisabled();
 		}
 	}
 
@@ -341,37 +320,23 @@ namespace cs::features
 				currentStatus.effective.superResolution);
 
 		static const std::array logLevels{
-			dmui::ChoiceOption<std::uint32_t>{ 0, "Off", "off" },
-			dmui::ChoiceOption<std::uint32_t>{
-				1, "Default", "default" },
-			dmui::ChoiceOption<std::uint32_t>{
-				2, "Verbose", "verbose" }
+			ui::Option<std::uint32_t>{ 0, "Off" },
+			ui::Option<std::uint32_t>{ 1, "Default" },
+			ui::Option<std::uint32_t>{ 2, "Verbose" }
 		};
 		edit.Bind(_live)
 			.Choice(&Settings::streamlineLogLevel, logLevels, { .label = "Streamline logging" });
 		const auto [scale, ready] = pipeline.Renderer().GetReadiness();
-		dmui::ui::TextDisabled(
-			"Render: %ux%u -> %ux%u (%.0f%%) | resources: %s",
-			renderWidth,
-			renderHeight,
-			currentStatus.display.output.width,
-			currentStatus.display.output.height,
-			static_cast<double>(scale) * 100.0,
-			ready ? "ready" : "not ready");
-		dmui::ui::TextDisabled(
-			"Requested: %.*s | effective: %.*s",
-			static_cast<int>(MethodName(settings.upscaleMethod).size()),
-			MethodName(settings.upscaleMethod).data(),
-			static_cast<int>(effectiveName.size()),
-			effectiveName.data());
+		ui::DrawTextField({ "sr-render", { .label = "Render" } },
+			std::format("{}x{} -> {}x{} ({:.0f}%)", renderWidth, renderHeight,
+				currentStatus.display.output.width, currentStatus.display.output.height, scale * 100.0f));
+		ui::DrawTextField({ "sr-resources", { .label = "Resources" } }, ready ? "ready" : "not ready");
+		ui::DrawTextField({ "sr-requested", { .label = "Requested" } }, MethodName(settings.upscaleMethod));
+		ui::DrawTextField({ "sr-effective", { .label = "Effective" } }, effectiveName);
 		if (currentStatus.pending.required)
-			dmui::ui::TextDisabled(
-				"Restart required: %s",
-				currentStatus.pending.reason.c_str());
+			ui::DrawTextField({ "sr-restart-required", { .label = "Restart required" } }, currentStatus.pending.reason, ui::Tone::kWarning);
 		if (!currentStatus.failure.empty())
-			dmui::ui::TextDisabled(
-				"%s",
-				currentStatus.failure.c_str());
+			ui::Text(currentStatus.failure, { .tone = ui::Tone::kDisabled, .wrap = true });
 		DrawInstalledDlls("DLSS (Streamline) DLLs", false);
 		DrawInstalledDlls("FSR (FidelityFX) DLLs", true);
 		DrawDebugSnapshotRefresh(pipeline.Renderer().SuperResolutionSnapshot());
@@ -381,10 +346,10 @@ namespace cs::features
 	{
 		if (!a_snapshot.HasSelection())
 			return;
-		if (dmui::ui::Button("Refresh snapshot"))
+		if (ui::DrawButtonField({ "debug-snapshot-refresh", { .label = "Snapshot" } }, "Refresh"))
 			a_snapshot.Refresh();
 		if (a_snapshot.Pending())
-			dmui::ui::TextDisabled("Refresh pending; the previous snapshot remains visible.");
+			ui::Text("Refresh pending; the previous snapshot remains visible.", { .tone = ui::Tone::kDisabled, .wrap = true });
 	}
 
 	void Upscaling::CollectTelemetry(cs::telemetry::Sink& a_sink) const

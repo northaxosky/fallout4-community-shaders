@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <ranges>
 #include <utility>
 
 namespace cs::scene
@@ -302,23 +303,26 @@ namespace cs::scene
 		for (const auto& target : a_state.locations)
 			locations.push_back(FindSource(*scene, target, a_state));
 
+		const auto period = kPeriods[static_cast<std::size_t>(std::ranges::max_element(a_state.periods) - a_state.periods.begin())];
 		for (const auto& [key, base] : a_base) {
 			std::optional<settings::Value> value;
 			const auto lower = [&]() -> const settings::Value& { return value ? *value : base; };
-			const auto apply = [&](std::optional<settings::Value> a_value) {
-				if (a_value)
-					value = std::move(a_value);
-				return a_value.has_value();
+			const auto apply = [&](std::optional<settings::Value> a_value, Layer a_layer, std::string_view a_entry) {
+				if (!a_value)
+					return false;
+				value = std::move(a_value);
+				result.deciders.insert_or_assign(key, Decider{ a_layer, std::string(a_entry) });
+				return true;
 			};
-			apply(Pick(interior, key, base));
-			apply(Pick(timeOfDay, key, base));
+			apply(Pick(interior, key, base), Layer::kInterior, kInteriorKey);
+			apply(Pick(timeOfDay, key, base), Layer::kTimeOfDay, period);
 			const auto previous = Pick(from, key, lower());
 			const auto current = Pick(to, key, lower());
 			if (previous || current)
-				value = Blend(previous ? *previous : lower(), current ? *current : lower(), a_state.weatherPct);
+				apply(Blend(previous ? *previous : lower(), current ? *current : lower(), a_state.weatherPct), Layer::kWeather, current ? a_state.weather : a_state.previousWeather);
 			if (a_state.interior || !IsInteriorOnly(_feature, key)) {
-				for (const auto& location : locations) {
-					if (apply(Pick(location, key, lower())))
+				for (const auto& [target, location] : std::views::zip(a_state.locations, locations)) {
+					if (apply(Pick(location, key, lower()), Layer::kLocation, target))
 						result.located.insert_or_assign(key, location.transition);
 				}
 			}

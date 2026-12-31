@@ -1,5 +1,7 @@
-#include "EditorWindow.h"
+#include "CSEditor.h"
 
+#include "Host/HostClient.h"
+#include "Menu/Menu.h"
 #include "Menu/SettingWidgets.h"
 #include "Render/Engine.h"
 #include "Render/FrameBoundary.h"
@@ -11,8 +13,6 @@
 #include "RE/P/PlayerCamera.h"
 #include "RE/P/PlayerCharacter.h"
 
-#include <DearModdingUI/UI.h>
-
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -21,10 +21,10 @@ namespace cs::features::cs_editor
 {
 	namespace
 	{
-		dmui::ui::Vec2 ScreenSize()
+		ui::Vec2 ScreenSize()
 		{
 			const auto* graphics = engine::GetGraphicsState();
-			return graphics ? dmui::ui::Vec2{ static_cast<float>(graphics->screenWidth), static_cast<float>(graphics->screenHeight) } : dmui::ui::Vec2{};
+			return graphics ? ui::Vec2{ static_cast<float>(graphics->screenWidth), static_cast<float>(graphics->screenHeight) } : ui::Vec2{};
 		}
 
 		bool IsFreeCameraOnTop(const RE::PlayerCamera& a_camera)
@@ -58,12 +58,18 @@ namespace cs::features::cs_editor
 		}
 	}
 
+	bool EditorWindow::CanBeOpen()
+	{
+		const auto* player = RE::PlayerCharacter::GetSingleton();
+		return !render::GetFrameState().mainOrLoading && player && !player->IsDead(true);
+	}
+
 	std::optional<host::WorldView> EditorWindow::GetWorldView() const
 	{
 		if (!_drawing)
 			return std::nullopt;
 		// Without the input, the pointer state holds no size.
-		const auto pointer = dmui::ui::GetPointerState();
+		const auto pointer = ui::Pointer();
 		host::WorldView view{ pointer.active ? pointer.viewport : ScreenSize(), std::nullopt };
 		if (pointer.pressed & DMUI_POINTER_BUTTON_LEFT)
 			view.click = pointer.position;
@@ -82,26 +88,25 @@ namespace cs::features::cs_editor
 			.pageId = "cs-editor-window",
 			.title = "CS Editor",
 			// Always: it must also act while the window has the input.
-			.hotkey = { "CS Editor window", "dearmodding.cs.cs-editor.window.toggle", "Toggle CS Editor Window", "Ctrl+F10", [this] { Toggle(); }, DMUI_HOTKEY_CONTEXT_ALWAYS },
+			.hotkey = { "dearmodding.cs.cs-editor.window.toggle", "Toggle CS Editor Window", "Ctrl+F10", [this] { Toggle(); }, dmui::ActionContext::kAlways },
 			.shown = [this] { return _state.load() != State::kClosed; },
 			.options = [] {
 				const auto screen = ScreenSize();
-				return DMUI_ManagedOverlayOptions{
-					.anchor = DMUI_OVERLAY_ANCHOR_FREE,
+				return dmui::OverlayOptions{
+					.measure = dmui::Measure::kPixels,
 					.offset = { 20.0f, 20.0f },
 					.size = { screen.x * 0.35f, screen.y * 0.85f },
 					.minimumSize = { 360.0f, 240.0f },
-					.maximumSize = { 0.0f, 0.0f },
 					.opacity = 0.9f,
-					.contentScale = 1.0f,
-					.backgroundVisible = 1u,
-					.borderVisible = 1u,
-					.allowArrangement = 1u
+					.allowArrangement = true,
+					.keepGameRunning = true
 				}; },
 			.draw = [this, draw = std::move(a_draw)] {
 				_drawing = true;
 				draw();
 				_drawing = false; },
+			.canOpen = &EditorWindow::CanBeOpen,
+			.open = [this] { Open(); },
 			.wantsInput = [this] { return _state.load() == State::kEditing; },
 			.close = [this] { Close(); }
 		};
@@ -110,29 +115,34 @@ namespace cs::features::cs_editor
 	void EditorWindow::DrawButtons()
 	{
 		if (_drawing) {
-			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "The mouse wheel sets the speed. Ctrl+F10 (default) returns the mouse." } }, [&](const char* a_label) {
-				if (dmui::ui::Button(std::format("Fly{}", a_label).c_str()))
+			ui::DrawActionField({ "cs-editor-fly", { .label = "Camera", .help = "The mouse wheel sets the speed. Ctrl+F10 (default) returns the mouse." } }, [&] {
+				const ui::Layout row{ "buttons", { ui::Fit(), ui::Fit(), ui::Fit() } };
+				if (!row)
+					return;
+				row.Next();
+				if (ui::Button({ .label = "Fly" }))
 					Fly();
-				dmui::ui::SameLine();
-				if (dmui::ui::Button(std::format("Close Window{}", a_label).c_str()))
+				row.Next();
+				if (ui::Button({ .label = "Close Window" }))
 					Close();
 				if (_state.load() == State::kFlying) {
-					dmui::ui::SameLine();
-					dmui::ui::Text("Speed %.0f", _speed.Get());
+					row.Next();
+					ui::Text(std::format("Speed {:.0f}", _speed.Get()));
 				}
-				return ui::EditResult{};
 			});
 			return;
 		}
-		const dmui::DisabledScope disabled{ render::GetFrameState().mainOrLoading };
-		const bool closed = _state.load() == State::kClosed;
-		if (ui::DrawButtonField({ "cs-editor-open", { .label = "Editor Window", .help = "Shows this page over the game. Hotkey: Ctrl+F10 (default)." } }, closed ? "Open After Menu" : "Do Not Open"))
-			_state.store(closed ? State::kEditing : State::kClosed);
+		const bool loaded = CanBeOpen();
+		if (ui::DrawButtonField({ "cs-editor-open", { .label = "CS Editor Window", .help = loaded ? "Shows the editor over the running game. Hotkey: Ctrl+F10 (default)." : "Load a game first." } }, "Open", loaded))
+			host::HostClient::Get().OpenWindow(*CSEditor::GetSingleton());
 	}
 
-	void EditorWindow::Toggle() noexcept
+	void EditorWindow::Toggle()
 	{
-		_state.store(_state.load() == State::kEditing ? State::kClosed : State::kEditing);
+		if (_state.load() == State::kEditing)
+			Close();
+		else
+			host::HostClient::Get().OpenWindow(*CSEditor::GetSingleton());
 	}
 
 	void EditorWindow::Fly()
@@ -159,9 +169,12 @@ namespace cs::features::cs_editor
 
 	void EditorWindow::Update()
 	{
-		const auto* player = RE::PlayerCharacter::GetSingleton();
-		if (_state.load() != State::kClosed && (render::GetFrameState().mainOrLoading || !player || player->IsDead(true)))
+		if (_state.load() != State::kClosed && !CanBeOpen())
 			Close();
+		const bool open = _state.load() != State::kClosed;
+		_weatherLock.Update(open);
+		if (std::exchange(_wasOpen, open) && !open && _timePause.IsPlayerPause())
+			Menu::ShowToast("Time is still paused", 6.0f, dmui::Severity::kWarning, "CS Editor");
 		auto* camera = RE::PlayerCamera::GetSingleton();
 		if (!camera)
 			return;

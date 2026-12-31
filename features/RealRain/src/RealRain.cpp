@@ -1,6 +1,5 @@
 #include "RealRain.h"
 
-#include <DearModdingUI/Client.h>
 #include <DirectXTex.h>
 #include <objbase.h>
 
@@ -13,8 +12,8 @@
 
 #include "LightLimitFix.h"
 #include "Log.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "RainPass.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
@@ -490,39 +489,38 @@ namespace cs::features
 
 	void RealRain::DrawSettings()
 	{
-		constexpr auto kLogarithmic = dmui::ui::SliderFlags::kLogarithmic;
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "real-rain-rain", "Rain" }; section) {
-			field(&Settings::RainRate, { .format = "%.1f mm/h", .flags = kLogarithmic });
-			field(&Settings::WindSensitivity, { .format = "x%.2f", .flags = kLogarithmic });
+		if (const ui::Section section{ "real-rain-rain", { .title = "Rain" } }; section) {
+			field(&Settings::RainRate, { .format = "%.1f mm/h", .logarithmic = true });
+			field(&Settings::WindSensitivity, { .format = "x%.2f", .logarithmic = true });
 		}
-		if (const ui::Section section{ "real-rain-drops", "Drops" }; section) {
+		if (const ui::Section section{ "real-rain-drops", { .title = "Drops" } }; section) {
 			field(&Settings::MotionStretch, { .format = "%.2f" });
 			field(&Settings::MotionTransparency, { .format = "%.2f" });
-			field(&Settings::RainVisibility, { .format = "%.1f", .flags = kLogarithmic });
-			field(&Settings::RainVisibilityFactor, { .format = "x%.2f", .flags = kLogarithmic });
+			field(&Settings::RainVisibility, { .format = "%.1f", .logarithmic = true });
+			field(&Settings::RainVisibilityFactor, { .format = "x%.2f", .logarithmic = true });
 			field(&Settings::RainContrast, { .format = "%.2f" });
 			field(&Settings::DropDensity);
 		}
-		if (const ui::Section section{ "real-rain-gusts", "Wind Gusts" }; section) {
+		if (const ui::Section section{ "real-rain-gusts", { .title = "Wind Gusts" } }; section) {
 			field(&Settings::Gusts);
-			const dmui::DisabledScope disabled{ !field.Values().Gusts };
+			const ui::Disabled disabled{ !field.Values().Gusts };
 			field(&Settings::WindGusts, { .format = "%.2f" });
 			field(&Settings::Curtains);
-			const dmui::DisabledScope noCurtains{ !field.Values().Curtains };
+			const ui::Disabled noCurtains{ !field.Values().Curtains };
 			field(&Settings::CurtainAmount, { .format = "%.2f" });
-			field(&Settings::CurtainStrength, { .format = "%.1f", .flags = kLogarithmic });
+			field(&Settings::CurtainStrength, { .format = "%.1f", .logarithmic = true });
 		}
-		if (const ui::Section section{ "real-rain-shells", "Rain Shells" }; section) {
+		if (const ui::Section section{ "real-rain-shells", { .title = "Rain Shells" } }; section) {
 			field(&Settings::Layers);
-			const dmui::DisabledScope disabled{ !field.Values().Layers };
-			field(&Settings::ShellVisibility, { .format = "%.1f", .flags = kLogarithmic });
+			const ui::Disabled disabled{ !field.Values().Layers };
+			field(&Settings::ShellVisibility, { .format = "%.1f", .logarithmic = true });
 			field(&Settings::ShellDensity, { .format = "%.2f" });
 			static const std::array qualities{
-				dmui::ChoiceOption<std::int32_t>{ 0, "Low", "low" },
-				dmui::ChoiceOption<std::int32_t>{ 1, "Medium", "medium" },
-				dmui::ChoiceOption<std::int32_t>{ 2, "High", "high" }
+				ui::Option<std::int32_t>{ 0, "Low" },
+				ui::Option<std::int32_t>{ 1, "Medium" },
+				ui::Option<std::int32_t>{ 2, "High" }
 			};
 			field.Choice(&Settings::ShellQuality, qualities);
 		}

@@ -3,11 +3,8 @@
 #include "Log.h"
 #include "MaterialFile.h"
 #include "Menu/MaterialRecords.h"
-#include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "RecordTable.h"
-
-#include <DearModdingUI/Client.h>
 
 #include <algorithm>
 #include <array>
@@ -85,7 +82,7 @@ namespace cs::features::true_pbr
 			const auto& feature = *std::ranges::find(kFeatures, a_control.key, &PbrFeature::name);
 			bool enabled = (a_material.featureFlags & feature.mask) != 0;
 			const auto toggled = a_material.featureFlags ^ feature.mask;
-			const dmui::DisabledScope disabled{ ResolveFeatures(toggled) != toggled };
+			const ui::Disabled disabled{ ResolveFeatures(toggled) != toggled };
 			if (!ui::EditSetting({ a_control.key, { .label = feature.label, .help = a_control.help } }, enabled, (a_saved.featureFlags & feature.mask) != 0).changed)
 				return false;
 			a_material.featureFlags = toggled;
@@ -99,18 +96,17 @@ namespace cs::features::true_pbr
 			const auto values = std::span(a_material.parameters).subspan(offset, parameter.count);
 			const auto saved = std::span(a_saved.parameters).subspan(offset, parameter.count);
 			const settings::Range<float> range{ std::isinf(parameter.min) ? -1.0f : parameter.min, std::isinf(parameter.max) ? parameter.editMax : parameter.max };
-			const ui::FieldSpec spec{ a_control.key, { .label = parameter.label, .help = a_control.help, .format = "%.3f", .flags = dmui::ui::SliderFlags::kAlwaysClamp } };
+			const ui::FieldSpec spec{ a_control.key, { .label = parameter.label, .help = a_control.help, .format = "%.3f", .clamp = true } };
 			return ui::DrawField(
 				spec, !std::ranges::equal(values, saved),
-				[&](const char* a_label) {
-					ui::EditResult result;
-					for (std::size_t i = 0; i < values.size(); ++i) {
-						const auto label = values.size() == 1 ? std::string(a_label) : std::format("{}{}", "RGB"[i], a_label);
-						const auto edit = ui::EditControl(label.c_str(), spec, values[i], range);
-						result.changed |= edit.changed;
-						result.completed |= edit.completed;
-					}
-					return result;
+				[&] {
+					if (values.size() == 1)
+						return ui::EditControl(spec, values[0], range);
+					settings::Float3 color;
+					std::ranges::copy(values, color.begin());
+					const auto edit = ui::EditColor(std::string(spec.id), color);
+					std::ranges::copy(color, values.begin());
+					return edit;
 				},
 				[&] { std::ranges::copy(saved, values.begin()); })
 			    .changed;
@@ -119,10 +115,10 @@ namespace cs::features::true_pbr
 
 	void MaterialEditor::Draw(RecordTable& a_records)
 	{
-		const ui::Section section{ "true-pbr-materials", "Material Settings" };
+		const ui::Section section{ "true-pbr-materials", { .title = "Material Settings" } };
 		if (!section)
 			return;
-		ui::DrawRecordPick({ "true-pbr-material", { .label = "Material" } }, Records(), _selected, _search);
+		ui::DrawRecordPick({ "true-pbr-material", { .label = "Material" } }, Records(), _selected);
 		const auto* record = Records().Get(_selected);
 		if (!record)
 			return;
@@ -130,8 +126,8 @@ namespace cs::features::true_pbr
 		auto material = *a_records.Shaded(_selected);
 		bool changed = false;
 		for (const auto& group : kGroups) {
-			const ui::Section fields{ group.id, group.title,
-				ui::Collapsible{ .count = group.switches.size() + group.parameters.size(), .expandedByDefault = group.expanded, .framed = false } };
+			const auto count = static_cast<std::uint32_t>(group.switches.size() + group.parameters.size());
+			const ui::Section fields{ group.id, { .title = group.title, .count = count, .collapsible = true, .collapsed = !group.expanded } };
 			if (!fields)
 				continue;
 			for (const auto& control : group.switches)
@@ -144,8 +140,7 @@ namespace cs::features::true_pbr
 		if (changed)
 			a_records.Edit(_selected, material);
 
-		const dmui::DisabledScope disabled{ material == record->material };
-		if (ui::DrawButtonField({ "true-pbr-save", { .label = "Save material", .help = "Writes your changes to the material file. If it came from an archive, a loose copy is made." } }, "Save"))
+		if (ui::DrawButtonField({ "true-pbr-save", { .label = "Save material", .help = "Writes your changes to the material file. If it came from an archive, a loose copy is made." } }, "Save", material != record->material))
 			Save(*record, material);
 	}
 

@@ -233,16 +233,16 @@ namespace cs::features
 		const auto field = edit.Bind(_live);
 		const raytracing::ClientSettingsUI shared{ field };
 		shared.DrawStatus();
-		if (const ui::Section section{ "path-tracing-general", "General" }; section)
+		if (const ui::Section section{ "path-tracing-general", { .title = "General" } }; section)
 			shared.DrawGeneral();
 		shared.DrawNRD();
 		shared.DrawLighting();
-		if (const ui::Section section{ "path-tracing-material", "Material" }; section) {
+		if (const ui::Section section{ "path-tracing-material", { .title = "Material" } }; section) {
 			shared.DrawMaterial();
 			field.Choice(&Settings::DiffuseBRDF);
 		}
 		const auto& draft = _live.Draft();
-		if (const ui::Section section{ "path-tracing-restir-di", "ReSTIR DI" }; section) {
+		if (const ui::Section section{ "path-tracing-restir-di", { .title = "ReSTIR DI" } }; section) {
 			field(&Settings::ReSTIRDI);
 			if (draft.ReSTIRDI) {
 				field(&Settings::ReSTIRDIMaxHistory);
@@ -254,7 +254,7 @@ namespace cs::features
 				field(&Settings::ReSTIRDIDiscardInvisible);
 			}
 		}
-		if (const ui::Section section{ "path-tracing-restir-gi", "ReSTIR GI" }; section) {
+		if (const ui::Section section{ "path-tracing-restir-gi", { .title = "ReSTIR GI" } }; section) {
 			field(&Settings::ReSTIRGI);
 			if (draft.ReSTIRGI) {
 				field.Choice(&Settings::ReSTIRGIResampling);
@@ -281,7 +281,7 @@ namespace cs::features
 			}
 		}
 		shared.DrawSHaRC();
-		if (const ui::Section section{ "path-tracing-sss", "Subsurface Scattering" }; section) {
+		if (const ui::Section section{ "path-tracing-sss", { .title = "Subsurface Scattering" } }; section) {
 			field(&Settings::SubsurfaceScattering);
 			if (draft.SubsurfaceScattering) {
 				field(&Settings::SSSSampleCount);
@@ -296,12 +296,12 @@ namespace cs::features
 				}
 			}
 		}
-		if (const ui::Section section{ "path-tracing-hair", "Hair" }; section) {
+		if (const ui::Section section{ "path-tracing-hair", { .title = "Hair" } }; section) {
 			field.Choice(&Settings::HairBSDF);
 			if (draft.HairBSDF == cert::HairBSDF::kChiangBSDF)
 				field(&Settings::HairAzimuthalRoughness, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "path-tracing-advanced", "Advanced" }; section) {
+		if (const ui::Section section{ "path-tracing-advanced", { .title = "Advanced" } }; section) {
 			field(&Settings::StablePlanes);
 			shared.DrawWater();
 			shared.DrawBackend();

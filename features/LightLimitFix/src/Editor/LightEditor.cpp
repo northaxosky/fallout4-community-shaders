@@ -1,18 +1,11 @@
 #include "LightEditor.h"
 
-#include "Host/HostClient.h"
-#include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "Sidecar/InverseSquareMath.h"
 #include "Utils/StringCompare.h"
 #include "Utils/UI.h"
 #include "World/EditorIDs.h"
 #include "World/FormKey.h"
-
-#include <DearModdingUI/Client.h>
-#include <DearModdingUI/UI.h>
-#include <DearModdingUI/UI/Colors.h>
-#include <DearModdingUI/UI/DrawList.h>
 
 #include <RE/P/PlayerCharacter.h>
 
@@ -26,15 +19,15 @@ namespace cs::features::light_limit_fix
 {
 	namespace
 	{
-		using dmui::ui::TableFlags;
-
 		constexpr std::array kSourceNames{ "Native", "Derived", "TOML" };
-		constexpr float kTableRows = 8.0f;
+		constexpr float kTableHeight = 12.0f;
 
 		// Short, because the table has a form ID column.
 		std::string NameOf(RE::TESFormID a_form)
 		{
 			const auto* form = RE::TESForm::GetFormByID(a_form);
+			if (!form)
+				return std::format("{:08X}", a_form);
 			const auto name = engine::GetEditorID(form);
 			return name.empty() ? engine::DescribeForm(form) : std::string(name);
 		}
@@ -78,16 +71,14 @@ namespace cs::features::light_limit_fix
 			ui::EditSetting({ "llf-editor-markers", { .label = "Show Light Markers", .help = "Click the game to pick the nearest light." } }, _showMarkers, true);
 		ui::EditSetting({ "llf-editor-hide-regular", { .label = "Hide Regular Lights", .help = "Only until you quit." } }, _view.hideRegular, false);
 		ui::EditSetting({ "llf-editor-hide-isl", { .label = "Hide Inverse Square Lights", .help = "Only until you quit." } }, _view.hideInverseSquare, false);
-		const dmui::DisabledScope disabled{ _view.off.empty() };
-		if (ui::DrawButtonField({ "llf-editor-all-on", { .label = "Lights You Turned Off" } }, "Turn On"))
+		if (ui::DrawButtonField({ "llf-editor-all-on", { .label = "Lights You Turned Off" } }, "Turn On", !_view.off.empty()))
 			_view.off.clear();
 	}
 
 	void LightEditor::DrawFilter()
 	{
-		ui::DrawActionField({ "llf-editor-search", { .label = "Search" } }, [&](const char* a_label) {
-			static_cast<void>(host::HostClient::Get().Client().DrawSearchInput(a_label, "Name or form ID", _search));
-			return ui::EditResult{};
+		ui::DrawActionField({ "llf-editor-search", { .label = "Search" } }, [&] {
+			ui::TextInput("search", _search, { .hint = "Name or form ID", .style = ui::TextInputStyle::kSearch });
 		});
 		ui::EditSetting({ "llf-editor-shadows-only", { .label = "Shadow Lights Only" } }, _shadowsOnly, false);
 	}
@@ -95,7 +86,7 @@ namespace cs::features::light_limit_fix
 	bool LightEditor::IsListed(const RuntimeLightData& a_data) const
 	{
 		return (!_shadowsOnly || a_data.shadowCaster) &&
-		       (_search.empty() || dmui::ContainsFolded(std::format("{} {:08X}", NameOf(a_data.formID), a_data.formID), _search));
+		       (_search.Text().empty() || util::ContainsIgnoreCase(std::format("{} {:08X}", NameOf(a_data.formID), a_data.formID), _search.Text()));
 	}
 
 	void LightEditor::DrawSwitch(const LightKey& a_light)
@@ -111,48 +102,30 @@ namespace cs::features::light_limit_fix
 
 	void LightEditor::DrawMarkers(const host::WorldView& a_view, const std::vector<TrackedLight>& a_lights)
 	{
-		const auto list = dmui::ui::BackgroundDrawList();
-		const float radius = dmui::ui::GetFontSize() * 0.3f;
-		constexpr dmui::ui::Color32 outline = 0x000000FF;
-		const auto accent = dmui::ui::GetColorU32(&DMUI_ThemeColors::accent);
-		for (const auto& light : a_lights) {
-			const auto at = a_view.Project(light.position);
-			if (!at)
-				continue;
-			const auto row = LightKey::Of(light.data);
-			const auto color = ToRgb(light.data.native.color);
-			if (row == _selected)
-				list.AddCircleFilled(*at, radius * 2.2f, accent);
-			list.AddCircleFilled(*at, radius * 1.4f, outline);
-			list.AddCircleFilled(*at, radius, dmui::ui::ColorConvertFloat4ToU32({ color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, 1.0f }));
-		}
+		const float radius = ui::Metrics().unit * 0.3f;
+		constexpr std::uint32_t kOutline = 0x000000FF;
+		const auto accent = ui::Theme().accent;
+		ui::Draw([&](ui::Shapes& a_shapes) {
+			for (const auto& light : a_lights) {
+				const auto at = a_view.Project(light.position);
+				if (!at)
+					continue;
+				if (LightKey::Of(light.data) == _selected)
+					a_shapes.CircleFilled(*at, radius * 2.2f, accent);
+				a_shapes.CircleFilled(*at, radius * 1.4f, kOutline);
+				a_shapes.CircleFilled(*at, radius, util::PackRgba(ToRgb(light.data.native.color)));
+			}
+		},
+			ui::DrawTarget::kBackground);
 		if (const auto* clicked = a_view.FindClicked(a_lights, [](const TrackedLight& a_light) { return std::optional(a_light.position); }))
 			_selected = LightKey::Of(clicked->data);
 	}
 
 	void LightEditor::DrawTable(const std::vector<TrackedLight>& a_lights)
 	{
-		enum Column
-		{
-			kName,
-			kForm,
-			kDistance,
-			kShadow,
-			kSource
-		};
-		const float rowHeight = dmui::ui::GetTextLineHeightWithSpacing();
-		if (!dmui::ui::BeginTable("llf-editor-lights", 5,
-				TableFlags::kRowBg | TableFlags::kScrollY | TableFlags::kSortable | TableFlags::kSizingStretchProp | TableFlags::kBordersInnerV,
-				{ 0.0f, rowHeight * kTableRows }))
+		const ui::Table table{ "llf-editor-lights", { .rowCount = a_lights.size(), .heightUnits = kTableHeight, .sortable = true, .columns = { { .label = "Name", .cell = ui::Fill(4.0f) }, { .label = "Form ID", .cell = ui::Fill(1.5f) }, { .label = "Distance", .cell = ui::Fill(1.5f), .defaultSort = true }, { .label = "Shadow", .cell = ui::Fill(1.0f) }, { .label = "Source", .cell = ui::Fill(1.2f) } } } };
+		if (!table)
 			return;
-		using dmui::ui::TableColumnFlags;
-		dmui::ui::TableSetupScrollFreeze(0, 1);
-		dmui::ui::TableSetupColumn("Name", TableColumnFlags::kNone, 4.0f);
-		dmui::ui::TableSetupColumn("Form ID", TableColumnFlags::kNone, 1.5f);
-		dmui::ui::TableSetupColumn("Distance", TableColumnFlags::kDefaultSort, 1.5f);
-		dmui::ui::TableSetupColumn("Shadow", TableColumnFlags::kNone, 1.0f);
-		dmui::ui::TableSetupColumn("Source", TableColumnFlags::kNone, 1.2f);
-		dmui::ui::TableHeadersRow();
 
 		struct Row
 		{
@@ -171,37 +144,31 @@ namespace cs::features::light_limit_fix
 				return a_ascending ? a_key(a_a) < a_key(a_b) : a_key(a_b) < a_key(a_a);
 			});
 		};
-		Util::SortTableRows(rows, Util::ReadTableSortSpec(kDistance),
+		Util::SortTableRows(rows, table,
 			{ by([](const Row& a_row) { return std::string_view(a_row.name); }),
 				by([](const Row& a_row) { return a_row.light->data.formID; }),
 				by([](const Row& a_row) { return a_row.distance; }),
 				by([](const Row& a_row) { return a_row.light->data.shadowCaster; }),
 				by([](const Row& a_row) { return a_row.light->data.source; }) });
 
-		dmui::ui::ListClipper clipper;
-		clipper.Begin(static_cast<int>(rows.size()), rowHeight);
-		while (clipper.Step()) {
-			for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-				const auto& [light, name, distance] = rows[static_cast<std::size_t>(i)];
-				const auto row = LightKey::Of(light->data);
-				dmui::ui::TableNextRow();
-				(void)dmui::ui::TableNextColumn();
-				if (dmui::ui::Selectable(std::format("{}##{}", name, static_cast<const void*>(light->light)).c_str(), row == _selected, dmui::ui::SelectableFlags::kSpanAllColumns))
-					_selected = row;
-				if (dmui::ui::IsItemHovered())
-					_view.blinking = light->light;
-				(void)dmui::ui::TableNextColumn();
-				dmui::ui::Text("%08X", light->data.formID);
-				(void)dmui::ui::TableNextColumn();
-				dmui::ui::Text("%.0f", distance);
-				(void)dmui::ui::TableNextColumn();
-				dmui::ui::TextUnformatted(light->data.shadowCaster ? "Yes" : "");
-				(void)dmui::ui::TableNextColumn();
-				dmui::ui::TextUnformatted(SourceName(light->data));
-			}
+		for (const auto i : table.Rows()) {
+			const auto& [light, name, distance] = rows[i];
+			const auto key = LightKey::Of(light->data);
+			const ui::Id id{ light->light };
+			table.Next();
+			if (ui::Selectable(name, key == _selected))
+				_selected = key;
+			if (ui::IsHovered())
+				_view.blinking = light->light;
+			table.Next();
+			ui::Text(std::format("{:08X}", light->data.formID));
+			table.Next();
+			ui::Text(std::format("{:.0f}", distance));
+			table.Next();
+			ui::Text(light->data.shadowCaster ? "Yes" : "");
+			table.Next();
+			ui::Text(SourceName(light->data));
 		}
-		clipper.End();
-		dmui::ui::EndTable();
 	}
 
 	LightDefinition LightEditor::DrawScope(const TrackedLight& a_light)
@@ -209,16 +176,16 @@ namespace cs::features::light_limit_fix
 		const auto placed = Identify(a_light.data.referenceID);
 		const auto form = Identify(a_light.data.formID);
 		if (placed.plugin.empty() && form.plugin.empty()) {
-			dmui::ui::TextDisabled("This light has no plugin, so it cannot be saved.");
+			ui::Text("This light has no plugin, so it cannot be saved.", { .tone = ui::Tone::kDisabled, .wrap = true });
 			return {};
 		}
 		const std::array options{
-			dmui::ChoiceOption<bool>{ false, "This placed light", "placed", !placed.plugin.empty() },
-			dmui::ChoiceOption<bool>{ true, "Every light of this form", "form", !form.plugin.empty() }
+			ui::Option<bool>{ false, "This placed light", !placed.plugin.empty() },
+			ui::Option<bool>{ true, "Every light of this form", !form.plugin.empty() }
 		};
-		const bool wholeForm = placed.plugin.empty() || (_wholeForm && !form.plugin.empty());
-		if (const auto pick = ui::PickChoice<bool>({ "llf-editor-scope", { .label = "Applies to", .help = "One light, or every light of its kind." } }, wholeForm, options))
-			_wholeForm = *pick;
+		bool wholeForm = placed.plugin.empty() || (_wholeForm && !form.plugin.empty());
+		if (ui::PickChoice<bool>({ "llf-editor-scope", { .label = "Applies to", .help = "One light, or every light of its kind." } }, wholeForm, options))
+			_wholeForm = wholeForm;
 		return { wholeForm ? form : placed, !wholeForm, {} };
 	}
 
@@ -233,31 +200,31 @@ namespace cs::features::light_limit_fix
 			auto value = a_current;
 			bool reset = false;
 			const auto edit = ui::DrawField(
-				a_spec, a_value.has_value(), [&](const char* a_label) { return a_draw(a_label, value); }, [&] { a_value.reset(); reset = true; });
+				a_spec, a_value.has_value(), [&] { return a_draw(value); }, [&] { a_value.reset(); reset = true; });
 			if (edit.changed && !reset)
 				a_value = value;
 			completed |= edit.completed;
 		};
 		const auto slider = [&](const ui::FieldSpec& a_spec, std::optional<float>& a_value, float a_current, settings::Range<float> a_range, bool a_enabled = true) {
-			row(a_spec, a_value, a_current, [&](const char* a_label, float& a_edited) {
-				const dmui::DisabledScope disabled{ !a_enabled };
-				return ui::EditControl(a_label, a_spec, a_edited, a_range);
+			row(a_spec, a_value, a_current, [&](float& a_edited) {
+				const ui::Disabled disabled{ !a_enabled };
+				return ui::EditControl(a_spec, a_edited, a_range);
 			});
 		};
 		const auto toggle = [&](const ui::FieldSpec& a_spec, std::optional<bool>& a_value, bool a_current) {
-			row(a_spec, a_value, a_current, [&](const char* a_label, bool& a_edited) { return ui::EditControl(a_label, a_spec, a_edited, {}); });
+			row(a_spec, a_value, a_current, [&](bool& a_edited) { return ui::EditControl(a_spec, a_edited, {}); });
 		};
 
 		row({ "llf-editor-color", { .label = "Color" } }, a_own.color, a_shown.color.value_or(ToRgb(data.native.color)),
-			[](const char* a_label, util::Rgb& a_edited) { return ui::EditColor(a_label, a_edited); });
-		slider({ "llf-editor-fade", { .label = "Intensity", .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic } },
+			[](util::Rgb& a_edited) { return ui::EditColor("llf-editor-color", a_edited); });
+		slider({ "llf-editor-fade", { .label = "Intensity", .format = "%.2f", .logarithmic = true } },
 			a_own.fade, a_shown.fade.value_or(data.created.fade), { 0.0f, 20.0f });
 		slider({ "llf-editor-radius", { .label = "Radius", .help = "With Inverse Square, intensity, size and cutoff set this.", .format = "%.0f" } },
 			a_own.radius, inverse ? data.shaderData.radius : a_shown.radius.value_or(data.native.radius), { 1.0f, 4096.0f }, !inverse);
 		if (a_placed) {
 			const ui::FieldSpec spec{ "llf-editor-offset", { .label = "Position Offset", .help = "Moves the light, not the lamp." } };
 			row(spec, a_own.offset, a_shown.offset.value_or(settings::Float3{}),
-				[&](const char* a_label, settings::Float3& a_edited) { return ui::EditControl(a_label, spec, a_edited, {}); });
+				[](settings::Float3& a_edited) { return ui::Vector("value", a_edited, { .format = "%.1f" }); });
 		}
 		toggle({ "llf-editor-inverse-square", { .label = "Inverse Square" } }, a_own.inverseSquare, inverse);
 		slider({ "llf-editor-size", { .label = "Source Size", .help = "In meters. Larger is softer up close.", .format = "%.2f" } },
@@ -265,15 +232,15 @@ namespace cs::features::light_limit_fix
 		slider({ "llf-editor-cutoff", { .label = "Cutoff", .help = "The light ends where it gets this dim. 1 uses 0.05, or 0.022 for shadow lights.", .format = "%.3f" } },
 			a_own.cutoff, falloff.cutoff.value_or(1.0f), { kMinCutoff, 1.0f }, inverse);
 		if (data.shadowCaster)
-			slider({ "llf-editor-shadow-bias", { .label = "Shadow Depth Bias", .help = "Raise it to remove shadow stripes.", .format = "%.2f", .flags = dmui::ui::SliderFlags::kLogarithmic } },
+			slider({ "llf-editor-shadow-bias", { .label = "Shadow Depth Bias", .help = "Raise it to remove shadow stripes.", .format = "%.2f", .logarithmic = true } },
 				a_own.shadowDepthBias, a_shown.shadowDepthBias.value_or(data.nativeShadowBias.value_or(1.0f)), { 0.0f, 50.0f });
 		toggle({ "llf-editor-linear", { .label = "Linear Color" } }, a_own.linear, falloff.linear.value_or(false));
 
 		const auto current = a_shown.flags.value_or(data.formFlags & (kNegativeFlag | kAnimatedFlags));
 		const auto flag = [&](const ui::FieldSpec& a_spec, std::uint32_t a_bit) {
-			row(a_spec, a_own.flags, current, [&](const char* a_label, std::uint32_t& a_edited) {
+			row(a_spec, a_own.flags, current, [&](std::uint32_t& a_edited) {
 				bool on = (a_edited & a_bit) != 0;
-				const auto edit = ui::EditControl(a_label, a_spec, on, {});
+				const auto edit = ui::EditControl(a_spec, on, {});
 				if (edit.changed)
 					a_edited ^= a_bit;
 				return edit;
@@ -289,8 +256,8 @@ namespace cs::features::light_limit_fix
 	{
 		const auto& data = a_light.data;
 		const auto name = engine::DescribeForm(RE::TESForm::GetFormByID(data.formID));
-		dmui::ui::Text("%s", name.c_str());
-		dmui::ui::TextDisabled("Form %08X, reference %08X, %s", data.formID, data.referenceID, SourceName(data));
+		ui::Text(name);
+		ui::Text(std::format("Form {:08X}, reference {:08X}, {}", data.formID, data.referenceID, SourceName(data)), { .tone = ui::Tone::kDisabled });
 		auto target = DrawScope(a_light);
 		if (target.identity.plugin.empty())
 			return;
@@ -327,19 +294,19 @@ namespace cs::features::light_limit_fix
 		const auto lights = GetTrackedLights();
 		auto listed = lights;
 		std::erase_if(listed, [&](const TrackedLight& a_light) { return !IsListed(a_light.data); });
-		if (const ui::Section section{ "llf-editor-table", "Loaded Lights" }; section) {
+		if (const ui::Section section{ "llf-editor-table", { .title = "Loaded Lights" } }; section) {
 			DrawFilter();
 			if (lights.empty())
-				dmui::ui::TextDisabled("No light is loaded. Load a game first.");
+				ui::Text("No light is loaded. Load a game first.", { .tone = ui::Tone::kDisabled });
 			else if (listed.empty())
-				dmui::ui::TextDisabled("No light matches.");
+				ui::Text("No light matches.", { .tone = ui::Tone::kDisabled });
 			else
 				DrawTable(listed);
 		}
 		if (a_view && _showMarkers)
 			DrawMarkers(*a_view, listed);
 		DrawSelection(lights, a_edits);
-		if (const ui::Section section{ "llf-editor-view", "View" }; section)
+		if (const ui::Section section{ "llf-editor-view", { .title = "View" } }; section)
 			DrawView(a_view.has_value());
 		SetLightView(_view);
 	}
@@ -351,15 +318,14 @@ namespace cs::features::light_limit_fix
 		});
 		if (selected == a_lights.end())
 			return;
-		if (const ui::Section section{ "llf-editor-selected", "Selected Light" }; section) {
+		if (const ui::Section section{ "llf-editor-selected", { .title = "Selected Light" } }; section) {
 			DrawSwitch(_selected);
 			if (_edits.Error().empty()) {
 				// An active text box must not carry over to another light.
-				dmui::ui::PushID(std::format("{:08X}{:08X}", _selected.form, _selected.reference).c_str());
+				const ui::Id scope{ std::format("{:08X}{:08X}", _selected.form, _selected.reference) };
 				DrawSelected(*selected, a_edits);
-				dmui::ui::PopID();
 			} else
-				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "Fix this file, then restart: %s", _edits.Error().c_str());
+				ui::Text("Fix this file, then restart: " + _edits.Error(), { .tone = ui::Tone::kError, .wrap = true });
 		}
 	}
 }

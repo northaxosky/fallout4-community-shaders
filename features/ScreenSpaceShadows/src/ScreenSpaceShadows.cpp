@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include <DearModdingUI/Client.h>
 #include <DirectXMath.h>
 #include <d3d11.h>
 
@@ -24,8 +23,8 @@
 #include "LightLimitFix.h"
 #include "Log.h"
 #include "LogThrottle.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/Engine.h"
@@ -831,13 +830,13 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "sss-general", "General" }; section) {
+		if (const ui::Section section{ "sss-general", { .title = "General" } }; section) {
 			field(&Settings::SurfaceThickness, { .label = "Surface thickness" });
 			field(&Settings::BilinearThreshold, { .label = "Bilinear threshold" });
 			field(&Settings::ShadowContrast, { .label = "Shadow contrast" });
 			field(&Settings::SampleCount, { .label = "Sample count multiplier" });
 		}
-		if (const ui::Section section{ "sss-local-contact", "Local Light Contact Shadows" }; section) {
+		if (const ui::Section section{ "sss-local-contact", { .title = "Local Light Contact Shadows" } }; section) {
 			field(&Settings::LocalContactEnable, { .label = "Enable Local Light Contact Shadows" });
 			field(&Settings::LocalContactStrength, { .label = "Strength" });
 		}

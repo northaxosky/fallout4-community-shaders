@@ -7,7 +7,6 @@
 #include "MaterialRegistry.h"
 #include "MaterialTagHooks.h"
 #include "MaterialTags.h"
-#include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "Menu/SettingsEdit.h"
 #include "PrepassClassifier.h"
@@ -312,13 +311,13 @@ namespace cs::features
 	void TruePBR::DrawDebug()
 	{
 		using namespace true_pbr;
-		dmui::ui::Text("Records: %zu  Live tagged materials: %zu", Records().Count(), Tags().Count());
-		dmui::ui::Text("Rejected files: %zu  Texture warnings: %zu", Notices().RejectedCount(), Notices().WarningCount());
+		ui::Text(std::format("Records: {}  Live tagged materials: {}", Records().Count(), Tags().Count()));
+		ui::Text(std::format("Rejected files: {}  Texture warnings: {}", Notices().RejectedCount(), Notices().WarningCount()));
 		if (const auto last = Notices().LastRejection(); !last.empty())
-			dmui::ui::Text("Last rejection: %s", last.c_str());
+			ui::Text("Last rejection: " + last, { .wrap = true });
 		for (const auto& [id, live] : Tags().LiveByRecord()) {
 			if (const auto* record = Records().Get(id))
-				dmui::ui::Text("id %u  live %zu  %s", static_cast<unsigned>(id), live, record->name.c_str());
+				ui::Text(std::format("id {}  live {}  {}", static_cast<unsigned>(id), live, record->name));
 		}
 	}
 
@@ -326,15 +325,15 @@ namespace cs::features
 	{
 		using namespace true_pbr;
 		const auto records = Records().Count();
-		ui::DrawStatusText(Log(), std::format("{} PBR material files loaded this session.", records), dmui::TextTone::kInherit);
+		ui::Text(std::format("{} PBR material files loaded this session.", records), { .wrap = true });
 		if (!IsEnabled() && records != 0)
-			ui::DrawStatusText(Log(), "True PBR is off. Loaded PBR materials keep their textures but use the game's shading until you restart.", dmui::TextTone::kStatusWarning);
+			ui::Text("True PBR is off. Loaded PBR materials keep their textures but use the game's shading until you restart.", { .tone = ui::Tone::kWarning, .wrap = true });
 		const auto* extendedMaterials = FeatureManager::Get().Find("ExtendedMaterials");
 		if (!extendedMaterials || !extendedMaterials->IsLoaded() || !extendedMaterials->IsEnabled())
-			ui::DrawStatusText(Log(), "PBR materials look flat because Extended Materials is off.", dmui::TextTone::kStatusWarning);
+			ui::Text("PBR materials look flat because Extended Materials is off.", { .tone = ui::Tone::kWarning, .wrap = true });
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "true-pbr-global", "Global Settings" }; section) {
+		if (const ui::Section section{ "true-pbr-global", { .title = "Global Settings" } }; section) {
 			field(&Settings::VertexAOStrength);
 			field(&Settings::EnableMicroShadows);
 			if (_settings.EnableMicroShadows)

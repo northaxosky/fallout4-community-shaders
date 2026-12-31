@@ -5,7 +5,6 @@
 #include "Log.h"
 #include "Menu/Menu.h"
 #include "Menu/ProfilingRenderer.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "OverlayTable.h"
 #include "Render/FrameBoundary.h"
@@ -18,9 +17,7 @@
 #include "Render/TemporalPipeline.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/PerfUtils.h"
-#include "Utils/UI.h"
 
-#include <DearModdingUI/Client.h>
 #include <RE/B/BSShaderManager.h>
 
 #include <algorithm>
@@ -36,7 +33,6 @@ namespace cs::features
 		auto* L = cs::log::Get("cs.feature.performanceoverlay");
 
 		using performance_overlay::DrawMilliseconds;
-		using performance_overlay::SortHeaders;
 		using performance_overlay::SortRows;
 
 		float Percentage(float a_part, float a_total)
@@ -89,13 +85,13 @@ namespace cs::features
 			}
 		}
 
-		dmui::TextTone MetricTone(float a_value, bool a_costPerCall)
+		ui::Tone MetricTone(float a_value, bool a_costPerCall)
 		{
 			using Settings = performance_overlay::Settings;
 			const float good = a_costPerCall ? Settings::kCostPerCallGoodThreshold : Settings::kFrameTimeGoodThreshold;
 			const float warning = a_costPerCall ? Settings::kCostPerCallWarningThreshold : Settings::kFrameTimeWarningThreshold;
-			return a_value < good ? dmui::TextTone::kSuccess : a_value < warning ? dmui::TextTone::kWarning :
-			                                                                       dmui::TextTone::kError;
+			return a_value < good ? ui::Tone::kSuccess : a_value < warning ? ui::Tone::kWarning :
+			                                                                 ui::Tone::kError;
 		}
 	}
 
@@ -121,8 +117,7 @@ namespace cs::features
 
 	std::expected<void, std::string> PerformanceOverlay::StartComparison(const performance_overlay::ABComparison::Variant& a_variant, const performance_overlay::ABComparison::RunOptions& a_options)
 	{
-		const auto state = host::HostClient::Get().Client().QueryState();
-		if (!state || state->state != DMUI_HOST_STATE_READY)
+		if (host::HostClient::Get().Client().State().state != DMUI_HOST_STATE_READY)
 			return std::unexpected("the DearModdingUI host is not ready, and the comparison advances only from its frame tick");
 		return performance_overlay::ABComparison::Try([&] {
 			if (a_variant.Empty())
@@ -295,10 +290,11 @@ namespace cs::features
 		_windowSlowestMs = slowest;
 	}
 
-	void PerformanceOverlay::TickHostFrame(std::uint64_t a_used, std::uint64_t a_budget)
+	void PerformanceOverlay::TickHostFrame()
 	{
-		_vramUsed = a_used;
-		_vramBudget = a_budget;
+		// Memory is shown by the visible overlay and in telemetry only.
+		const bool wantsMemory = telemetry::pump::Enabled() || (IsHealthy() && settings.ShowInOverlay);
+		_videoMemory = wantsMemory ? util::QueryVideoMemory(util::GetD3DDevice()) : util::VideoMemory{};
 		// A cost run needs frame time only, so draw profiling stays off for it.
 		const bool drawTimings = settings.ShowInOverlay || _comparison.WantsDrawTimings();
 		const bool consuming = drawTimings || _comparison.Testing() || telemetry::pump::Enabled();
@@ -379,8 +375,8 @@ namespace cs::features
 			.frameGeneration = _frameGeneration,
 			.postMeasured = _postMeasured,
 			.postMultiplier = _frameGeneration ? _postMultiplier : 1.0f,
-			.vramUsed = _vramUsed,
-			.vramBudget = _vramBudget,
+			.vramUsed = _videoMemory.used,
+			.vramBudget = _videoMemory.budget,
 			.drawCalls = calls,
 			.history = _history,
 			.postHistory = _postHistory
@@ -389,15 +385,17 @@ namespace cs::features
 
 	void PerformanceOverlay::DrawDrawCalls(const std::vector<DrawCallRow>& a_rows)
 	{
-		auto rows = a_rows;
-		if (!dmui::ui::BeginTable("ShaderTimings", 4,
-				dmui::ui::TableFlags::kSortable | dmui::ui::TableFlags::kRowBg | dmui::ui::TableFlags::kBordersOuterH |
-					dmui::ui::TableFlags::kSizingStretchProp | dmui::ui::TableFlags::kPadOuterX))
+		const ui::Table table{ "ShaderTimings", { .sortable = true, .columns = {
+																		{ .label = "Shader Type", .cell = ui::Fill(1.5f) },
+																		{ .label = "Draw Calls", .descending = true },
+																		{ .label = "Frame Time", .defaultSort = true, .descending = true },
+																		{ .label = "Cost/Call", .descending = true },
+																	} } };
+		if (!table)
 			return;
-		const char* labels[]{ "Shader Type", "Draw Calls", "Frame Time", "Cost/Call" };
-		const auto sort = SortHeaders(labels, 2);
-		SortRows(rows, sort, [&sort](const auto& a_row) {
-			switch (sort.column) {
+		auto rows = a_rows;
+		SortRows(rows, table, [](const DrawCallRow& a_row, std::uint32_t a_column) {
+			switch (a_column) {
 			case 1:
 				return static_cast<float>(a_row.drawCalls);
 			case 3:
@@ -408,31 +406,26 @@ namespace cs::features
 		});
 		const auto ownership = engine::GetShaderOwnershipConfig();
 		for (const auto& row : rows) {
-			dmui::ui::TableNextRow();
-			(void)dmui::ui::TableSetColumnIndex(0);
+			table.Next();
 			if (const auto targets = RowTargets(row); targets.empty()) {
-				dmui::ui::TextUnformatted(row.label.c_str());
-				ui::Tooltip(row.tooltip.c_str());
+				ui::Text(row.label);
+				ui::TooltipText(row.tooltip);
 			} else {
 				const bool on = ownership.targets[targets.front()];
-				if (dmui::ui::Selectable(std::format("{}{}###{}", row.label, on ? "" : " (off)", row.label).c_str()) && !settings::liveComparisonActive)
+				if (ui::Selectable(std::format("{}{}###{}", row.label, on ? "" : " (off)", row.label)) && !settings::liveComparisonActive)
 					Menu::ToggleShaderTargets(row.label, targets);
-				ui::Tooltip("%s\nClick to switch its custom shaders until the game closes.", row.tooltip.c_str());
+				ui::TooltipText(std::format("{}\nClick to switch its custom shaders until the game closes.", row.tooltip));
 			}
-			(void)dmui::ui::TableSetColumnIndex(1);
-			if (row.drawCalls >= 0)
-				dmui::ui::Text("%d", row.drawCalls);
-			else
-				dmui::ui::TextUnformatted("-");
-			(void)dmui::ui::TableSetColumnIndex(2);
+			table.Next();
+			ui::Text(row.drawCalls >= 0 ? std::to_string(row.drawCalls) : "-");
+			table.Next();
 			DrawMilliseconds(row.frameTime, MetricTone(row.frameTime, false), true);
-			(void)dmui::ui::TableSetColumnIndex(3);
+			table.Next();
 			if (row.drawCalls >= 0)
 				DrawMilliseconds(row.costPerCall, MetricTone(row.costPerCall, true), true);
 			else
-				dmui::ui::TextUnformatted("-");
+				ui::Text("-");
 		}
-		dmui::ui::EndTable();
 	}
 
 	void PerformanceOverlay::DrawWindow()
@@ -443,7 +436,10 @@ namespace cs::features
 		performance_overlay::OverlayCanvas canvas{ settings, _overlaySize };
 		const auto metrics = CollectMetrics();
 		const auto passGraph = [&] {
-			canvas.Widgets([&] { ProfilingRenderer::RenderStatistics(ProfilingRenderer::Surface::kOverlay, settings.HiddenProfilerGroups); });
+			canvas.Widgets([&] {
+				ProfilingRenderer::RenderStatistics(ProfilingRenderer::Surface::kOverlay, settings.HiddenProfilerGroups);
+				return true;
+			});
 		};
 		if (settings.Style == OverlayStyle::kClassic) {
 			// A fixed width that every section fills, so numbers never resize it.
@@ -454,7 +450,10 @@ namespace cs::features
 				performance_overlay::DrawClassicRates(canvas, metrics, settings);
 			if (settings.ShowDrawCalls) {
 				performance_overlay::DrawClassicHeading(canvas, "Draw Calls");
-				canvas.Widgets([&] { DrawDrawCalls(BuildRows(_displayMs)); });
+				canvas.Widgets([&] {
+					DrawDrawCalls(BuildRows(_displayMs));
+					return true;
+				});
 			}
 			if (settings.ShowCSPasses) {
 				performance_overlay::DrawClassicHeading(canvas, "Render Passes", performance_overlay::Milliseconds(render::profiling::GetProfiler().GetTotalTimeMs()));
@@ -467,7 +466,7 @@ namespace cs::features
 			if (settings.Style == OverlayStyle::kAnalysis && settings.ShowCSPasses)
 				passGraph();
 		}
-		_comparisonShown = canvas.Widgets([&] { _comparison.DrawResults(); });
+		_comparisonShown = canvas.Widgets([&] { return _comparison.DrawResults(); });
 		if (_comparisonShown)
 			canvas.Widen(Settings::kComparisonWidth * canvas.Scale());
 		_overlaySize = canvas.Finish();
@@ -476,7 +475,7 @@ namespace cs::features
 	void PerformanceOverlay::DrawGroupFilter(cs::settings::SettingsEdit& a_edit, Settings& a_draft)
 	{
 		auto& hidden = a_draft.HiddenProfilerGroups;
-		const ui::Section section{ "overlay-pass-groups", "Overlay Pass Groups", ui::Collapsible{ .count = hidden.size() } };
+		const ui::Section section{ "overlay-pass-groups", { .title = "Overlay Pass Groups", .count = static_cast<std::uint32_t>(hidden.size()), .collapsible = true, .collapsed = true } };
 		if (!section)
 			return;
 		auto groups = ProfilingRenderer::CurrentGroups();
@@ -485,26 +484,19 @@ namespace cs::features
 		groups.erase(std::ranges::unique(groups).begin(), groups.end());
 
 		const auto button = [&](const char* a_id, const char* a_label, const char* a_help, auto a_apply) {
-			const auto result = ui::DrawActionField({ a_id, { .label = a_label, .help = a_help } }, [&](const char* a_suffix) {
-				const bool pressed = dmui::ui::Button(std::format("{}{}", a_label, a_suffix).c_str());
-				return ui::EditResult{ pressed, pressed };
-			});
-			if (a_edit.Apply(result))
+			const bool pressed = ui::DrawButtonField({ a_id, { .label = a_label, .help = a_help } }, a_label);
+			if (a_edit.Apply({ pressed, pressed }))
 				a_apply();
 		};
 		button("overlay-groups-show-all", "Show all", "Draws every profiler group in the overlay.", [&] { hidden.clear(); });
 		button("overlay-groups-hide-all", "Hide all", "Hides every group listed here from the overlay.", [&] { hidden = groups; });
 
 		if (groups.empty())
-			dmui::ui::TextDisabled("No profiler groups yet (enter game world)");
+			ui::Text("No profiler groups yet (enter game world)", { .tone = ui::Tone::kDisabled });
 		for (const auto& group : groups) {
 			const auto listed = std::ranges::find(hidden, group);
 			bool shown = listed == hidden.end();
-			const auto result = ui::DrawActionField({ "overlay-group-" + group, { .label = group } }, [&](const char* a_suffix) {
-				const bool changed = dmui::ui::Checkbox(std::format("Show{}", a_suffix).c_str(), &shown);
-				return ui::EditResult{ changed, changed };
-			});
-			if (!a_edit.Apply(result))
+			if (!a_edit.Apply(ui::PickToggle({ "overlay-group-" + group, { .label = group } }, shown)))
 				continue;
 			if (shown)
 				hidden.erase(listed);
@@ -518,8 +510,7 @@ namespace cs::features
 	{
 		cs::settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		constexpr auto clamped = dmui::ui::SliderFlags::kAlwaysClamp;
-		if (const ui::Section section{ "overlay-content", "Display Options" }; section) {
+		if (const ui::Section section{ "overlay-content", { .title = "Display Options" } }; section) {
 			field(&Settings::ShowInOverlay);
 			if (_live.Draft().ShowInOverlay) {
 				field(&Settings::ShowFPS);
@@ -536,26 +527,26 @@ namespace cs::features
 		if (_live.Draft().ShowInOverlay && _live.Draft().ShowCSPasses)
 			DrawGroupFilter(edit, field.Values());
 		if (_live.Draft().ShowInOverlay) {
-			if (const ui::Section section{ "overlay-style", "Style" }; section) {
+			if (const ui::Section section{ "overlay-style", { .title = "Style" } }; section) {
 				using performance_overlay::OverlayStyle;
 				field.Choice(&Settings::Style, { .help = performance_overlay::StyleHint(_live.Draft().Style) });
 				if (_live.Draft().Style != OverlayStyle::kClassic) {
-					field(&Settings::TargetFPS, { .format = "%.0f", .flags = clamped });
+					field(&Settings::TargetFPS, { .format = "%.0f", .clamp = true });
 					field(&Settings::ColorCodeValues);
 					field(&Settings::HighlightStutters);
 				}
 			}
-			if (const ui::Section section{ "overlay-layout", "Appearance" }; section) {
-				field(&Settings::TextSize, { .format = "%.2f", .flags = clamped });
-				field(&Settings::BackgroundOpacity, { .format = "%.2f", .flags = clamped });
+			if (const ui::Section section{ "overlay-layout", { .title = "Appearance" } }; section) {
+				field(&Settings::TextSize, { .format = "%.2f", .clamp = true });
+				field(&Settings::BackgroundOpacity, { .format = "%.2f", .clamp = true });
 				field(&Settings::ShowBorder);
-				field(&Settings::UpdateInterval, { .help = "How steady the FPS number is. Higher is steadier, lower reacts faster.", .format = "%.2f seconds", .flags = clamped });
-				field(&Settings::FrameHistorySize, { .format = "%d", .flags = clamped });
-				if (dmui::ui::Button("Reset Layout"))
+				field(&Settings::UpdateInterval, { .help = "How steady the FPS number is. Higher is steadier, lower reacts faster.", .format = "%.2f seconds", .clamp = true });
+				field(&Settings::FrameHistorySize, { .format = "%d", .clamp = true });
+				if (ui::DrawButtonField({ "overlay-reset-layout", { .label = "Layout", .help = "Moves the overlay back to its default place." } }, "Reset"))
 					host::HostClient::Get().ResetWindow(*this);
 			}
 		}
-		if (const ui::Section section{ "overlay-ab-test", "A/B Testing" }; section) {
+		if (const ui::Section section{ "overlay-ab-test", { .title = "A/B Testing" } }; section) {
 			_comparison.DrawControls();
 			_comparison.DrawCostControls();
 			_comparison.DrawResults();
@@ -567,7 +558,7 @@ namespace cs::features
 		static const host::FeatureWindow window{
 			.pageId = "overlay",
 			.title = "Community Shaders Overlay",
-			.hotkey = { "Performance Overlay", "dearmodding.cs.performance-overlay.toggle", "Toggle Performance Overlay", settings.toggleHotkey,
+			.hotkey = { "dearmodding.cs.performance-overlay.toggle", "Toggle Performance Overlay", settings.toggleHotkey,
 				[this] { host::HostClient::PostSwitch(*this, "ShowInOverlay", !settings.ShowInOverlay); } },
 			.shown = [this] { return settings.ShowInOverlay; },
 			.options = [this] { return WindowOptions(); },
@@ -576,20 +567,19 @@ namespace cs::features
 		return &window;
 	}
 
-	DMUI_ManagedOverlayOptions PerformanceOverlay::WindowOptions() const noexcept
+	dmui::OverlayOptions PerformanceOverlay::WindowOptions() const noexcept
 	{
 		return {
-			.anchor = DMUI_OVERLAY_ANCHOR_FREE,
+			.anchor = dmui::Anchor::kFree,
+			.measure = dmui::Measure::kPixels,
 			.offset = { 10.0f, 10.0f },
 			.size = _overlaySize,
-			.minimumSize = { 0.0f, 0.0f },
-			.maximumSize = { 0.0f, 0.0f },
 			.opacity = settings.BackgroundOpacity,
 			.contentScale = settings.TextSize,
 			// The canvas draws both in the style's own colors.
-			.backgroundVisible = 0u,
-			.borderVisible = 0u,
-			.allowArrangement = 1u
+			.background = false,
+			.border = false,
+			.allowArrangement = true
 		};
 	}
 
@@ -618,9 +608,9 @@ namespace cs::features
 			.Field("post_fg_shown", _frameGeneration)
 			.Field("post_fg_measured", _postMeasured)
 			.Field("post_fg_multiplier", static_cast<double>(_postMultiplier))
-			.Field("vram_available", _vramBudget > 0)
-			.Field("vram_used_mb", static_cast<std::int64_t>(_vramUsed / (1024 * 1024)))
-			.Field("vram_budget_mb", static_cast<std::int64_t>(_vramBudget / (1024 * 1024)));
+			.Field("vram_available", _videoMemory.budget > 0)
+			.Field("vram_used_mb", static_cast<std::int64_t>(_videoMemory.used / (1024 * 1024)))
+			.Field("vram_budget_mb", static_cast<std::int64_t>(_videoMemory.budget / (1024 * 1024)));
 	}
 
 	namespace

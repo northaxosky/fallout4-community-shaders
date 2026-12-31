@@ -1,7 +1,7 @@
 #include "GrassLighting.h"
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/EngineHeaps.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/PrepassExtraTargets.h"

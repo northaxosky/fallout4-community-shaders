@@ -84,6 +84,8 @@ namespace cs::engine
 	ShaderCompileBatch GetShaderCompileBatch();
 	// True from the first enqueued task until the batch settles.
 	[[nodiscard]] bool IsShaderCompileBatchActive() noexcept;
+	// Failed since the compiled shaders were last dropped.
+	[[nodiscard]] std::uint32_t FailedShaderVariants() noexcept;
 
 	std::shared_ptr<ShaderVariantCompilationCache>
 	CreateAsyncShaderVariantCompilationCache(

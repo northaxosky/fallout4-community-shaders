@@ -1,8 +1,6 @@
 #include "TerrainVariation.h"
 #include "Render/SharedDataLayout.h"
 
-#include <DearModdingUI/Client.h>
-
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -17,8 +15,8 @@
 #include <utility>
 #include <vector>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ObjectLOD.h"
@@ -235,7 +233,7 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "terrain-variation-coverage", "Coverage" }; section) {
+		if (const ui::Section section{ "terrain-variation-coverage", { .title = "Coverage" } }; section) {
 			field(&Settings::enableMeshSupport);
 		}
 	}

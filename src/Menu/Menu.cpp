@@ -2,8 +2,6 @@
 
 #include "Host/HostClient.h"
 #include "Log.h"
-#include "Menu/Section.h"
-#include "Menu/SettingsLayout.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/ShaderCacheClear.h"
 #include "Settings/FeatureConfig.h"
@@ -102,21 +100,17 @@ namespace cs
 		return true;
 	}
 
-	void Menu::ObserveHostFrame(dmui::Client& a_client)
+	void Menu::ObserveHostFrame()
 	{
 		++_hostFrameSerial;
-		const bool active = _dialog.Active();
 		_dialog.Poll();
-		if (active && _dialog.LastResult() != DMUI_RESULT_OK)
-			L->warn("Dialog polling failed: {}", DMUI_ResultToString(_dialog.LastResult()));
 		const auto request = std::exchange(_confirmRequest, std::nullopt);
 		if (!request)
 			return;
-		if (_dialog.Active()) {
-			ShowToast("Finish the current dialog before deleting files.", 4.0);
-			return;
-		}
-		StartDialog(a_client, { DMUI_DIALOG_KIND_CONFIRM, request->title.c_str(), request->body.c_str(), request->accept.c_str(), "Cancel", nullptr, nullptr, 1u }, request->submit);
+		if (_dialog.Active())
+			ShowToast("Finish the current dialog before deleting files.", 4.0f);
+		else
+			StartDialog({ .title = request->title, .body = request->body, .acceptLabel = request->accept, .cancelLabel = "Cancel" }, request->submit);
 	}
 
 	void Menu::OnHostDeviceReady() noexcept
@@ -125,22 +119,17 @@ namespace cs
 		ReleaseImages();
 	}
 
-	void Menu::StartDialog(
-		dmui::Client& a_client,
-		const DMUI_DialogDescriptor& a_descriptor,
-		dmui::DialogSession::Submit a_submit)
+	void Menu::StartDialog(const dmui::DialogInfo& a_info, dmui::DialogSession::Submit a_submit)
 	{
-		if (!_dialog.Open(a_client, a_descriptor, [submit = std::move(a_submit)](std::string_view a_text) -> std::optional<std::string> {
-				try {
-					return submit(a_text);
-				} catch (...) {
-					return std::format("Operation failed: {}", util::CurrentExceptionMessage());
-				}
-			})) {
-			L->warn(
-				"Dialog request failed: {}",
-				DMUI_ResultToString(_dialog.LastResult()));
-		}
+		const auto opened = _dialog.Open(host::HostClient::Get().Client(), a_info, [submit = std::move(a_submit)](std::string_view a_text) -> std::optional<std::string> {
+			try {
+				return submit(a_text);
+			} catch (...) {
+				return std::format("Operation failed: {}", util::CurrentExceptionMessage());
+			}
+		});
+		if (!opened)
+			L->warn("Dialog request failed: {}", opened.Name());
 	}
 
 	void Menu::ClearShaderCache()
@@ -150,12 +139,12 @@ namespace cs
 			L->warn("Failed to clear shader cache at '{}': {}", util::PathToUtf8(cleared.root), cleared.error);
 			ShowToast(
 				"Failed to clear the shader cache (see log)",
-				4.0,
-				DMUI_STATUS_SEVERITY_ERROR);
+				4.0f,
+				dmui::Severity::kError);
 			return;
 		}
 		L->info("Cleared {} shader cache entries from '{}'", cleared.removed, util::PathToUtf8(cleared.root));
-		ShowToast("Shader cache cleared", 2.5);
+		ShowToast("Shader cache cleared", 2.5f);
 	}
 
 	void Menu::RequestConfirm(std::string a_title, std::string a_body, std::string a_accept, dmui::DialogSession::Submit a_submit)
@@ -173,47 +162,6 @@ namespace cs
 			});
 	}
 
-	bool Menu::DrawRestartRequired(dmui::Client& a_client, std::string_view a_operation)
-	{
-		return CheckHostResult(
-			a_client,
-			dmui::DrawStyledText(
-				a_client,
-				"Restart required",
-				{ .tone = dmui::TextTone::kStatusWarning }),
-			a_operation);
-	}
-
-	bool Menu::DrawSectionTable(
-		dmui::Client& a_client,
-		const ui::SectionTable& a_table,
-		const std::function<bool()>& a_draw)
-	{
-		const ui::Section section{ a_table.id, a_table.title };
-		if (!section)
-			return true;
-		if (a_table.note)
-			dmui::ui::TextWrapped("%s", a_table.note);
-		return CheckHostResult(a_client, ui::DrawTable(a_client, a_table.tableId, a_draw), a_table.operation);
-	}
-
-	bool Menu::CheckHostResult(
-		dmui::Client& a_client,
-		bool a_succeeded,
-		std::string_view a_operation)
-	{
-		std::string operation(a_operation);
-		if (a_succeeded) {
-			_hostCallFailures.erase(operation);
-			return true;
-		}
-
-		const auto result = a_client.LastResult();
-		if (_hostCallFailures[std::move(operation)].Update(result))
-			L->warn("DearModdingUI {} failed: {}", a_operation, DMUI_ResultToString(result));
-		return false;
-	}
-
 	void Menu::ReleaseImages() noexcept
 	{
 		_debugImages.clear();
@@ -225,25 +173,24 @@ namespace cs
 		std::error_code error;
 		const auto absolute = std::filesystem::absolute(a_path, error);
 		const auto target = util::PathToUtf8(error ? a_path : absolute);
-		auto& client = host::HostClient::Get().Client();
 		std::uint32_t nativeError{};
-		if (client.OpenExternal({ .targetKind = a_kind, .target = target.c_str() }, &nativeError))
+		const auto opened = host::HostClient::Get().Client().OpenExternal({ .kind = a_kind, .target = target }, &nativeError);
+		if (opened)
 			return;
-		const auto result = DMUI_ResultToString(client.LastResult());
-		L->warn("Cannot open '{}' or its folder: {} (native error {})", target, result, nativeError);
-		ShowToast(std::format("Could not open the location: {}. See log.", result), 4.0, DMUI_STATUS_SEVERITY_ERROR);
+		L->warn("Cannot open '{}' or its folder: {} (native error {})", target, opened.Name(), nativeError);
+		ShowToast(std::format("Could not open the location: {}. See log.", opened.Name()), 4.0f, dmui::Severity::kError);
 	}
 
 	void Menu::ShowToast(
 		std::string a_text,
-		double a_durationSec,
-		DMUI_StatusSeverity a_severity,
+		float a_seconds,
+		dmui::Severity a_severity,
 		std::string a_title)
 	{
 		host::HostClient::Get().PostNotification(
 			a_severity,
 			std::move(a_text),
-			static_cast<std::uint32_t>(a_durationSec * 1000.0),
+			a_seconds,
 			std::move(a_title));
 	}
 }

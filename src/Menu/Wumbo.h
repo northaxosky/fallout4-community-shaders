@@ -16,5 +16,5 @@ namespace cs::ui
 	};
 
 	// Rainbow-party checkbox; returns true when the user toggled it.
-	[[nodiscard]] bool Wumbo(const char* a_label, bool& a_value, WumboState& a_state) noexcept;
+	[[nodiscard]] bool Wumbo(const char* a_label, bool& a_value, WumboState& a_state);
 }

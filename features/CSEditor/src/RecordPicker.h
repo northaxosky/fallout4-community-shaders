@@ -2,8 +2,7 @@
 
 #include "RE/T/TESForm.h"
 
-#include <DearModdingUI/UI.h>
-
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -23,11 +22,13 @@ namespace cs::features::cs_editor
 		std::function<std::string(const RE::TESForm&)> label{};
 		// The search also reads the label.
 		bool searchLabel = false;
-		std::function<dmui::ui::Vec4(const RE::TESForm&)> color{};
+		// Packed; colors the edge of the row.
+		std::function<std::uint32_t(const RE::TESForm&)> color{};
 		// Marks edited records and offers to list them alone.
 		std::function<bool(const RE::TESForm&)> edited{};
 	};
 
 	// Searches editor and form IDs. Holds the pick of this frame, null for none.
-	std::optional<RE::TESForm*> PickRecord(const char* a_label, const RE::TESForm* a_current, const RecordChoices& a_choices);
+	// a_id is unique on the page.
+	std::optional<RE::TESForm*> PickRecord(const std::string& a_id, const RE::TESForm* a_current, const RecordChoices& a_choices);
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -8,8 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include <DearModdingUI/UI.h>
-
+#include "Menu/UI.h"
 #include "Profiler.h"
 #include "Utils/GraphSampleGate.h"
 #include "Utils/LegitProfiler.h"
@@ -122,7 +122,6 @@ namespace cs
 		static inline TimingMax cachedMax;
 		static inline TimingMax cachedExternalMax;
 		static inline std::vector<GroupEntry> cachedGroups;
-		// FO4: DmUI has no tree nodes, so the expanded groups are kept here.
 		static inline std::unordered_set<std::string> expandedGroups;
 
 		struct PassStatistics
@@ -147,7 +146,7 @@ namespace cs
 				graph(Profiler::kHistorySize) {}
 
 			/** @brief Records this frame's tasks (if the gate allows) and renders the graph. */
-			void Render(const std::vector<legit::ProfilerTask>& tasks, float baseLegendWidth, float baseHeight, float minFrameTimeSec);
+			void Render(const std::vector<legit::ProfilerTask>& tasks, float legendUnits, float heightUnits, float minFrameTimeSec);
 		};
 		struct FeatureTimerEntry
 		{
@@ -172,14 +171,15 @@ namespace cs
 		static inline GraphState overlayGraph;
 		static inline std::unordered_map<std::string, GraphState> featureGraphs;
 
-		static inline std::unordered_map<std::string, dmui::ui::Color32> groupColorMap;
+		// Packed 0xRRGGBBAA.
+		static inline std::unordered_map<std::string, std::uint32_t> groupColorMap;
 		static inline size_t nextColorIndex = 0;
 
-		static dmui::ui::Color32 GetGroupColor(const std::string& groupName);
-		static dmui::ui::Vec4 HeatColor(float value, float maxValue);
-		static void TextHeat(const char* fmt, float value, float maxValue);
+		static std::uint32_t GetGroupColor(const std::string& groupName);
+		static std::uint32_t HeatColor(float value, float maxValue);
+		static void HeatCell(const ui::Table& table, std::string_view text, float value, float maxValue);
+		static void MillisecondsCell(const ui::Table& table, float value, float maxValue);
 		static void RenderTimingModeToggle();
-		static void SetupTimingTableColumns(bool includePercentColumn);
 		static void RenderGraph(GraphState& graph, std::span<const std::string> hiddenGroups);
 		static std::string GetFeatureTimerPrefix(const std::string& featurePrefix);
 		static bool IsFeatureTimerResult(const Profiler::TimerResult& result, std::string_view prefix);

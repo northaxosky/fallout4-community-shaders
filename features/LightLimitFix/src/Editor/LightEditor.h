@@ -38,7 +38,7 @@ namespace cs::features::light_limit_fix
 		LightEdits& _edits;
 		LightView _view;
 		LightKey _selected;
-		std::string _search;
+		dmui::TextInputValue _search;
 		bool _shadowsOnly = false;
 		bool _wholeForm = false;
 		bool _showMarkers = true;

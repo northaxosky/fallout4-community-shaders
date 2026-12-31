@@ -70,7 +70,7 @@ namespace cs::features
 		void DrawSettings() override;
 
 		// Queues the engine screenshot; the completion carries the id.
-		[[nodiscard]] std::expected<RequestId, CaptureRefusal> RequestCapture(Range a_range = Range::kDisplay);
+		[[nodiscard]] std::expected<RequestId, CaptureRefusal> RequestCapture(Range a_range = Range::kDisplay, bool a_interface = true);
 		// Runs on the main thread, after Main::Swap.
 		void AddCaptureObserver(CaptureObserver a_observer);
 
@@ -100,6 +100,8 @@ namespace cs::features
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
+		// Whether the queued capture shows the HUD and menus.
+		[[nodiscard]] bool WantsInterface() const noexcept;
 		// Before the interface draws: keeps the scene when the capture excludes it.
 		void OnSceneFinal();
 		void OnFrameBoundary();
@@ -122,8 +124,9 @@ namespace cs::features
 		static constexpr std::uint32_t kIdleFrames = 600;
 		std::optional<std::uint32_t> _captureFrame;
 		std::vector<Readback> _readbacks;
-		// The range is stored before the id that publishes it.
+		// Both are stored before the id that publishes them.
 		std::atomic<Range> _requestedRange{ Range::kDisplay };
+		std::atomic_bool _requestedInterface{ true };
 		std::atomic<RequestId> _requested{ 0 };
 		std::mutex _completionMutex;
 		std::vector<CaptureCompletion> _completions;

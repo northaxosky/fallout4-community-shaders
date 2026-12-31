@@ -25,7 +25,7 @@ namespace cs::features::cs_editor
 		RE::TESForm* DrawTarget();
 		void DrawRecord(const forms::FormType& a_type, forms::FormRecord& a_record, RE::TESForm& a_form, ui::EditSession& a_edits);
 		bool DrawRow(const forms::FormType& a_type, forms::FormRecord& a_record, const forms::FormField& a_field, bool a_covered, bool a_header, ui::EditSession& a_edits);
-		ui::EditResult DrawLink(const char* a_label, const forms::FormField& a_field, std::string& a_key);
+		ui::Edit DrawLink(const std::string& a_id, const forms::FormField& a_field, std::string& a_key);
 
 		std::size_t _target = 0;
 		// Form keys by target.

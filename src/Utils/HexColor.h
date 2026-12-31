@@ -31,4 +31,15 @@ namespace cs::util
 			return std::nullopt;
 		return Rgb{ static_cast<std::uint8_t>(packed >> 16), static_cast<std::uint8_t>(packed >> 8), static_cast<std::uint8_t>(packed) };
 	}
+
+	// 0xRRGGBBAA, the menu library's form of a color.
+	[[nodiscard]] constexpr std::uint32_t PackRgba(const Rgb& a_color, std::uint8_t a_alpha = 0xFF) noexcept
+	{
+		return std::uint32_t{ a_color[0] } << 24 | std::uint32_t{ a_color[1] } << 16 | std::uint32_t{ a_color[2] } << 8 | a_alpha;
+	}
+
+	[[nodiscard]] constexpr Rgb UnpackRgb(std::uint32_t a_rgba) noexcept
+	{
+		return { static_cast<std::uint8_t>(a_rgba >> 24), static_cast<std::uint8_t>(a_rgba >> 16), static_cast<std::uint8_t>(a_rgba >> 8) };
+	}
 }

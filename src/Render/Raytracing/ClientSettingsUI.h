@@ -1,13 +1,8 @@
 #pragma once
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Raytracing/ClientSettings.h"
 #include "Render/Raytracing/Runtime.h"
-
-#include <DearModdingUI/Client.h>
-
-#include <string>
 
 namespace cs::render::raytracing
 {
@@ -23,7 +18,7 @@ namespace cs::render::raytracing
 		{
 			const auto& runtime = Runtime::Get();
 			if (!runtime.IsReady())
-				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", runtime.Status().c_str());
+				ui::Text(runtime.Status(), { .tone = ui::Tone::kError, .wrap = true });
 		}
 
 		// Rows for the feature's own General section.
@@ -36,7 +31,7 @@ namespace cs::render::raytracing
 			const auto& runtime = Runtime::Get();
 			if (_field.Values().Denoiser == cert::Denoiser::kDLSSRR && runtime.IsReady()) {
 				if (const char* blocker = runtime.RayReconstructionBlocker())
-					dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusWarning), "%s", blocker);
+					ui::Text(blocker, { .tone = ui::Tone::kWarning, .wrap = true });
 			}
 			Row(&ClientSettings::Grass);
 		}
@@ -48,7 +43,7 @@ namespace cs::render::raytracing
 			const auto denoiser = _field.Values().Denoiser;
 			const bool fallback = denoiser == cert::Denoiser::kDLSSRR && runtime.IsReady() && runtime.RayReconstructionBlocker();
 			if (denoiser == cert::Denoiser::kNRDReblur || fallback) {
-				if (const ui::Section section{ "raytracing-nrd-reblur", "NRD Reblur", ui::Collapsible{ .count = 17 } }; section) {
+				if (const ui::Section section{ "raytracing-nrd-reblur", { .title = "NRD Reblur", .count = 17, .collapsible = true, .collapsed = true } }; section) {
 					Row(&ClientSettings::ReblurMaxFrames);
 					Row(&ClientSettings::ReblurMaxFastFrames);
 					Row(&ClientSettings::ReblurMaxStabilizedFrames);
@@ -60,7 +55,7 @@ namespace cs::render::raytracing
 					DrawNRDShared();
 				}
 			} else if (denoiser == cert::Denoiser::kNRDRelax) {
-				if (const ui::Section section{ "raytracing-nrd-relax", "NRD Relax", ui::Collapsible{ .count = 25 } }; section) {
+				if (const ui::Section section{ "raytracing-nrd-relax", { .title = "NRD Relax", .count = 25, .collapsible = true, .collapsed = true } }; section) {
 					Row(&ClientSettings::RelaxDiffuseSeconds, "%.2f");
 					Row(&ClientSettings::RelaxSpecularSeconds, "%.2f");
 					Row(&ClientSettings::RelaxDiffusePhiLuminance, "%.2f");
@@ -84,7 +79,7 @@ namespace cs::render::raytracing
 
 		void DrawLighting() const
 		{
-			if (const ui::Section section{ "raytracing-lighting", "Lighting" }; section) {
+			if (const ui::Section section{ "raytracing-lighting", { .title = "Lighting" } }; section) {
 				Row(&ClientSettings::Directional, "%.2f");
 				Row(&ClientSettings::Point, "%.2f");
 				Row(&ClientSettings::Emissive, "%.2f");
@@ -105,7 +100,7 @@ namespace cs::render::raytracing
 
 		void DrawSHaRC() const
 		{
-			if (const ui::Section section{ "raytracing-sharc", "SHaRC" }; section) {
+			if (const ui::Section section{ "raytracing-sharc", { .title = "SHaRC" } }; section) {
 				Row(&ClientSettings::SHaRC);
 				if (_field.Values().SHaRC) {
 					Row(&ClientSettings::SHaRCSceneScale, "%.2f");

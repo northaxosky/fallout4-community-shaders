@@ -10,10 +10,8 @@ window-procedure hook, or enumerate host modules itself.
 The menu-owned TOML state is parsed during core plugin startup, independently of host discovery.
 Persisted debug-view selections are applied after shader-injection validation when D3D11 becomes
 ready. At F4SE `kPostPostLoad`, after feature registration is complete, `HostClient` calls the
-official `dmui::Client::Connect`. The client accepts any ABI 2.x host. Calls a host does not
-support are skipped and that UI is not shown. Other major versions are rejected before registering anything. No
-compatibility shim is provided for superseded development snapshots. It then registers all category
-descriptors before any page that references their stable IDs:
+official `dmui::Client::Connect`. The client needs an ABI 3 host and registers nothing with an older
+one. It then registers all categories before any page that references their stable IDs:
 
 - Home, Advanced, Profiling, Presets, and Changelog pages under the General category; Profiling
   shows pass timings, then the Performance Overlay feature page (`Feature::IsInFeatureList`);
@@ -21,18 +19,17 @@ descriptors before any page that references their stable IDs:
   including inactive features under Unloaded;
 - the managed Shader Compilation Overlay and feature status pages, and one page with a hotkey for each
   `Feature::GetWindow()` (`FeatureWindow.h`): the Performance Overlay and the CS Editor window;
-- the Undo, Redo and Clear Shader Cache actions;
 - frame and page-activity observers;
-- each `Feature::GetHotkeys()` entry, such as the Weather Window toggle;
-- the custom shaders toggle and contextual Performance Overlay, RenderDoc, and log-dump hotkeys;
-- the undo and redo hotkeys, enabled only while a Community Shaders page is open;
-- the block previous and block next shader hotkeys, enabled only while Advanced > Shader Blocking is
+- actions, which the menu's search lists: Clear Shader Cache (the title bar button), each
+  `Feature::GetHotkeys()` entry such as the Weather Window toggle, the custom shaders toggle, the
+  RenderDoc captures and the log dump;
+- Undo and Redo, enabled while the menu or the CS Editor window is open. Their keys act only on a
+  Community Shaders page, and a text field keeps Ctrl+Z for itself;
+- the block previous and block next shader actions, enabled only while Advanced > Shader Blocking is
   on.
 
-The host-ready state remains authoritative for render services. The final D3D11-facing swapchain
-is attached from `D3D11Bootstrap` after any upscaling proxy has replaced the native chain. A busy
-or not-yet-ready renderer is retried from the host frame observer. Community Shaders never creates
-a fallback menu if discovery, registration, readiness, or swapchain attachment fails.
+The host-ready state remains authoritative for render services. Community Shaders never creates a
+fallback menu if discovery, registration or readiness fails.
 
 With no compatible host, shader features, presets, TOML configuration, telemetry, and fullscreen
 debug selections continue headless. There is intentionally no menu, overlay, notification UI, or
@@ -41,8 +38,8 @@ diagnostic hotkey path.
 Frame annotations (`diagnostics.frame_annotations`, Advanced > Diagnostics) install hooks only when on at
 startup; the checkbox toggles per-draw events live. RenderDoc captures force them on.
 
-Startup loading is edited only in Advanced with positive checked-to-load controls. Home reports
-startup results; feature pages retain live effect controls and actionable failure/restart notices.
+Advanced lists Load at Boot for every feature. Home reports startup results and names the features
+waiting for a restart.
 General sorts first, live feature categories follow the established feature-category order, then
 Other, and deterministic custom categories, with Unloaded after live features and Overlay
 last. Distinct custom labels receive distinct stable IDs even when ASCII normalization collides.
@@ -64,13 +61,9 @@ native Windows error. The service does not promise an unvirtualized child proces
 
 ## Native services
 
-The integration uses host-native frame demand, contextual hotkeys, settings tables and rows,
-settings reset treatment, search, theme status colors, notifications, dialogs, imported D3D11
-images, annotated plots, video-memory queries, managed overlay placement, links, FAQ rows, status,
-and diagnostics. Texture previews import the feature's same-device single-sample SRV and cache the
-owner-scoped handle until the provider changes, the renderer generation changes, the host
-invalidates it, or the page deactivates. Transient host/backend failures retry at a bounded cadence;
-unsupported resources remain suppressed until their source or renderer generation changes.
+The host draws every row, section, table and control. Texture previews import the feature's
+same-device single-sample SRV and keep the image until its source or the renderer generation
+changes, or the page deactivates. A failed import is retried every 60 frames and logged once.
 
 Project and feature download links use the host's native external-open service with URI targets, so
 successful clicks open the default browser. Host dispatch or launch failures follow the existing
@@ -80,14 +73,12 @@ non-actionable.
 Every feature page opens with the framework `Enabled` checkbox (committed through `FeatureManager::CommitLiveSettings`,
 saved as `enabled` beside `load`) unless the feature opts out through `SupportsEnableToggle()`.
 
-Feature pages group controls with `cs::ui::Section` (`Menu\Section.h`): a host panel titled by the
-native section header. `ui::Collapsible` swaps in the host's collapsing header; the host keeps no
-expanded state, so the section remembers it per session and the host shows the item count.
-Every control on a feature page is a host field row (`Menu\SettingField.h`, `Menu\SettingWidgets.h`):
-a label beside the control, a description from the schema `.Help()` text, a per-row Reset enabled
-while the value differs from its default, and a "Restart required" warning for settings in
-`Feature::RestartPending()`. Fields cannot nest in a host settings row, so pages are
-`Section`s of standalone fields. `SettingsEdit::Bind(_live)` draws schema members from the feature's
+`cs::ui` (`Menu\UI.h`) holds the library's drawing kit and our rows on top of it. Pages group controls
+with `ui::Section`; the host keeps whether a collapsible one is open. Every control on a feature page
+is a field row (`Menu\SettingField.h`, `Menu\SettingWidgets.h`): a label beside the control, a
+description from the schema `.Help()` text, a Reset while the value differs from its default, and a
+"Restart required" warning for settings in `Feature::RestartPending()`. A row cannot hold another row
+or a section. `SettingsEdit::Bind(_live)` draws schema members from the feature's
 draft; widgets never write live state. After the page draws, `FeatureManager::CommitEdits` posts the
 changed keys as one commit at the frame boundary (text fields commit when the edit completes), and
 leaving the page flushes the keys still unsaved. Each saved commit is one step of
@@ -103,11 +94,8 @@ A feature with a `GetEditorTitle()` also gets a page inside the CS Editor page, 
 dropdown. `DrawFeatureEditor` runs its `DrawEditor()` with that feature's own draft, A/B lock and
 quarantine, so a failure there leaves the CS Editor running. The page saves through the CS Editor's
 `ui::EditSession`. The CS Editor window draws the same page as a focused overlay. A window with
-`FeatureWindow::wantsInput` gets the mouse and keyboard while that returns true, hides while the
-menu is open, and closes on Escape.
-
-The Performance Overlay frame graphs are host annotated plots with 30/60/120 FPS reference lines
-in theme colors.
+`FeatureWindow::wantsInput` gets the mouse and keyboard while that returns true, and closes when
+the menu opens or on Escape.
 
 The Shader Compilation Overlay shows once a batch has compiled for over a second, then a brief
 "Shaders ready" summary, so a warm cache never flashes it. While
@@ -115,7 +103,7 @@ The Shader Compilation Overlay shows once a batch has compiled for over a second
 main menu's Continue, Load, and New Game queued behind its own spinner. Escape, read through
 `MenuControls` only during that wait, releases them for the session; loads that bypass the menu
 (console `load`, autoload mods) proceed with stock shaders. Quitting stops pending compiles. The
-window is centered with the ABI 2.2 `SCREEN_POSITION` anchor; older hosts do not show it.
+window is centered from the screen size.
 
 Performance Overlay's offset is an author default, and its size follows the drawn content.
 DearModdingUI persists the user's arrangement in its `imgui.ini`; Reset Layout discards it and
@@ -132,8 +120,8 @@ the relevant dialog. Rejected submissions retain the text and show validation or
 errors in the host dialog. Notifications post directly to the any-thread host service;
 without a connected host, they are logged instead.
 
-Performance Overlay, CS Editor window and Weather Window hotkeys are registered disabled unless their
-owning feature is healthy and enabled.
-RenderDoc capture hotkeys additionally require a loaded capture API. IDs use the
+Performance Overlay, CS Editor window and Weather Window actions are disabled unless their owning
+feature is healthy and enabled.
+RenderDoc capture actions additionally require a loaded capture API. IDs use the
 `dearmodding.cs.*` namespace, and host overrides remain authoritative after registration.
-A rejected configured chord registers its hotkey unbound; a failed hotkey never disables the menu.
+A rejected configured chord registers its action unbound; a failed action never disables the menu.

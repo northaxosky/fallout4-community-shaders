@@ -1,7 +1,6 @@
 #include "CSEditor.h"
 
 #include "Host/HostClient.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/FrameBoundary.h"
 #include "Render/FrameState.h"
@@ -13,9 +12,6 @@
 #include "World/WeatherControl.h"
 
 #include "RE/S/Sky.h"
-
-#include <DearModdingUI/UI.h>
-#include <DearModdingUI/UI/Colors.h>
 
 #include <algorithm>
 #include <array>
@@ -43,7 +39,7 @@ namespace cs::features
 			auto* sky = RE::Sky::GetSingleton();
 			if (sky && sky->mode.get() == RE::Sky::Mode::kFull)
 				return sky;
-			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", sky ? "Sky not in full mode" : "Sky not available");
+			ui::Text(sky ? "Sky not in full mode" : "Sky not available", { .tone = ui::Tone::kError });
 			return nullptr;
 		}
 	}
@@ -67,7 +63,10 @@ namespace cs::features
 		engine::InstallEditorIDCache();
 		engine::InstallWeatherLockHooks();
 		// The page draws inside Main::Swap, on the same thread.
-		render::RegisterPostSwap(*this, [this] { _edits.SaveUndrawn(); });
+		render::RegisterPostSwap(*this, [this] {
+			_edits.SaveUndrawn();
+			_timePause.Update(_overrides.TakePeriodEdited());
+		});
 		static bool updateInstalled = false;
 		if (!engine::EnsureDetourInstalled<Sky_UpdateWeather>(updateInstalled, RE::ID::Sky::UpdateWeather, "Sky::UpdateWeather"))
 			FailLoad("CS Editor weather transition hook failed to install.");
@@ -87,16 +86,15 @@ namespace cs::features
 
 	CSEditor::Page CSEditor::PickPage()
 	{
-		using Option = dmui::ChoiceOption<Page>;
-		std::vector<Option> options{ { {}, "Weather and Scenes", "weather", true }, { { .records = true }, "Records", "records", true } };
+		using Option = ui::Option<Page>;
+		std::vector<Option> options{ { {}, "Weather and Scenes" }, { { .records = true }, "Records" } };
 		for (auto* feature : FeatureManager::Get().GetAll()) {
 			if (const auto title = feature->GetEditorTitle(); !title.empty())
-				options.push_back({ { feature }, std::string(title), std::string(feature->GetName()), true });
+				options.push_back({ { feature }, std::string(title) });
 		}
 		if (!std::ranges::contains(options, _page, &Option::value))
 			_page = {};
-		if (const auto pick = ui::PickChoice<Page>({ "cs-editor-page", { .label = "Editor" } }, _page, options))
-			_page = *pick;
+		ui::PickChoice<Page>({ "cs-editor-page", { .label = "Editor" } }, _page, options);
 		return _page;
 	}
 
@@ -113,30 +111,30 @@ namespace cs::features
 			return;
 		}
 
-		if (const ui::Section section{ "cs-editor-time", "Time" }; section) {
+		if (const ui::Section section{ "cs-editor-time", { .title = "Time" } }; section) {
 			_weather.DrawTimeControls();
 			_weather.DrawDevelopmentConditions();
 		}
 
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "cs-editor-transitions", "Transitions" }; section) {
-			field(&cs_editor::Settings::weatherTransitionScale, { .format = "%.2fx", .flags = dmui::ui::SliderFlags::kLogarithmic });
+		if (const ui::Section section{ "cs-editor-transitions", { .title = "Transitions" } }; section) {
+			field(&cs_editor::Settings::weatherTransitionScale, { .format = "%.2fx", .logarithmic = true });
 			field(&cs_editor::Settings::periodTransitionHours, { .format = "%.2f h" });
 			field(&cs_editor::Settings::locationTransitionSeconds, { .format = "%.1f s" });
 			field(&cs_editor::Settings::transitionEase, { .format = "%.2f" });
 		}
 
-		if (const ui::Section section{ "cs-editor-window", "Weather Window" }; section)
+		if (const ui::Section section{ "cs-editor-window", { .title = "Weather Window" } }; section)
 			field(&cs_editor::Settings::showWeatherWindow, { .label = "Show Weather Window" });
 
 		auto* sky = DrawFullSky();
 		if (sky) {
-			if (const ui::Section section{ "cs-editor-status", "Weather Status" }; section)
+			if (const ui::Section section{ "cs-editor-status", { .title = "Weather Status" } }; section)
 				_weather.DrawStatus(*sky);
-			if (const ui::Section section{ "cs-editor-controls", "Weather Controls" }; section)
+			if (const ui::Section section{ "cs-editor-controls", { .title = "Weather Controls" } }; section)
 				_weather.DrawControls(*sky);
-			if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
+			if (const ui::Section section{ "cs-editor-information", { .title = "Weather Information" } }; section)
 				_weather.DrawInformation(*sky);
 		}
 		if (editable)
@@ -152,7 +150,7 @@ namespace cs::features
 	std::span<const host::FeatureHotkey> CSEditor::GetHotkeys()
 	{
 		static const std::array hotkeys{
-			host::FeatureHotkey{ "Weather Window", "dearmodding.cs.cs-editor.weather-window.toggle", "Toggle Weather Window", "Shift+F10",
+			host::FeatureHotkey{ "dearmodding.cs.cs-editor.weather-window.toggle", "Toggle Weather Window", "Shift+F10",
 				[this] { host::HostClient::PostSwitch(*this, "showWeatherWindow", !GetSettings().showWeatherWindow); } }
 		};
 		return hotkeys;

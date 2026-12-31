@@ -4,6 +4,7 @@
 #include "Render/FrameBoundary.h"
 #include "Render/FrameState.h"
 #include "World/Climate.h"
+#include "World/EditorIDs.h"
 #include "World/FormKey.h"
 #include "World/GameTime.h"
 #include "World/Location.h"
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <unordered_map>
 
@@ -92,6 +94,8 @@ namespace cs::scene
 		class Resolver
 		{
 		public:
+			const Resolved& Get(const settings::LiveSettingsAccess& a_live) { return _applied[&a_live].resolved; }
+
 			void Update()
 			{
 				Advance();
@@ -246,6 +250,46 @@ namespace cs::scene
 			std::chrono::steady_clock::time_point _lastUpdate = std::chrono::steady_clock::now();
 			std::unordered_map<const settings::LiveSettingsAccess*, Applied> _applied;
 		};
+
+		Resolver& GetResolver()
+		{
+			static Resolver resolver;
+			return resolver;
+		}
+	}
+
+	std::string DescribeEntry(Layer a_layer, std::string_view a_key)
+	{
+		if (a_layer == Layer::kInterior)
+			return "Interior";
+		const auto [target, periodKey] = SplitKey(a_key);
+		const auto period = std::ranges::find(kPeriods, periodKey);
+		const std::string time = period != kPeriods.end() ? kPeriodNames[static_cast<std::size_t>(period - kPeriods.begin())] : "";
+		if (a_layer == Layer::kTimeOfDay)
+			return "Time of day: " + time;
+		const auto* form = engine::LookupFormKey(target);
+		const bool weather = a_layer == Layer::kWeather;
+		const auto name = !form   ? std::string(target) :
+		                  weather ? engine::DescribeForm(form) :
+		                            engine::DescribeLocationTarget(*form);
+		return std::format("{}: {}{}{}", weather ? "Weather" : "Location", name, time.empty() ? "" : ", ", time);
+	}
+
+	const Resolved& GetResolved(const settings::LiveSettingsAccess& a_live)
+	{
+		return GetResolver().Get(a_live);
+	}
+
+	float GetPeriodMiddle(std::size_t a_period)
+	{
+		const auto starts = GetPeriodStarts();
+		return std::fmod((starts[a_period] + PeriodEnd(starts, a_period)) * 0.5f, 24.0f);
+	}
+
+	std::size_t GetPeriodAt(float a_hour)
+	{
+		const auto shares = GetPeriodShares(a_hour);
+		return static_cast<std::size_t>(std::ranges::max_element(shares) - shares.begin());
 	}
 
 	void SetTransitions(const Transitions& a_transitions)
@@ -262,6 +306,6 @@ namespace cs::scene
 
 	void InstallResolver()
 	{
-		render::RegisterPostSwap([resolver = std::make_shared<Resolver>()] { resolver->Update(); });
+		render::RegisterPostSwap([] { GetResolver().Update(); });
 	}
 }

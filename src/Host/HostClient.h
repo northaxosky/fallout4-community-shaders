@@ -13,14 +13,12 @@
 #include <deque>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 struct ID3D11Device;
-struct IDXGISwapChain;
 
 namespace cs
 {
@@ -43,21 +41,19 @@ namespace cs::host
 		HostClient& operator=(const HostClient&) = delete;
 
 		void DiscoverAndRegister() noexcept;
-		void OnD3D11Bootstrap(
-			ID3D11Device* a_device,
-			IDXGISwapChain* a_swapChain,
-			HWND a_window) noexcept;
+		void OnD3D11Bootstrap(ID3D11Device* a_device, HWND a_window) noexcept;
 
 		[[nodiscard]] dmui::Client& Client() noexcept { return _client; }
 
 		void PostNotification(
-			DMUI_StatusSeverity a_severity,
+			dmui::Severity a_severity,
 			std::string a_message,
-			std::uint32_t a_durationMilliseconds,
+			float a_durationSeconds,
 			std::string a_title = {}) noexcept;
+		// Draw or action callback only; closing the window returns to the menu.
+		void OpenWindow(const Feature& a_feature);
 		// Discards the player's placement of a_feature's window.
 		void ResetWindow(const Feature& a_feature) noexcept;
-		void SelectPage(HostPageKind a_kind) noexcept;
 		// Inside another feature's page; a failure stops a_feature alone.
 		void DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view, ui::EditSession& a_edits);
 		// Saves one on/off setting; a_key must outlive the frame.
@@ -66,37 +62,25 @@ namespace cs::host
 	private:
 		HostClient();
 
-		enum class FrameDemandAction : std::uint8_t
-		{
-			kNone,
-			kRequest,
-			kRelease
-		};
-
-		class FrameDemandTracker
-		{
-		public:
-			[[nodiscard]] FrameDemandAction Next(bool a_wanted) const noexcept;
-			void Complete(FrameDemandAction a_action, bool a_succeeded) noexcept;
-			[[nodiscard]] bool Requested() const noexcept { return _requested; }
-
-		private:
-			bool _requested{};
-		};
+		// Named for the menu's search only; the pages draw their own rows.
+		struct SearchState
+		{};
+		using SearchFields = dmui::Fields<SearchState>;
+		static std::unique_ptr<const SearchFields> DescribeSettings(const Feature& a_feature);
 
 		struct Page
 		{
 			HostPageDescriptor descriptor;
 			Feature* feature{};
-			DMUI_PageHandle handle{ DMUI_INVALID_PAGE_HANDLE };
+			dmui::Page handle;
+			std::unique_ptr<const SearchFields> searchFields;
 		};
 
 		struct OverlayChannel
 		{
 			Page* page{};
-			FrameDemandTracker demand;
-			log::ChangeLatch<DMUI_Result> configurationFailure;
-			log::ChangeLatch<DMUI_Result> demandFailure;
+			bool demanded{};
+			log::ChangeLatch<DMUI_Result> failure;
 		};
 
 		struct WindowChannel
@@ -106,31 +90,30 @@ namespace cs::host
 			OverlayChannel overlay{};
 			bool shown{};
 			bool focused{};
+			// The menu page it was opened from.
+			const Page* returnTo{};
 			log::ChangeLatch<DMUI_Result> focusFailure{};
 		};
 
-		struct HotkeyChannel
+		struct ActionChannel
 		{
-			const char* name{};
-			std::optional<DMUI_HotkeyActionHandle> handle;
-			log::ChangeLatch<std::string> binding;
-			log::ChangeLatch<DMUI_Result> enableFailure;
+			// For the log.
+			std::string name;
+			dmui::Action action;
+			// Empty for an action that is always enabled.
+			std::function<bool()> enabled{};
+			bool bindable{};
+			log::ChangeLatch<std::string> binding{};
+			log::ChangeLatch<DMUI_Result> enableFailure{};
 			// Last state the host accepted; the host is called only on change.
-			std::optional<bool> appliedEnabled;
-			std::function<bool()> enabled;
+			std::optional<bool> appliedEnabled{};
 		};
+		using ActionPress = std::function<void(const dmui::ActionEvent&)>;
 
 		bool RegisterPages();
-		bool RegisterActionsAndObservers();
-		void RegisterHotkeys();
-		void RegisterHotkey(
-			const char* a_name,
-			const char* a_id,
-			const char* a_displayName,
-			const char* a_suggestedChord,
-			std::function<void(bool)> a_callback,
-			std::function<bool()> a_enabled,
-			DMUI_HotkeyContextPolicy a_contextPolicy = DMUI_HOTKEY_CONTEXT_HOST_INPUT_INACTIVE);
+		bool RegisterObservers();
+		void RegisterActions();
+		void RegisterAction(dmui::ActionInfo a_info, ActionPress a_press, std::function<bool()> a_enabled = {});
 		void PublishInitialStatus() noexcept;
 		void DrawPage(Page& a_page);
 		void DrawProfilingPage(Feature* a_overlay);
@@ -154,35 +137,28 @@ namespace cs::host
 			OverlayChannel& a_overlay,
 			std::string_view a_name,
 			bool a_wanted,
-			const DMUI_ManagedOverlayOptions& a_options) noexcept;
-		void ObserveHotkeyBindings() noexcept;
-		void ObserveHotkeyBinding(
-			HotkeyChannel& a_channel) noexcept;
-		void SetHotkeyEnabled(HotkeyChannel& a_channel) noexcept;
-		void RetrySwapChain() noexcept;
-		void LogFailure(std::string_view a_operation) const noexcept;
-		void LogFailureOnce(
-			std::string_view a_operation,
-			log::ChangeLatch<DMUI_Result>& a_failure) const noexcept;
+			const dmui::OverlayOptions& a_options) noexcept;
+		void ObserveBinding(ActionChannel& a_channel) noexcept;
+		void SetEnabled(ActionChannel& a_channel) noexcept;
 
 		dmui::Client _client;
 		std::vector<std::unique_ptr<Page>> _pages;
+		// The last menu page drawn.
+		const Page* _menuPage{};
 		// Drew an editor since the last page change; its edits need a flush.
 		Feature* _editorFeature{};
-		// Hotkey callbacks hold references into both.
+		// Callbacks hold references into it.
 		std::deque<WindowChannel> _windows;
-		std::deque<HotkeyChannel> _hotkeys;
+		std::vector<ActionChannel> _actions;
 		OverlayChannel _shaderCompileOverlay;
 		OverlayChannel _featureStatusOverlay;
 		ShaderCompileOverlay _shaderCompile;
-		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};
 		// A page or window that takes input drew since the last frame observer.
 		bool _pageDrawn{};
+		// The same for the frame before; key actions run between the two.
+		bool _pageShown{};
+		bool _menuOpen{};
 		std::atomic_bool _registrationComplete{};
-		std::atomic_bool _readySeen{};
-		std::atomic_bool _unavailableLogged{};
-		std::mutex _swapChainMutex;
-		IDXGISwapChain* _pendingSwapChain{};
 	};
 }

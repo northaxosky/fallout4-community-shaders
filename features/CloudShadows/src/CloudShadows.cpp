@@ -1,7 +1,5 @@
 #include "CloudShadows.h"
 
-#include <DearModdingUI/Client.h>
-
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -15,8 +13,8 @@
 #include <toml++/toml.hpp>
 
 #include "Log.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/Engine.h"
@@ -552,14 +550,25 @@ namespace cs::features
 			rows = _legend;
 		}
 		if (rows.empty()) {
-			dmui::ui::Text("%s", "No cloud layers are loaded.");
+			ui::Text("No cloud layers are loaded.");
 			return;
 		}
-		dmui::ui::Text("%s", "Slot  Clouds.nif child | weather texture | alpha");
+		const ui::Table table{ "cloud-layers", { .columns = { { "Slot", ui::Fit() }, { "Clouds.nif child" }, { "Weather texture" }, { "Alpha" } } } };
+		if (!table)
+			return;
 		for (const auto& row : rows) {
-			dmui::ui::TextColored(dmui::ui::Vec4{ row.color[0], row.color[1], row.color[2], 1.0f },
-				"%2u  %s | %s | %.2f%s", row.slot, row.name.c_str(), row.texture.c_str(), row.alpha,
-				row.skirt ? " (horizon skirt, not in the occlusion)" : "");
+			const auto color = ui::Pack({ row.color[0], row.color[1], row.color[2] });
+			const auto cell = [&](const std::string& a_text) {
+				table.Next();
+				if (a_text.empty())
+					return;
+				const std::array spans{ ui::MakeSpan(0, a_text.size(), { .color = color }) };
+				ui::Text(a_text, { .wrap = true, .spans = spans });
+			};
+			cell(std::to_string(row.slot));
+			cell(row.name);
+			cell(row.texture);
+			cell(std::format("{:.2f}{}", row.alpha, row.skirt ? " (horizon skirt, not in the occlusion)" : ""));
 		}
 	}
 
@@ -666,7 +675,7 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "cloud-shadows-appearance", "Appearance" }; section)
+		if (const ui::Section section{ "cloud-shadows-appearance", { .title = "Appearance" } }; section)
 			field(&Settings::Opacity, { .format = "%.1f" });
 	}
 

@@ -1,12 +1,14 @@
 #pragma once
 
+#include "Menu/UI.h"
 #include "PerformanceOverlaySettings.h"
 
-#include <DearModdingUI/UI.h>
 #include <Features/PerformanceOverlay/CircularBuffer.h>
 
 #include <cstdint>
+#include <functional>
 #include <string_view>
+#include <vector>
 
 namespace cs::features::performance_overlay
 {
@@ -25,12 +27,13 @@ namespace cs::features::performance_overlay
 		const CircularBuffer<float>& postHistory;
 	};
 
-	// Draws lines of text and marks into the overlay window and measures them.
+	// Lays out and measures the overlay's lines; colors are 0xRRGGBBAA.
 	class OverlayCanvas
 	{
 	public:
-		using Vec2 = dmui::ui::Vec2;
-		using Vec4 = dmui::ui::Vec4;
+		using Vec2 = ui::Vec2;
+		// Draws from a screen position.
+		using Mark = std::function<void(ui::Shapes&, Vec2)>;
 
 		OverlayCanvas(const Settings& a_settings, Vec2 a_windowSize);
 
@@ -42,35 +45,50 @@ namespace cs::features::performance_overlay
 		// Starts the next line; the height defaults to one line of text.
 		void Line(float a_height) noexcept;
 		void Line() noexcept { Line(_fontSize); }
-		// Screen position on the current line, from the content's left edge.
-		Vec2 At(float a_x) const noexcept { return { _origin.x + a_x, _top }; }
+		// A mark a_x from the left edge of the current line, at its top.
+		void Draw(float a_x, Mark a_mark);
 		// Text on the current line, a_drop below its top; returns the right edge.
-		float Text(float a_x, std::string_view a_text, Vec4 a_color, float a_scale = 1.0f, float a_drop = 0.0f);
-		float TextRight(float a_right, std::string_view a_text, Vec4 a_color, float a_scale = 1.0f, float a_drop = 0.0f);
-		// Help shown while the current line is hovered.
-		void LineTooltip(const char* a_text) const;
+		float Text(float a_x, std::string_view a_text, std::uint32_t a_color, float a_scale = 1.0f, float a_drop = 0.0f);
+		float TextRight(float a_right, std::string_view a_text, std::uint32_t a_color, float a_scale = 1.0f, float a_drop = 0.0f);
+		// Help for the lines since the last widgets.
+		void Tooltip(const char* a_text) noexcept { _tooltip = a_text; }
 
-		// Runs regular widgets below the lines; returns whether they drew.
+		// Runs regular widgets below the lines; a_draw returns whether it drew.
 		template <class Draw>
 		bool Widgets(Draw&& a_draw)
 		{
-			BeginWidgets();
-			a_draw();
-			return EndWidgets();
+			Place();
+			const bool drew = a_draw();
+			_widgetsLast |= drew;
+			return drew;
 		}
 
-		// The window size that fits everything drawn.
-		Vec2 Finish() const noexcept;
+		// Places what is left and returns the window size that fits everything.
+		Vec2 Finish();
 
 	private:
-		void BeginWidgets() const;
-		bool EndWidgets() noexcept;
+		struct Placed
+		{
+			Vec2 at;
+			Mark mark;
+		};
 
-		Vec2 _window{}, _origin{};
-		float _padX{}, _padBottom{};
+		// Reserves room for the lines so far and draws them.
+		void Place();
+		void DrawBackground(Vec2 a_origin, float a_contentWidth);
+
+		const Settings& _settings;
+		Vec2 _window{};
+		float _padding{}, _paddingBottom{};
 		float _fontSize{}, _scale{}, _spacing{};
+		// Within the block of lines being laid out.
+		std::vector<Placed> _marks;
+		const char* _tooltip{};
 		float _top{}, _bottom{}, _width{};
-		bool _started{};
+		bool _started{}, _widgetsLast{};
+		int _blocks{};
+		// Screen positions of the window's top and the content's end.
+		float _windowTop{}, _end{};
 	};
 
 	void DrawClassicRates(OverlayCanvas&, const OverlayMetrics&, const Settings&);

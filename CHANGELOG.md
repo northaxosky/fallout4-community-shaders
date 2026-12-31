@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Grass Collision**: Grass bends under the player and nearby actors and eases back after they pass.
 - **Shader Fixes**: Fixes bugs in the game's own shaders. It loads by default.
 - **Scene Overrides**: The CS Editor can change feature settings by time of day, in interiors and by place. Your own settings return when you leave.
-- **CS Editor window**: Ctrl+F10 opens the editor over the running game, with a free camera and light markers you can click.
+- **CS Editor window**: **CS Editor Window** on its page, or Ctrl+F10, opens the editor over the running game, with a free camera and light markers you can click. The weather holds while it is open, and closing it returns to the menu if you came from there. Opening the menu closes the editor.
 - **CS Editor Lights page**: Edits loaded lights live, one at a time or every light of a form. It needs Light Limit Fix and saves to `Lights\CSEditor.toml`.
 - **CS Editor Skin page**: Changes a skin texture on everyone, all skin of one person, or one texture on one person, while you look at them. It needs Advanced Skin and writes the material and character files.
 - **CS Editor Records page**: Edits weathers, interior lighting and precipitation. Presets can include the edits.
@@ -47,17 +47,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Checking **Wumbo** on Home throws a party.
 
 ### Changed
+- The menu needs DearModdingUI 0.3.1 or newer. With 0.2.x, Community Shaders runs without a menu.
+- The menu remembers which sections you left open.
+- Home names the features waiting for a restart.
+- A feature's page names the scene overrides that replace its settings right now.
+- A message about failed shaders stays on screen until you hide it on Home.
+- **Take Screenshot Now** leaves out the menu and the HUD.
+- The menu's search finds each feature's settings, not only its page.
+- Colors in Subsurface Scattering, True PBR and Path Tracing use a color picker.
 - Exclusive fullscreen runs with TAA, without frame generation or HDR output. It used to show as a fullscreen-sized window.
 - Smoke, steam and fog take the scene's sun and ambient light, and darken in dim light. This needs Image Based Lighting, Skylighting or a shadow feature.
 - **Min F0** in Vanilla PBR defaults to 0. A saved value stays.
 - Shaders compile faster while the main menu waits, on nearly all CPU threads instead of half. Shaders with the same code compile once, and the first launch after this update rebuilds the cache.
 - Places with 40 or more visible lights render their lighting about 20% faster, with the same picture.
 - Surfaces in full sun shadow and terrain away from objects cost less GPU time.
-- The changelog sorts each release into Added, Changed, Fixed and Removed. **What's new** on Home opens it.
+- The changelog sorts each release into Added, Changed, Fixed and Removed.
+- **What's new** on Home names the newest features.
 - Turning Screen Space GI off frees about 464 MiB of video memory at 4K. Skylighting frees about 120 MiB after a second in any interior.
 - Weather changes ease in and out while the CS Editor is loaded. **Weather Transition Length** makes them up to 10 times shorter or longer.
 - Weathers picked in the CS Editor switch at once by default. Turn off **Accelerate Weather Change** for a slow fade.
-- Colors in the CS Editor open a popup with sliders, a hex box, favorites and recent colors.
+- Colors in the CS Editor open a color picker with favorites and recent colors.
 - The Performance Overlay stays on after a restart, and the menu can switch it.
 - Water reflections bend half as much with the waves with Dynamic Cubemaps on, so they hold together better near the shore.
 - The sun and its glare brighten toward the display's peak brightness in HDR.

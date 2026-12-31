@@ -2,37 +2,32 @@
 
 #include "Host/HostClient.h"
 #include "Materials/MaterialRegistry.h"
+#include "Menu/SearchList.h"
 #include "Menu/SettingField.h"
-
-#include <DearModdingUI/Client.h>
-#include <DearModdingUI/UI.h>
 
 #include <expected>
 #include <format>
 #include <string>
+#include <vector>
 
 namespace cs::ui
 {
 	// A searchable dropdown of the records, by name.
 	template <class Material>
-	void DrawRecordPick(const FieldSpec& a_spec, const materials::MaterialRegistry<Material>& a_registry, materials::RecordId& a_selected, std::string& a_search)
+	void DrawRecordPick(const FieldSpec& a_spec, const materials::MaterialRegistry<Material>& a_registry, materials::RecordId& a_selected)
 	{
-		DrawActionField(a_spec, [&](const char* a_label) {
+		DrawActionField(a_spec, [&] {
 			const auto* selected = a_registry.Get(a_selected);
-			if (!dmui::ui::BeginCombo(a_label, selected ? selected->name.c_str() : "Select a material")) {
-				a_search.clear();
-				return EditResult{};
-			}
-			static_cast<void>(host::HostClient::Get().Client().DrawSearchInput(std::format("##{}-search", a_spec.id).c_str(), "Search", a_search));
-			for (std::size_t index = 0; index < a_registry.Count(); ++index) {
-				const auto* record = a_registry.Get(static_cast<materials::RecordId>(a_registry.First() + index));
-				if (!record || !dmui::ContainsFolded(record->name, a_search))
-					continue;
-				if (dmui::ui::Selectable(record->name.c_str(), record->id == a_selected))
-					a_selected = record->id;
-			}
-			dmui::ui::EndCombo();
-			return EditResult{};
+			const auto picked = PickFromList(std::string(a_spec.id), selected ? selected->name : "Select a material", static_cast<std::uint64_t>(a_selected), [&] {
+				std::vector<ListRow> rows;
+				for (std::size_t index = 0; index < a_registry.Count(); ++index) {
+					if (const auto* record = a_registry.Get(static_cast<materials::RecordId>(a_registry.First() + index)))
+						rows.push_back({ .value = static_cast<std::uint64_t>(record->id), .label = record->name });
+				}
+				return rows;
+			});
+			if (picked)
+				a_selected = static_cast<materials::RecordId>(*picked);
 		});
 	}
 
@@ -40,8 +35,8 @@ namespace cs::ui
 	{
 		auto& client = host::HostClient::Get();
 		if (a_saved)
-			client.PostNotification(DMUI_STATUS_SEVERITY_SUCCESS, a_name, 3000, "Material saved");
+			client.PostNotification(dmui::Severity::kSuccess, a_name, 3.0f, "Material saved");
 		else
-			client.PostNotification(DMUI_STATUS_SEVERITY_ERROR, std::format("{}: {}", a_name, a_saved.error()), 5000, "Material not saved");
+			client.PostNotification(dmui::Severity::kError, std::format("{}: {}", a_name, a_saved.error()), 5.0f, "Material not saved");
 	}
 }

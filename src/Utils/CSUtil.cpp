@@ -7,7 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
-#include <dxgi.h>
+#include <dxgi1_4.h>
 #include <filesystem>
 #include <format>
 #include <mutex>
@@ -20,17 +20,34 @@
 
 namespace cs::util
 {
+	namespace
+	{
+		Microsoft::WRL::ComPtr<IDXGIAdapter> AdapterOf(ID3D11Device* a_device)
+		{
+			Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
+			Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+			if (a_device && SUCCEEDED(a_device->QueryInterface(IID_PPV_ARGS(dxgiDevice.GetAddressOf()))))
+				static_cast<void>(dxgiDevice->GetAdapter(adapter.GetAddressOf()));
+			return adapter;
+		}
+	}
+
+	VideoMemory QueryVideoMemory(ID3D11Device* a_device)
+	{
+		Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+		DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+		if (const auto base = AdapterOf(a_device); base && SUCCEEDED(base.As(&adapter)))
+			static_cast<void>(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info));
+		return { info.CurrentUsage, info.Budget };
+	}
+
 	std::string AdapterDescription(ID3D11Device* a_device)
 	{
 		if (!a_device)
 			return "D3D11 device not ready";
 
-		Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
-		if (FAILED(a_device->QueryInterface(IID_PPV_ARGS(dxgiDevice.GetAddressOf()))))
-			return "adapter query unavailable";
-
-		Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-		if (FAILED(dxgiDevice->GetAdapter(adapter.GetAddressOf())) || !adapter)
+		const auto adapter = AdapterOf(a_device);
+		if (!adapter)
 			return "adapter query unavailable";
 
 		DXGI_ADAPTER_DESC description{};
@@ -162,6 +179,12 @@ namespace cs::util
 				_keys.clear();
 			}
 
+			std::size_t Count()
+			{
+				std::scoped_lock lock(_mutex);
+				return _keys.size();
+			}
+
 		private:
 			std::mutex _mutex;
 			std::unordered_set<std::string> _keys;
@@ -177,6 +200,11 @@ namespace cs::util
 	void ForgetFailedShaders()
 	{
 		GetFailedRecipes().Clear();
+	}
+
+	std::size_t FailedShaderCount()
+	{
+		return GetFailedRecipes().Count();
 	}
 
 	ShaderCompilationBatch::ShaderCompilationBatch() noexcept :

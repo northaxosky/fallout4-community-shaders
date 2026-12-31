@@ -1,12 +1,10 @@
 #include "HairSpecular.h"
 #include "Render/SharedDataLayout.h"
 
-#include <DearModdingUI/Client.h>
-
 #include <exception>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/GBufferViews.h"
 #include "Render/ShaderInjection.h"
@@ -107,7 +105,7 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "hair-shading", "Shading" }; section) {
+		if (const ui::Section section{ "hair-shading", { .title = "Shading" } }; section) {
 			field(&Settings::HairGlossiness, { .format = "%.0f" });
 			field(&Settings::SpecularMult, { .format = "%.2f" });
 			field(&Settings::DiffuseMult, { .format = "%.2f" });
@@ -117,9 +115,9 @@ namespace cs::features
 			field(&Settings::HairSaturation, { .format = "%.2f" });
 			field(&Settings::Transmission, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "hair-tangent-shift", "Tangent Shift" }; section)
+		if (const ui::Section section{ "hair-tangent-shift", { .title = "Tangent Shift" } }; section)
 			field(&Settings::EnableTangentShift);
-		if (const ui::Section section{ "hair-self-shadow", "Self Shadow" }; section) {
+		if (const ui::Section section{ "hair-self-shadow", { .title = "Self Shadow" } }; section) {
 			field(&Settings::EnableSelfShadow);
 			field(&Settings::SelfShadowStrength, { .format = "%.2f" });
 			field(&Settings::SelfShadowExponent, { .format = "%.2f" });

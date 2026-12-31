@@ -1,10 +1,8 @@
 #include "Log.h"
 #include "Menu/ChangelogResource.h"
 #include "Menu/Menu.h"
+#include "Menu/UI.h"
 #include "Utils/ModuleResource.h"
-
-#include <DearModdingUI/UI/Colors.h>
-#include <DearModdingUI/UI/DrawList.h>
 
 #include <algorithm>
 #include <array>
@@ -12,34 +10,33 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
 {
-	using dmui::ui::CalcTextSize;
-	using dmui::ui::GetColorU32;
-	using dmui::ui::Vec2;
-
-	constexpr float kSmallText = 0.85f;
+	using cs::ui::Tone;
 
 	struct ChangeKind
 	{
 		std::string_view heading;
-		dmui::ui::Vec4 color;
+		Tone tone;
 	};
 
-	// DearModdingUI's label colors; ABI 2 reports the accent as info.
+	// The tones of DearModdingUI's own changelog.
 	constexpr std::array kChangeKinds{
-		ChangeKind{ "Added", { 0.36f, 0.75f, 0.47f, 1.0f } },
-		ChangeKind{ "Changed", { 0.35f, 0.65f, 1.0f, 1.0f } },
-		ChangeKind{ "Fixed", { 1.0f, 0.65f, 0.25f, 1.0f } },
-		ChangeKind{ "Removed", { 1.0f, 0.42f, 0.42f, 1.0f } }
+		ChangeKind{ "Added", Tone::kSuccess },
+		ChangeKind{ "Changed", Tone::kInfo },
+		ChangeKind{ "Fixed", Tone::kWarning },
+		ChangeKind{ "Removed", Tone::kError }
 	};
 
 	struct Change
 	{
 		std::string summary;
 		std::string details;
+		// The summary is a name, which the changelog gives new features.
+		bool named = false;
 	};
 
 	struct ChangeGroup
@@ -54,8 +51,8 @@ namespace
 		// Empty for work that is not released yet.
 		std::string date;
 		std::vector<ChangeGroup> groups;
-		std::size_t changeCount{};
-		bool open{};
+		std::uint32_t changeCount{};
+		bool open = false;
 	};
 
 	[[nodiscard]] std::string WithoutMarkup(std::string_view a_text)
@@ -73,7 +70,7 @@ namespace
 		if (a_text.starts_with("**")) {
 			const auto end = a_text.find("**", 2);
 			if (end != std::string_view::npos && a_text.substr(end).starts_with(kNameEnd))
-				return { WithoutMarkup(a_text.substr(0, end)), WithoutMarkup(a_text.substr(end + kNameEnd.size())) };
+				return { WithoutMarkup(a_text.substr(0, end)), WithoutMarkup(a_text.substr(end + kNameEnd.size())), true };
 		}
 		const auto stop = a_text.find(kSentenceEnd);
 		if (stop == std::string_view::npos)
@@ -126,99 +123,101 @@ namespace
 		}();
 		return releases;
 	}
-
-	// The changes of every card start at one column, right of the widest label.
-	[[nodiscard]] float LabelColumnWidth()
-	{
-		float widest = 0.0f;
-		for (const auto& kind : kChangeKinds)
-			widest = std::max(widest, CalcTextSize(kind.heading).x * kSmallText);
-		return widest + dmui::ui::GetFontSize() * 3.0f;
-	}
-
-	void DrawKindLabel(const ChangeKind& a_kind, Vec2 a_position)
-	{
-		const float font = dmui::ui::GetFontSize();
-		const Vec2 padding{ font * 0.5f, font * 0.14f };
-		const Vec2 text{ CalcTextSize(a_kind.heading).x * kSmallText, font * kSmallText };
-		// Centered on the first line of the changes beside it.
-		const Vec2 origin{ a_position.x, a_position.y + (font - text.y) * 0.5f - padding.y };
-		const auto list = dmui::ui::WindowDrawList();
-		list.AddRectFilled(origin, { origin.x + text.x + padding.x * 2.0f, origin.y + text.y + padding.y * 2.0f }, GetColorU32(a_kind.color, 0.16f), font * 0.25f);
-		list.AddText({ origin.x + padding.x, origin.y + padding.y }, GetColorU32(a_kind.color), a_kind.heading, text.y);
-	}
-
-	void DrawReleaseHeader(Release& a_release, float a_columnWidth, float a_padding)
-	{
-		constexpr float kVersionScale = 1.25f;
-		const float font = dmui::ui::GetFontSize(), height = font * 1.4f;
-		const auto origin = dmui::ui::GetCursorScreenPos();
-		const float right = origin.x + dmui::ui::GetContentRegionAvail().x, textY = origin.y + (height - font) * 0.5f;
-		// The highlight below covers the card's full width instead.
-		for (const auto color : { dmui::ui::Color::kHeader, dmui::ui::Color::kHeaderHovered, dmui::ui::Color::kHeaderActive })
-			dmui::ui::PushStyleColor(color, dmui::ui::Vec4{});
-		if (dmui::ui::Selectable(("##" + a_release.version).c_str(), false, dmui::ui::SelectableFlags::kNone, { 0.0f, height }))
-			a_release.open = !a_release.open;
-		dmui::ui::PopStyleColor(3);
-
-		const auto list = dmui::ui::WindowDrawList();
-		if (dmui::ui::IsItemHovered())
-			list.AddRectFilled({ origin.x - a_padding, origin.y - a_padding }, { right + a_padding, origin.y + height + a_padding }, GetColorU32(&DMUI_ThemeColors::accent, 0.12f), font * 0.25f);
-		const auto muted = GetColorU32(&DMUI_ThemeColors::muted);
-		list.AddText({ origin.x, origin.y + (height - font * kVersionScale) * 0.5f }, GetColorU32(dmui::ui::Color::kText), a_release.version, font * kVersionScale);
-		const float countX = std::max(a_columnWidth, CalcTextSize(a_release.version).x * kVersionScale + font);
-		list.AddText({ origin.x + countX, textY }, muted, std::format("{} change{}", a_release.changeCount, a_release.changeCount == 1 ? "" : "s"), font);
-		list.AddText({ right - font * 1.6f - CalcTextSize(a_release.date).x, textY }, muted, a_release.date, font);
-
-		// A chevron that points down while the card is open.
-		const Vec2 center{ right - font * 0.6f, origin.y + height * 0.5f };
-		const float half = font * 0.28f, depth = half * 0.5f;
-		const auto points = a_release.open ?
-		                        std::array{ Vec2{ center.x - half, center.y - depth }, Vec2{ center.x, center.y + depth }, Vec2{ center.x + half, center.y - depth } } :
-		                        std::array{ Vec2{ center.x - depth, center.y - half }, Vec2{ center.x + depth, center.y }, Vec2{ center.x - depth, center.y + half } };
-		list.AddPolyline(points, muted, false, font * 0.12f);
-	}
-
-	void DrawChanges(const ChangeGroup& a_group, float a_columnWidth, const auto& a_drawText)
-	{
-		const float font = dmui::ui::GetFontSize();
-		const auto top = dmui::ui::GetCursorScreenPos();
-		dmui::ui::WindowDrawList().AddLine(top, { top.x + dmui::ui::GetContentRegionAvail().x, top.y }, GetColorU32(dmui::ui::Color::kSeparator, 0.5f));
-		dmui::ui::Dummy({ 0.0f, font * 0.8f });
-		DrawKindLabel(*a_group.kind, dmui::ui::GetCursorScreenPos());
-		dmui::ui::Indent(a_columnWidth);
-		for (const auto& change : a_group.changes) {
-			a_drawText(change.summary, { .wrapped = true });
-			if (!change.details.empty())
-				a_drawText(change.details, { .fontRole = DMUI_FONT_ROLE_SUBTEXT, .tone = dmui::TextTone::kMuted, .wrapped = true });
-			dmui::ui::Dummy({ 0.0f, font * 0.6f });
-		}
-		dmui::ui::Unindent(a_columnWidth);
-	}
 }
 
 namespace cs
 {
-	void Menu::DrawChangelog(dmui::Client& a_client)
+	namespace
 	{
-		const auto drawText = [&](std::string_view a_text, dmui::TextStyle a_style) {
-			CheckHostResult(a_client, dmui::DrawStyledText(a_client, a_text, a_style), "draw changelog text");
-		};
-		const float columnWidth = LabelColumnWidth();
-		dmui::ui::PushStyleVar(dmui::ui::StyleVar::kItemSpacing, Vec2{});
-		for (auto& release : Changelog()) {
-			const float left = dmui::ui::GetCursorScreenPos().x;
-			if (const dmui::ui::PanelScope card{ ("changelog-" + release.version).c_str() }) {
-				const float padding = dmui::ui::GetCursorScreenPos().x - left;
-				DrawReleaseHeader(release, columnWidth, padding);
-				if (release.open) {
-					dmui::ui::Dummy({ 0.0f, padding });
-					for (const auto& group : release.groups)
-						DrawChanges(group, columnWidth, drawText);
+		// Right of the widest label, so every card's changes start at one column.
+		constexpr float kLabelUnits = 5.0f;
+
+		void DrawReleaseHeader(Release& a_release)
+		{
+			const auto header = ui::Canvas("header", { .heightUnits = 1.6f, .focusable = true });
+			if (header.pressed)
+				a_release.open = !a_release.open;
+			ui::Draw([&](ui::Shapes& a_shapes) {
+				const auto theme = ui::Theme();
+				const auto metrics = ui::Metrics();
+				const float unit = metrics.unit, font = metrics.fontSize, title = font * 1.25f;
+				const float middle = header.At(0.0f, 0.5f).y, right = header.max.x;
+				if (header.hovered || header.focused)
+					a_shapes.RectFilled(header.min, header.max, ui::Fade(theme.accent, 0.12f), metrics.frameRounding);
+				a_shapes.Text({ header.min.x, middle - title * 0.5f }, theme.text, a_release.version, title);
+				a_shapes.Text({ header.min.x + kLabelUnits * unit, middle - font * 0.5f }, theme.muted, std::format("{} change{}", a_release.changeCount, a_release.changeCount == 1 ? "" : "s"), font);
+				a_shapes.Text({ right - font * 1.6f - ui::MeasureText(a_release.date).x, middle - font * 0.5f }, theme.muted, a_release.date, font);
+
+				// A chevron that points down while the card is open.
+				const float x = right - font * 0.6f, half = font * 0.28f, depth = half * 0.5f;
+				const auto points = a_release.open ?
+				                        std::array{ ui::Vec2{ x - half, middle - depth }, ui::Vec2{ x, middle + depth }, ui::Vec2{ x + half, middle - depth } } :
+				                        std::array{ ui::Vec2{ x - depth, middle - half }, ui::Vec2{ x + depth, middle }, ui::Vec2{ x - depth, middle + half } };
+				a_shapes.Polyline(points, theme.muted, font * 0.12f);
+			});
+		}
+
+		void DrawChanges(const ChangeGroup& a_group)
+		{
+			const ui::Id scope{ a_group.kind->heading };
+			ui::Separator();
+			for (const auto& [index, change] : std::views::enumerate(a_group.changes)) {
+				if (index)
+					ui::Spacing();
+				const std::array cells{ ui::Units(kLabelUnits), ui::Fill() };
+				if (const ui::Layout row{ std::format("summary-{}", index), cells }; row) {
+					row.Next();
+					if (index == 0) {
+						const ui::Font subtext{ dmui::FontRole::kSubtext };
+						ui::Text(a_group.kind->heading, { .tone = a_group.kind->tone, .badge = true });
+					}
+					row.Next();
+					ui::Text(change.summary, { .wrap = true });
+				}
+				if (change.details.empty())
+					continue;
+				// Apart from the summary, or the label would center on both.
+				if (const ui::Layout row{ std::format("details-{}", index), cells }; row) {
+					row.Next();
+					row.Next();
+					const ui::Font subtext{ dmui::FontRole::kSubtext };
+					ui::Text(change.details, { .tone = Tone::kMuted, .wrap = true });
 				}
 			}
-			dmui::ui::Dummy({ 0.0f, dmui::ui::GetFontSize() * 0.4f });
 		}
-		dmui::ui::PopStyleVar();
+	}
+
+	void Menu::DrawWhatsNew()
+	{
+		static const auto news = [] {
+			std::pair<std::string, std::string> result;
+			for (const auto& release : Changelog()) {
+				auto names = release.groups | std::views::transform(&ChangeGroup::changes) | std::views::join | std::views::filter(&Change::named) | std::views::transform(&Change::summary);
+				result.second = names | std::views::join_with(std::string_view(", ")) | std::ranges::to<std::string>();
+				if (result.second.empty())
+					continue;
+				result.first = release.date.empty() ? "What's new" : std::format("What's new in {}", release.version);
+				break;
+			}
+			return result;
+		}();
+		if (news.second.empty())
+			return;
+		if (const ui::Section section{ "home-whats-new", { .title = news.first, .icon = "sparkle" } }; section)
+			ui::Text(std::format("{}. The Changelog page has the details.", news.second), { .wrap = true });
+	}
+
+	void Menu::DrawChangelog()
+	{
+		for (auto& release : Changelog()) {
+			const ui::Panel card{ "changelog-" + release.version };
+			if (!card)
+				continue;
+			DrawReleaseHeader(release);
+			if (release.open) {
+				for (const auto& group : release.groups)
+					DrawChanges(group);
+			}
+		}
 	}
 }

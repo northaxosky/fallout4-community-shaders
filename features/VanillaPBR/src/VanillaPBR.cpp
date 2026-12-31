@@ -1,8 +1,8 @@
 #include "VanillaPBR.h"
 
 #include "DynamicCubemaps.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameBindings.h"
@@ -12,8 +12,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
-
-#include <DearModdingUI/Client.h>
 
 namespace cs::features
 {
@@ -130,7 +128,7 @@ namespace cs::features
 		using namespace vanilla_pbr;
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "vanilla-pbr-general", "General" }; section) {
+		if (const ui::Section section{ "vanilla-pbr-general", { .title = "General" } }; section) {
 			field(&Settings::EnableGGX, { .help = "More realistic shine from lights." });
 			field(&Settings::EnableEyeSpecialHandling);
 			field(&Settings::RoughnessMultiplier);

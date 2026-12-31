@@ -1,5 +1,8 @@
 #pragma once
 
+#include "TimePause.h"
+#include "WeatherLock.h"
+
 #include <chrono>
 #include <cstdint>
 
@@ -20,6 +23,8 @@ namespace cs::features::cs_editor
 	class WeatherPanel
 	{
 	public:
+		WeatherPanel(WeatherLock& a_lock, TimePause& a_time) noexcept : _lock(a_lock), _time(a_time) {}
+
 		void DrawDevelopmentConditions();
 		void DrawTimeControls();
 		void DrawStatus(RE::Sky& a_sky);
@@ -34,6 +39,8 @@ namespace cs::features::cs_editor
 	private:
 		void DrawWeatherCombo();
 
+		WeatherLock& _lock;
+		TimePause& _time;
 		std::uint32_t _flagFilter = 0x7F;
 		bool _instantChange = true;
 		RE::TESWeather* _selected = nullptr;

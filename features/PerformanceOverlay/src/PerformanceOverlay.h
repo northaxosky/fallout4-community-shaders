@@ -5,8 +5,7 @@
 #include "OverlayStyles.h"
 #include "PerformanceOverlaySettings.h"
 #include "Utils/GraphSampleGate.h"
-#include <DearModdingUI/API.h>
-#include <DearModdingUI/UI.h>
+#include <DearModdingUI/Client.h>
 #include <Features/PerformanceOverlay/CircularBuffer.h>
 #include <Profiler.h>
 #include <deque>
@@ -32,7 +31,7 @@ namespace cs::features
 		void RestoreDefaultSettings() override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;
-		void TickHostFrame(std::uint64_t a_vramUsedBytes, std::uint64_t a_vramBudgetBytes);
+		void TickHostFrame();
 		// An empty variant runs the custom-shaders cost comparison.
 		std::expected<void, std::string> StartComparison(const performance_overlay::ABComparison::Variant&, const performance_overlay::ABComparison::RunOptions&);
 		std::expected<void, std::string> StopComparison();
@@ -50,7 +49,7 @@ namespace cs::features
 
 	private:
 		void DrawWindow();
-		DMUI_ManagedOverlayOptions WindowOptions() const noexcept;
+		dmui::OverlayOptions WindowOptions() const noexcept;
 		void DrawGroupFilter(cs::settings::SettingsEdit&, Settings& a_draft);
 		void DrawDrawCalls(const std::vector<DrawCallRow>&);
 		performance_overlay::OverlayMetrics CollectMetrics() const;
@@ -78,14 +77,14 @@ namespace cs::features
 		double _windowSumMs{};
 		float _windowAvgMs{}, _windowP99Ms{}, _windowFastestMs{}, _windowSlowestMs{};
 		// Measured by the last draw; the host sizes the window from it.
-		dmui::ui::Vec2 _overlaySize{};
+		ui::Vec2 _overlaySize{};
 		// Whether the last frame showed A/B results, which need more width.
 		bool _comparisonShown{};
 		bool _frameGeneration{}, _postMeasured{}, _postBaseline{};
 		float _postMultiplier = Settings::kFrameGenerationMultiplier;
 		std::uint64_t _presentedFrames{}, _dispatches{};
 		double _smoothPresented{}, _smoothDispatches{};
-		std::uint64_t _vramUsed{}, _vramBudget{};
+		util::VideoMemory _videoMemory;
 		performance_overlay::ABComparison _comparison{ *this };
 		Util::GraphSampleGate _graphGate;
 		std::uint64_t _hostTick{};

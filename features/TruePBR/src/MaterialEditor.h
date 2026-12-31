@@ -2,8 +2,6 @@
 
 #include "MaterialRegistry.h"
 
-#include <string>
-
 namespace cs::features::true_pbr
 {
 	class RecordTable;
@@ -18,6 +16,5 @@ namespace cs::features::true_pbr
 		void Save(const MaterialRecord& a_record, const PbrMaterial& a_material);
 
 		RecordId _selected = 0;
-		std::string _search;
 	};
 }

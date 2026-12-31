@@ -137,6 +137,8 @@ namespace cs::engine
 
 	void ResetWeather()
 	{
+		// The lock would take the weather back.
+		UnlockWeather();
 		if (auto* sky = RE::Sky::GetSingleton()) {
 			sky->ResetWeather();
 			RefreshFrozenSky();
