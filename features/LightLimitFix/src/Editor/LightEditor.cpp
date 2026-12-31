@@ -255,10 +255,9 @@ namespace cs::features::light_limit_fix
 				return edit;
 			});
 		};
-		flag({ "llf-editor-negative", { .label = "Negative", .help = "Darkens instead of lighting. Reset also resets the three below." } }, kNegativeFlag);
+		flag({ "llf-editor-negative", { .label = "Negative", .help = "Darkens instead of lighting. Reset also resets the two below." } }, kNegativeFlag);
 		flag({ "llf-editor-flicker", { .label = "Flicker", .help = "Only for lights made to flicker." } }, kAuthoredFlags[1].bit);
 		flag({ "llf-editor-pulse", { .label = "Pulse", .help = "A smooth flicker. Flicker wins over it." } }, kAuthoredFlags[2].bit);
-		flag({ "llf-editor-pulse-slow", { .label = "Slow Pulse", .help = "Looks the same as Pulse." } }, kAuthoredFlags[3].bit);
 		return completed;
 	}
 

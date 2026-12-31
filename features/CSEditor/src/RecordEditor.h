@@ -14,7 +14,7 @@ namespace cs::forms
 
 namespace cs::features::cs_editor
 {
-	// Edits one weather, cell, lighting template, effect or precipitation.
+	// Edits one weather, cell, lighting template or precipitation.
 	class RecordEditor
 	{
 	public:

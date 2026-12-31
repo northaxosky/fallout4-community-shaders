@@ -1,6 +1,6 @@
 # Presets with record edits
 
-A preset can change weathers, interior cells, lighting templates, visual effects and precipitation
+A preset can change weathers, interior cells, lighting templates and precipitation
 without a plugin. The edits apply even when the player does not load CS Editor.
 
 1. Edit the records under CS Editor > Records.
@@ -22,14 +22,12 @@ ambient_z_neg = "#2B2F33"
 ```
 
 - The key is the form ID without the load order digits, then the plugin.
-- The sections are `weathers`, `cells`, `lighting_templates`, `visual_effects` and `precipitation`.
+- The sections are `weathers`, `cells`, `lighting_templates` and `precipitation`.
 - A row by time of day holds 8 values: sunrise, day, sunset, night, early sunrise, late sunrise, early
   sunset, late sunset.
 - A link to another record is a key such as `precipitation = "0x1f2a3~fallout4.esm"`. `""` means none.
 - An interior room can have its own lighting template, which replaces the lighting of its cell. Edit it as
   "Current Room Template". An interior with sky lighting takes its lighting from the weather.
-- A weather can follow another one: `parent = "0x2b52a~fallout4.esm"` and
-  `inherit = ["wind_speed", "stars"]`. The named rows take the parent's values, its edits included.
 - Rows that the file leaves out keep the value of a lower preset or of the record. `__enabled = false`
   keeps an entry without applying it.
 - The player's own edit of a row wins over the preset.

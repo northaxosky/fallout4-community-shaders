@@ -103,7 +103,7 @@ namespace cs::forms
 	const FormType& Weathers()
 	{
 		static const FormType type = [] {
-			FormType weathers{ .section = "weathers", .name = "Weather", .formType = TESWeather::FORM_ID, .hasParent = true };
+			FormType weathers{ .section = "weathers", .name = "Weather", .formType = TESWeather::FORM_ID };
 			AddGroup(weathers.fields, "Ambient", AmbientRows());
 			AddGroup(weathers.fields, "Stars", StarsRows());
 			AddGroup(weathers.fields, "Wind", WindRows());

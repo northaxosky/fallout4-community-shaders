@@ -68,8 +68,6 @@ namespace cs::forms
 		std::vector<FormField> fields;
 		// False while a form has no values to edit; empty if it always has.
 		std::function<bool(const RE::TESForm&)> hasValues{};
-		// A record can take rows from another record of the type.
-		bool hasParent = false;
 	};
 
 	inline void AddGroup(std::vector<FormField>& a_fields, std::string_view a_name, std::vector<FormField> a_rows)
@@ -201,6 +199,5 @@ namespace cs::forms
 	const FormType& Weathers();
 	const FormType& Cells();
 	const FormType& LightingTemplates();
-	const FormType& VisualEffects();
 	const FormType& Precipitation();
 }

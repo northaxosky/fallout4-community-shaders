@@ -29,7 +29,9 @@
 | Divergence | CS Editor light edits last for the session or go to a Light Placer entry | Edits save to `Lights\CSEditor.toml`, per placed light or per form, with undo; the file loads last | FO4 has no Light Placer |
 | Forced | Flag edits change the light form | The hook on the light update passes a copy of the form with the authored flags | Native forms are shared, and each cell updates only the lights whose form animates |
 | Forced | Position edit moves the reference | An authored offset moves the light alone | Moving a reference writes it to the save |
-| Pending | External emittance in the light editor | Not editable; an authored color replaces it | FO4 updates a region's color only while an object in the cell uses it |
+| Pending | External emittance in the light editor | Not editable; an authored color replaces it | Not very useful right now; FO4 updates a region's color only while an object in the cell uses it |
 | Divergence | The light editor picks a light by list | Also by a click on its marker in the CS Editor window | |
-| Pending | Shadow type in the light editor | Not editable | It is fixed when the light is created |
+| Pending | Shadow type in the light editor | Not editable | Not very useful right now; it is fixed when the light is created |
+| Pending | Slow Pulse, Dynamic and Portal Strict in the light editor | Not in the editor; `flags` in the TOML sets slow pulse | Not very useful right now; slow pulse looks the same as Pulse in FO4 |
+| Pending | The light editor adds new lights to objects | Edits loaded lights only | Not very useful right now; it needs a counterpart to Light Placer |
 | N/A | Light Placer override API | | FO4 has no Light Placer |

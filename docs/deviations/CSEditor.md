@@ -20,12 +20,18 @@
 | Divergence | A clicked screenshot fills the screen, with arrows to the next one | It opens at the page's width; a click closes it | The menu library has no full-screen layer |
 | Divergence | New Baseline packs enable themselves; a startup message names the ones that conflict | Only the player enables a preset; the page lists every conflict | A file the player exported must not change the game by itself |
 | Divergence | Presets may set restart-only settings and turn features off at boot | Presets hold settings that apply live | Enabling a preset never needs a restart |
-| Divergence | Weather, cell, lighting template and visual effect widgets in their own windows, one JSON file per record | One Records page in the CS Editor; only the edited rows are saved, in `[features.CSEditor.<type>."0xID~Plugin"]` | Presets, undo and Reset work on them like on every setting |
+| Divergence | Weather, cell and lighting template widgets in their own windows, one JSON file per record | One Records page in the CS Editor; only the edited rows are saved, in `[features.CSEditor.<type>."0xID~Plugin"]` | Presets, undo and Reset work on them like on every setting |
 | Forced | Ambient color, ambient specular color and fresnel power | Not offered; the six ambient directions are | No FO4 shader reads them |
 | Divergence | Cell and lighting template widgets | Also the lighting template of the current room | FO4 rooms can replace the lighting of their cell. Interiors with sky lighting take the weather instead, and the page says so |
 | Forced | Weather values for 4 times of day | 8 times of day | FO4 weathers store 8 |
-| Divergence | Weather parents copy a value while their widget is open | Rows ticked under Parent follow the parent, its edits included, in saves and presets | An edit of the parent reaches its children without opening them |
 | Superseded | Godray, imagespace, lens flare and precipitation editors; the weather editor's sky, sunlight, fog, cloud and effect lighting settings | Not ported; rain density and box size stay | Physical Sky, Post Processing and Real Rain replace them |
 | Divergence | A docked editor window draws a copy of the frame in a viewport and pauses time itself | One window over the live game with the same content as the menu page; the menu library pauses the game while the window has the mouse, unless FallSouls mode is on | The menu library has no docking, and the live game needs no copy |
 | Divergence | Free camera and play mode previews with a lock key | Fly starts the free camera; the window hotkey returns the mouse, and closing the window, dying, saving or loading returns the camera | A save made in the free camera loads in the free camera |
 | Divergence | A location transition length per setting | One per place and feature, `__transition` in the entry | One place needs one length |
+| Pending | Weather parents with inherit switches | Copy from takes the values of another record once | Not very useful right now |
+| Pending | Visual effect editor (art object, effect shader and flags) | A weather can pick another visual effect; the effect itself is not editable | Not very useful right now |
+| Pending | Pause a single override | A switch per feature and scene; Reset drops one value | Not very useful right now |
+| Pending | Copy overrides with a preview and a choice of settings | Copy from merges every override of the picked scene | Not very useful right now |
+| Pending | Record lists filter by plugin, flags and favorites, and show recent records and what uses a record | Search and an edited filter | Not very useful right now |
+| Pending | Presets export single settings | Whole features | Not very useful right now |
+| Pending | Light fade start and end and directional fade of cells and lighting templates | Not editable | Not very useful right now; whether FO4 uses them is unchecked |

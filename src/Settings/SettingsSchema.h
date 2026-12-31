@@ -7,7 +7,6 @@
 #include <array>
 #include <concepts>
 #include <limits>
-#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -223,23 +222,6 @@ namespace cs::settings
 		}
 	};
 
-	// Null when it is no array or holds something other than text.
-	inline std::optional<StringList> ReadStringList(const toml::node& a_node)
-	{
-		const auto* values = a_node.as_array();
-		if (!values)
-			return std::nullopt;
-		StringList texts;
-		texts.reserve(values->size());
-		for (const auto& element : *values) {
-			const auto* text = element.as_string();
-			if (!text)
-				return std::nullopt;
-			texts.push_back(text->get());
-		}
-		return texts;
-	}
-
 	template <class Settings>
 	struct StringListField : WithHelp<StringListField<Settings>>
 	{
@@ -261,12 +243,22 @@ namespace cs::settings
 			const auto* node = a_table.get(key);
 			if (!node)
 				return true;
-			auto values = ReadStringList(*node);
+			const auto* values = node->as_array();
 			if (!values) {
 				a_error = std::string(key) + ": expected array of strings";
 				return false;
 			}
-			a_value.*member = std::move(*values);
+			StringList candidate;
+			candidate.reserve(values->size());
+			for (const auto& element : *values) {
+				const auto* text = element.as_string();
+				if (!text) {
+					a_error = std::string(key) + ": expected array of strings";
+					return false;
+				}
+				candidate.push_back(text->get());
+			}
+			a_value.*member = std::move(candidate);
 			return true;
 		}
 
