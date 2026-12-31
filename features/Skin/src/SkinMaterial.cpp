@@ -1,6 +1,7 @@
 #include "SkinMaterial.h"
 
 #include "Materials/CanonicalName.h"
+#include "Utils/PathUtf8.h"
 #include "World/FormKey.h"
 
 #include <nlohmann/json.hpp>
@@ -23,13 +24,6 @@ namespace cs::features::skin
 		constexpr std::string_view kTexturesRoot = "textures\\";
 		constexpr std::string_view kTextureExtension = ".dds";
 
-		bool IsDeviceName(std::string_view a_stem)
-		{
-			constexpr std::array<std::string_view, 4> devices{ "con", "prn", "aux", "nul" };
-			return std::ranges::contains(devices, a_stem) ||
-			       (a_stem.size() == 4 && (a_stem.starts_with("com") || a_stem.starts_with("lpt")) && a_stem[3] >= '1' && a_stem[3] <= '9');
-		}
-
 		// a_path is lowercase with backslashes.
 		bool IsTexturePath(std::string_view a_path)
 		{
@@ -40,7 +34,7 @@ namespace cs::features::skin
 				const auto end = std::min(a_path.find('\\', start), a_path.size());
 				const auto segment = a_path.substr(start, end - start);
 				if (segment.empty() || segment.back() == '.' || segment.back() == ' ' || segment.find_first_of(":<>\"|?*") != segment.npos ||
-					IsDeviceName(segment.substr(0, segment.find('.'))))
+					util::IsWindowsReservedName(segment.substr(0, segment.find('.'))))
 					return false;
 				start = end + 1;
 			}

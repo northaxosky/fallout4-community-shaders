@@ -49,14 +49,6 @@ namespace cs
 			}
 			return std::nullopt;
 		}
-
-		bool IsWindowsReservedName(std::string_view a_name)
-		{
-			const auto name = util::ToLowerAscii(a_name);
-			if (std::ranges::contains(std::array<std::string_view, 4>{ "con", "prn", "aux", "nul" }, name))
-				return true;
-			return name.size() == 4 && (name.starts_with("com") || name.starts_with("lpt")) && name[3] >= '1' && name[3] <= '9';
-		}
 	}
 
 	std::string MakePresetIdentity(bool a_builtin, std::string_view a_name)
@@ -163,7 +155,7 @@ namespace cs
 			a_err = "The name needs 1 to 64 characters.";
 		else if (!std::ranges::all_of(a_name, [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; }))
 			a_err = "The name takes only letters, digits, underscore and hyphen.";
-		else if (util::ToLowerAscii(a_name) == "builtin" || IsWindowsReservedName(a_name))
+		else if (util::ToLowerAscii(a_name) == "builtin" || util::IsWindowsReservedName(a_name))
 			a_err = "Windows or Community Shaders reserves this name.";
 		else
 			return true;

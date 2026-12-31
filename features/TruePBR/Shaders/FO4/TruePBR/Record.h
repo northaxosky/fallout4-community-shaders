@@ -5,7 +5,7 @@
 #	include <array>
 #	include <cstddef>
 #	include <cstdint>
-#elif defined(CS_SKIN)
+#else
 #	include "FO4/PrepassRecordId.h"
 #endif
 
@@ -130,7 +130,7 @@ namespace TruePBRRecord
 
 	uint UnpackId(float a_unorm)
 	{
-		uint id = uint(round(a_unorm * 65535.0)) & IdMask;
+		uint id = PrepassRecordId::Unpack(a_unorm);
 #	ifdef CS_SKIN
 		// A decal over skin keeps the record of the skin.
 		id = PrepassRecordId::IsSkin(id) ? 0 : id;
