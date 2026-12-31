@@ -1,6 +1,11 @@
 <div align="center">
 
-# Fallout 4 Community Shaders
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/community-shaders-light.svg">
+    <img src="docs/images/community-shaders-dark.svg" alt="Fallout 4 Community Shaders" width="460">
+  </picture>
+</h1>
 
 **Modern rendering features for Fallout 4, built as an open
 [F4SE](https://f4se.silverlock.org/) plugin.**
