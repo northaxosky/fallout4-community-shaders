@@ -113,6 +113,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Effects on the held weapon, such as the Cryolator's vapor, take light from where the weapon is instead of the wall behind it.
 - Shadows move at once after a time change and after fast travel. Terrain shadows took a few seconds to catch up.
 - Light and shadows come from the sun again in sky-lit interiors with a north rotation.
+- Glass, smoke and reflections no longer glow in dark interiors with a view of the outside, such as the Museum of Freedom.
 - Light and shadows no longer come from overhead at dawn after a moonless night.
 - Lightning no longer moves shadows, and its flash lights the scene from the sky.
 - Godrays no longer dip between the sun and the moon with **Fade Volumetric Lighting** off.

@@ -49,7 +49,18 @@ namespace cs::features::true_pbr
 		// Zero parameters are the full density; the prepass applied the blend's.
 		constexpr TruePBRRecord::Row LandscapeGlintRow() noexcept
 		{
-			return { .flags = TruePBRRecord::Valid | TruePBRRecord::Glint, .thinSurfaceSpecularWeight = 1.0f };
+			return { .flags = TruePBRRecord::Valid | TruePBRRecord::Glint, .thinSurfaceSpecularWeight = 1.0f, .thinSurfaceBackSpecularWeight = DefaultParameters()[ParameterIndex("thinSurfaceBackSpecularWeight")] };
+		}
+
+		TruePBRRecord::Row MakeTableRow(RecordId a_id, const PbrMaterial* a_material)
+		{
+			if (a_id == TruePBRRecord::LandscapeGlintId)
+				return LandscapeGlintRow();
+			auto row = a_material ? MakeRecordRow(*a_material) : TruePBRRecord::Row{};
+			// The light passes cannot find this id; a restart gives a lower one.
+			if (a_id > TruePBRRecord::IdMask)
+				row.flags &= ~TruePBRRecord::ShadedLobes;
+			return row;
 		}
 	}
 
@@ -85,15 +96,12 @@ namespace cs::features::true_pbr
 	static_assert(TruePBRRecord::IdMask == PrepassLandscapeLane::IdMask && PrepassRecordId::SkinLast < TruePBRRecord::HairFilmId);
 
 	RecordTable::RecordTable() :
-		materials::RecordTable<PbrMaterial, TruePBRRecord::Row>(Records(), 0, [](RecordId a_id, const PbrMaterial* a_material) {
-			return a_id == TruePBRRecord::LandscapeGlintId ? LandscapeGlintRow() : a_material ? MakeRecordRow(*a_material) :
-		                                                                                        TruePBRRecord::Row{};
-		})
+		materials::RecordTable<PbrMaterial, TruePBRRecord::Row>(Records(), 0, &MakeTableRow)
 	{}
 
 	void RecordTable::Create()
 	{
-		materials::RecordTable<PbrMaterial, TruePBRRecord::Row>::Create("TruePBR/Records", TruePBRRecord::IdMask + 1);
+		materials::RecordTable<PbrMaterial, TruePBRRecord::Row>::Create("TruePBR/Records", PrepassRecordId::TruePBROverflowLast + 1);
 		MarkRow(TruePBRRecord::LandscapeGlintId);
 	}
 }

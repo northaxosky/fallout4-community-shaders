@@ -135,6 +135,12 @@ namespace TruePBRRecord
 		return (a_id | (a_frontFace ? 0 : BackFaceBit)) / 65535.0;
 	}
 
+	// Of the past ids only grass has lobes; it takes the glint row's back weight.
+	float PackLobes(uint a_id, bool a_frontFace)
+	{
+		return a_id > IdMask ? PackId(LandscapeGlintId, false) : PackId(a_id, a_frontFace);
+	}
+
 	uint UnpackId(float a_unorm)
 	{
 		uint id = PrepassRecordId::Unpack(a_unorm);

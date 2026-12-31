@@ -39,7 +39,7 @@ namespace FO4IBL
 		float3 tinted = ImageBasedLighting::GetFogIBLColor(fogColor, FO4Forward::WorldPosition(screenPosition));
 		float3 viewDirectionWS = FrameBuffer::ViewToWorld(FO4Forward::ViewDirection(screenPosition), false);
 		// FO4: DrawWorld_PreRender fixes the composite glare exponent at 8.
-		float sunFactor = pow(max(dot(viewDirectionWS, SharedData::DirLightDirection.xyz), 0.0), 8.0) * FO4SharedData::SunGlareColor.w;
+		float sunFactor = pow(max(dot(viewDirectionWS, FO4SharedData::SunGlareDirection.xyz), 0.0), 8.0) * FO4SharedData::SunGlareColor.w;
 		return lerp(tinted, FO4SharedData::SunGlareColor.xyz, sunFactor);
 	}
 }

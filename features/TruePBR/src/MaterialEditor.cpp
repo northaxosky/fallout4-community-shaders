@@ -122,6 +122,7 @@ namespace cs::features::true_pbr
 		const auto* record = Records().Get(_selected);
 		if (!record)
 			return;
+		_selected = record->id;
 
 		auto material = *a_records.Shaded(_selected);
 		bool changed = false;
@@ -139,6 +140,8 @@ namespace cs::features::true_pbr
 		}
 		if (changed)
 			a_records.Edit(_selected, material);
+		if (record->id > TruePBRRecord::IdMask && material.featureFlags != 0)
+			ui::Text("So many PBR materials are loaded that these switches show only after you save and restart.", { .tone = ui::Tone::kWarning, .wrap = true });
 
 		if (ui::DrawButtonField({ "true-pbr-save", { .label = "Save material", .help = "Writes your changes to the material file. If it came from an archive, a loose copy is made." } }, "Save", material != record->material))
 			Save(*record, material);

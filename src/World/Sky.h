@@ -12,15 +12,20 @@ namespace RE
 
 namespace cs::engine
 {
-	// Normalized light propagation direction, away from the sun.
+	// The weather sun's normalized propagation direction, away from the sun.
 	bool TryGetSunDirectionWS(float& outX, float& outY, float& outZ) noexcept;
+
+	// "Scene" is the cell's own light and ambient inside a clip volume.
+	bool TryGetSceneSunDirectionWS(float& outX, float& outY, float& outZ) noexcept;
+	// Linear radiance as the deferred sun pass receives it.
+	bool TryGetSceneSunLightColor(DirectX::XMFLOAT3& a_color) noexcept;
+	// World ambient: channel c is pow(max(0, dot(rows[c], (N, 1))), 2.2).
+	bool TryGetSceneAmbientRows(DirectX::XMFLOAT4 (&a_rows)[3]) noexcept;
 
 	// Unit direction from the camera to the drawn sun disc.
 	bool TryGetSunDiscDirectionWS(float& outX, float& outY, float& outZ) noexcept;
 
-	// Linear sun radiance as the deferred sun pass receives it.
-	bool TryGetSunLightColor(DirectX::XMFLOAT3& a_color) noexcept;
-	// The same radiance for another sun diffuse color.
+	// The weather sun's linear radiance for another diffuse color.
 	bool TryGetSunLightColor(const RE::NiColor& a_diffuse, DirectX::XMFLOAT3& a_color) noexcept;
 
 	// Composite fog glare: lerp(fog, color, pow(dot(view, sun), 8) * intensity).
@@ -29,6 +34,8 @@ namespace cs::engine
 		DirectX::XMFLOAT3 color{};
 		// The sun disc fade; zero outside Sky::Mode::kFull.
 		float intensity = 0.0f;
+		// Towards the weather sun, in rooms too.
+		DirectX::XMFLOAT3 direction{};
 	};
 	[[nodiscard]] SunGlare GetSunGlare() noexcept;
 

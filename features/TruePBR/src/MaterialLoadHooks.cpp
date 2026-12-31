@@ -126,6 +126,10 @@ namespace cs::features::true_pbr
 			return nullptr;
 		}
 		const auto* record = ingested->record;
+		if (!record) {
+			CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, 0, "The PBR material table is full at {} files; '{}' and later ones keep the game's shading.", Records().Count(), a_name);
+			return nullptr;
+		}
 		if (ingested->outcome == IngestOutcome::kPublished) {
 			std::string warnings;
 			for (const auto& unknown : a_decoded->unknown)

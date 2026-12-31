@@ -551,7 +551,7 @@ namespace cs::features
 		float sx = 0.0f;
 		float sy = 0.0f;
 		float sz = 0.0f;
-		if (shader && cs::engine::TryGetSunDirectionWS(sx, sy, sz)) {
+		if (shader && cs::engine::TryGetSceneSunDirectionWS(sx, sy, sz)) {
 			// FO4: canonical depth puts first-person casters in the world projection.
 			auto* depthSRV = cs::render::GetCanonicalSceneDepthSRV();
 			if (depthSRV && _raymarchCB && _pointBorderSampler) {
@@ -644,7 +644,7 @@ namespace cs::features
 
 	void ScreenSpaceShadows::FillContactLights(LocalContactCB& a_data, std::span<const light_limit_fix::ContactLight> a_lights)
 	{
-		constexpr float kRange = 0.5f;  // Fraction of a light's radius its contact shadows reach
+		constexpr float kRange = 0.5f;  // Mirrors RANGE in LocalContactCS.hlsl.
 
 		struct Candidate
 		{
@@ -671,7 +671,7 @@ namespace cs::features
 		for (const auto& [light, distance] : candidates) {
 			const float range = kRange * light->radius;
 			// FO4: the engine's own light cull replaces upstream's frustum test.
-			if (!light->inView || distance - range >= kContactMaxDistance)
+			if (!light->inView || distance - light->radius >= kContactMaxDistance)
 				continue;
 			a_data.Lights[a_data.LightCount++] = { .Position = light->position,
 				.InvRange = 1.0f / range,

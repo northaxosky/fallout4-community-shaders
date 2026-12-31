@@ -41,15 +41,27 @@ namespace cs::materials
 		{
 			if (!_buffer || !a_context)
 				return;
-			const auto count = _registry.Count();
-			UploadRows(a_context, _registry.First() + _uploaded, count - _uploaded);
+			const auto count = _registry.IdCount();
+			while (_uploaded < count) {
+				const std::size_t first = _registry.IdAt(_uploaded);
+				std::size_t run = 1;
+				while (_uploaded + run < count && _registry.IdAt(_uploaded + run) == first + run)
+					++run;
+				UploadRows(a_context, first, run);
+				_uploaded += run;
+			}
 			for (const auto id : _dirty)
 				UploadRows(a_context, id, 1);
-			_uploaded = count;
 			_dirty.clear();
 		}
 
-		void MarkRow(RecordId a_id) { _dirty.insert(a_id); }
+		void MarkRow(RecordId a_id)
+		{
+			_dirty.insert(a_id);
+			if (const auto* record = _registry.Get(a_id); record && record->movedFrom != 0)
+				_dirty.insert({ record->id, record->movedFrom });
+		}
+
 		void MarkAll() noexcept { _uploaded = 0; }
 
 		[[nodiscard]] ID3D11ShaderResourceView* SRV() const noexcept { return _buffer ? _buffer->SRV() : nullptr; }
@@ -57,10 +69,15 @@ namespace cs::materials
 		// The material as shaded: its edit, else the record. Null for unpublished ids.
 		[[nodiscard]] const Material* Shaded(RecordId a_id) const
 		{
-			if (const auto edit = _edits.find(a_id); edit != _edits.end())
-				return &edit->second;
 			const auto* record = _registry.Get(a_id);
-			return record ? &record->material : nullptr;
+			if (!record)
+				return nullptr;
+			// An edit made before the record moved is under its old id.
+			for (const auto id : { record->id, record->movedFrom }) {
+				if (const auto edit = _edits.find(id); edit != _edits.end())
+					return &edit->second;
+			}
+			return &record->material;
 		}
 
 		// Draws hold the id alone, so the next upload changes them all.
