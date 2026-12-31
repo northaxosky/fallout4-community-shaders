@@ -32,7 +32,7 @@ namespace FO4TruePBR
 
 	bool IsPixel(float a_class)
 	{
-		return FO4SharedData::EnabledTruePBR != 0 && TruePBRRecord::IsClassTag(a_class);
+		return TruePBRRecord::IsClassTag(a_class);
 	}
 
 	bool IsPixelAt(float2 a_pixelPosition)

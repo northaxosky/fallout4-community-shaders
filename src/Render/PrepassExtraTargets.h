@@ -61,7 +61,7 @@ namespace cs::engine
 	// Null unless written this frame.
 	[[nodiscard]] ID3D11ShaderResourceView* GetPrepassAuxSRV(PrepassAuxChannel a_channel) noexcept;
 	// The same for the record target: F0 or masks in RGB, the record id in alpha.
-	[[nodiscard]] bool RegisterPrepassRecordTarget(Feature& a_owner, std::function<bool()> a_active);
+	[[nodiscard]] bool RegisterPrepassRecordTarget(Feature& a_owner, std::function<bool()> a_active, bool a_tagsClass = false);
 	[[nodiscard]] ID3D11ShaderResourceView* GetPrepassRecordSRV() noexcept;
 	// Load/OnPostPostLoad only; MRT4 alpha carries 1 - vertexAO, kept under hair.
 	[[nodiscard]] bool RegisterPrepassVertexAO();

@@ -6,6 +6,7 @@
 #	include <cstddef>
 #	include <cstdint>
 #else
+#	include "FO4/FO4SharedData.hlsli"
 #	include "FO4/PrepassRecordId.h"
 #endif
 
@@ -89,25 +90,31 @@ namespace TruePBRRecord
 #else
 	StructuredBuffer<Row> Records : register(t68);
 
+	// Stock hair blends can leave any of these values while TruePBR is off.
 	bool IsClassTag(float a_unorm)
 	{
 		const float tag = a_unorm * 255.0;
-		return tag > ClassTag - 0.25 && tag < BlendedClassTag + 0.25;
+		return FO4SharedData::EnabledTruePBR != 0 && tag > ClassTag - 0.25 && tag < BlendedClassTag + 0.25;
+	}
+
+	bool HoldsTag(float a_unorm, uint a_tag)
+	{
+		return FO4SharedData::EnabledTruePBR != 0 && abs(a_unorm * 255.0 - a_tag) < 0.25;
 	}
 
 	bool IsBlendedClassTag(float a_unorm)
 	{
-		return abs(a_unorm * 255.0 - BlendedClassTag) < 0.25;
+		return HoldsTag(a_unorm, BlendedClassTag);
 	}
 
 	bool IsGrassClassTag(float a_unorm)
 	{
-		return abs(a_unorm * 255.0 - GrassClassTag) < 0.25;
+		return HoldsTag(a_unorm, GrassClassTag);
 	}
 
 	bool IsThinClassTag(float a_unorm)
 	{
-		return abs(a_unorm * 255.0 - ThinClassTag) < 0.25 || IsGrassClassTag(a_unorm);
+		return HoldsTag(a_unorm, ThinClassTag) || IsGrassClassTag(a_unorm);
 	}
 
 	// TruePBR.cpp:1747-1774: grass is thin and takes subsurface and fuzz only.

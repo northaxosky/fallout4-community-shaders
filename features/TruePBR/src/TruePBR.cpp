@@ -21,6 +21,7 @@
 #include "Render/RenderHooks.h"
 #include "Render/RenderTargetFormats.h"
 #include "Render/ShaderInjection.h"
+#include "Render/SharedData.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
@@ -118,6 +119,7 @@ namespace cs::features
 		render::annotation::ScopedEvent timing("TruePBR/EmissiveClamp");
 		constexpr float kBlendFactor[4]{};
 		context->OMSetBlendState(_clampBlend.get(), kBlendFactor, 0xFFFFFFFFu);
+		render::BindSharedData(context, engine::ShaderStage::kPixel);
 		context->PSSetShaderResources(0, 1, &material);
 		pass.Draw(_clampShader.get());
 		_clampFrames.fetch_add(1, std::memory_order_relaxed);
@@ -176,7 +178,7 @@ namespace cs::features
 	bool TruePBR::RegisterMaterialTargets()
 	{
 		const auto active = [this] { return HasMaterials(); };
-		return engine::RegisterPrepassRecordTarget(*this, active) && engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kMaterialAO, active);
+		return engine::RegisterPrepassRecordTarget(*this, active, true) && engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kMaterialAO, active);
 	}
 
 	bool TruePBR::RegisterForwardDefines()

@@ -90,12 +90,16 @@ namespace cs::engine
 		constexpr std::uint32_t kHairPolicy = 1u << 8;
 		// Policy bit beside the phase: MRT3 alpha takes the claimed class.
 		constexpr std::uint32_t kClassPolicy = 1u << 9;
+		// Policy bit beside the phase: a hair blend clears the class.
+		constexpr std::uint32_t kClearClassPolicy = 1u << 10;
 		constexpr std::uint32_t kPhasePolicyMask = kHairPolicy - 1;
 
 		struct Claim
 		{
 			Feature* owner = nullptr;
 			std::function<bool()> active;
+			// Its pixels carry extra MRT3 classes, which no blend may fake.
+			bool tagsClass = false;
 		};
 
 		// One channel's claims; any live one keeps it active for the frame.
@@ -103,13 +107,19 @@ namespace cs::engine
 		{
 			std::vector<Claim> list;
 			bool activeThisFrame = false;
+			bool tagsThisFrame = false;
 
 			// Each claim runs alone so one failing owner spares the others.
 			bool Evaluate(const char* a_name)
 			{
-				activeThisFrame = false;
-				for (auto& claim : list)
-					cs::render::RunRenderCallback(claim.owner, a_name, [&] { activeThisFrame |= claim.active(); });
+				activeThisFrame = tagsThisFrame = false;
+				for (auto& claim : list) {
+					cs::render::RunRenderCallback(claim.owner, a_name, [&] {
+						const bool active = claim.active();
+						activeThisFrame |= active;
+						tagsThisFrame |= active && claim.tagsClass;
+					});
+				}
 				return activeThisFrame;
 			}
 		};
@@ -185,6 +195,11 @@ namespace cs::engine
 				context->ClearRenderTargetView(entry.texture->rtv.get(), entry.target.clear.data());
 				entry.ready = true;
 			}
+		}
+
+		bool ClassTagsReady() noexcept
+		{
+			return g_recordClaims.tagsThisFrame && g_entries[*g_recordTarget].ready;
 		}
 
 		std::uint32_t ReadyRenderTargetCount() noexcept
@@ -267,7 +282,7 @@ namespace cs::engine
 			return desc.IndependentBlendEnable && desc.RenderTarget[kMaterialHolderSlot].SrcBlendAlpha == D3D11_BLEND_BLEND_FACTOR;
 		}
 
-		std::optional<D3D11_BLEND_DESC> DeriveBlend(D3D11_BLEND_DESC a_desc, PrepassExtraWritePhase a_phase, bool a_hair, bool a_class)
+		std::optional<D3D11_BLEND_DESC> DeriveBlend(D3D11_BLEND_DESC a_desc, PrepassExtraWritePhase a_phase, bool a_hair, bool a_class, bool a_clearClass)
 		{
 			const auto expand = [&a_desc] {
 				if (a_desc.IndependentBlendEnable)
@@ -331,6 +346,14 @@ namespace cs::engine
 					classTarget.BlendOpAlpha = D3D11_BLEND_OP_ADD;
 					classTarget.RenderTargetWriteMask |= D3D11_COLOR_WRITE_ENABLE_ALPHA;
 					changed = true;
+				} else if (a_clearClass && holder.BlendEnable && (holder.RenderTargetWriteMask & kAlphaMask)) {
+					// Stock lerps the class through every tag; no reader tests 0.
+					expand();
+					auto& classTarget = a_desc.RenderTarget[kMaterialHolderSlot];
+					classTarget.SrcBlendAlpha = D3D11_BLEND_ZERO;
+					classTarget.DestBlendAlpha = D3D11_BLEND_ZERO;
+					classTarget.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+					changed = true;
 				}
 				return changed ? std::optional{ a_desc } : std::nullopt;
 			}
@@ -372,9 +395,10 @@ namespace cs::engine
 			// Only a variant with the PBR branch writes the stochastic coverage.
 			const bool classPhase = phase == PrepassExtraWritePhase::kNative || phase == PrepassExtraWritePhase::kDecal;
 			const bool claimed = g_blendedClass != 0 && classPhase && ActiveShaderInjectionVariantBinds(a_target, render::kTruePBRRecordTableSlot);
-			const auto policy = static_cast<std::uint32_t>(phase) | (a_hair ? kHairPolicy : 0) | (claimed ? kClassPolicy : 0);
-			auto* const target = g_blend.Resolve(bound.get(), policy, [phase, a_hair, claimed](const D3D11_BLEND_DESC& a_desc) {
-				return DeriveBlend(a_desc, phase, a_hair, claimed);
+			const bool clearClass = a_hair && ClassTagsReady();
+			const auto policy = static_cast<std::uint32_t>(phase) | (a_hair ? kHairPolicy : 0) | (claimed ? kClassPolicy : 0) | (clearClass ? kClearClassPolicy : 0);
+			auto* const target = g_blend.Resolve(bound.get(), policy, [phase, a_hair, claimed, clearClass](const D3D11_BLEND_DESC& a_desc) {
+				return DeriveBlend(a_desc, phase, a_hair, claimed, clearClass);
 			});
 			if (target == bound.get())
 				return;
@@ -390,11 +414,10 @@ namespace cs::engine
 			g_derivedBinds.fetch_add(1, std::memory_order_relaxed);
 		}
 
-		// The define is compile-time, so a disabled feature still needs the mask.
-		bool HairKeepsAlpha() noexcept
+		bool IsHairBlend() noexcept
 		{
 			constexpr auto kTarget = ShaderInjectionTarget::kDeferredPrepass;
-			return g_hairKeptAlpha && g_phase == PrepassExtraWritePhase::kNative &&
+			return g_phase == PrepassExtraWritePhase::kNative &&
 			       ActiveShaderInjectionVariantHasDefine(kTarget, "BLEND") &&
 			       ActiveShaderInjectionVariantHasDefine(kTarget, "HAIR");
 		}
@@ -404,7 +427,8 @@ namespace cs::engine
 		{
 			// Local map draws bind targets of another size.
 			const bool targets = PrepassTargetsOpen() && ReadyRenderTargetCount() != 0;
-			const bool hair = HairKeepsAlpha();
+			// The define is compile-time, so a disabled feature still needs the mask.
+			const bool hair = (g_hairKeptAlpha || ClassTagsReady()) && IsHairBlend();
 			if (!targets && !hair)
 				return;
 			if (targets)
@@ -506,7 +530,7 @@ namespace cs::engine
 		}
 
 		// The first claim adds the target.
-		bool AddClaim(Claims& a_claims, Feature& a_owner, std::function<bool()> a_active, std::optional<PrepassExtraTargetId>& a_id, PrepassExtraTarget a_target)
+		bool AddClaim(Claims& a_claims, Feature& a_owner, std::function<bool()> a_active, std::optional<PrepassExtraTargetId>& a_id, PrepassExtraTarget a_target, bool a_tagsClass = false)
 		{
 			if (!a_active || !EnsureHooked())
 				return false;
@@ -514,7 +538,7 @@ namespace cs::engine
 				a_id = g_entries.size();
 				g_entries.push_back({ .target = std::move(a_target) });
 			}
-			a_claims.list.push_back({ &a_owner, std::move(a_active) });
+			a_claims.list.push_back({ &a_owner, std::move(a_active), a_tagsClass });
 			return true;
 		}
 
@@ -557,7 +581,7 @@ namespace cs::engine
 				.materialMask = kBlueMask | kAlphaMask });
 	}
 
-	bool RegisterPrepassRecordTarget(Feature& a_owner, std::function<bool()> a_active)
+	bool RegisterPrepassRecordTarget(Feature& a_owner, std::function<bool()> a_active, bool a_tagsClass)
 	{
 		return AddClaim(g_recordClaims, a_owner, std::move(a_active), g_recordTarget,
 			{ .name = "PrepassExtraTargets/Record",
@@ -568,7 +592,8 @@ namespace cs::engine
 				.active = &EvaluateRecordClaims,
 				// Terrain fades neutral F0 like color, and owns alpha where it wins.
 				.terrain = { PrepassExtraWrite{ .blend = true, .mask = kColorMask }, PrepassExtraWrite{ .mask = kAlphaMask }, PrepassExtraWrite{ .mask = kColorMask | kAlphaMask } },
-				.materialMask = kColorMask | kAlphaMask });
+				.materialMask = kColorMask | kAlphaMask },
+			a_tagsClass);
 	}
 
 	bool RegisterPrepassVertexAO()
@@ -619,7 +644,7 @@ namespace cs::engine
 			.Field("cache_entries", census.size());
 		std::size_t index = 0;
 		for (const auto& entry : census) {
-			a_sink.Field(std::format("state_{}", index++), std::format("phase={} hair={} class={} derived={} uses={} {}", kPhaseNames[entry.policy & kPhasePolicyMask], (entry.policy & kHairPolicy) != 0, (entry.policy & kClassPolicy) != 0, entry.derived, entry.uses, entry.description));
+			a_sink.Field(std::format("state_{}", index++), std::format("phase={} hair={} class={} clear_class={} derived={} uses={} {}", kPhaseNames[entry.policy & kPhasePolicyMask], (entry.policy & kHairPolicy) != 0, (entry.policy & kClassPolicy) != 0, (entry.policy & kClearClassPolicy) != 0, entry.derived, entry.uses, entry.description));
 		}
 	}
 }
