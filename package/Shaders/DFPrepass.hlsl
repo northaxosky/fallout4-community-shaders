@@ -1143,7 +1143,7 @@ struct PS_OUTPUT
 				{
 					[branch] if ((Permutation::ExtraFeatureDescriptor & (Permutation::ExtraFeatureFlags::THLand0HasDisplacement << heightLayer)) != 0)
 					{
-						layerHeightScale = pbrLandRows[heightLayer].displacementScale;
+						layerHeightScale = pbrLandRows[heightLayer].displacementScale * FO4DepthScale;
 						mipLevels[heightLayer] = TruePBRParallax::MipLevel(uv, g_tLandDisplacement[heightLayer]);
 						// The trace sizes its texels by layer 0, so mip and size match.
 						if (heightLayer == 0) {

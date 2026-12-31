@@ -10,7 +10,7 @@
 | Forced | Six landscape layers | Four normalized weights, layers 5-6 at zero | FO4 landscape has four layers |
 | Forced | Terrain Helper displacement layers | Descriptor is 0; terrain parallax follows `EnableTerrain` alone | FO4 has no Terrain Helper |
 | Forced | "Enable Legacy Terrain", off by default | "Enable Terrain Parallax", on by default | FO4 has no Terrain Helper, and layers without height stay flat, so mixed landscapes are safe |
-| Divergence | Relief depth of 0.1 UV (`maxHeight`) | Every admitted height map gets `HeightScale` 0.5; non-PBR objects take the same factor | FO4 landscape spans twice Skyrim's world units per UV |
+| Divergence | Relief depth of 0.1 UV (`maxHeight`) | Every admitted height map gets `HeightScale` 0.5, and PBR land halves its `displacementScale`; non-PBR objects take the same factor | FO4 landscape spans twice Skyrim's world units per UV |
 | Divergence | `PARALLAX` marches skinned model-space meshes | Only PBR materials march there; others stay flat | The skinned frame does not follow the UV axes, and non-PBR parallax is inferred from `_s` alpha, not authored |
 | Divergence | Parallax soft shadows evaluated in forward lighting (`EnableShadows`) | Prepass writes the sun multiplier to the R channel of the shared auxiliary target at `SV_Target6`; DFLight multiplies the sun shadow by it at t66; the terrain sun-angle gate uses the geometric normal | FO4 lights from the G-buffer |
 | N/A | Point-light parallax soft shadows | Not applied | Each light needs its own tangent-space march, which G-buffer lighting cannot repeat |
