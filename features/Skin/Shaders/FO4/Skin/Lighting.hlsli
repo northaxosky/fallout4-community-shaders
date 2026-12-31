@@ -3,6 +3,7 @@
 
 #include "FO4/FO4ShaderData.hlsli"
 #include "FO4/GBufferViews.hlsli"
+#include "FO4/SkinMaterial.hlsli"
 #include "Skin/SkinShading.hlsli"
 
 namespace FO4Skin
@@ -15,25 +16,45 @@ namespace FO4Skin
 		bool active;
 		float3 normal;
 		Skin::Lobes lobes;
+		float ao;  // of indirect light alone
+		float diffuseAO;
 	};
 
-	// Lighting.hlsl:2633-2653,3101-3105. a_material is MRT3: x gloss, w class.
-	Surface Decode(float4 a_material, float3 a_normal, float3 a_viewDirection)
+	// Lighting.hlsl:2633-2653,3101-3105. MRT3: x gloss, y specular, w class.
+	Surface Decode(float2 a_pixelPosition, float4 a_material, float3 a_normal, float3 a_viewDirection)
 	{
 		Surface surface = (Surface)0;
 		surface.active = FO4GBufferViews::UsesSkinModel(a_material.w);
 		[branch] if (surface.active)
 		{
-			const SharedData::SkinData skin = SharedData::skinData;
+			const int3 texel = int3(int2(a_pixelPosition), 0);
+			// x fuzz mask, z set for a controls map, w record id.
+			float4 masks = FO4GBufferViews::F0.Load(texel);
+			const uint record = PrepassRecordId::Unpack(masks.w);
+			const SharedData::SkinData skin = Settings(record);
+			surface.ao = 1.0;
+			surface.diffuseAO = 1.0;
+			[branch] if (PrepassRecordId::IsSkin(record))
+			{
+				surface.ao = FO4GBufferViews::Aux.Load(texel).z;
+				surface.diffuseAO = saturate(Skin::DiffuseAO(FO4GBufferViews::Albedo.Load(texel).xyz, surface.ao));
+			}
+			else masks = float4(1.0, 0.0, 0.0, 0.0);
+			const bool controls = masks.z > 0.5;
 			const float normalDotView = dot(a_normal, a_viewDirection);
 			surface.normal = a_normal;
 			surface.lobes.Roughness = Skin::TextureRoughness(skin.skinParams.x, skin.skinParams.z, a_material.x - MeanGloss);
 			surface.lobes.RoughnessSecondary = skin.skinParams.y;
+			[flatten] if (controls)
+			{
+				surface.lobes.Roughness = (1.0 - a_material.x) * skin.physicalParams.x;
+				surface.lobes.RoughnessSecondary = (1.0 - a_material.x) * skin.physicalParams.y;
+			}
 			surface.lobes.SecondarySpecIntensity = skin.skinParams2.x;
 			Skin::AddEdgeRoughness(surface.lobes, saturate(normalDotView), skin.fuzzParams.w);
-			surface.lobes.F0 = Skin::SpecularF0(false, 0.0, 0.0, skin.skinParams2.z);
+			surface.lobes.F0 = Skin::SpecularF0(controls, a_material.y, skin.physicalParams.z, skin.skinParams2.z);
 			surface.lobes.SpecularEnergyCompensation = Skin::SpecularEnergyCompensation(surface.lobes, saturate(abs(normalDotView) + EPSILON_DOT_CLAMP));
-			surface.lobes.FuzzWeight = skin.fuzzParams.x;
+			surface.lobes.FuzzWeight = skin.fuzzParams.x * masks.x;
 			surface.lobes.FuzzRoughness = skin.fuzzParams.y;
 			surface.lobes.FuzzColor = skin.fuzzParams.zzz;
 		}
@@ -49,10 +70,14 @@ namespace FO4Skin
 		a_specular = a_hasSpecular ? a_specular : 0.0;
 	}
 
-	// FO4: the composite applies the base color; skin has no AO here.
+	// FO4: the composite applies the base color, so diffuse takes its AO after.
 	void Indirect(Surface a_surface, float3 a_viewDirection, out float3 a_diffuse, out float3 a_specular)
 	{
-		Skin::IndirectLight(a_surface.lobes, 1.0, 1.0, saturate(dot(a_surface.normal, a_viewDirection)), 1.0, a_diffuse, a_specular);
+		const float normalDotView = saturate(dot(a_surface.normal, a_viewDirection));
+		float3 unused;
+		Skin::IndirectLight(a_surface.lobes, 1.0, 1.0, normalDotView, 1.0, a_diffuse, unused);
+		Skin::IndirectLight(a_surface.lobes, 1.0, a_surface.ao, normalDotView, 1.0, unused, a_specular);
+		a_diffuse *= a_surface.diffuseAO;
 	}
 
 	float3 AmbientThroughput(Surface a_surface, float3 a_viewDirection)

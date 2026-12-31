@@ -1,0 +1,127 @@
+#include "SkinLibrary.h"
+
+#include "Log.h"
+#include "Materials/MaterialFile.h"
+#include "Render/Engine.h"
+#include "Render/PrepassLane.h"
+
+#include "RE/B/BSShaderManager.h"
+
+#include <utility>
+
+namespace cs::features::skin
+{
+	namespace
+	{
+		auto* L = cs::log::Get("cs.feature.skin");
+
+		constexpr std::size_t kMaxFileSize = 1024 * 1024;
+
+		std::string DataPath(const std::string& a_name)
+		{
+			return "Data\\" + a_name;
+		}
+
+		// A two-channel map has no roughness set or wetness mask to give.
+		bool HasFourChannels(const RE::NiTexture& a_texture)
+		{
+			auto* view = a_texture.rendererTexture ? reinterpret_cast<ID3D11ShaderResourceView*>(a_texture.rendererTexture->srView) : nullptr;
+			if (!view)
+				return true;
+			D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+			view->GetDesc(&desc);
+			return desc.Format != DXGI_FORMAT_BC5_UNORM && desc.Format != DXGI_FORMAT_BC5_SNORM;
+		}
+
+		RE::NiPointer<RE::NiTexture> LoadTexture(const std::string& a_name, const Material& a_material, std::size_t a_index)
+		{
+			const auto& path = a_material.textures[a_index];
+			if (path.empty())
+				return nullptr;
+			RE::NiPointer<RE::NiTexture> texture;
+			RE::BSShaderManager::GetTexture(path.c_str(), true, texture, false, false, false);
+			if (!texture || engine::IsEngineDefaultTexture(texture.get())) {
+				L->warn("Skin material '{}': the {} texture '{}' did not load; it renders without it.", a_name, kTextureNames[a_index], path);
+				return nullptr;
+			}
+			const bool needsAlpha = a_index == static_cast<std::size_t>(MaterialTexture::kControls) || a_index == static_cast<std::size_t>(MaterialTexture::kWet);
+			if (needsAlpha && !HasFourChannels(*texture)) {
+				L->warn("Skin material '{}': the {} texture '{}' is BC5, which only the detail texture may use; it renders without it.", a_name, kTextureNames[a_index], path);
+				return nullptr;
+			}
+			return texture;
+		}
+	}
+
+	SkinLibrary::SkinLibrary(std::function<render::SkinData(const Settings&)> a_pack, const Settings& a_common) :
+		_registry(PrepassRecordId::SkinFirst, PrepassRecordId::SkinLast),
+		_rows(_registry, PrepassRecordId::SkinFirst, [pack = std::move(a_pack), &a_common](RecordId, const Material* a_material) {
+			return pack(a_material ? a_material->Over(a_common) : a_common);
+		})
+	{}
+
+	SurfaceMaterial SkinLibrary::Find(std::string_view a_texture)
+	{
+		auto name = MaterialFileName(a_texture);
+		if (!name)
+			return {};
+		const auto [entry, added] = _files.try_emplace(std::move(*name));
+		if (added)
+			entry->second = Load(entry->first);
+		return entry->second;
+	}
+
+	SurfaceMaterial SkinLibrary::Load(const std::string& a_name)
+	{
+		const auto text = materials::ReadMaterialFile(DataPath(a_name));
+		if (!text)
+			return {};
+		auto material = !*text                         ? std::unexpected(text->error()) :
+		                (*text)->size() > kMaxFileSize ? std::unexpected(std::string("the file is larger than 1 MiB")) :
+		                                                 ParseMaterial(**text);
+		if (!material) {
+			++_rejected;
+			L->warn("Skin material '{}' is not applied: {}", a_name, material.error());
+			return {};
+		}
+		// An empty file overrides nothing, so the diffuse file may still apply.
+		if (material->Empty())
+			return {};
+		SurfaceMaterial result;
+		for (std::size_t i = 0; i < kTextureCount; ++i)
+			result.textures[i] = LoadTexture(a_name, *material, i);
+		const auto published = _registry.Publish(a_name, *material);
+		if (!published.record) {
+			L->warn("Skin material '{}' is not applied: the material record table is full", a_name);
+			return {};
+		}
+		result.id = published.record->id;
+		if (published.outcome == materials::IngestOutcome::kChangedOnDisk) {
+			_registry.Replace(result.id, std::move(*material));
+			_rows.MarkRow(result.id);
+		}
+		L->debug("Skin material '{}' is record {}.", a_name, result.id);
+		return result;
+	}
+
+	void SkinLibrary::Reload()
+	{
+		_files.clear();
+		_rows.DropEdits();
+	}
+
+	std::expected<void, std::string> SkinLibrary::Save(const MaterialRecord& a_record, const Material& a_material)
+	{
+		const auto path = DataPath(a_record.name);
+		const auto previous = materials::ReadMaterialFile(path);
+		if (previous && !*previous)
+			return std::unexpected(previous->error());
+		const auto text = EncodeMaterial(previous ? std::string_view(**previous) : std::string_view(), a_material);
+		if (!text)
+			return std::unexpected(text.error());
+		if (const auto written = materials::WriteMaterialFile(path, *text); !written)
+			return written;
+		_registry.Replace(a_record.id, a_material);
+		return {};
+	}
+}

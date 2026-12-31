@@ -344,8 +344,10 @@ target("FeatureConfigTests", function()
     set_group("unit")
     add_files(
         "tests/FeatureConfigTests.cpp",
+        "tests/SkinMaterialTests.cpp",
         "tests/TruePbrTests.cpp",
         "features/LightLimitFix/src/Authoring/LightAuthoring.cpp",
+        "features/Skin/src/SkinMaterial.cpp",
         "features/TruePBR/src/Format/PbrJson.cpp",
         "features/TruePBR/src/Format/PbrValidation.cpp",
         "features/TruePBR/src/MaterialRegistry.cpp",
@@ -359,6 +361,8 @@ target("FeatureConfigTests", function()
     add_headerfiles(
         "src/Settings/FeatureConfig.h",
         "src/Settings/FeatureKeys.h",
+        "features/Skin/src/SkinMaterial.h",
+        "features/Skin/src/SkinSettings.h",
         "features/TruePBR/src/Format/PbrDecoded.h",
         "features/TruePBR/src/Format/PbrJson.h",
         "features/TruePBR/src/Format/PbrMaterial.h",

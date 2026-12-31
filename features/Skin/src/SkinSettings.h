@@ -13,6 +13,12 @@ namespace cs::features::skin
 		float Reflectance = 0.0278f;
 		float ExtraEdgeRoughness = 0.25f;
 		float BaseColorMultiplier = 1.0f;
+		float PhysicalMainRoughnessMultiplier = 1.3f;
+		float PhysicalSecondRoughnessMultiplier = 0.75f;
+		float PhysicalSpecularStrength = 1.0f;
+		bool TransmissionEnabled = true;
+		float Transmission = 0.1f;
+		float TransmissionDepth = 0.2f;
 		float SSSAmount = 1.0f;
 		float WetResponse = 1.0f;
 		float Fuzz = 1.0f;
@@ -39,6 +45,12 @@ namespace cs::features::skin
 			settings::Field{ "Reflectance", "Reflectance (F0)", &Settings::Reflectance, settings::Range{ 0.0f, 0.1f } },
 			settings::Field{ "ExtraEdgeRoughness", "Extra Edge Roughness", &Settings::ExtraEdgeRoughness, settings::Range{ 0.0f, 1.0f } }.Help("Softens the shine toward the edges of the face and body."),
 			settings::Field{ "BaseColorMultiplier", "Base Color Multiplier", &Settings::BaseColorMultiplier, settings::Range{ 0.0f, 2.0f } },
+			settings::Field{ "PhysicalMainRoughnessMultiplier", "Physical Main Roughness Multiplier", &Settings::PhysicalMainRoughnessMultiplier, settings::Range{ 0.0f, 2.0f } }.Help("Changes the wide shine of skin with a controls texture."),
+			settings::Field{ "PhysicalSecondRoughnessMultiplier", "Physical Second Roughness Multiplier", &Settings::PhysicalSecondRoughnessMultiplier, settings::Range{ 0.0f, 2.0f } }.Help("Changes the oily shine of skin with a controls texture."),
+			settings::Field{ "PhysicalSpecularStrength", "Physical Specular Multiplier", &Settings::PhysicalSpecularStrength, settings::Range{ 0.0f, 2.0f } }.Help("Changes how much skin with a controls texture reflects."),
+			settings::Field{ "TransmissionEnabled", "Enable Transmission", &Settings::TransmissionEnabled }.Help("Lets light through thin skin, such as ears. Needs a material file with a thickness texture."),
+			settings::Field{ "Transmission", "Transmission Strength", &Settings::Transmission, settings::Range{ 0.0f, 1.0f } },
+			settings::Field{ "TransmissionDepth", "Transmission Attenuation Scale", &Settings::TransmissionDepth, settings::Range{ 0.0f, 1.0f } }.Help("How deep light passes through skin."),
 			settings::Field{ "SSSAmount", "Post-process SSS Strength", &Settings::SSSAmount, settings::Range{ 0.0f, 1.0f } }.Help("How much Subsurface Scattering softens skin."),
 			settings::Field{ "WetResponse", "Wetness Response", &Settings::WetResponse, settings::Range{ 0.0f, 1.0f } }.Help("How wet skin looks from Wetness Effects."),
 			settings::Field{ "Fuzz", "Fuzz Strength", &Settings::Fuzz, settings::Range{ 0.0f, 2.0f } }.Help("Soft light at the edges, like fine hair on skin."),

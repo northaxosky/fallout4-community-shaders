@@ -34,7 +34,7 @@ namespace FO4Lit
 			float3 throughput = 1.0;
 			float3 weight = 0.0;
 #	ifdef CS_SKIN
-			const FO4Skin::Surface skin = FO4Skin::Decode(FO4GBufferViews::Material.Load(texel), normalView, viewDirection);
+			const FO4Skin::Surface skin = FO4Skin::Decode(a_pixelPosition, FO4GBufferViews::Material.Load(texel), normalView, viewDirection);
 			[branch] if (skin.active)
 			{
 				FO4Skin::Indirect(skin, viewDirection, throughput, weight);

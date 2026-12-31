@@ -3,7 +3,7 @@
 
 #include "FO4/FO4ShaderData.hlsli"
 #include "FO4/PrepassLane.h"
-#include "FO4/SkinSwitch.hlsli"
+#include "FO4/SkinMaterial.hlsli"
 #include "Skin/SkinShading.hlsli"
 
 namespace FO4Skin
@@ -13,23 +13,85 @@ namespace FO4Skin
 	// x sweat, y water, z actor height, w submerged height; slot 0 is dry.
 	StructuredBuffer<float4> ActorWetness : register(t75);
 
+	// The draw's settings; the common ones without a record.
+	static SharedData::SkinData Material = SharedData::skinData;
+	// Tangent normal and wet response mask of the wet map.
+	static float4 WetMap = float4(0.0, 0.0, 1.0, 1.0);
+
+#if defined(FO4_SKIN)
+	// The record textures and their bits in PrepassFeatureLane.w.
+	Texture2D<float4> TexControls : register(t4);
+	Texture2D<float4> TexWet : register(t5);
+	Texture2D<float4> TexDetail : register(t6);
+
+	static const uint ControlsBit = 1;
+	static const uint WetBit = 2;
+	static const uint DetailBit = 4;
+
+	static uint Record = 0;
+	static uint Textures = 0;
+	// Roughness, fuzz mask, ambient occlusion, specular.
+	static float4 Controls = 1.0;
+
+	// a_lane is PrepassFeatureLane; the maps share the diffuse map's UV.
+	void LoadMaterial(uint4 a_lane, float2 a_uv, SamplerState a_sampler)
+	{
+		[branch] if (Enabled() && PrepassRecordId::IsSkin(a_lane.y))
+		{
+			Record = a_lane.y;
+			Textures = a_lane.w;
+			Material = Settings(Record);
+			[branch] if ((Textures & ControlsBit) != 0)
+				Controls = SAMPLE_MATERIAL(TexControls, a_sampler, a_uv);
+			[branch] if ((Textures & WetBit) != 0)
+			{
+				WetMap = SAMPLE_MATERIAL(TexWet, a_sampler, a_uv);
+				WetMap.xyz = WetMap.xyz * 2.0 - 1.0;
+			}
+		}
+	}
+
+	// Writes what the light passes cannot read from the row; b marks a controls map.
+	void StoreMaterial(inout float4 a_material, inout float4 a_aux, inout float4 a_record)
+	{
+		[branch] if (Record != 0)
+		{
+			const bool controls = (Textures & ControlsBit) != 0;
+			a_record = float4(Controls.y, 0.0, controls ? 1.0 : 0.0, PrepassRecordId::Pack(Record));
+			a_aux.z = Controls.z;
+			// The map replaces the vanilla gloss and specular.
+			a_material.xy = controls ? float2(1.0 - Controls.x, Controls.w) : a_material.xy;
+		}
+	}
+#endif
+
 	bool HasDetail()
 	{
-		return Enabled() && SharedData::skinData.skinDetailParams.w > 0.0;
+		return Enabled() && Material.skinDetailParams.w > 0.0;
 	}
 
 	float3 BaseColor(float3 a_color)
 	{
-		return Enabled() ? a_color * SharedData::skinData.skinParams2.w : a_color;
+		return Enabled() ? a_color * Material.skinParams2.w : a_color;
 	}
 
-	// Lighting.hlsl:2214-2222. The shipped BC5 map has no z, and alpha 1.
+	// xy, and the region mask in z: the file's detail map or the shipped one.
+	float3 SampleDetail(float2 a_uv, float2 a_tiledUv, SamplerState a_maskSampler)
+	{
+#if defined(FO4_SKIN)
+		[branch] if ((Textures & DetailBit) != 0) return float3(SAMPLE_MATERIAL(TexDetail, DetailSampler, a_tiledUv).xy, SAMPLE_MATERIAL(TexDetail, a_maskSampler, a_uv).w);
+#endif
+		return float3(SAMPLE_MATERIAL(TexSkinDetailNormal, DetailSampler, a_tiledUv).xy, SAMPLE_MATERIAL(TexSkinDetailNormal, a_maskSampler, a_uv).w);
+	}
+
+	// Lighting.hlsl:2214-2222. A BC5 map has no z, and alpha 1.
 	float3 DetailNormal(float2 a_uv, bool a_face, SamplerState a_maskSampler)
 	{
-		const float4 params = SharedData::skinData.skinDetailParams;
+		const float4 params = Material.skinDetailParams;
 		const float tiling = a_face ? params.x / params.y : params.x;
-		const float2 detail = SAMPLE_MATERIAL(TexSkinDetailNormal, DetailSampler, a_uv * tiling).xy * 2.0 - 1.0;
-		const float weight = params.z * SAMPLE_MATERIAL(TexSkinDetailNormal, a_maskSampler, a_uv).w;
+		const float3 map = SampleDetail(a_uv, a_uv * tiling, a_maskSampler);
+		const float2 detail = map.xy * 2.0 - 1.0;
+		const float weight = params.z * map.z;
 		return normalize(float3(detail * weight, max(sqrt(saturate(1.0 - dot(detail, detail))), 1e-4)));
 	}
 
@@ -72,24 +134,30 @@ namespace FO4Skin
 		return min(a_hair ? SharedData::skinData.skinParams2.y + wetness : wetness, 1.0);
 	}
 
-	// Lighting.hlsl:2195-2201; without a wetness map its mask is 1.
+	// Without a wetness map its mask is 1.
+	float WetResponse()
+	{
+		return saturate(Material.physicalParams.w * WetMap.w);
+	}
+
+	// Lighting.hlsl:2195-2201.
 	float Droplets(float2 a_uv, bool a_face, float2 a_actorWetness)
 	{
-		const SharedData::SkinData skin = SharedData::skinData;
+		const SharedData::SkinData skin = Material;
 		const float strength = clamp(a_actorWetness.x + a_actorWetness.y + skin.skinParams2.y, 0.0, 2.0);
 		float droplets = 0.0;
 		[branch] if (strength > 0.001)
 			droplets = Skin::PerlinNoise(a_face ? a_uv : a_uv * skin.skinDetailParams.y, skin.wetParams.x, skin.wetParams.y, skin.wetParams.z, strength);
-		return droplets * skin.physicalParams.w;
+		return droplets * WetResponse();
 	}
 
 	// Lighting.hlsl:2202,2227-2236, in tangent space. Back faces store a negative z.
 	float3 DropletNormal(float3 a_baseNormal, float3 a_detailedNormal, float a_droplets, float2 a_uv)
 	{
-		const SharedData::SkinData skin = SharedData::skinData;
+		const SharedData::SkinData skin = Material;
 		const float3 side = float3(1.0, 1.0, a_baseNormal.z < 0.0 ? -1.0 : 1.0);
 		const float3 height = CalculateNormalFromHeight(a_droplets, skin.wetParams.w * 0.0005, a_uv);
-		const float3 wetNormal = lerp(height, a_baseNormal * side, saturate(skin.skinParams2.y - 1.0));
+		const float3 wetNormal = lerp(ReorientNormal(WetMap.xyz, height), a_baseNormal * side, saturate(skin.skinParams2.y - 1.0));
 		return normalize(ReorientNormal(a_detailedNormal * side, wetNormal)) * side;
 	}
 }

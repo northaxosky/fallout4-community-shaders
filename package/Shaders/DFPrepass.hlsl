@@ -1554,6 +1554,7 @@ struct PS_OUTPUT
 			albedoSample.xyz, skinResult, TintColor.w);
 #	endif
 #	if defined(FO4_SKIN)
+		FO4Skin::LoadMaterial(PrepassFeatureLane, uv, g_sNormalMap);
 		albedoSample.xyz = FO4Skin::BaseColor(albedoSample.xyz);
 #	endif
 #	if EYE && COMBINED
@@ -1848,7 +1849,7 @@ struct PS_OUTPUT
 		FO4Wetness::Surface wet = FO4Wetness::Resolve(wetInputs);
 #		if defined(FO4_SKIN)
 		[branch] if (FO4Skin::Enabled())
-			FO4Wetness::StoreFilm(wet, wetInputs.shadingNormal, SharedData::skinData.physicalParams.w, droplets);
+			FO4Wetness::StoreFilm(wet, wetInputs.shadingNormal, FO4Skin::WetResponse(), droplets);
 #		endif
 #	else
 	FO4Wetness::Surface wet = FO4Wetness::Native(WorldWetnessAndRainTransition.x);
@@ -2339,6 +2340,9 @@ struct PS_OUTPUT
 #	endif
 #	if defined(FO4_PREPASS_RECORD)
 		output.f0 = float4(0.04, 0.04, 0.04, auxCoverage);
+#	endif
+#	if defined(FO4_SKIN)
+		FO4Skin::StoreMaterial(output.auxA, output.aux, output.f0);
 #	endif
 #	if defined(FO4_TRUE_PBR_BRANCH) || defined(FO4_TRUE_PBR_LANDSCAPE)
 		[branch] if (pbrPixel)

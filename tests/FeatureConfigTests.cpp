@@ -46,6 +46,7 @@
 #include <set>
 #include <sstream>
 
+void RunSkinMaterialTests();
 void RunTruePbrTests(const std::filesystem::path& a_directory);
 
 namespace
@@ -858,6 +859,7 @@ int main()
 		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
 		RunTruePbrTests(std::filesystem::path(FO4CS_TRUEPBR_TEST_DATA));
+		RunSkinMaterialTests();
 	} catch (const std::exception& error) {
 		std::cerr << "Unexpected exception: " << error.what() << '\n';
 		++cs::tests::failures;

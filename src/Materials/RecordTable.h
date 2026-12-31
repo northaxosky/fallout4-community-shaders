@@ -50,6 +50,7 @@ namespace cs::materials
 		}
 
 		void MarkRow(RecordId a_id) { _dirty.insert(a_id); }
+		void MarkAll() noexcept { _uploaded = 0; }
 
 		[[nodiscard]] ID3D11ShaderResourceView* SRV() const noexcept { return _buffer ? _buffer->SRV() : nullptr; }
 
@@ -67,6 +68,13 @@ namespace cs::materials
 		{
 			_edits.insert_or_assign(a_id, std::move(a_material));
 			MarkRow(a_id);
+		}
+
+		void DropEdits()
+		{
+			for (const auto& [id, material] : _edits)
+				MarkRow(id);
+			_edits.clear();
 		}
 
 	private:

@@ -128,6 +128,8 @@ namespace cs::engine
 		std::array<PrepassRecordLayer, kPrepassRecordLayers> layers{};
 		// MRT3 class a blended draw writes while the owner is enabled; 0 is none.
 		std::uint8_t blendedClass = 0;
+		// The record can change later, so the draw stays out of command buffers.
+		bool neverBake = false;
 
 		[[nodiscard]] const PrepassRecordLayer& Object() const noexcept { return layers[0]; }
 	};

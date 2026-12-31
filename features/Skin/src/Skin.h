@@ -5,7 +5,10 @@
 #include "FeatureCategories.h"
 #include "Render/SharedFeatureData.h"
 #include "ShaderDefines.h"
+#include "SkinEditor.h"
+#include "SkinLibrary.h"
 #include "SkinSettings.h"
+#include "SkinSurfaces.h"
 
 #include <string>
 
@@ -20,6 +23,7 @@ struct IDXGIAdapter;
 namespace cs::engine
 {
 	class PrepassDrawContext;
+	struct PrepassRecord;
 }
 
 namespace cs::features
@@ -39,7 +43,7 @@ namespace cs::features
 
 		void Load() override;
 		void OnDataLoaded() override;
-		void GameReset() override { _actorWetness.Reset(); }
+		void GameReset() override;
 		void Prepass() override;
 		void DrawSettings() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
@@ -54,11 +58,15 @@ namespace cs::features
 
 	private:
 		bool ValidateInjectionPrerequisites(std::string& a_error) override;
-		Skin() = default;
+		Skin();
 
 		static std::uint16_t ActorSlot(engine::PrepassDrawContext& a_draw) noexcept;
-		void UpdateActorWetness();
-		void BindPrepass(ID3D11DeviceContext* a_context) const;
+		static engine::PrepassRecord ClassifyRecord(engine::PrepassDrawContext& a_draw) noexcept;
+		// Without a material file, the shared targets hold nothing to shade.
+		[[nodiscard]] bool HasMaterials() const noexcept;
+		void UpdateCharacters();
+		void UploadMaterials(ID3D11DeviceContext* a_context);
+		void BindPrepass(ID3D11DeviceContext* a_context);
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
@@ -66,6 +74,11 @@ namespace cs::features
 		const Settings& _settings = _live.Get();
 
 		skin::ActorWetness _actorWetness;
+		skin::SkinLibrary _library;
+		skin::SkinSurfaces _surfaces;
+		skin::SkinEditor _editor;
+		// The common settings in the uploaded rows.
+		render::SkinData _uploadedCommon{};
 		winrt::com_ptr<ID3D11ShaderResourceView> _detailNormal;
 		winrt::com_ptr<ID3D11SamplerState> _detailSampler;
 	};

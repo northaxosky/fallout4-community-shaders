@@ -175,6 +175,7 @@ namespace cs::render
 	inline constexpr SlotBlock kTerrainShadowsHeightSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 60,
 		{ "ShadowHeightTexture" } };
 	inline constexpr SlotBlock kTruePBRRecordTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 68, { "Records" } };
+	inline constexpr SlotBlock kSkinMaterialsSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 88, { "Materials" } };
 	inline constexpr SlotBlock kTruePBRGlintNoiseSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 20, { "Glint2023NoiseMap" } };
 	inline constexpr SlotBlock kVanillaPbrEnvmapTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "EnvmapTableTexture" } };
 
@@ -192,7 +193,7 @@ namespace cs::render
 	inline constexpr std::array kSlotTable{
 		&kSubstrateBuffers, &kCanonicalDepthSlot, &kFullscreenDebugTextureSlot, &kForwardDrawSlot,
 		&kLinearClampSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
-		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kSkinDetailNormalSlot, &kSkinDetailSamplerSlot, &kSkinActorWetnessSlot,
+		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kSkinDetailNormalSlot, &kSkinDetailSamplerSlot, &kSkinActorWetnessSlot, &kSkinMaterialsSlot,
 		&kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
 		&kRaindropSlot, &kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,

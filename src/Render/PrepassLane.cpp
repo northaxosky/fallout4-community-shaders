@@ -128,6 +128,7 @@ namespace cs::engine
 			std::uint8_t blendedClass = 0;
 			// Whose record the draw holds; null for none.
 			const RecordOwner* recordOwner = nullptr;
+			bool neverBake = false;
 			RE::BSGraphics::TextureAddressMode addressMode = RE::BSGraphics::TextureAddressMode::kWrap_S_Wrap_T;
 			std::array<const RE::BSGraphics::Texture*, kObjectRecordTextureCount> textures{};
 			// The landscape lane and the RMAOS that replace each layer's _s.
@@ -220,6 +221,7 @@ namespace cs::engine
 				if (a_request.landscape && !entry.records.classifyLand)
 					continue;
 				auto record = entry.records.classify(a_draw);
+				a_request.neverBake |= record.neverBake;
 				if (std::ranges::any_of(record.layers, [](const auto& a_layer) { return a_layer.id != 0; })) {
 					a_request.recordOwner = &entry;
 					return record;
@@ -451,7 +453,7 @@ namespace cs::engine
 				if (!g_prepassLaneActive || !a_pass || IsLandscape(a_pass->passEnum))
 					return func(a_self, a_pass);
 				auto request = MakePrepassLaneRequest(a_self, a_pass, PrepassBakePath::kCommandBuffer);
-				if (HasRecord(request)) {
+				if (HasRecord(request) || request.neverBake) {
 					// The engine's own exclusion result: no buffer, the draw stays immediate.
 					g_laneKeptImmediate.fetch_add(1, std::memory_order_relaxed);
 					return nullptr;

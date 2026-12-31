@@ -1,8 +1,8 @@
 #include "MaterialEditor.h"
 
-#include "Host/HostClient.h"
 #include "Log.h"
 #include "MaterialFile.h"
+#include "Menu/MaterialRecords.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "RecordTable.h"
@@ -117,33 +117,12 @@ namespace cs::features::true_pbr
 		}
 	}
 
-	void MaterialEditor::DrawMaterialPick()
-	{
-		ui::DrawActionField({ "true-pbr-material", { .label = "Material" } }, [&](const char* a_label) {
-			const auto* selected = Records().Get(_selected);
-			if (!dmui::ui::BeginCombo(a_label, selected ? selected->name.c_str() : "Select a material")) {
-				_search.clear();
-				return ui::EditResult{};
-			}
-			static_cast<void>(host::HostClient::Get().Client().DrawSearchInput("##true-pbr-material-search", "Search", _search));
-			for (std::size_t id = 1; id <= Records().Count(); ++id) {
-				const auto* record = Records().Get(static_cast<RecordId>(id));
-				if (!record || !dmui::ContainsFolded(record->name, _search))
-					continue;
-				if (dmui::ui::Selectable(record->name.c_str(), record->id == _selected))
-					_selected = record->id;
-			}
-			dmui::ui::EndCombo();
-			return ui::EditResult{};
-		});
-	}
-
 	void MaterialEditor::Draw(RecordTable& a_records)
 	{
 		const ui::Section section{ "true-pbr-materials", "Material Settings" };
 		if (!section)
 			return;
-		DrawMaterialPick();
+		ui::DrawRecordPick({ "true-pbr-material", { .label = "Material" } }, Records(), _selected, _search);
 		const auto* record = Records().Get(_selected);
 		if (!record)
 			return;
@@ -172,14 +151,13 @@ namespace cs::features::true_pbr
 
 	void MaterialEditor::Save(const MaterialRecord& a_record, const PbrMaterial& a_material)
 	{
-		auto& client = host::HostClient::Get();
-		if (const auto saved = SaveMaterialFile(a_record.name, a_record.material, a_material); !saved) {
+		const auto saved = SaveMaterialFile(a_record.name, a_record.material, a_material);
+		ui::NotifyMaterialSave(a_record.name, saved);
+		if (!saved) {
 			L->error("TruePBR material '{}' was not saved: {}", a_record.name, saved.error());
-			client.PostNotification(DMUI_STATUS_SEVERITY_ERROR, std::format("{}: {}", a_record.name, saved.error()), 5000, "Material not saved");
 			return;
 		}
 		L->info("TruePBR material '{}' saved.", a_record.name);
-		client.PostNotification(DMUI_STATUS_SEVERITY_SUCCESS, a_record.name, 3000, "Material saved");
 		// A reparse then matches the record unless the file had newer values.
 		Records().Replace(a_record.id, a_material);
 	}

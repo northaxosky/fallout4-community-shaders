@@ -67,8 +67,8 @@
 // Skin: its lobes replace the native ones, back light and edge terms included.
 #ifdef CS_SKIN
 #	include "FO4/Skin/Lighting.hlsli"
-#	define FO4_LIT_SKIN_DECODE(skin, material, normalView, viewPosition) \
-		const FO4Skin::Surface skin = FO4Skin::Decode(material, normalView, normalize(-(viewPosition)))
+#	define FO4_LIT_SKIN_DECODE(skin, pixelPosition, material, normalView, viewPosition) \
+		const FO4Skin::Surface skin = FO4Skin::Decode(pixelPosition, material, normalView, normalize(-(viewPosition)))
 #	define FO4_LIT_SKIN_AMBIENT(skin, ambient, viewPosition) \
 		[branch] if (skin.active) ambient *= FO4Skin::AmbientThroughput(skin, normalize(-(viewPosition)))
 #	define FO4_LIT_SKIN_LIGHT(skin, diffuse, specular, viewPosition, lightDirection, lightColor, hasSpecular) \
@@ -87,7 +87,7 @@
 // Skin receives local contact shadows; hair does not.
 #	define FO4_LIT_FACE_SHADOWED(light) ((light) * FO4_PASS_FACE_SHADOW)
 #else
-#	define FO4_LIT_SKIN_DECODE(skin, material, normalView, viewPosition)
+#	define FO4_LIT_SKIN_DECODE(skin, pixelPosition, material, normalView, viewPosition)
 #	define FO4_LIT_SKIN_AMBIENT(skin, ambient, viewPosition)
 #	define FO4_LIT_SKIN_LIGHT(skin, diffuse, specular, viewPosition, lightDirection, lightColor, hasSpecular)
 #	define FO4_LIT_SKIN_OUTPUT(skin, output, viewPosition, lightDirection, shadowedLight, hasSpecular)
@@ -121,9 +121,9 @@
 #endif
 
 // The call sites. material is MRT3 as stored.
-#define FO4_LIT_DECODE(lit, pixelPosition, material, normalView, viewPosition) \
-	FO4_LIT_HAIR_DECODE(lit##Hair, pixelPosition, material);                   \
-	FO4_LIT_SKIN_DECODE(lit##Skin, material, normalView, viewPosition);        \
+#define FO4_LIT_DECODE(lit, pixelPosition, material, normalView, viewPosition)         \
+	FO4_LIT_HAIR_DECODE(lit##Hair, pixelPosition, material);                           \
+	FO4_LIT_SKIN_DECODE(lit##Skin, pixelPosition, material, normalView, viewPosition); \
 	FO4_LIT_FILM_DECODE(lit##Film, pixelPosition, material.w, normalView)
 #define FO4_LIT_AMBIENT(lit, ambient, pixelPosition, viewPosition, gradient)         \
 	FO4_LIT_HAIR_AMBIENT(lit##Hair, ambient, pixelPosition, viewPosition, gradient); \

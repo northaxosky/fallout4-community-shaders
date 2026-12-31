@@ -1,8 +1,9 @@
 #include "Common/SharedData.hlsli"
 #include "FO4/Depth.hlsli"
 #include "FO4/GBuffer.hlsli"
+#include "FO4/GBufferViews.hlsli"
 #include "FO4/ScreenSpaceGI/Contracts.hlsli"
-#include "FO4/SkinSwitch.hlsli"
+#include "FO4/SkinMaterial.hlsli"
 #include "SubsurfaceScattering/SSSCommon.hlsli"
 
 Texture2D<float2> Normal : register(t0);
@@ -27,7 +28,8 @@ RWTexture2D<float4> MainColor : register(u3);
 		return;
 	}
 	// FO4: skin alpha is a cutout; Advanced Skin sets the amount.
-	const float amount = FO4Skin::Enabled() ? SharedData::skinData.sssParams.z : 1.0;
+	const uint record = PrepassRecordId::Unpack(FO4GBufferViews::F0.Load(int3(pixel, 0)).w);
+	const float amount = FO4Skin::Enabled() ? FO4Skin::Settings(record).sssParams.z : 1.0;
 	Mask[pixel] = float2(amount, Auxiliary[pixel].g);
 	// FO4: spherical native normals become upstream's negated octahedral one.
 	ViewNormal[pixel] = GBuffer::EncodeNormal(FO4GBuffer::DecodeViewNormal(Normal[pixel]));
