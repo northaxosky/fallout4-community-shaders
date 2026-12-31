@@ -21,17 +21,22 @@ namespace cs::features::cs_editor
 			std::string label;
 			// Lowercase, without what the label adds to the name.
 			std::string search;
+			bool edited = false;
 		};
 		// Only one dropdown is open at a time.
 		struct List
 		{
 			std::string owner;
 			std::string search;
+			bool editedOnly = false;
 			std::vector<Row> rows;
 		};
 		static List list;
 
-		const auto describe = [&](const RE::TESForm& a_form) { return a_choices.label ? a_choices.label(a_form) : engine::DescribeForm(&a_form); };
+		const auto isEdited = [&](const RE::TESForm& a_form) { return a_choices.edited && a_choices.edited(a_form); };
+		const auto describe = [&](const RE::TESForm& a_form) {
+			return (a_choices.label ? a_choices.label(a_form) : engine::DescribeForm(&a_form)) + (isEdited(a_form) ? " [edited]" : "");
+		};
 		const auto preview = a_current ? describe(*a_current) : a_choices.placeholder;
 		if (!dmui::ui::BeginCombo(a_label, preview.c_str())) {
 			if (list.owner == a_label)
@@ -43,16 +48,18 @@ namespace cs::features::cs_editor
 			for (auto* form : a_choices.records()) {
 				auto label = describe(*form);
 				auto search = util::ToLowerAscii(std::format("{} {:08X} {}", engine::DescribeForm(form), form->GetFormID(), a_choices.searchLabel ? label : ""));
-				list.rows.push_back({ form, std::move(label), std::move(search) });
+				list.rows.push_back({ form, std::move(label), std::move(search), isEdited(*form) });
 			}
 			std::ranges::sort(list.rows, {}, &Row::label);
 			if (a_choices.optional)
 				list.rows.insert(list.rows.begin(), Row{ nullptr, a_choices.placeholder, {} });
 		}
 		static_cast<void>(host::HostClient::Get().Client().DrawSearchInput("##record-search", "Search", list.search));
+		if (a_choices.edited)
+			static_cast<void>(dmui::ui::Checkbox("Edited only", &list.editedOnly));
 		const auto search = util::ToLowerAscii(list.search);
 		std::optional<RE::TESForm*> picked;
-		for (const auto& row : list.rows | std::views::filter([&](const Row& a_row) { return a_row.search.contains(search); })) {
+		for (const auto& row : list.rows | std::views::filter([&](const Row& a_row) { return a_row.search.contains(search) && (a_row.edited || !list.editedOnly); })) {
 			const auto id = row.form ? row.form->GetFormID() : 0;
 			const bool colored = row.form && a_choices.color;
 			if (colored)

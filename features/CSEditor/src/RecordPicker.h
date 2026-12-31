@@ -24,6 +24,8 @@ namespace cs::features::cs_editor
 		// The search also reads the label.
 		bool searchLabel = false;
 		std::function<dmui::ui::Vec4(const RE::TESForm&)> color{};
+		// Marks edited records and offers to list them alone.
+		std::function<bool(const RE::TESForm&)> edited{};
 	};
 
 	// Searches editor and form IDs. Holds the pick of this frame, null for none.

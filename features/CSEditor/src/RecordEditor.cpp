@@ -76,9 +76,9 @@ namespace cs::features::cs_editor
 					std::erase_if(records, [&](RE::TESForm* a_form) { return !forms::FormEdits::Get().Open(a_type, *a_form); });
 					return records; },
 				.placeholder = "Pick a record",
-				.label = [&a_type](const RE::TESForm& a_form) {
+				.edited = [&a_type](const RE::TESForm& a_form) {
 					const auto record = forms::FormEdits::Get().Open(a_type, const_cast<RE::TESForm&>(a_form));
-					return engine::DescribeForm(&a_form) + (record && record->HasEdits() ? " [edited]" : ""); }
+					return record && record->HasEdits(); }
 			};
 		}
 
