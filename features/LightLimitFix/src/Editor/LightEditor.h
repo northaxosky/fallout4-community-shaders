@@ -23,16 +23,10 @@ namespace cs::features::light_limit_fix
 		void SaveUndrawn() { _session.SaveUndrawn(); }
 
 	private:
-		// Outlives the NiLight, which is new after each cell load.
-		struct Selection
-		{
-			RE::TESFormID form = 0;
-			RE::TESFormID reference = 0;
-
-			bool operator==(const Selection&) const = default;
-		};
-
 		void DrawView(bool a_inWindow);
+		void DrawFilter();
+		bool IsListed(const RuntimeLightData& a_data) const;
+		void DrawSwitch(const LightKey& a_light);
 		// Marks every light over the game; a click picks the nearest mark.
 		void DrawMarkers(const host::WorldView& a_view, const std::vector<TrackedLight>& a_lights);
 		void DrawTable(const std::vector<TrackedLight>& a_lights);
@@ -46,7 +40,9 @@ namespace cs::features::light_limit_fix
 		LightEdits& _edits;
 		ui::EditSession _session;
 		LightView _view;
-		Selection _selected;
+		LightKey _selected;
+		std::string _search;
+		bool _shadowsOnly = false;
 		bool _wholeForm = false;
 		bool _showMarkers = true;
 	};

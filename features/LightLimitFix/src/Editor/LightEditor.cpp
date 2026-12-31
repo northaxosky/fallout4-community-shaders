@@ -1,5 +1,6 @@
 #include "LightEditor.h"
 
+#include "Host/HostClient.h"
 #include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "Sidecar/InverseSquareMath.h"
@@ -8,6 +9,7 @@
 #include "World/EditorIDs.h"
 #include "World/FormKey.h"
 
+#include <DearModdingUI/Client.h>
 #include <DearModdingUI/UI.h>
 #include <DearModdingUI/UI/Colors.h>
 #include <DearModdingUI/UI/DrawList.h>
@@ -77,6 +79,35 @@ namespace cs::features::light_limit_fix
 			ui::EditSetting({ "llf-editor-markers", { .label = "Show Light Markers", .help = "Click the game to pick the nearest light." } }, _showMarkers, true);
 		ui::EditSetting({ "llf-editor-hide-regular", { .label = "Hide Regular Lights", .help = "Only until you quit." } }, _view.hideRegular, false);
 		ui::EditSetting({ "llf-editor-hide-isl", { .label = "Hide Inverse Square Lights", .help = "Only until you quit." } }, _view.hideInverseSquare, false);
+		const dmui::DisabledScope disabled{ _view.off.empty() };
+		if (ui::DrawButtonField({ "llf-editor-all-on", { .label = "Lights You Turned Off" } }, "Turn On"))
+			_view.off.clear();
+	}
+
+	void LightEditor::DrawFilter()
+	{
+		ui::DrawActionField({ "llf-editor-search", { .label = "Search" } }, [&](const char* a_label) {
+			static_cast<void>(host::HostClient::Get().Client().DrawSearchInput(a_label, "Name or form ID", _search));
+			return ui::EditResult{};
+		});
+		ui::EditSetting({ "llf-editor-shadows-only", { .label = "Shadow Lights Only" } }, _shadowsOnly, false);
+	}
+
+	bool LightEditor::IsListed(const RuntimeLightData& a_data) const
+	{
+		return (!_shadowsOnly || a_data.shadowCaster) &&
+		       (_search.empty() || dmui::ContainsFolded(std::format("{} {:08X}", NameOf(a_data.formID), a_data.formID), _search));
+	}
+
+	void LightEditor::DrawSwitch(const LightKey& a_light)
+	{
+		bool off = std::ranges::contains(_view.off, a_light);
+		if (!ui::EditSetting({ "llf-editor-off", { .label = "Turn Off", .help = "Only until you quit." } }, off, false).changed)
+			return;
+		if (off)
+			_view.off.push_back(a_light);
+		else
+			std::erase(_view.off, a_light);
 	}
 
 	void LightEditor::DrawMarkers(const host::WorldView& a_view, const std::vector<TrackedLight>& a_lights)
@@ -90,7 +121,7 @@ namespace cs::features::light_limit_fix
 			const auto at = a_view.Project(light.position);
 			if (!at)
 				continue;
-			const Selection row{ light.data.formID, light.data.referenceID };
+			const auto row = LightKey::Of(light.data);
 			const auto color = ToRgb(light.data.native.color);
 			if (row == _selected)
 				list.AddCircleFilled(*at, radius * 2.2f, accent);
@@ -159,7 +190,7 @@ namespace cs::features::light_limit_fix
 		while (clipper.Step()) {
 			for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
 				const auto& [light, name, distance] = rows[static_cast<std::size_t>(i)];
-				const Selection row{ light->data.formID, light->data.referenceID };
+				const auto row = LightKey::Of(light->data);
 				dmui::ui::TableNextRow();
 				(void)dmui::ui::TableNextColumn();
 				if (dmui::ui::Selectable(std::format("{}##{}", name, static_cast<const void*>(light->light)).c_str(), row == _selected, dmui::ui::SelectableFlags::kSpanAllColumns))
@@ -301,14 +332,19 @@ namespace cs::features::light_limit_fix
 	{
 		_view.blinking = nullptr;
 		const auto lights = GetTrackedLights();
-		if (a_view && _showMarkers)
-			DrawMarkers(*a_view, lights);
+		auto listed = lights;
+		std::erase_if(listed, [&](const TrackedLight& a_light) { return !IsListed(a_light.data); });
 		if (const ui::Section section{ "llf-editor-table", "Loaded Lights" }; section) {
+			DrawFilter();
 			if (lights.empty())
 				dmui::ui::TextDisabled("No light is loaded. Load a game first.");
+			else if (listed.empty())
+				dmui::ui::TextDisabled("No light matches.");
 			else
-				DrawTable(lights);
+				DrawTable(listed);
 		}
+		if (a_view && _showMarkers)
+			DrawMarkers(*a_view, listed);
 		DrawSelection(lights);
 		if (const ui::Section section{ "llf-editor-view", "View" }; section)
 			DrawView(a_view.has_value());
@@ -318,11 +354,12 @@ namespace cs::features::light_limit_fix
 	void LightEditor::DrawSelection(const std::vector<TrackedLight>& a_lights)
 	{
 		const auto selected = std::ranges::find_if(a_lights, [&](const TrackedLight& a_light) {
-			return _selected == Selection{ a_light.data.formID, a_light.data.referenceID };
+			return _selected == LightKey::Of(a_light.data);
 		});
 		if (selected == a_lights.end())
 			return;
 		if (const ui::Section section{ "llf-editor-selected", "Selected Light" }; section) {
+			DrawSwitch(_selected);
 			if (_edits.Error().empty()) {
 				// An active text box must not carry over to another light.
 				dmui::ui::PushID(std::format("{:08X}{:08X}", _selected.form, _selected.reference).c_str());

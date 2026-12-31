@@ -159,7 +159,8 @@ namespace cs::features
 				constexpr auto kHalfPeriod = 250ms;
 				return (steady_clock::now().time_since_epoch() / kHalfPeriod) % 2 != 0;
 			}
-			return IsInverseSquare(a_data.shaderData) ? view.hideInverseSquare : view.hideRegular;
+			return (IsInverseSquare(a_data.shaderData) ? view.hideInverseSquare : view.hideRegular) ||
+			       std::ranges::contains(view.off, LightKey::Of(a_data));
 		}
 
 		// Writes the authored values and the editor's view; callers hold the mutex.

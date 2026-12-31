@@ -15,9 +15,20 @@ namespace cs::features::light_limit_fix
 		RE::NiPoint3 position;
 	};
 
+	// Outlives the NiLight, which is new after each cell load.
+	struct LightKey
+	{
+		RE::TESFormID form = 0;
+		RE::TESFormID reference = 0;
+
+		static LightKey Of(const RuntimeLightData& a_data) { return { a_data.formID, a_data.referenceID }; }
+		bool operator==(const LightKey&) const = default;
+	};
+
 	// Session-only display state; nothing here is saved.
 	struct LightView
 	{
+		std::vector<LightKey> off;
 		const RE::NiLight* blinking = nullptr;
 		bool hideRegular = false;
 		bool hideInverseSquare = false;
