@@ -55,7 +55,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Features
 
-> Features except Shader Fixes ship **inactive** and are not all fully validated. See
+> Shader Fixes is always on. Every other feature ships **inactive**, and not all are fully validated. See
 > [activation](#feature-activation).
 
 | Feature | Purpose |
@@ -84,8 +84,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 | **Water Effects** | Water parallax and sunlight caustics on submerged surfaces. |
 | **Real Rain** | Rain as refractive drops, sized for the weather's rain, that catch the sun and nearby lamps. |
 | **Unified Water** | Distant water matches near water; placed water keeps vanilla distance rendering. |
-| **Shader Fixes** | Fixes for bugs in vanilla shaders, such as black pixels in ambient lighting. |
-| **Motion Vector Fixes** | Motion-data corrections for temporal rendering. |
+| **Shader Fixes** | Fixes for bugs in vanilla shaders and motion data, such as black pixels in ambient lighting. |
 | **Upscaling** | TAA, FSR 3/4, and DLSS. |
 | **Frame Generation** | FSR 3/4, DLSS, and supported Multi Frame Generation modes. |
 | **HDR Display** | HDR10 output with configurable paper white and peak brightness; needs borderless windowed mode and Windows HDR on at launch. |
@@ -99,7 +98,7 @@ Report problems through [Issues](https://github.com/northaxosky/fallout4-communi
 
 ## Feature activation
 
-Every feature except Shader Fixes starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
+Shader Fixes is always on and has no switch. Every other feature starts inactive and is opt-in. Settings live in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch (in MO2, under Overwrite) and kept across updates. Uncomment a line to change it, or use the in-game menu:
 
 ```toml
 [features.ScreenSpaceShadows]
@@ -134,7 +133,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, building, testing, and deploym
 
 ## Compatibility notes
 
-- ENB and standalone Cloud Shadows (Asciim0v) are unsupported.
+- ENB and the standalone Cloud Shadows (Asciim0v) and Motion Vector Fixes mods are unsupported.
 - Conflicting mods turn off the CS features they overlap; Home > Compatibility lists them.
 - Native HDR mods (RenoDX, Special K HDR) are unsupported with Upscaling or Frame Generation and untested otherwise.
 - Linux/Proton needs a Windows 10 `d3dcompiler_47.dll` in the prefix's `system32` or next to `Fallout4.exe`; Proton's built-in compiler cannot build the shaders.

@@ -11,5 +11,17 @@ namespace cs::features::shader_fixes
 		{ engine::ShaderInjectionTarget::kBsSky }
 	};
 
+	// The prepass vertex shader writes the previous grass wind gust.
+	inline const engine::ShaderDefineDeclaration kMotionVectorShaderDefines{
+		"MOTION_VECTOR_FIXES",
+		{ engine::ShaderInjectionTarget::kDeferredPrepass },
+		{},
+		{},
+		engine::ShaderStageBit(engine::ShaderStage::kVertex)
+	};
+
+	inline constexpr std::string_view kMotionVectorContribution = "ShaderFixesMotionVectors";
+
 	inline const engine::RegisterShaderContribution kRegisterShaderContribution{ "ShaderFixes", kShaderDefines };
+	inline const engine::RegisterShaderContribution kRegisterMotionVectors{ kMotionVectorContribution, kMotionVectorShaderDefines };
 }

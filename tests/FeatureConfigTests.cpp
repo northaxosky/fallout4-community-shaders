@@ -103,7 +103,6 @@ namespace
 			std::pair{ "ExtendedMaterials", MakeSchemaView(extended_materials::kSchema) },
 			std::pair{ "TruePBR", MakeSchemaView(true_pbr::kSchema) },
 			std::pair{ "ShaderFixes", SchemaView{} },
-			std::pair{ "MotionVectorFixes", SchemaView{} },
 			std::pair{ "PathTracing", MakeSchemaView(path_tracing::kSchema) },
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
@@ -115,15 +114,18 @@ namespace
 			std::pair{ "CSEditor", MakeSchemaView(cs_editor::kSchema) }
 		};
 		CHECK(features.size() == kAllFeatureKeys.size());
-		// Mirrors Feature::SupportsEnableToggle, DefaultEnabled and DefaultLoaded.
+		// Mirrors Feature::SupportsEnableToggle and DefaultEnabled.
 		const auto enabledDefault = [](std::string_view a_key) -> std::optional<bool> {
-			for (const auto optOut : { "LightLimitFix", "ShaderFixes", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
+			for (const auto optOut : { "LightLimitFix", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
 				if (a_key == optOut)
 					return std::nullopt;
 			}
 			return a_key != "ImageBasedLighting";
 		};
 		for (const auto& [key, schema] : features) {
+			// Mirrors Feature::AlwaysLoaded.
+			if (std::string_view(key) == "ShaderFixes")
+				continue;
 			cs::scene::Overrides overrides;
 			overrides.Bind(key, std::string_view(key) == "ImageBasedLighting" ? MakeSchemaView(image_based_lighting::kSceneSchema) : schema);
 			std::vector<KeyedSection*> sections(overrides.Sections().begin(), overrides.Sections().end());
@@ -132,7 +134,7 @@ namespace
 				BindWeathers(weathers);
 				sections.push_back(&weathers);
 			}
-			AddFeatureSections(registry, key, schema, std::string_view(key) == "ShaderFixes", sections, enabledDefault(key));
+			AddFeatureSections(registry, key, schema, sections, enabledDefault(key));
 		}
 		return registry;
 	}
@@ -206,7 +208,7 @@ namespace
 		CHECK(!root["unknown"]);
 		CHECK(!root["features"]["RetiredFeature"]);
 		const auto activeFeature = GetFeature("ScreenSpaceShadows");
-		CHECK(activeFeature && ParseActivation("ScreenSpaceShadows", *activeFeature));
+		CHECK(activeFeature && ParseActivation(*activeFeature));
 
 		CHECK(UpdateOwnedSettings(path, {}));
 		const auto reset = ReadFile(a_path);
@@ -234,9 +236,13 @@ namespace
 		CHECK(!activation["features"]["Upscaling"].as_table()->contains("enabled"));
 
 		// Open-map weather tables are the one unowned section that must survive.
-		WriteFile(a_path, "[features.ImageBasedLighting.weather]\nClear = { SkyIBLScale = 2.0 }\nFoggy = { SkyIBLScale = 5.0 }\n");
-		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		WriteFile(a_path,
+			"[features.ImageBasedLighting.weather]\nClear = { SkyIBLScale = 2.0 }\nFoggy = { SkyIBLScale = 5.0 }\n"
+			"[features.ShaderFixes]\nload = false\n[features.MotionVectorFixes]\nload = false\nenabled = false\n");
+		const auto old = InitializeAt(a_path, a_registry);
+		CHECK(old.error.empty() && old.warnings.empty());
 		const auto rewritten = LoadFile(a_path).table;
+		CHECK(!rewritten["features"]["ShaderFixes"] && !rewritten["features"]["MotionVectorFixes"]);
 		const auto weather = rewritten["features"]["ImageBasedLighting"]["weather"];
 		CHECK(weather["Clear"]["SkyIBLScale"].value<double>() == 2.0 && weather["Foggy"]["SkyIBLScale"].value<double>() == 5.0);
 
@@ -349,31 +355,10 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 		WriteFile(a_path, invalid);
 		const auto loaded = InitializeAt(a_path, a_registry);
 		CHECK(loaded.status == FileLoadStatus::kParseError);
-		CHECK(!ParseActivation("ScreenSpaceShadows", *loaded.root["features"]["ScreenSpaceShadows"].as_table()));
+		CHECK(!ParseActivation(*loaded.root["features"]["ScreenSpaceShadows"].as_table()));
 		constexpr std::array path{ std::string_view("logging") };
 		CHECK(!UpdateOwnedSettings(path, toml::parse("level = 'debug'")));
 		CHECK(ReadFile(a_path) == invalid);
-	}
-
-	// A missing load key takes the registered default; opt-outs persist.
-	void TestLoadDefault(const std::filesystem::path& a_path)
-	{
-		auto registry = BuildCoreRegistry();
-		AddFeatureSections(registry, "OnByDefault", {}, true);
-		AddFeatureSections(registry, "OffByDefault", {}, false);
-		CHECK(InitializeAt(a_path, registry).error.empty());
-		CHECK(LoadsAtStartup("OnByDefault"));
-		CHECK(!LoadsAtStartup("OffByDefault"));
-		CHECK(ReadFile(a_path).find("# load = true\n") != std::string::npos);
-
-		CHECK(UpdateFeatureLoad("OnByDefault", false));
-		CHECK(LoadFile(a_path).table["features"]["OnByDefault"]["load"].value<bool>() == false);
-		CHECK(InitializeAt(a_path, registry).error.empty());
-		CHECK(!LoadsAtStartup("OnByDefault"));
-
-		CHECK(UpdateFeatureLoad("OnByDefault", true));
-		CHECK(!LoadFile(a_path).table["features"]["OnByDefault"].as_table()->contains("load"));
-		CHECK(LoadsAtStartup("OnByDefault"));
 	}
 
 	// Writes merge onto the file and refuse a broken one.
@@ -413,6 +398,8 @@ SkyIBLScale = 2.0
 EnvIBLScale = 'high'
 FogAmount = 0.25
 [features.RetiredFeature]
+enabled = true
+[features.MotionVectorFixes]
 enabled = true
 )");
 		WriteFile(a_directory / "New.toml", R"([meta]
@@ -856,7 +843,6 @@ int main()
 		TestPresetStack(registry, directory / "Presets");
 		TestPresetPictures(directory / "Pictures");
 		TestMergedRows(registry, directory / "Presets");
-		TestLoadDefault(directory / "load-default.toml");
 		TestLightAuthoring(directory / "Lights");
 		RunTruePbrTests(std::filesystem::path(FO4CS_TRUEPBR_TEST_DATA));
 		RunSkinMaterialTests();

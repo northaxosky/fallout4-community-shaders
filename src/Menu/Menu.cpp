@@ -24,7 +24,7 @@ namespace cs
 		if (const auto* features = a_root["features"].as_table()) {
 			for (const auto& [key, node] : *features) {
 				if (const auto* feature = node.as_table())
-					_loads.emplace(std::string(key.str()), feature_config::ParseActivation(key.str(), *feature));
+					_loads.emplace(std::string(key.str()), feature_config::ParseActivation(*feature));
 			}
 		}
 	}

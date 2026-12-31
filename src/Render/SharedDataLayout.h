@@ -105,7 +105,7 @@ namespace cs::render
 		// Engine DALC rows, so vanilla ambient replays exactly beside the linear SH.
 		DirectX::XMFLOAT4 DirectionalAmbient[3]{};
 		std::uint32_t EnabledLODBlending = 0, EnabledLightLimitFix = 0;
-		std::uint32_t EnabledMotionVectorFixes = 0;
+		std::uint32_t pad0 = 0;
 		float WaterNormalMipBias = 0.0f;
 		// BSDFComposite's fog sun glare color; w is its weight, zero when off.
 		DirectX::XMFLOAT4 SunGlareColor{};
@@ -124,7 +124,7 @@ namespace cs::render
 		float GrassSwayScale = 1.0f;
 		// The storm wave clock over the engine's grass clock, now and last frame.
 		float GrassStormTime = 1.0f, GrassStormTimePrevious = 1.0f;
-		std::uint32_t pad0 = 0;
+		std::uint32_t pad1 = 0;
 		// Towards the weather sun; DirLightDirection is the room's own indoors.
 		DirectX::XMFLOAT4 SunGlareDirection{};
 	};
@@ -145,7 +145,6 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, DirectionalAmbient) == 64);
 	static_assert(offsetof(FO4SharedDataCB, EnabledLODBlending) == 112);
 	static_assert(offsetof(FO4SharedDataCB, EnabledLightLimitFix) == 116);
-	static_assert(offsetof(FO4SharedDataCB, EnabledMotionVectorFixes) == 120);
 	static_assert(offsetof(FO4SharedDataCB, WaterNormalMipBias) == 124);
 	static_assert(offsetof(FO4SharedDataCB, SunGlareColor) == 128);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBREnable) == 144);

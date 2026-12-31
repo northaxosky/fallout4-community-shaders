@@ -3,6 +3,7 @@
 #include "../../../package/Shaders/FO4/ShaderFixesFlags.h"
 #include "DistantLandBorders.h"
 #include "LandscapeSeams.h"
+#include "MotionVectors.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/SharedDataLayout.h"
@@ -48,8 +49,12 @@ namespace cs::features
 
 	void ShaderFixes::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
+		if (!engine::RegisterFeatureShaderBindings(*this) || !engine::RegisterFeatureShaderBindings(shader_fixes::kMotionVectorContribution, _motionVectorDefines)) {
 			FailLoad("Shader Fixes shader contribution registration failed.");
+			return;
+		}
+		if (auto installed = shader_fixes::InstallMotionVectors(*this); !installed) {
+			FailLoad(std::move(installed.error()));
 			return;
 		}
 		stl::detour_thunk<SetWetnessEnvMap_Hook>(RE::ID::Sky::SetWetnessEnvMap);
@@ -57,11 +62,21 @@ namespace cs::features
 		shader_fixes::InstallDistantLandBorders();
 	}
 
+	bool ShaderFixes::ValidateInjectionPrerequisites(std::string& a_error)
+	{
+		return engine::ValidateShaderInjectionRoutes(shader_fixes::kMotionVectorContribution, a_error);
+	}
+
 	void ShaderFixes::WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4)
 	{
 		// Operational means every MRT3 writer and reader target runs injected.
 		if (IsInjectionOperational())
 			a_fo4.ShaderFixesFlags = ShaderFixesFlags::EncodedHairDirection;
+	}
+
+	void ShaderFixes::CollectTelemetry(telemetry::Sink& a_sink) const
+	{
+		shader_fixes::CollectMotionVectorTelemetry(a_sink);
 	}
 
 	namespace

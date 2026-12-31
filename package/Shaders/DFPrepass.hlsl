@@ -2666,8 +2666,7 @@ struct PS_OUTPUT
 #		define FO4_GRASS_PREVIOUS_GUST
 #		define SPLINE_PREVIOUS_POSITION previousPosition
 // FO4: bend at the previous length; the current one drops the radial gust.
-#		define TREE_PREVIOUS_DISTANCE (FO4SharedData::EnabledMotionVectorFixes != 0 ? length(previousDelta) : treeDistance)
-#		include "FO4/FO4ShaderData.hlsli"
+#		define TREE_PREVIOUS_DISTANCE length(previousDelta)
 #	else
 #		define SPLINE_PREVIOUS_POSITION position
 #		define TREE_PREVIOUS_DISTANCE treeDistance
@@ -3565,9 +3564,7 @@ VertexOutput main(VertexInput input)
 #		elif !(TREE_ANIM || SPLINE)
 	float3 grassPreviousGust = float3(0.0, 0.0, 0.0);
 #		endif
-#		if defined(FO4_GRASS_PREVIOUS_GUST)
-	float4 previousPosition = float4(FO4SharedData::EnabledMotionVectorFixes != 0 ? grassPlaced + (input.grass_origin.xyz + grassPreviousGust) : position.xyz, 1.0);
-#		elif TREE_ANIM || SPLINE
+#		if (TREE_ANIM || SPLINE) && !defined(FO4_GRASS_PREVIOUS_GUST)
 	// A blade under another wind regime carries one gust, so both frames leave from it.
 	float4 previousPosition = float4(position.xyz, 1.0);
 #		else

@@ -74,7 +74,7 @@ namespace cs
 {
 	bool Feature::IsInstalled() const
 	{
-		return feature_config::GetFeature(GetConfigKey()).has_value();
+		return AlwaysLoaded() || feature_config::GetFeature(GetConfigKey()).has_value();
 	}
 
 	ActivationResult Feature::Activate()
@@ -577,6 +577,8 @@ namespace cs
 	{
 		auto registry = settings::BuildCoreRegistry();
 		for (auto* feature : _registeredFeatures) {
+			if (feature->AlwaysLoaded())
+				continue;
 			const auto key = feature->GetConfigKey();
 			if (auto* live = feature->GetLiveSettings()) {
 				live->section = { "features", key, "settings" };
@@ -586,7 +588,7 @@ namespace cs
 					feature->AddKeyedSection(*section);
 			}
 			settings::AddFeatureSections(
-				registry, key, feature->GetSettingsSchema(), feature->DefaultLoaded(), feature->KeyedSections(),
+				registry, key, feature->GetSettingsSchema(), feature->KeyedSections(),
 				feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
 		}
 		return registry;
@@ -614,21 +616,20 @@ namespace cs
 		};
 
 		for (auto* feature : _registeredFeatures) {
-			const auto key = feature->GetConfigKey();
-			const auto* featureTable = features->get(key)->as_table();
+			const auto featureTable = feature->AlwaysLoaded() ? toml::table{} : *features->get(feature->GetConfigKey())->as_table();
 
 			std::string error;
 			try {
-				if (!feature->Configure(*featureTable, error)) {
+				if (!feature->Configure(featureTable, error)) {
 					failConfiguration(feature, std::move(error));
 					continue;
 				}
-				ConfigureSections(*feature, *featureTable);
+				ConfigureSections(*feature, featureTable);
 
-				feature->_enabled.store((*featureTable)["enabled"].value_or(feature->BaseEnabled()), std::memory_order_release);
+				feature->_enabled.store(featureTable["enabled"].value_or(feature->BaseEnabled()), std::memory_order_release);
 
 				const auto* deactivation = compat::Find(*feature);
-				const bool desiredActive = feature_config::ParseActivation(key, *featureTable) && !deactivation;
+				const bool desiredActive = (feature->AlwaysLoaded() || feature_config::ParseActivation(featureTable)) && !deactivation;
 				feature->SetState({ .desiredActive = desiredActive,
 					.runtimeState = desiredActive ? FeatureRuntimeState::kPending : FeatureRuntimeState::kInactive,
 					.detail = deactivation ? std::string(deactivation->rule.reason) : std::string{} });

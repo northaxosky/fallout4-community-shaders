@@ -71,7 +71,6 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Upscaling](Upscaling.md)
 - [FrameGeneration](FrameGeneration.md)
 - [HDR Display](HDRDisplay.md)
-- [MotionVectorFixes](MotionVectorFixes.md)
 - [Screen Space GI](ScreenSpaceGI.md)
 - [Screen Space Shadows](ScreenSpaceShadows.md)
 - [Skylighting](Skylighting.md)

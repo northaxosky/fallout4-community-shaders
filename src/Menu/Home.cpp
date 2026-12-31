@@ -118,9 +118,12 @@ namespace cs
 			if (!section)
 				return;
 			for (const auto* feature : FeatureManager::Get().GetRegisteredFeatures()) {
-				if (!feature || !feature->IsInMenu())
+				if (!feature)
 					continue;
 				const auto& state = feature->GetState();
+				const bool failed = state.runtimeState == FeatureRuntimeState::kFailed || state.runtimeState == FeatureRuntimeState::kDegraded;
+				if (!feature->IsInMenu() && !failed)
+					continue;
 				const auto status = StatusOf(state.runtimeState);
 				const std::string name(feature->GetDisplayName());
 				const ui::Field field{ std::format("feature-status-{}", feature->GetName()), { .fullSpan = true } };

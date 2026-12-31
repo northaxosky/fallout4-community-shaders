@@ -91,8 +91,8 @@ feature.
 
 - Start from an existing feature. `features\LODBlending` is the smallest regular one without its
   own shaders. `features\VolumetricShadows` is the smallest with them.
-- ShaderFixes is smaller but atypical. It has no enable toggle and no settings schema, and it
-  loads by default.
+- ShaderFixes is smaller but atypical. It is always loaded and has no enable toggle, settings
+  section or menu page.
 - xmake discovers `features\<Name>\src` and `features\<Name>\Shaders` by folder. Neither needs a
   build-file entry.
 - Add the config key to `kAllFeatureKeys` in `src\Settings\FeatureKeys.h`. Activation follows that
@@ -105,8 +105,8 @@ feature.
   render-thread callback never registers a hook.
 - Create always-used GPU resources and compile shaders in `OnD3D11Ready()`. A large resource that a
   state leaves unused may wait for first use. Free it after a long time unused.
-- A feature loads only when its TOML says `load = true`. `DefaultLoaded()` returns false, and only
-  ShaderFixes overrides it.
+- A feature loads only when its TOML says `load = true`. ShaderFixes alone overrides
+  `AlwaysLoaded()`, so it has no TOML section and only a compatibility rule turns it off.
 - Scene overrides reach a feature through the lists at the top of `src\Settings\SceneOverrides.cpp`.
   Add it there when upstream's Scene Manager allows it, and exclude settings that recompile shaders.
 - A feature that adds defines to stock shaders declares them in

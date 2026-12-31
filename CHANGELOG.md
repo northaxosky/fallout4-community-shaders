@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Better Grass**: Grass grows 8 cells out, or up to 16 with **Far Grass Radius**, and stays out of rocks, roads, floors and walls. Distant clumps use the grass mod's LOD models from `meshes\LOD\Grass`, or simpler versions of its own meshes.
 - **Grass Lighting**: Grass darkens toward its roots, and each patch is lit as a rounded clump. **Brightness** darkens vanilla grass that looks too bright.
 - **Grass Collision**: Grass bends under the player and nearby actors and eases back after they pass.
-- **Shader Fixes**: Fixes bugs in the game's own shaders. It loads by default.
+- **Shader Fixes**: Fixes bugs in the game's own shaders and motion data. It is always on.
 - **Scene Overrides**: The CS Editor can change feature settings by time of day, in interiors and by place. Your own settings return when you leave.
 - **CS Editor window**: **CS Editor Window** on its page, or Ctrl+F10, opens the editor over the running game, with a free camera, a walk mode and light markers you can click. The weather holds while it is open, and closing it returns to the menu if you came from there. Opening the menu closes the editor.
 - **CS Editor Lights page**: Edits loaded lights live, one at a time or every light of a form. It needs Light Limit Fix and saves to `Lights\CSEditor.toml`.
@@ -86,6 +86,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Bounce light from Screen Space GI is more even, shows less noise when you turn and has the right color strength.
 - The brightness of the experimental HQ specular in Screen Space GI changed. It no longer applies the surface's reflectance twice.
 - Walls, rocks, curbs, mounds, leaf piles and placed plants take on the ground's material where they touch it. This replaces the old fade of the ground over them.
+- Motion Vector Fixes is now part of Shader Fixes, so it is always on and has no switch. Remove the standalone Motion Vector Fixes mod: all features stay off while it is installed.
 
 ### Fixed
 - The game's own TAA stays on when Upscaling is off at startup. Hair, wet surfaces, grass and the sky no longer show a fixed noise pattern with it.

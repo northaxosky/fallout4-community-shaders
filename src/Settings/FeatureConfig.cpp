@@ -91,6 +91,9 @@ namespace cs::feature_config
 {
 	namespace
 	{
+		// Older files still hold these sections; the next save drops them.
+		constexpr std::array<std::string_view, 2> kRemovedFeatures{ "ShaderFixes", "MotionVectorFixes" };
+
 		struct Store
 		{
 			std::mutex mutex;
@@ -446,6 +449,11 @@ namespace cs::feature_config
 			return "Unknown configuration key or section '" + std::string(a_path) + "'; ignoring";
 		}
 
+		bool IsRemovedFeature(std::span<const std::string> a_path)
+		{
+			return a_path.size() == 2 && a_path[0] == "features" && std::ranges::contains(kRemovedFeatures, a_path[1]);
+		}
+
 		void CollectUnknownConfigurationWarnings(
 			const toml::table& a_table,
 			const settings::Registry& a_registry,
@@ -465,7 +473,8 @@ namespace cs::feature_config
 					       std::equal(a_path.begin(), a_path.end(), candidate.path.begin());
 				});
 				if (!knownSection) {
-					a_warnings.push_back(UnknownKeyWarning(FormatPath(a_path)));
+					if (!IsRemovedFeature(a_path))
+						a_warnings.push_back(UnknownKeyWarning(FormatPath(a_path)));
 				} else if (const auto* table = value.as_table()) {
 					CollectUnknownConfigurationWarnings(*table, a_registry, a_path, a_warnings);
 				} else {
@@ -726,8 +735,7 @@ namespace cs::feature_config
 
 	bool LoadsAtStartup(std::string_view a_key)
 	{
-		const auto feature = GetFeature(a_key);
-		return ParseActivation(a_key, feature ? *feature : toml::table{});
+		return ParseActivation(GetFeature(a_key).value_or(toml::table{}));
 	}
 
 	std::size_t ResetValueCount()
@@ -981,17 +989,8 @@ namespace cs::feature_config
 		return ScalarReadStatus::kValid;
 	}
 
-	bool ParseActivation(std::string_view a_key, const toml::table& a_feature)
+	bool ParseActivation(const toml::table& a_feature)
 	{
-		if (const auto load = a_feature["load"].value<bool>())
-			return *load;
-		auto& store = Config();
-		std::scoped_lock lock(store.mutex);
-		const std::array<std::string, 2> path{ "features", std::string(a_key) };
-		const auto* section = FindSection(store.registry, path);
-		if (!section)
-			return false;
-		const auto field = std::ranges::find(section->fields, "load", &settings::FieldView::key);
-		return field != section->fields.end() && std::get<bool>(field->defaultValue);
+		return a_feature["load"].value_or(settings::core::Activation{}.load);
 	}
 }

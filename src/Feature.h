@@ -90,8 +90,8 @@ namespace cs
 		virtual bool DefaultEnabled() const { return true; }
 		// The enabled presets' switch, else the default.
 		bool BaseEnabled() const { return _baseEnabled.value_or(DefaultEnabled()); }
-		// The `load` value when the TOML has none; existing users get it too.
-		virtual bool DefaultLoaded() const { return false; }
+		// Has no settings section; only a compatibility rule can turn it off.
+		virtual bool AlwaysLoaded() const { return false; }
 		// Effective state: the switch, unless shader ownership suspends the feature.
 		bool IsEnabled() const noexcept
 		{
