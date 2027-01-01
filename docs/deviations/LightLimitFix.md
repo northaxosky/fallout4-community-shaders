@@ -15,7 +15,7 @@
 | Divergence | Effects and water behind a hemisphere local shadow stay lit | Dark | FO4's deferred HALFOMNI shadow term darkens that half |
 | Forced | Room index from the owning node's ancestors | Room is the owning fade node's direct parent | Engine association rule |
 | N/A | Particle lights | | FO4 has no particle lights |
-| Pending | Effects11 point-light color override | Not applied | Effects11 not ported |
+| Pending | Effects11 point-light color override | Not applied | Effects11 light controls not ported |
 | N/A | ACEScg and color-mode cache key | | FO4 has no color management |
 | N/A | Local shadow scheduler | | FO4 has no shadow-caster cap |
 | N/A | Surface clustered shading | | Opaque lighting is native tiled |

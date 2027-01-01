@@ -37,6 +37,39 @@
 #	define FO4_SSS_COMPOSE_SSGI(rawDepth, pixelPosition, color)
 #endif
 
+float4 ScreenReflection(Texture2D<float4> scene, SamplerState state, float2 uv, float2 limit)
+{
+	float4 center = scene.Sample(state, uv);
+#ifdef EFFECTS11_ENVIRONMENT
+	int quality = FO4SharedData::PresetReflections;
+	if (quality == 0)
+		return 0.0;
+	// Preserve the hit mask. Neighbours with little confidence must not bleed into the fallback probe.
+	[branch] if (quality > 1 && center.a > 0.0)
+	{
+		uint width, height;
+		scene.GetDimensions(width, height);
+		float2 texel = rcp(max(float2(width, height), 1.0));
+		float3 sum = center.rgb * 4.0;
+		float weight = 4.0;
+		static const float2 offsets[8] = {
+			float2(-1, 0), float2(1, 0), float2(0, -1), float2(0, 1),
+			float2(-1, -1), float2(1, -1), float2(-1, 1), float2(1, 1)
+		};
+		[loop] for (int i = 0; i < (quality == 3 ? 8 : 4); ++i)
+		{
+			float2 tap = clamp(uv + offsets[i] * texel, 0.5 * texel, min(limit, 1.0 - 0.5 * texel));
+			float4 hit = scene.SampleLevel(state, tap, 0);
+			float w = (i < 4 ? 2.0 : 1.0) * saturate(hit.a) * saturate(1.0 - abs(hit.a - center.a));
+			sum += hit.rgb * w;
+			weight += w;
+		}
+		center.rgb = sum / weight;
+	}
+#endif
+	return center;
+}
+
 float3 AuthoredEnvironment(TextureCubeArray<float4> probe, SamplerState probeSampler, float3 direction, float lod,
 	float slice, float rain)
 {
@@ -72,7 +105,7 @@ namespace VanillaPBR
 		FO4_AMBIENT_SKYLIGHTING_SET(pixelPosition, viewPosition, normalView);
 		float3 normalWS = normalize(FrameBuffer::ViewToWorld(normalView, false));
 		// Brightness only: the live sample already carries the light's color.
-		LiveAmbient = Color::RGBToLuminance(FO4Ambient::Diffuse(FO4SharedData::GetAmbientLinear(normalWS), normalView, viewPosition));
+		LiveAmbient = Color::RGBToLuminance(FO4Ambient::BaseDiffuse(FO4SharedData::GetAmbientLinear(normalWS), normalView, viewPosition));
 		LiveNdotV = saturate(dot(normalView, normalize(-viewPosition)));
 		LiveRoughness = Roughness(gloss, false, 0.0, materialClass);
 #	ifdef SSGI
@@ -411,6 +444,9 @@ PS_OUTPUT main(PS_INPUT input)
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(shadingData.z, matSliceFloat);
 	float matGlossOrSpec = matRaw.z;
 	float glossSquaredScaled = matGlossOrSpec * matGlossOrSpec * 50.0;
+#	ifdef EFFECTS11_ENVIRONMENT
+	glossSquaredScaled *= FO4SharedData::PresetSpecular;
+#	endif
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
 	FO4_LIT_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
 	bool hasIBL = (matSliceFloat > 0.5 / 255.0);
@@ -456,7 +492,11 @@ PS_OUTPUT main(PS_INPUT input)
 #	else
 	float2 uvClamped = min(uv, VPOSOffset_row5.xy);
 #	endif
-	float4 litRaw = g_tLitScene.Sample(g_sLitScene, uvClamped);
+#	if defined(OG)
+	float4 litRaw = ScreenReflection(g_tLitScene, g_sLitScene, uvClamped, 1.0.xx);
+#	else
+	float4 litRaw = ScreenReflection(g_tLitScene, g_sLitScene, uvClamped, VPOSOffset_row5.xy);
+#	endif
 	FO4_TRUE_PBR_SCREEN_REFLECTION(shadingData.z, matRaw.x, litRaw, SSLRParams1.z);
 	litRaw.xyz = FO4Wetness::ScreenReflection(litRaw.xyz, SSLRParams0.x, ambientPairSum, matRaw.x);
 	float litAlpha = min(litRaw.w * SSLRParams1.z, 1.0);
@@ -796,7 +836,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(OG)
 	// OG samples unclamped lit scene and non-blurred SSAO before material tests.
 	float2 litSceneUv = uv;
-	float4 litScene = g_tLitScene.Sample(g_sLitScene, litSceneUv);
+	float4 litScene = ScreenReflection(g_tLitScene, g_sLitScene, litSceneUv, 1.0.xx);
 #		if FO4_AMBIENT_OCCLUSION && !FO4_SKIN_BLUR
 	float ao = g_tSsao.Sample(g_sSsao, litSceneUv).x;
 #		endif
@@ -885,11 +925,14 @@ PS_OUTPUT main(PS_INPUT input)
 			shadingData.y * 3.0 *
 			min(1.0, 1.0 / rsqrt(saturate(shadingData.x - 0.3)));
 		float glossSquaredScaled = material.z * material.z * 50.0;
+#	ifdef EFFECTS11_ENVIRONMENT
+		glossSquaredScaled *= FO4SharedData::PresetSpecular;
+#	endif
 		FO4_TRUE_PBR_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
 		FO4_LIT_NO_NATIVE_REFLECTION(shadingData.z, glossSquaredScaled);
 #	if !defined(OG)
 		float2 litSceneUv = min(uv, SunColor_row3.xy);
-		float4 litScene = g_tLitScene.Sample(g_sLitScene, litSceneUv);
+		float4 litScene = ScreenReflection(g_tLitScene, g_sLitScene, litSceneUv, SunColor_row3.xy);
 #	endif
 		FO4_TRUE_PBR_SCREEN_REFLECTION(shadingData.z, material.x, litScene, SSLRParams1.z);
 		litScene.xyz = FO4Wetness::ScreenReflection(litScene.xyz, SSLRParams0.x, ambientPair, material.x);
@@ -1200,6 +1243,9 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 	float2 material = materialSample.yz;
 #	if !FOGSTACK
 	float gloss = material.y * material.y * 50.0;
+#		ifdef EFFECTS11_ENVIRONMENT
+	gloss *= FO4SharedData::PresetSpecular;
+#		endif
 #	endif
 
 	float3 environment = 0.0;
@@ -1290,6 +1336,9 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		float roughFactor = min(1.0 / rsqrt(saturate(surface.x - 0.3)), 1.0);
 		glossFactor *= roughFactor;
 		float gloss = material.y * material.y * 50.0;
+#		ifdef EFFECTS11_ENVIRONMENT
+		gloss *= FO4SharedData::PresetSpecular;
+#		endif
 		float3 color = composeAmbient(coordinate, directLighting, glossFactor, gloss, environment, centerColor, surface.z, position.xy
 #		if OUTPUTMASK && defined(OG)
 			// OG passes the output mask sampled before exclusion.
@@ -1488,6 +1537,9 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 		float s = min(1.0 / rsqrt(saturate(surf.x - 0.3)), 1.0);
 		k = k * s;
 		float g2 = (prm.y * prm.y) * 50.0;
+#	ifdef EFFECTS11_ENVIRONMENT
+		g2 *= FO4SharedData::PresetSpecular;
+#	endif
 		FO4_TRUE_PBR_NO_NATIVE_REFLECTION(surf.z, g2);
 		FO4_LIT_NO_NATIVE_REFLECTION(surf.z, g2);
 #	if defined(VANILLA_PBR) && defined(DYNAMIC_CUBEMAPS)
@@ -2532,6 +2584,9 @@ float4 main(PSInput input) : SV_Target0
 			1.0 / rsqrt(saturate(typeData.x - 0.3)));
 		gloss *= roughFactor;
 		float specularScale = material.y * material.y * 50.0;
+#		ifdef EFFECTS11_ENVIRONMENT
+		specularScale *= FO4SharedData::PresetSpecular;
+#		endif
 		FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, specularScale);
 		FO4_LIT_NO_NATIVE_REFLECTION(typeData.z, specularScale);
 #	else
@@ -2543,6 +2598,9 @@ float4 main(PSInput input) : SV_Target0
 	float4 materialSample = materialTexture.SampleLevel(materialSampler, uv, 0.0);
 	material = materialSample.yz;
 	float specularScale = material.y * material.y * 50.0;
+#		ifdef EFFECTS11_ENVIRONMENT
+	specularScale *= FO4SharedData::PresetSpecular;
+#		endif
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, specularScale);
 	FO4_TRUE_PBR_NO_NATIVE_REFLECTION(typeData.z, material.x);
 	FO4_LIT_NO_NATIVE_REFLECTION(typeData.z, specularScale);

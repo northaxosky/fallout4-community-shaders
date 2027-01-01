@@ -1,3 +1,10 @@
+#if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS)
+#	include "FO4/FO4ShaderData.hlsli"
+#	if defined(PARTICLES) && !defined(MEMBRANE) && !defined(PIPBOY_SCREEN) && !defined(PARTICLE_DISTORTION) && !defined(ENVCUBE_RAIN) && !defined(ENVCUBE_SNOW)
+#		define FO4_PRESET_PARTICLE
+#	endif
+#endif
+
 #ifdef BSEFFECT_PS_SOURCE
 #	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
 #		define WEATHER
@@ -17,12 +24,55 @@ cbuffer PerFrame : register(b12)
 };
 #	endif
 // FO4: only lit or shadowed variants move the test; stock keeps its clip order.
-#	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW))
+#	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW) || defined(FO4_PRESET_VOLUMETRIC_FOG))
 #		define FO4_EFFECT_EARLY_ALPHA_TEST
 #	endif
 
 Texture2D<float4> TexBaseSampler : register(t0);
 SamplerState SampBaseSampler : register(s0);
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS) && defined(ENVCUBE_RAIN)
+Texture2D<float4> DropScene : register(t54);
+
+float4 DropSample(float2 uv, float2 dx, float2 dy)
+{
+	if (FO4SharedData::PresetDropTexture)
+		return TexBaseSampler.SampleGrad(SampBaseSampler, uv, dx, dy);
+	float2 q = frac(uv) * 2.0 - 1.0;
+	float opacity = saturate(1.0 - dot(q * float2(3.5, 1.0), q * float2(3.5, 1.0)));
+	return float4(1.0, 1.0, 1.0, opacity * opacity);
+}
+
+float4 DropTexture(float2 uv)
+{
+	float2 dx = ddx(uv);
+	float2 dy = ddy(uv);
+	if (!FO4SharedData::PresetDropEnabled)
+		return TexBaseSampler.SampleGrad(SampBaseSampler, uv, dx, dy);
+	float blur = FO4SharedData::PresetMotionBlur;
+	if (FO4SharedData::PresetDropSamples == 1 && blur == 0.0)
+		return DropSample(uv, dx, dy);
+	float2 x = FO4SharedData::PresetDropSamples > 1 ? 0.25 * dx : 0.0;
+	float2 y = FO4SharedData::PresetDropSamples > 1 ? 0.25 * dy : 0.0;
+	float2 drift = float2(0.0, blur * 0.04);
+	return 0.25 * (DropSample(uv - x - y - 3.0 * drift, dx, dy) + DropSample(uv + x - y - drift, dx, dy) +
+					  DropSample(uv - x + y + drift, dx, dy) + DropSample(uv + x + y + 3.0 * drift, dx, dy));
+}
+
+// Rain blends additively. Only add the difference between the bent ray and the original one.
+float3 DropOffset(float2 pixel, float coverage, float strength)
+{
+	uint width, height;
+	DropScene.GetDimensions(width, height);
+	if (width == 0 || height == 0)
+		return 0.0;
+	float2 size = float2(width, height);
+	float2 slope = float2(ddx(coverage), ddy(coverage));
+	float2 shift = slope * rsqrt(0.0625 + dot(slope, slope)) * (strength * height * 0.006);
+	float2 bent = clamp(pixel + shift, 0.5, size - 0.5) / size;
+	float3 original = DropScene.Load(int3(pixel, 0)).rgb;
+	return DropScene.SampleLevel(SampBaseSampler, bent, 0).rgb - original;
+}
+#	endif
 #	if defined(PIPBOY_SCREEN)
 Texture2D<float4> TexPipboySampler : register(t6);
 SamplerState SampPipboySampler : register(s6);
@@ -207,6 +257,9 @@ float3 GetLightingColor(float3 msPosition
 	float3 color = DLightColor.xyz;
 #		if defined(FO4_EFFECT_LIGHTING)
 	color = FO4EffectLighting::GetLightingColor(color, screenPosition, FirstPersonClipToView);
+#		elif defined(FO4_PRESET_PARTICLE)
+	if (FO4SharedData::PresetMaterials)
+		color *= SharedData::enbSettings.ParticleLightingInfluence;
 #		endif
 #		if defined(LIGHT_LIMIT_FIX)
 	// FO4: the cluster loop in main replaces native lanes while LLF is healthy.
@@ -215,6 +268,10 @@ float3 GetLightingColor(float3 msPosition
 #		if defined(FO4_EFFECT_GLASS)
 	if (FO4EffectGlass::Current.active)
 		lightFadeMul *= FO4EffectGlass::FilmShare;
+#		endif
+#		ifdef FO4_PRESET_PARTICLE
+	if (FO4SharedData::PresetMaterials)
+		lightFadeMul *= SharedData::enbSettings.ParticlePointLightingInfluence;
 #		endif
 	color.x += dot(PLightColorR * lightFadeMul, 1.0.xxxx);
 	color.y += dot(PLightColorG * lightFadeMul, 1.0.xxxx);
@@ -516,7 +573,11 @@ PSOutput main(PSInput input)
 	baseTexColor *= distortionMaskColor;
 	baseColor *= baseTexColor;
 #			elif defined(TEXTURE) && !(defined(GRAYSCALE_TO_COLOR) && defined(GRAYSCALE_TO_ALPHA))
+#				if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS) && defined(ENVCUBE_RAIN)
+	baseTexColor = DropTexture(input.TexCoord0.xy);
+#				else
 	baseTexColor = TexBaseSampler.Sample(SampBaseSampler, input.TexCoord0.xy);
+#				endif
 	baseColor *= baseTexColor;
 #			endif
 #		endif
@@ -721,7 +782,11 @@ PSOutput main(PSInput input)
 #			endif
 #		endif
 #		if !defined(MEMBRANE) && !defined(PARTICLE_DISTORTION) && ((defined(GRAYSCALE_TO_COLOR) && defined(GRAYSCALE_TO_ALPHA)) || (!defined(TEXTURE) && defined(GRAYSCALE_TO_COLOR)))
+#			if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS) && defined(ENVCUBE_RAIN)
+	baseTexColor = DropTexture(input.TexCoord0.xy);
+#			else
 	baseTexColor = TexBaseSampler.Sample(SampBaseSampler, input.TexCoord0.xy);
+#			endif
 #		endif
 #		if defined(GRAYSCALE_TO_COLOR)
 #			if defined(PARTICLE_DISTORTION)
@@ -747,7 +812,11 @@ PSOutput main(PSInput input)
 	grayscaleAlphaScale *= softFade;
 #			endif
 #			if !defined(TEXTURE) && !defined(GRAYSCALE_TO_COLOR)
+#				if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS) && defined(ENVCUBE_RAIN)
+	baseTexColor = DropTexture(input.TexCoord0.xy);
+#				else
 	baseTexColor = TexBaseSampler.Sample(SampBaseSampler, input.TexCoord0.xy);
+#				endif
 #			endif
 	baseColor.w =
 		TexGrayscaleSampler.Sample(
@@ -824,6 +893,11 @@ PSOutput main(PSInput input)
 #			endif
 #		endif
 
+#		if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	// FO4: the grayscale lookup has already folded in property alpha and the soft fade.
+	if (FO4SharedData::PresetMaterials)
+		baseColor.w = saturate(baseColor.w * SharedData::enbSettings.VolumetricFogOpacity);
+#		endif
 #		if defined(FO4_EFFECT_EARLY_ALPHA_TEST)
 	// Light only pixels that survive the alpha test.
 	FO4_EFFECT_ALPHA_TEST_REF
@@ -862,9 +936,55 @@ PSOutput main(PSInput input)
 	[branch] if (FO4LightLimitFix::UseClusteredLights())
 	{
 		float3 viewPosition = FO4Forward::ViewPosition(input.Position.xyz, FirstPersonClipToView);
-		propertyColor += FO4LightLimitFix::GetEffectLighting(viewPosition, FrameBuffer::ViewToWorld(viewPosition), input.Position.xy, lightCount);
+		float3 localLights = FO4LightLimitFix::GetEffectLighting(viewPosition, FrameBuffer::ViewToWorld(viewPosition), input.Position.xy, lightCount);
+#					ifdef FO4_PRESET_PARTICLE
+		if (FO4SharedData::PresetMaterials)
+			localLights *= SharedData::enbSettings.ParticlePointLightingInfluence;
+#					endif
+		propertyColor += localLights;
 	}
 #				endif
+#			endif
+#			if defined(FO4_EFFECT_FALLOFF_SHADOW) || defined(FO4_PRESET_VOLUMETRIC_FOG)
+	// Only one eight-sample ray, even when the stock falloff and preset both request it.
+	bool shadeVolume = false;
+#				if defined(FO4_EFFECT_FALLOFF_SHADOW)
+	shadeVolume = LightingInfluence.x == 1.0 && WorldShadow::Active();
+#				endif
+#				if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	if (FO4SharedData::PresetMaterials)
+		shadeVolume = SharedData::enbSettings.VolumetricFogEnableShadows;
+#				endif
+	float3 volumePosition = 0.0;
+#				if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	[branch] if (shadeVolume || (FO4SharedData::PresetMaterials && SharedData::enbSettings.VolumetricFogEnableLighting))
+#				else
+	[branch] if (shadeVolume)
+#				endif
+		volumePosition = FO4Forward::WorldPosition(input.Position.xyz);
+	float volumeShadow = 1.0;
+	[branch] if (shadeVolume)
+		volumeShadow = FO4EffectLighting::GetViewRayShadow(volumePosition, input.Position.xy, depth);
+#			endif
+#			if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	[branch] if (FO4SharedData::PresetMaterials)
+	{
+		float3 scale = SharedData::enbSettings.VolumetricFogIntensity * SharedData::enbSettings.VolumetricFogColorFilter;
+		float curve = SharedData::enbSettings.VolumetricFogCurve;
+		[branch] if (SharedData::enbSettings.VolumetricFogEnableLighting)
+		{
+			float3 tint = BaseColor.xyz / max(max(max(BaseColor.x, BaseColor.y), BaseColor.z), 1.0);
+			float3 light = ShadowSampling::GetDirectionalLighting() * volumeShadow + ShadowSampling::GetAmbientLighting(volumePosition);
+			baseColor.xyz = pow(max(tint * baseTexColor.xyz, 0.0), curve) * light * scale * 0.5;
+			// Scene light replaces the authored light, regardless of LightingInfluence.
+			propertyColor = 1.0;
+		}
+		else
+		{
+			float shade = lerp(1.0 - SharedData::enbSettings.VolumetricFogShadowAmount, 1.0, volumeShadow);
+			baseColor.xyz = pow(max(baseColor.xyz, 0.0), curve) * shade * scale;
+		}
+	}
 #			endif
 	float3 propertyBaseColor = propertyColor;
 	propertyBaseColor *= baseColor.xyz;
@@ -878,9 +998,41 @@ PSOutput main(PSInput input)
 #			endif
 #		endif
 
+#		if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS)
+#			if defined(ENVCUBE_RAIN)
+	if (FO4SharedData::PresetDropEnabled) {
+		lightColor *= FO4SharedData::PresetDrops;
+		if (FO4SharedData::PresetRefraction > 0.0)
+			lightColor += DropOffset(input.Position.xy, alpha, FO4SharedData::PresetRefraction);
+		alpha *= 1.0 - FO4SharedData::PresetDropTransparency;
+	}
+#			elif defined(FO4_PRESET_PARTICLE)
+	if (FO4SharedData::PresetMaterials)
+		lightColor *= SharedData::enbSettings.ParticleIntensity;
+#			endif
+#			if defined(ADDBLEND) && !defined(LIGHTING) && !defined(MEMBRANE) && !defined(PIPBOY_SCREEN) && !defined(WEATHER) && !defined(PARTICLE_DISTORTION)
+#				if defined(GRAYSCALE_TO_COLOR) && defined(GRAYSCALE_TO_ALPHA)
+	if (FO4SharedData::PresetMaterials) {
+		if (SharedData::enbSettings.FireCurve != 1.0)
+			lightColor = pow(max(lightColor, 0.0), SharedData::enbSettings.FireCurve);
+		lightColor *= SharedData::enbSettings.FireIntensity;
+	}
+#				elif defined(SOFT) && defined(TEXTURE) && !defined(GRAYSCALE_TO_COLOR) && !defined(GRAYSCALE_TO_ALPHA) && !defined(IGNORE_TEX_ALPHA)
+	if (FO4SharedData::PresetMaterials) {
+		if (SharedData::enbSettings.LightSpriteCurve != 1.0)
+			lightColor = pow(max(lightColor, 0.0), SharedData::enbSettings.LightSpriteCurve);
+		lightColor *= SharedData::enbSettings.LightSpriteIntensity;
+	}
+#				endif
+#			endif
+#		endif
 #		if defined(FO4_EFFECT_FALLOFF_SHADOW)
-	if (LightingInfluence.x == 1.0)
-		lightColor = FO4EffectLighting::GetLightingShadow(lightColor, input.Position.xyz, depth);
+#			if defined(FO4_PRESET_VOLUMETRIC_FOG)
+	if (shadeVolume && !FO4SharedData::PresetMaterials)
+#			else
+	if (shadeVolume)
+#			endif
+		lightColor = FO4EffectLighting::GetLightingShadow(lightColor, volumePosition, volumeShadow);
 #		endif
 
 #		if defined(ADDBLEND)
@@ -1324,6 +1476,10 @@ VSOutput main(VSInput input)
 #		ifdef ENVCUBE_RAIN
 	float rainFactor = (input.WeatherData.y + 1.0) * 0.5;
 	float4 rainStartPosition = -float4(EnvcubeVelocity.xyz, 0.0);
+#			if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_MATERIALS)
+	if (FO4SharedData::PresetDropEnabled)
+		rainStartPosition.xyz *= FO4SharedData::PresetDropStretch;
+#			endif
 #		endif
 	float3 weatherCell =
 		(input.Position.xyz + EnvcubeParticleOffset_RotationOffset.xyz) / EnvcubeSize_row0.x;

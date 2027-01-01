@@ -50,7 +50,7 @@ namespace FO4SharedData
 		float PresetAmbient;
 		float PresetCloudOpacity;
 		uint PresetSky;
-		uint PresetPadding;
+		uint PresetDropEnabled;
 		float4 PostGrade;       // exposure scale, bloom scale, contrast, pivot
 		float4 PostOutput;      // saturation, output gamma, GT7, game tint
 		float4 PostVignette;    // focal length, height / squeezed width, power, reserved
@@ -81,7 +81,8 @@ namespace FO4SharedData
 		float PresetVisor;
 		float PresetFlare;
 		uint PresetCloudShadows;
-		float2 MaterialPadding;
+		float PresetDropStretch;
+		float PresetDropTransparency;
 	};
 #if defined(FO4CS_SUBSTRATE) && (defined(TERRAIN_SHADOWS_FULLSCREEN_DEBUG) || defined(WATER_EFFECTS_FULLSCREEN_DEBUG) || defined(SKYLIGHTING_FULLSCREEN_DEBUG))
 	Texture2D<float4> DebugTexture : register(t61);

@@ -47,6 +47,7 @@ namespace cs::features
 			return "Light patterns under sunlit water, and waves with more depth.";
 		}
 
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::waterEffects; }
 		void Load() override;
 		void DrawSettings() override;
 		void Prepass() override;

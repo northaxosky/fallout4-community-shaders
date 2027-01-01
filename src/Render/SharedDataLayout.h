@@ -129,7 +129,7 @@ namespace cs::render
 		DirectX::XMFLOAT4 SunGlareDirection{};
 		float PresetAmbient = 1.0f;
 		float PresetCloudOpacity = 1.0f;
-		std::uint32_t PresetSky = 0, PresetPadding = 0;
+		std::uint32_t PresetSky = 0, PresetDropEnabled = 0;
 		DirectX::XMFLOAT4 PostGrade{ 1, 1, 1, 0.18f };
 		DirectX::XMFLOAT4 PostOutput{ 1, 1, 0, 1 };
 		DirectX::XMFLOAT4 PostVignette{};
@@ -160,7 +160,7 @@ namespace cs::render
 		float PresetVisor = 0;
 		float PresetFlare = 1;
 		std::uint32_t PresetCloudShadows = 0;
-		float MaterialPadding[2]{};
+		float PresetDropStretch = 1.f, PresetDropTransparency = 0.f;
 	};
 	static_assert(sizeof(FO4SharedDataCB) == 512);
 	static_assert(offsetof(FO4SharedDataCB, DebugOwner) == 0);
@@ -201,6 +201,7 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, PresetAmbient) == 240);
 	static_assert(offsetof(FO4SharedDataCB, PresetCloudOpacity) == 244);
 	static_assert(offsetof(FO4SharedDataCB, PresetSky) == 248);
+	static_assert(offsetof(FO4SharedDataCB, PresetDropEnabled) == 252);
 	static_assert(offsetof(FO4SharedDataCB, PresetLight) == 304);
 	static_assert(offsetof(FO4SharedDataCB, PresetFog) == 320);
 	static_assert(offsetof(FO4SharedDataCB, PresetFogColor) == 336);
@@ -228,6 +229,8 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, PresetVisor) == 492);
 	static_assert(offsetof(FO4SharedDataCB, PresetFlare) == 496);
 	static_assert(offsetof(FO4SharedDataCB, PresetCloudShadows) == 500);
+	static_assert(offsetof(FO4SharedDataCB, PresetDropStretch) == 504);
+	static_assert(offsetof(FO4SharedDataCB, PresetDropTransparency) == 508);
 	static_assert(offsetof(FO4SharedDataCB, PostGrade) == 256);
 	static_assert(offsetof(FO4SharedDataCB, PostOutput) == 272);
 	static_assert(offsetof(FO4SharedDataCB, PostVignette) == 288);

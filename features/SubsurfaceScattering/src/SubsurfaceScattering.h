@@ -30,6 +30,12 @@ namespace cs::features
 		std::string_view GetDisplayName() const override { return "Subsurface Scattering"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override { return "Light shines softly through skin."; }
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::skin; }
+		void OnEnabledChanged(bool a_enabled) noexcept override
+		{
+			if (!a_enabled)
+				RestoreNativeControls();
+		}
 		void Load() override;
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;
@@ -78,7 +84,10 @@ namespace cs::features
 		void UpdateKernels();
 		void UpdateConstants(const cs::engine::WorldCameraRecord&, const cs::render::PixelRect& a_rect);
 		cs::render::PixelRect ResolveSkinRect();
-		bool CanRun() const noexcept { return IsEnabled() && !_unsupported && !_failed; }
+		// Accumulation workers may collect bounds, but only the render thread
+		// can inspect the current lighting settings and shader pointers.
+		bool CanCollectBounds() const noexcept { return IsEnabled() && !_unsupported && !_failed; }
+		bool CanRun() const noexcept { return CanCollectBounds() && (_diffusion || !Lighting().skin.value_or(false)); }
 		bool SkinDrawnThisFrame() const noexcept { return _skinFrame.load(std::memory_order_relaxed) == cs::engine::GetFrameCount(); }
 		void ApplyNativeControls();
 		void RestoreNativeControls() noexcept;
@@ -105,9 +114,9 @@ namespace cs::features
 		cs::render::PixelRect _skinRect;
 		std::array<float, 12> _kernelKey{};
 		bool _kernelsBuilt = false;
-		std::unique_ptr<cs::buffer::ConstantBuffer> _constants, _consumer;
+		std::unique_ptr<cs::buffer::ConstantBuffer> _constants, _consumer, _layers;
 		std::optional<ConsumerCB> _consumerData;
-		winrt::com_ptr<ID3D11ComputeShader> _prepare, _extract, _extractBurley, _horizontal, _vertical, _burley;
+		winrt::com_ptr<ID3D11ComputeShader> _prepare, _extract, _extractBurley, _horizontal, _vertical, _burley, _diffusion;
 		std::optional<NativeSnapshot> _native;
 		std::atomic_bool _resourcesReady{ false }, _failed{ false };
 		std::atomic_bool _unsupported{ false }, _produced{ false };
