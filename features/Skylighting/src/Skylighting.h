@@ -36,6 +36,7 @@ namespace cs::features
 		static Skylighting* GetSingleton();
 
 		std::string_view GetName() const override { return "Skylighting"; }
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::skylighting; }
 		std::string_view GetDisplayName() const override { return "Skylighting"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
@@ -86,6 +87,7 @@ namespace cs::features
 		};
 		CaptureState CaptureFrame();
 		CaptureState CaptureReadiness() const;
+		void CreateResources(ID3D11Device* a_device);
 		void CreateOcclusionResources(ID3D11Device* a_device);
 		void CreateProbeResources(ID3D11Device* a_device);
 		// The five probe volumes exist together or not at all.

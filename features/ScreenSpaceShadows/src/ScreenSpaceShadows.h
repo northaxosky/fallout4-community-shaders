@@ -34,6 +34,7 @@ namespace cs::features
 		static ScreenSpaceShadows* GetSingleton();
 
 		std::string_view GetName() const override { return "ScreenSpaceShadows"; }
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::shadows; }
 		std::string_view GetDisplayName() const override { return "Screen Space Shadows"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override { return "Small, sharp shadows where things touch."; }
@@ -117,6 +118,7 @@ namespace cs::features
 		bool TryGetMaskExtents(
 			render::Extent& a_required,
 			render::Extent& a_allocation) const;
+		render::Extent PrepareFallback(ID3D11Device* a_device);
 		bool EnsureWhiteFallback(
 			ID3D11Device* a_device,
 			render::Extent a_required,

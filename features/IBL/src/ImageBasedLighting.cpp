@@ -49,8 +49,9 @@ namespace cs::features
 
 	void ImageBasedLighting::Load()
 	{
-		// FO4: DistantTree is not a DC target; require DC at load.
-		if (!DynamicCubemaps::GetSingleton()->IsLoaded()) {
+		// Preset-only IBL uses the host sky cube and vanilla ambient (mode 3).
+		// A separately configured IBL can switch to environment modes at runtime.
+		if (!IsPresetOnly() && !DynamicCubemaps::GetSingleton()->IsLoaded()) {
 			FailLoad("Image Based Lighting requires Dynamic Cubemaps to be loaded.");
 			return;
 		}
@@ -130,9 +131,23 @@ namespace cs::features
 	{
 		const auto* graphics = engine::GetGraphicsState();
 		const auto frame = graphics ? graphics->frameCount : UINT32_MAX;
-		if (frame != UINT32_MAX && frame == _frame.frame)
+		const auto& lighting = Lighting();
+		if (frame != UINT32_MAX && frame == _frame.frame && _frame.preset == lighting.imageBased && _frame.skyScale == lighting.skyScale)
 			return _frame;
 		_frame.settings = _settings;
+		_frame.preset = lighting.imageBased;
+		_frame.skyScale = lighting.skyScale;
+		if (_frame.preset.value_or(false)) {
+			auto& settings = _frame.settings;
+			settings.EnableIBL = true;
+			settings.EnvIBLScale = 0;
+			settings.SkyIBLScale = _frame.skyScale;
+			settings.DALCAmount = 1;
+			settings.EnvIBLSaturation = 1;
+			settings.SkyIBLSaturation = 1;
+			settings.DALCMode = 3;
+			settings.FogAmount = 0;
+		}
 		_frame.sceneDisabled = IsSceneDisabled(_frame.settings);
 		_frame.active = IsEnabled() && _frame.settings.EnableIBL && !_frame.sceneDisabled;
 		_frame.frame = frame;
@@ -160,7 +175,8 @@ namespace cs::features
 			.DALCMode = settings.DALCMode,
 			// FO4: without a host cube the sky SH is zero; the fade would go black.
 			.EnableReflectionFallback = (settings.EnableReflectionFallback && engine::GetSkyReflectionCubeSRV()) ? 1u : 0u,
-			.ReflectionFallbackDistance = settings.ReflectionFallbackDistance
+			.ReflectionFallbackDistance = settings.ReflectionFallbackDistance,
+			.ENBSkyFalloff = frame.preset.value_or(false) ? 1u : 0u
 		};
 	}
 
@@ -205,7 +221,7 @@ namespace cs::features
 		if (!context)
 			return;
 
-		auto* environment = DynamicCubemaps::GetSingleton()->GetEnvironmentSRV();
+		auto* environment = IsPresetOnly() ? nullptr : DynamicCubemaps::GetSingleton()->GetEnvironmentSRV();
 		auto* sky = engine::GetSkyReflectionCubeSRV();
 		_counters.environmentPresent.store(environment != nullptr, std::memory_order_relaxed);
 		_counters.skyPresent.store(sky != nullptr, std::memory_order_relaxed);

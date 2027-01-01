@@ -12,6 +12,7 @@
 #include "ImageBasedLightingSettings.h"
 #include "LODBlendingSettings.h"
 #include "LightLimitFixSettings.h"
+#include "NativeAO.h"
 #include "PathTracingSettings.h"
 #include "PerformanceOverlaySettings.h"
 #include "RealRainSettings.h"
@@ -363,6 +364,30 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 	}
 
 	// Writes merge onto the file and refuse a broken one.
+	void TestNativeAO()
+	{
+		cs::features::ssgi::NativeAOControl policy;
+		for (bool toggle : { false, true }) {
+			for (bool active : { false, true }) {
+				bool applied = toggle, running = active;
+				policy.Update(applied, running, true, false);
+				CHECK(applied == toggle && running == active);
+				policy.Update(applied, running, true, true);
+				CHECK(!applied && running);
+				// Native DrawModel can set both flags again during the next frame.
+				applied = running = true;
+				policy.Update(applied, running, false, true);
+				CHECK(!applied && !running);
+				policy.Update(applied, running, true, false);
+				CHECK(applied == toggle && running == active);
+				applied = !toggle;
+				running = !active;
+				policy.Update(applied, running, true, false);
+				CHECK(applied != toggle && running != active);
+			}
+		}
+	}
+
 	void TestFeatureSwitch()
 	{
 		using Mode = cs::FeatureSwitch::Mode;
@@ -863,6 +888,7 @@ int main()
 		TestInvalidDocument(registry, directory / "invalid.toml");
 		TestExternalEdits(registry, directory / "external.toml");
 		TestFeatureSwitch();
+		TestNativeAO();
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestSceneOverrides(registry, directory / "weather.toml");
 		TestPresetStack(registry, directory / "Presets");

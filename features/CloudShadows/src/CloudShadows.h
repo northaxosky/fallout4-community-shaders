@@ -34,6 +34,7 @@ namespace cs::features
 		static CloudShadows* GetSingleton();
 
 		std::string_view GetName() const override { return "CloudShadows"; }
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::cloudShadows; }
 		std::string_view GetDisplayName() const override { return "Cloud Shadows"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override

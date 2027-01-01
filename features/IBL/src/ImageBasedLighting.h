@@ -28,6 +28,7 @@ namespace cs::features
 		static ImageBasedLighting* GetSingleton();
 
 		std::string_view GetName() const override { return "ImageBasedLighting"; }
+		LightingSwitch LightingInput() const noexcept override { return &render::PresetLighting::imageBased; }
 		std::string_view GetDisplayName() const override { return "Image Based Lighting"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
@@ -58,6 +59,8 @@ namespace cs::features
 		{
 			std::uint32_t frame = UINT32_MAX;
 			Settings settings{};
+			std::optional<bool> preset;
+			float skyScale = 0;
 			bool sceneDisabled = false;
 			// Enabled here and by the scene, outside disabled scenes.
 			bool active = false;

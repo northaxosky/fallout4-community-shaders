@@ -6,7 +6,7 @@
 | Forced | Current shaded diffuse radiance from the main color target | Rebuilt as `3 * albedo * (diffuse A + diffuse B) + emissive`; hair adds its specular targets, which hold its direct light | Native targets hold unshaded linear lighting |
 | Forced | Octahedral G-buffer normal and glossiness | Native spherical view normal re-encoded; glossiness feeds Z only with `GI_SPECULAR` | `DFPrepass` uses spherical encoding |
 | Forced | `Color::Ambient(GetAmbient(N))` with `Masks.z` | Powered DALC times albedo, clamped to native diffuse; scaled by Skylighting when present; carries the [IBL](IBL.md) replacement when enabled | FO4 folds the 2.2-power DALC into diffuse and has no `Masks.z` |
-| Forced | Skyrim SSAO generation toggle | Native SAO_CS active/applied bits are controlled per frame | Native DrawModel and the console rewrite them |
+| Forced | Skyrim SSAO generation toggle | Standalone SSGI suppresses the SAO_CS composite on request and restores both previous flags on release. Presets leave them with the game | Native DrawModel and the console can rewrite them |
 | Forced | `Masks2.x` vertex AO | `1 - vertexAO` in emissive logical 31.a, shared with Skylighting; blended hair leaves it unwritten; landscape, skin tint and eye permutations write 0, so vertex AO is 1 there | No separate vertex-AO channel exists |
 | Forced | History persists across render-size changes | History resets when the working size changes | FO4 dynamic resolution keeps targets at allocation size |
 | Divergence | Fog gray is the shaded main color | Unblended 2D fog (no `COMPOSITE_SCENE_BLEND`) skips `ComposeDiffuse`; its desaturation luminance is the native diffuse | Output is fog color and alpha, so composing only shifted its gray term |
