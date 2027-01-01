@@ -106,6 +106,7 @@ add_requires("vcpkg::directx-headers")
 add_requires("vcpkg::directxmath")
 add_requires("vcpkg::directxtex")
 add_requires("vcpkg::directxtk")
+add_requires("vcpkg::effects11")
 add_requires("vcpkg::magic-enum")
 add_requires("vcpkg::nlohmann-json")
 add_requires("vcpkg::tomlplusplus")
@@ -285,6 +286,7 @@ target(plugin_name, function()
         "vcpkg::directxmath",
         "vcpkg::directxtex",
         "vcpkg::directxtk",
+        "vcpkg::effects11",
         "vcpkg::magic-enum",
         "vcpkg::nlohmann-json",
         "vcpkg::tomlplusplus"
