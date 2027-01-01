@@ -173,7 +173,7 @@ float3 GetLightingColor(float3 msPosition
 	,
 	float3 screenPosition
 #		endif
-		FO4_EFFECT_GLASS_PARAMS)
+)
 {
 	float4 lightDistX = msPosition.xxxx - PLightPositionX;
 	float4 lightDistY = msPosition.yyyy - PLightPositionY;
@@ -206,11 +206,15 @@ float3 GetLightingColor(float3 msPosition
 
 	float3 color = DLightColor.xyz;
 #		if defined(FO4_EFFECT_LIGHTING)
-	color = FO4EffectLighting::GetLightingColor(color, screenPosition, FirstPersonClipToView FO4_EFFECT_GLASS_ARGS);
+	color = FO4EffectLighting::GetLightingColor(color, screenPosition, FirstPersonClipToView);
 #		endif
 #		if defined(LIGHT_LIMIT_FIX)
 	// FO4: the cluster loop in main replaces native lanes while LLF is healthy.
 	[branch] if (FO4LightLimitFix::UseClusteredLights()) return color;
+#		endif
+#		if defined(FO4_EFFECT_GLASS)
+	if (FO4EffectGlass::Current.active)
+		lightFadeMul *= FO4EffectGlass::FilmShare;
 #		endif
 	color.x += dot(PLightColorR * lightFadeMul, 1.0.xxxx);
 	color.y += dot(PLightColorG * lightFadeMul, 1.0.xxxx);
@@ -796,14 +800,14 @@ PSOutput main(PSInput input)
 		TexEnvmapSampler.Sample(SampEnvmapSampler, reflection).xyz;
 #			if defined(FO4_EFFECT_GLASS)
 	const float3 authoredReflection = envmapColor;
-	const FO4EffectGlass::Surface glass = FO4EffectGlass::GetSurface(worldNormal, input.EyeVector.xyz,
+	FO4EffectGlass::Current = FO4EffectGlass::GetSurface(worldNormal, input.EyeVector.xyz,
 #				if !defined(IGNORE_TEX_ALPHA)
 		FO4_EFFECT_BASE_TEXTURE_ALPHA *
 #				endif
-			PropertyColor.w);
-	float3 highlight = 0.0;
+			PropertyColor.w,
+		input.Position.xy);
 	output.Blocked = 0.0;
-	if (glass.active)
+	if (FO4EffectGlass::Current.active)
 		envmapColor = 0.0;
 #			endif
 	envmapColor *= EnvmapScale_row0.x;
@@ -830,7 +834,7 @@ PSOutput main(PSInput input)
 	opacity *= PropertyColor.w;
 #				endif
 #				if defined(FO4_EFFECT_GLASS)
-	opacity += glass.reflectance;
+	opacity += FO4EffectGlass::Current.reflectance;
 #				endif
 	// Zero opacity contributes nothing; return keeps any depth write.
 	[branch] if (opacity == 0.0 && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SourceAlphaBlend))
@@ -852,13 +856,13 @@ PSOutput main(PSInput input)
 		,
 		input.Position.xyz
 #				endif
-			FO4_EFFECT_GLASS_ARGS);
+	);
 #				if defined(LIGHT_LIMIT_FIX)
 	uint lightCount = 0;
 	[branch] if (FO4LightLimitFix::UseClusteredLights())
 	{
 		float3 viewPosition = FO4Forward::ViewPosition(input.Position.xyz, FirstPersonClipToView);
-		propertyColor += FO4LightLimitFix::GetEffectLighting(viewPosition, FrameBuffer::ViewToWorld(viewPosition), input.Position.xy, lightCount FO4_EFFECT_GLASS_ARGS);
+		propertyColor += FO4LightLimitFix::GetEffectLighting(viewPosition, FrameBuffer::ViewToWorld(viewPosition), input.Position.xy, lightCount);
 	}
 #				endif
 #			endif
@@ -949,12 +953,14 @@ PSOutput main(PSInput input)
 	output.Color = finalColor;
 #		endif
 #		if defined(FO4_EFFECT_GLASS)
-	[branch] if (glass.active)
+	[branch] if (FO4EffectGlass::Current.active)
 	{
-		output.Color.xyz = FO4EffectGlass::Compose(glass, baseColor.xyz, lightColor, saturate(alpha),
-			FO4EffectGlass::GetReflection(glass, authoredReflection, propertyColor), highlight,
+		output.Color.xyz = FO4EffectGlass::Compose(baseColor.xyz, lightColor, saturate(alpha),
+			FO4EffectGlass::GetReflection(authoredReflection, propertyColor),
 			FO4_FOG_FORWARD_COLOR(input.FogParam.xyz, input.Position.xyz), input.FogParam.w, output.Blocked.xyz);
 	}
+	else if (FO4EffectGlass::IsGlassDraw())
+		output.Color.xyz = FO4EffectGlass::ComposeStock(output.Color, output.Blocked.xyz);
 #		endif
 #		if defined(LIGHTING) && defined(LIGHT_LIMIT_FIX) && defined(LLFDEBUG) && !defined(MEMBRANE)
 	if (SharedData::lightLimitFixSettings.EnableLightsVisualisation) {

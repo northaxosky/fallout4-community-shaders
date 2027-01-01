@@ -4,13 +4,11 @@
 // FO4: the game draws its see-through glass as reflective effects.
 #if defined(VANILLA_PBR) && defined(ENVMAP) && !defined(PIPBOY_SCREEN) && !defined(WEATHER) && !defined(MULTBLEND)
 #	define FO4_EFFECT_GLASS
-// The lighting functions take the glass; other variants keep their tokens.
-#	define FO4_EFFECT_GLASS_PARAMS , FO4EffectGlass::Surface glass, inout float3 highlight
-#	define FO4_EFFECT_GLASS_ARGS , glass, highlight
 
 #	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/LinearSampler.hlsli"
 #	include "FO4/Permutation.hlsli"
+#	include "FO4/VanillaPBR.hlsli"
 #	if defined(DYNAMIC_CUBEMAPS)
 #		include "FO4/DynamicCubemaps/Composite.hlsli"
 #	endif
@@ -25,6 +23,8 @@ namespace FO4EffectGlass
 	static const float Roughness = 0.12;
 	// FO4: the game's own highlights stop at 15 times the light.
 	static const float MaxHighlight = 15.0;
+	// A thin film sends half of its light to each side.
+	static const float FilmShare = 0.5;
 
 	struct Surface
 	{
@@ -36,10 +36,20 @@ namespace FO4EffectGlass
 		float reflectance;
 	};
 
-	Surface GetSurface(float3 normal, float3 eyeVector, float opacity)
+	// main fills it; the lighting functions read it and add their highlights.
+	static Surface Current = (Surface)0;
+	static float3 Highlight = 0.0;
+
+	// The draw then blends with two sources, on both sides of the split screen.
+	bool IsGlassDraw()
+	{
+		return (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::Glass) != 0;
+	}
+
+	Surface GetSurface(float3 normal, float3 eyeVector, float opacity, float2 pixelPosition)
 	{
 		Surface surface;
-		surface.active = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::Glass) != 0;
+		surface.active = IsGlassDraw() && !VanillaPBR::IsSplitStock(pixelPosition);
 		surface.view = normalize(eyeVector);
 		// Both faces reflect, so the normal turns to the viewer.
 		surface.normal = dot(normal, surface.view) < 0.0 ? -normal : normal;
@@ -52,32 +62,32 @@ namespace FO4EffectGlass
 	}
 
 	/** @return Light the film on the glass takes. */
-	float3 AddLight(Surface surface, float3 towardLight, float3 lightColor, inout float3 highlight)
+	float3 AddLight(float3 towardLight, float3 lightColor)
 	{
-		const float3 halfway = normalize(surface.view + towardLight);
-		const float NdotL = saturate(dot(surface.normal, towardLight));
-		const float NdotV = saturate(dot(surface.normal, surface.view));
-		const float lobe = BRDF::D_GGX(Roughness, saturate(dot(surface.normal, halfway))) * BRDF::Vis_SmithJointApprox(Roughness, NdotV, NdotL) *
-		                   BRDF::F_Schlick(F0, saturate(dot(surface.view, halfway))).x;
+		[branch] if (!Current.active) return lightColor;
+		const float3 halfway = normalize(Current.view + towardLight);
+		const float NdotL = saturate(dot(Current.normal, towardLight));
+		const float NdotV = saturate(dot(Current.normal, Current.view));
+		const float lobe = BRDF::D_GGX(Roughness, saturate(dot(Current.normal, halfway))) * BRDF::Vis_SmithJointApprox(Roughness, NdotV, NdotL) *
+		                   BRDF::F_Schlick(F0, saturate(dot(Current.view, halfway))).x;
 		// FO4: light colors already carry upstream's pi.
-		highlight += lightColor * (surface.coverage * min(lobe * NdotL * Math::PI, MaxHighlight));
-		// A thin film sends half of its light to each side.
-		return lightColor * abs(dot(surface.normal, towardLight)) * 0.5;
+		Highlight += lightColor * (Current.coverage * min(lobe * NdotL * Math::PI, MaxHighlight));
+		return lightColor * abs(dot(Current.normal, towardLight)) * FilmShare;
 	}
 
 	// Without the live cube the painted one still needs the scene's light.
-	float3 GetReflection(Surface surface, float3 authored, float3 light)
+	float3 GetReflection(float3 authored, float3 light)
 	{
 #	if defined(DYNAMIC_CUBEMAPS)
-		[branch] if (FO4SharedData::VanillaPBRLiveEnvironment != 0) return DynamicCubemaps::SharpReflectionsTexture.SampleLevel(LinearSampler, reflect(-surface.view, surface.normal), 1.0);
+		[branch] if (FO4SharedData::VanillaPBRLiveEnvironment != 0) return DynamicCubemaps::SharpReflectionsTexture.SampleLevel(LinearSampler, reflect(-Current.view, Current.normal), 1.0);
 #	endif
 		return authored * light;
 	}
 
 	/** @param blocked Share of the background each channel loses. */
-	float3 Compose(Surface surface, float3 albedo, float3 body, float opacity, float3 reflection, float3 highlight, float3 fogColor, float fog, out float3 blocked)
+	float3 Compose(float3 albedo, float3 body, float opacity, float3 reflection, float3 fogColor, float fog, out float3 blocked)
 	{
-		const float transmittance = 1.0 - surface.reflectance;
+		const float transmittance = 1.0 - Current.reflectance;
 		float film = opacity;
 #	if defined(ADDBLEND)
 		blocked = 0.0;
@@ -87,12 +97,20 @@ namespace FO4EffectGlass
 		const float3 tint = (albedo + 0.01) / (max(albedo.x, max(albedo.y, albedo.z)) + 0.01);
 		blocked = 1.0 - lerp(1.0, tint, opacity) * (1.0 - film) * transmittance;
 #	endif
-		const float3 radiance = body * film * transmittance + reflection * surface.reflectance + highlight;
+		const float3 radiance = body * film * transmittance + reflection * Current.reflectance + Highlight;
 		return radiance * (1.0 - fog) + fogColor * blocked * fog;
 	}
+
+	/** @return The game's own blend, written as two sources. */
+	float3 ComposeStock(float4 color, out float3 blocked)
+	{
+#	if defined(ADDBLEND)
+		blocked = 0.0;
+#	else
+		blocked = color.w;
+#	endif
+		return color.xyz * color.w;
+	}
 }
-#else
-#	define FO4_EFFECT_GLASS_PARAMS
-#	define FO4_EFFECT_GLASS_ARGS
 #endif
 #endif

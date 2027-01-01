@@ -97,7 +97,7 @@ namespace FO4LightLimitFix
 		return LightLimitFix::IsLightIgnored(light) || ((light.lightFlags & LightLimitFix::LightFlags::ShadowCaster) != 0 && !HasLocalShadow(light));
 	}
 
-	float3 GetEffectLighting(float3 viewPosition, float3 worldPosition, float2 screenPosition, out uint lightCount FO4_EFFECT_GLASS_PARAMS)
+	float3 GetEffectLighting(float3 viewPosition, float3 worldPosition, float2 screenPosition, out uint lightCount)
 	{
 		float3 result = 0.0;
 		uint lightOffset;
@@ -110,8 +110,7 @@ namespace FO4LightLimitFix
 				continue;
 			float3 color = GetEffectLightColor(clusteredLightIndex, light, viewPosition, worldPosition, screenPosition);
 #if defined(FO4_EFFECT_GLASS)
-			[branch] if (glass.active)
-				color = FO4EffectGlass::AddLight(glass, normalize(light.positionWS.xyz - worldPosition), color, highlight);
+			color = FO4EffectGlass::AddLight(normalize(light.positionWS.xyz - worldPosition), color);
 #endif
 			result += color;
 		}

@@ -14,13 +14,18 @@ namespace VanillaPBR
 
 	static const float DielectricF0 = 0.04;
 
+	// The side of the split screen that keeps the game's look.
+	bool IsSplitStock(float2 pixelPosition)
+	{
+		return FO4SharedData::VanillaPBRSplitScreen != 0 &&
+		       pixelPosition.x < FO4SharedData::VanillaPBRSplitPosition * SharedData::BufferDim.x * FrameBuffer::DynamicResolutionParams1.x;
+	}
+
 	bool UseGGX(float2 pixelPosition)
 	{
 		return FO4SharedData::VanillaPBREnable != 0 &&
 		       FO4SharedData::VanillaPBREnableGGX != 0 &&
-		       (FO4SharedData::VanillaPBRSplitScreen == 0 ||
-				   FO4SharedData::VanillaPBRSplitMode == 1 ||
-				   pixelPosition.x >= FO4SharedData::VanillaPBRSplitPosition * SharedData::BufferDim.x * FrameBuffer::DynamicResolutionParams1.x);
+		       (FO4SharedData::VanillaPBRSplitMode == 1 || !IsSplitStock(pixelPosition));
 	}
 
 	bool IsEligible(float materialClass)
@@ -45,9 +50,7 @@ namespace VanillaPBR
 		return hasEnvmap && !UseEyeSpecialHandling(materialClass) &&
 		       FO4SharedData::VanillaPBREnable != 0 &&
 		       FO4SharedData::VanillaPBRLiveEnvironment != 0 &&
-		       (FO4SharedData::VanillaPBRSplitScreen == 0 ||
-				   FO4SharedData::VanillaPBRSplitMode == 0 ||
-				   pixelPosition.x >= FO4SharedData::VanillaPBRSplitPosition * SharedData::BufferDim.x * FrameBuffer::DynamicResolutionParams1.x);
+		       (FO4SharedData::VanillaPBRSplitMode == 0 || !IsSplitStock(pixelPosition));
 	}
 
 	float Exponent(float gloss, bool directional, float wetness)

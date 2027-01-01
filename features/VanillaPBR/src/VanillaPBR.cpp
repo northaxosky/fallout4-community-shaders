@@ -41,7 +41,7 @@ namespace cs::features
 		bool IsGlassVariant() noexcept
 		{
 			const auto has = [](std::string_view a_define) { return engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kEffect, a_define); };
-			return has("ENVMAP") && has("VANILLA_PBR") && !has("PIPBOY_SCREEN") && !has("ENVCUBE_RAIN") && !has("ENVCUBE_SNOW");
+			return has("ENVMAP") && has("VANILLA_PBR") && !has("PIPBOY_SCREEN") && !has("ENVCUBE_RAIN") && !has("ENVCUBE_SNOW") && !has("MULTBLEND");
 		}
 	}
 

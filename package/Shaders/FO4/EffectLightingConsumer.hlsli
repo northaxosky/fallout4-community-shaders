@@ -69,7 +69,7 @@ namespace FO4EffectLighting
 		return SceneLightingEnabled() ? GetAuthoredColorScale(light) : 1.0;
 	}
 
-	float3 GetLightingColor(float3 dLightColor, float3 screenPosition, row_major float4x4 firstPersonInverse FO4_EFFECT_GLASS_PARAMS)
+	float3 GetLightingColor(float3 dLightColor, float3 screenPosition, row_major float4x4 firstPersonInverse)
 	{
 		[branch] if (!SceneLightingEnabled()) return dLightColor;
 		float3 viewPosition = FO4Forward::ViewPosition(screenPosition, firstPersonInverse);
@@ -105,8 +105,7 @@ namespace FO4EffectLighting
 
 		dirColor *= dirShadow;
 #		if defined(FO4_EFFECT_GLASS)
-		[branch] if (glass.active)
-			dirColor = FO4EffectGlass::AddLight(glass, SharedData::DirLightDirection.xyz, dirColor, highlight);
+		dirColor = FO4EffectGlass::AddLight(SharedData::DirLightDirection.xyz, dirColor);
 #		endif
 
 #		if defined(SKYLIGHTING)
