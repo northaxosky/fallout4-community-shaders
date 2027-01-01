@@ -38,6 +38,7 @@ namespace cs::feature_config
 		"Upscaling",
 		"FrameGeneration",
 		"HDRDisplay",
+		"Effects11",
 		"PerformanceOverlay",
 		"RenderDoc",
 		"Screenshot",

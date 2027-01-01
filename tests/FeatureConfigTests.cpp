@@ -2,6 +2,7 @@
 #include "CSEditorSettings.h"
 #include "CloudShadowsSettings.h"
 #include "DynamicCubemapsSettings.h"
+#include "Effects11Settings.h"
 #include "ExtendedMaterialsSettings.h"
 #include "FeatureState.h"
 #include "FrameGenerationSettings.h"
@@ -109,6 +110,7 @@ namespace
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
 			std::pair{ "HDRDisplay", MakeSchemaView(hdr_display::kSchema) },
+			std::pair{ "Effects11", MakeSchemaView(effects::kSchema) },
 			std::pair{ "PerformanceOverlay", MakeSchemaView(performance_overlay::kSchema) },
 			std::pair{ "RenderDoc", MakeSchemaView(renderdoc_settings::kSchema) },
 			std::pair{ "Screenshot", MakeSchemaView(screenshot_settings::kSchema) },
@@ -386,6 +388,35 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 				CHECK(applied != toggle && running != active);
 			}
 		}
+	}
+
+	void TestEffectPasses()
+	{
+		namespace effects = cs::features::effects;
+		LiveSettings<effects::kSchema> live;
+		std::string error;
+		CHECK(live.Configure(toml::parse("[settings]\npreset = 'Test'\n"), error));
+		const auto check = [&](bool scene, bool post) {
+			CHECK(live.Get().preset == "Test");
+			CHECK(live.Get().UsesScene() == scene && live.Get().UsesPost() == post);
+		};
+		const auto change = [&](const char* text) {
+			auto prepared = live.Prepare(toml::parse(text), Scope::kImmediate, Persist::kNo, error);
+			CHECK(prepared.has_value());
+			if (prepared) {
+				std::array values{ std::move(*prepared) };
+				CHECK(ApplyPreparedLiveSettings(values));
+			}
+		};
+		check(true, true);
+		change("render_passes = 'Post-processing only'");
+		check(false, true);
+		change("render_passes = 'Scene only'");
+		check(true, false);
+		CHECK(!live.Prepare(toml::parse("render_passes = 'unknown'"), Scope::kImmediate, Persist::kNo, error));
+		check(true, false);
+		change("render_passes = 'All'");
+		check(true, true);
 	}
 
 	void TestFeatureSwitch()
@@ -888,6 +919,7 @@ int main()
 		TestInvalidDocument(registry, directory / "invalid.toml");
 		TestExternalEdits(registry, directory / "external.toml");
 		TestFeatureSwitch();
+		TestEffectPasses();
 		TestNativeAO();
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestSceneOverrides(registry, directory / "weather.toml");

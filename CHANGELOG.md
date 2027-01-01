@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Wetness Effects**: Rain wets surfaces and gathers in puddles, and covered spots stay dry. Walls carry running water, shores stay wet, puddles reflect the scene, and drops draw rings on rivers, lakes and the sea. Hair shines in the rain, and **Skin Wetness** sets how much.
 - **Real Rain**: Rain falls as drops that catch the sun and nearby lamps and lean with the wind. **Enable Gusts**, **Enable Shells** and **Rain Curtains** add gust sheets, haze and distant storm curtains.
 - **Wind**: Storm wind wanders, turns and lulls, and gusts sweep across the grass. Grass, nearby trees and cables turn with it.
+- **Effects 11** runs supported Fallout 4 ENB presets without the ENB binary.
 - **Advanced Skin**: Skin gets a broad and a tight highlight, soft fuzz at the edges and pores. With Wetness Effects, rain leaves a film of water on it, faces included.
 - Characters sweat when their action points run low, and stay wet up to the water line after a swim. This is part of Advanced Skin and needs Wetness Effects.
 - **Hair Specular**: Hair gets highlights that follow the strands, light passing through it and its own shadows.
