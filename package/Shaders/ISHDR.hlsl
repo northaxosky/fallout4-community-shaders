@@ -174,6 +174,34 @@ float4 main(PS_INPUT input) : SV_Target0
 		return float4(original, 1.0);
 	}
 
+#		ifdef FO4_EFFECTS11
+	// A failed or skipped draw binds a null view and continues through the game curve.
+	uint width, height;
+	EffectOutput.GetDimensions(width, height);
+	if (width && height) {
+		// The preset and its postpass produce gamma-encoded SDR. Refraction and the fade
+		// consume linear colour before FO4 applies its own 1/2.2 gamma and LUT.
+		float2 uv = input.TexCoord;
+		[branch] if (FO4SharedData::PresetVisor > 0.0)
+		{
+			// Bend the world image under the visor. Leave the HUD at its original coordinates.
+			float2 cells = 24.0 * float2(float(width) / height, 1.0);
+			float2 grid = uv * cells;
+			float seed = frac(sin(dot(floor(grid), float2(12.9898, 78.233))) * 43758.5453);
+			float age = frac(SharedData::Timer * 0.4 + seed);
+			float2 centre = float2(0.25 + 0.5 * frac(seed * 7.0), 0.25 + 0.5 * age * age);
+			float2 offset = frac(grid) - centre;
+			float strength = saturate(1.0 - 24.0 * dot(offset, offset)) * 4.0 * age * (1.0 - age);
+			uv = saturate(uv - offset * (FO4SharedData::PresetVisor * strength) / cells);
+		}
+		float3 encoded = EffectOutput.SampleLevel(SceneSampler, uv, 0).rgb;
+		float4 result = float4(ExpandCinematic(pow(max(encoded, 0.0), 2.2)), 1.0);
+#			ifdef FADE
+		result = lerp(result, Fade, Fade.w);
+#			endif
+		return result;
+	}
+#		endif
 	float3 bloom;
 	bloom = BloomTexture.Sample(BloomSampler, sceneUV * BloomUvScale).xyz;
 	float adaptedLuminance = Avg.Sample(AvgSampler, input.TexCoord).x;

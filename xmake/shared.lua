@@ -37,6 +37,7 @@ function main(target)
             "features/Dynamic Cubemaps/Shaders/DynamicCubemaps/SpecularIrradianceCS.hlsl",
             "features/Dynamic Cubemaps/Shaders/DynamicCubemaps/UpdateCubemapCS.hlsl",
             "features/Dynamic Cubemaps/Shaders/DynamicCubemaps/defaultcubemap.dds",
+            "features/Effects11/Shaders/Effects11/AdaptationSunMaskPS.hlsl",
             "features/Effects11/Shaders/Effects11/CopyPS.hlsl",
             "features/Effects11/Shaders/Effects11/DownsamplePS.hlsl",
             "features/Effects11/Shaders/Effects11/QuadVS.hlsl",

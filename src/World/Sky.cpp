@@ -15,6 +15,7 @@
 #include "RE/I/ImageSpaceManager.h"
 #include "RE/M/Main.h"
 #include "RE/N/NiAVObject.h"
+#include "RE/N/NiBillboardNode.h"
 #include "RE/N/NiLight.h"
 #include "RE/N/NiNode.h"
 #include "RE/S/ShadowSceneNode.h"
@@ -159,6 +160,16 @@ namespace cs::engine
 		return std::isfinite(scale);
 	}
 
+	float SunDiscVisibility() noexcept
+	{
+		const auto* sky = RE::Sky::GetSingleton();
+		const auto* sun = sky ? sky->sun : nullptr;
+		if (!sun || !IsFullSky() || !sun->root || sun->root->GetAppCulled() || !sun->sunBaseNode || sun->sunBaseNode->GetAppCulled())
+			return 0;
+		const auto* property = GetSkyShaderProperty(sun->sunBase.get());
+		return property ? std::clamp(property->kBlendColor.a, 0.f, 1.f) : 0.f;
+	}
+
 	SunGlare GetSunGlare() noexcept
 	{
 		// BSDFCompositeShader::SetupGeometry: sun color without the HDR scale.
@@ -225,6 +236,16 @@ namespace cs::engine
 		const auto* tes = RE::TES::GetSingleton();
 		// FO4: kFixedDimensions marks open-sky worlds; Sky::mode replaces it.
 		return !(tes && ExteriorWorldspaceHasSky(*tes) && IsFullSky());
+	}
+
+	bool IsSkylessInterior() noexcept
+	{
+		const auto* tes = RE::TES::GetSingleton();
+		const auto* cell = tes ? tes->interiorCell : nullptr;
+		if (!cell || !cell->IsInterior() || cell->cellFlags.any(RE::TESObjectCELL::Flag::kUseSkyLighting))
+			return false;
+		const auto* sky = RE::Sky::GetSingleton();
+		return sky && (sky->mode.get() == RE::Sky::Mode::kInterior || sky->mode.get() == RE::Sky::Mode::kNone);
 	}
 
 	bool InteriorRendersSunShadows(const RE::TESObjectCELL& a_cell) noexcept
