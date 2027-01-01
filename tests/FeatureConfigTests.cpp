@@ -3,6 +3,7 @@
 #include "CloudShadowsSettings.h"
 #include "DynamicCubemapsSettings.h"
 #include "ExtendedMaterialsSettings.h"
+#include "FeatureState.h"
 #include "FrameGenerationSettings.h"
 #include "GrassLightingSettings.h"
 #include "GrassOptimizationsSettings.h"
@@ -362,6 +363,29 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 	}
 
 	// Writes merge onto the file and refuse a broken one.
+	void TestFeatureSwitch()
+	{
+		using Mode = cs::FeatureSwitch::Mode;
+		for (bool dependencyOnly : { false, true }) {
+			for (bool saved : { false, true }) {
+				for (bool suspended : { false, true }) {
+					cs::FeatureSwitch state{ Mode::User, dependencyOnly, suspended };
+					const bool editable = !dependencyOnly && !suspended;
+					CHECK(state.Editable() == editable);
+					CHECK(state.Effective(saved) == (editable && saved));
+					for (auto mode : { Mode::On, Mode::Off }) {
+						state.mode = mode;
+						CHECK(!state.Editable());
+						CHECK(state.Effective(saved) == (!suspended && mode == Mode::On));
+						state.mode = Mode::User;
+						CHECK(state.Editable() == editable);
+						CHECK(state.Effective(saved) == (editable && saved));
+					}
+				}
+			}
+		}
+	}
+
 	void TestExternalEdits(const Registry& a_registry, const std::filesystem::path& a_path)
 	{
 		CHECK(InitializeAt(a_path, a_registry).error.empty());
@@ -838,6 +862,7 @@ int main()
 		TestDocument(registry, directory / "settings.toml");
 		TestInvalidDocument(registry, directory / "invalid.toml");
 		TestExternalEdits(registry, directory / "external.toml");
+		TestFeatureSwitch();
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestSceneOverrides(registry, directory / "weather.toml");
 		TestPresetStack(registry, directory / "Presets");

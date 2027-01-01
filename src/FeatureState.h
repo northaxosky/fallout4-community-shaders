@@ -70,6 +70,27 @@ namespace cs
 		std::string _detail;
 	};
 
+	// A lighting dependency can stay loaded even when its startup switch is off.
+	struct FeatureSwitch
+	{
+		enum class Mode
+		{
+			User,
+			On,
+			Off
+		};
+
+		Mode mode;
+		bool dependencyOnly;
+		bool suspended;
+
+		bool Editable() const noexcept { return !suspended && !dependencyOnly && mode == Mode::User; }
+		bool Effective(bool preference) const noexcept
+		{
+			return !suspended && (mode == Mode::User ? !dependencyOnly && preference : mode == Mode::On);
+		}
+	};
+
 	struct FeatureState
 	{
 		bool desiredActive{ false };

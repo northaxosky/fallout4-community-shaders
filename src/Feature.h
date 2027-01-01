@@ -3,6 +3,7 @@
 #include "DebugView.h"
 #include "FeatureCategories.h"
 #include "FeatureState.h"
+#include "Render/PresetLighting.h"
 #include "Render/ShaderDefineProvider.h"
 #include "Settings/LiveSettings.h"
 #include "Settings/SettingsMetadata.h"
@@ -92,10 +93,14 @@ namespace cs
 		bool BaseEnabled() const { return _baseEnabled.value_or(DefaultEnabled()); }
 		// Has no settings section; only a compatibility rule can turn it off.
 		virtual bool AlwaysLoaded() const { return false; }
-		// Effective state: the switch, unless shader ownership suspends the feature.
+		FeatureSwitch GetSwitchState() const noexcept
+		{
+			return { _presetSwitch.load(std::memory_order_acquire), _dependencyOnly, IsSuspended() };
+		}
 		bool IsEnabled() const noexcept
 		{
-			return IsSwitchedOn() && !_suspended.load(std::memory_order_acquire);
+			const auto state = GetSwitchState();
+			return state.Effective(IsSwitchedOn());
 		}
 		// The user's switch alone, for UI and persistence.
 		bool IsSwitchedOn() const noexcept
@@ -119,6 +124,12 @@ namespace cs
 		virtual void GameReset() {}
 		virtual void Prepass() {}
 		virtual void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB&) {}
+		using LightingSwitch = std::optional<bool> render::PresetLighting::*;
+		virtual render::PresetLighting* LightingSource() noexcept { return nullptr; }
+		virtual LightingSwitch LightingInput() const noexcept { return nullptr; }
+		// Only the effective switch crosses threads. Parameters belong to the render thread.
+		const render::PresetLighting& Lighting() const noexcept { return _lighting; }
+		bool IsPresetOnly() const noexcept { return _dependencyOnly; }
 		// Fills the b5 frame block the host built; the b6 and b8 writers cannot reach it.
 		virtual void WriteSharedFrameData(render::SharedDataCB&) {}
 		virtual void OnRuntimeQuarantined(std::string_view, std::string_view) noexcept {}
@@ -253,7 +264,7 @@ namespace cs
 			state.ApplyActivationResult(a_result);
 			SetState(std::move(state));
 		}
-		// Sole OnEnabledChanged caller; notifies on an effective flip.
+		// Notify on effective changes. Preset overrides also notify when the manager packs lighting.
 		void SetInput(std::atomic_bool& a_input, bool a_value) noexcept;
 		void SetSuspended(bool a_suspended) noexcept;
 		// Active features carry no detail, so it can hold a neutral note.
@@ -286,6 +297,10 @@ namespace cs
 		std::atomic_bool _enabled{ true };
 		std::optional<bool> _baseEnabled;
 		std::vector<settings::KeyedSection*> _keyedSections;
+		using Switch = FeatureSwitch::Mode;
+		std::atomic<Switch> _presetSwitch{ Switch::User };
+		bool _dependencyOnly = false;
+		render::PresetLighting _lighting{};
 		std::atomic_bool _suspended{ false };
 		std::atomic_uint32_t _debugView{ 0 };
 		std::string _loadFailureReason;
@@ -506,6 +521,8 @@ namespace cs
 		std::expected<void, std::string> RestoreStored(Feature& a_feature, const toml::table& a_stored);
 		std::vector<Feature*> _registeredFeatures;
 		std::vector<Feature*> _loadedFeatures;
+		Feature* _lightingSource = nullptr;
+		std::vector<Feature*> _lightingInputs;
 		std::atomic<Feature*> _fullscreenDebugFeature{ nullptr };
 		bool _d3d11ReadyDone = false;
 		std::string _ownershipSummary;

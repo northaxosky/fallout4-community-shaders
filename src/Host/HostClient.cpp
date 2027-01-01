@@ -124,6 +124,18 @@ namespace cs::host
 				return;
 			}
 			bool enabled = a_feature.IsSwitchedOn();
+			const auto state = a_feature.GetSwitchState();
+			if (!state.Editable()) {
+				const char* reason = state.suspended                         ? "Custom shaders are off for a required pass." :
+				                     state.mode != FeatureSwitch::Mode::User ? "The scene preset controls this feature." :
+				                                                               "Loaded for presets only. Enable this feature at startup and restart for manual control.";
+				ui::Text(std::format("Currently {}. {} Your setting is {}.", state.Effective(enabled) ? "on" : "off",
+							 reason, enabled ? "on" : "off"),
+					{ .wrap = true });
+				if (cost)
+					ui::DrawActionField({ "feature-cost", { .label = "Frame cost" } }, [&] { ProfilingRenderer::RenderFeatureCost(name); });
+				return;
+			}
 			const auto edit = ui::DrawField(
 				{ "enabled", { .label = "Enabled" } }, enabled != a_feature.BaseEnabled(),
 				[&]() -> ui::Edit {
@@ -205,6 +217,9 @@ namespace cs::host
 	void HostClient::PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on)
 	{
 		render::PostToFrame([&a_feature, a_key, a_on] {
+			// Preset control may have changed since the widget was drawn.
+			if (a_key == "enabled" && !a_feature.GetSwitchState().Editable())
+				return;
 			std::string error;
 			if (!FeatureManager::Get().CommitLiveSettings(
 					a_feature, toml::table{ { a_key, a_on } }, settings::Scope::kImmediate,
