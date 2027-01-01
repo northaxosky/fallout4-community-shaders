@@ -2,6 +2,7 @@
 
 #include "CloudShadows.h"
 #include "ENBHelper.h"
+#include "Editor/Effects11Editor.h"
 #include "EffectManager.h"
 #include "PresetManager.h"
 #include "SettingManager.h"
@@ -178,6 +179,7 @@ Effects11* Effects11::GetSingleton()
 
 void Effects11::DrawSettings()
 {
+	Effects11Editor::GetSingleton().DrawLauncher();
 	cs::settings::SettingsEdit edit{ *this };
 	edit.Bind(live).Choice(&cs::features::effects::Settings::passes, { .label = "Preset passes" });
 }

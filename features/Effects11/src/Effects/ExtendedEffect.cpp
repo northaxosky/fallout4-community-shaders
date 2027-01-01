@@ -6,6 +6,8 @@
 #	include <sstream>
 
 #	include "../EffectManager.h"
+#	include "../Editor/Effects11Editor.h"
+#	include "../Editor/OverlayPanel.h"
 #	include "../IniSerialization.h"
 #	include "../Overlays/PresetOverlays.h"
 #	include "../PresetManager.h"
@@ -354,7 +356,7 @@ ExtendedEffect::WeatherBlend ExtendedEffect::CurrentWeatherBlend() const
 	const auto& common = manager.GetCommonData();
 	WeatherBlend blend;
 	blend.interior = common.eInteriorFactor > 0.0f;
-	blend.factor = common.weather[2];
+	blend.factor = Effects11Editor::GetSingleton().IsOpen() ? (common.weather[2] > 0.5f ? 1.0f : 0.0f) : common.weather[2];
 	if (!parsedWeatherData.empty() && IsMultipleWeathersEnabled()) {
 		if (auto it = parsedWeatherData.find(manager.currentWeatherID); it != parsedWeatherData.end())
 			blend.current = &it->second;
@@ -485,4 +487,534 @@ bool ExtendedEffect::SaveWeatherOverrides()
 	});
 	return dirtyWeatherFiles.empty();
 }
+
+// Rendering
+
+#	include <format>
+
+#	include "../ENBExtender.h"
+#	include "../Editor/EditorWidgets.h"
+#	include "../UITree.h"
+
+namespace ui = cs::ui;
+namespace
+{
+	float SafeStofLocal(const std::string& s, float fallback = 0.0f)
+	{
+		return ENBExtender::SafeStof(s, fallback);
+	}
+
+	bool EvaluateCondition(const std::string& condStr, float boundValue)
+	{
+		if (condStr.empty())
+			return boundValue != 0.0f;
+		size_t valueStart = 0;
+		if (condStr.size() >= 2 && !std::isdigit(static_cast<unsigned char>(condStr[1])) && condStr[1] != '-')
+			valueStart = 2;
+		else if (condStr[0] == '<' || condStr[0] == '>')
+			valueStart = 1;
+		else
+			return boundValue != 0.0f;
+		float cmp = SafeStofLocal(condStr.substr(valueStart));
+		char c0 = condStr[0], c1 = (condStr.size() >= 2) ? condStr[1] : '\0';
+		if (c0 == '=' && c1 == '=')
+			return boundValue == cmp;
+		if (c0 == '!' && c1 == '=')
+			return boundValue != cmp;
+		if (c0 == '<' && c1 == '=')
+			return boundValue <= cmp;
+		if (c0 == '>' && c1 == '=')
+			return boundValue >= cmp;
+		if (c0 == '=' && c1 == '<')
+			return boundValue <= cmp;
+		if (c0 == '=' && c1 == '>')
+			return boundValue >= cmp;
+		if (c0 == '<')
+			return boundValue < cmp;
+		if (c0 == '>')
+			return boundValue > cmp;
+		return false;
+	}
+
+	using FileUniqueNameMap = std::unordered_map<std::string, std::unordered_map<std::string, UITree::VarRef>>;
+
+	std::pair<bool, bool> EvaluateBinding(const Effect::UIVariable& var,
+		const std::unordered_map<std::string, UITree::VarRef>& uniqueNameMap,
+		const FileUniqueNameMap& fileUniqueNameMap)
+	{
+		bool visible = true, readOnly = var.isReadOnly;
+		if (var.uiBindings.empty())
+			return { visible, readOnly };
+
+		for (const auto& binding : var.uiBindings) {
+			const UITree::VarRef* boundRef = nullptr;
+			if (!binding.file.empty()) {
+				auto fileIt = fileUniqueNameMap.find(binding.file);
+				if (fileIt != fileUniqueNameMap.end()) {
+					auto varIt = fileIt->second.find(binding.target);
+					if (varIt != fileIt->second.end())
+						boundRef = &varIt->second;
+				}
+			} else {
+				auto it = uniqueNameMap.find(binding.target);
+				if (it != uniqueNameMap.end())
+					boundRef = &it->second;
+			}
+
+			if (!boundRef)
+				continue;
+
+			const auto& bv = boundRef->effect->uiVariables[boundRef->index];
+			float val = 0.0f;
+			switch (bv.type) {
+			case Effect::UIVariableType::Float:
+				val = bv.floatValue;
+				break;
+			case Effect::UIVariableType::Int:
+				val = static_cast<float>(bv.intValue);
+				break;
+			case Effect::UIVariableType::Bool:
+				val = bv.boolValue ? 1.0f : 0.0f;
+				break;
+			default:
+				break;
+			}
+
+			bool cond = EvaluateCondition(binding.condition, val);
+			if (binding.inverted)
+				cond = !cond;
+
+			std::string prop = binding.property;
+			std::transform(prop.begin(), prop.end(), prop.begin(), ::tolower);
+			if (prop == "hidden") {
+				if (cond)
+					visible = false;
+			} else if (prop == "visible") {
+				if (!cond)
+					visible = false;
+			} else if (prop == "readonly") {
+				if (cond)
+					readOnly = true;
+			} else if (prop == "readwrite") {
+				if (!cond)
+					readOnly = true;
+			} else {
+				if (!cond)
+					visible = false;
+			}
+		}
+
+		return { visible, readOnly };
+	}
+
+	bool IsVarVisible(const Effect::UIVariable& uiVar)
+	{
+		return !uiVar.displayName.empty() && !uiVar.isHidden;
+	}
+
+	/** @brief A parameter the user changed this frame, with its value from before the change. */
+	struct ChangedVar
+	{
+		Effect* effect = nullptr;
+		size_t index = 0;
+		Overlays::OverlayValue before;
+	};
+
+	struct RenderContext
+	{
+		std::unordered_map<std::string, UITree::VarRef>& uniqueNameMap;
+		FileUniqueNameMap& fileUniqueNameMap;
+		std::unordered_set<Effect*>& changedEffects;
+		std::vector<ChangedVar>& changedVars;
+		UITree::MetaMap& meta;
+		UITree::ViewOptions& view;
+		bool performanceMode = false;
+		bool Filtering() const { return !view.filter.empty(); }
+	};
+
+	bool MatchesFilter(const Effect::UIVariable& uiVar, const RenderContext& ctx)
+	{
+		return !ctx.Filtering() ||
+		       Effects11UI::ContainsNoCase(uiVar.displayName, ctx.view.filter) ||
+		       Effects11UI::ContainsNoCase(uiVar.name, ctx.view.filter);
+	}
+
+	bool IsPeriodShown(const Effect::UIVariable& uiVar, const RenderContext& ctx)
+	{
+		return uiVar.timePeriod.empty() || !ctx.view.showPeriod || ctx.view.showPeriod(uiVar.timePeriod);
+	}
+
+	std::string_view GroupDisplayName(const UITree::GroupNode& node, const UITree::MetaMap& meta)
+	{
+		auto it = meta.find(node.fullPath);
+		if (it != meta.end() && !it->second.displayName.empty())
+			return it->second.displayName;
+		return node.name;
+	}
+
+	bool GroupMatches(const UITree::GroupNode& node, const RenderContext& ctx)
+	{
+		return ctx.Filtering() && Effects11UI::ContainsNoCase(GroupDisplayName(node, ctx.meta), ctx.view.filter);
+	}
+
+	bool IsColorVector(const Effect::UIVariable& uiVar)
+	{
+		return uiVar.widgetType == Effect::UIWidgetType::Color &&
+		       (uiVar.type == Effect::UIVariableType::Float3 || uiVar.type == Effect::UIVariableType::Float4);
+	}
+
+	int ComponentCount(const Effect::UIVariable& uiVar)
+	{
+		switch (uiVar.type) {
+		case Effect::UIVariableType::Float2:
+			return 2;
+		case Effect::UIVariableType::Float3:
+			return 3;
+		case Effect::UIVariableType::Float4:
+			return 4;
+		default:
+			return 1;
+		}
+	}
+
+	std::string FormatVector(const float* a_values, int a_count)
+	{
+		std::string text = "(";
+		for (int i = 0; i < a_count; ++i) {
+			if (i > 0)
+				text += ", ";
+			text += std::format("{:.3f}", a_values[i]);
+		}
+		return text + ")";
+	}
+
+	std::string FormatDefault(const Effect::UIVariable& uiVar)
+	{
+		switch (uiVar.type) {
+		case Effect::UIVariableType::Float:
+			return std::format("{:.3f}", uiVar.defaultFloatValue);
+		case Effect::UIVariableType::Int:
+			{
+				const bool quality = uiVar.widgetType == Effect::UIWidgetType::Quality;
+				const int item = quality ? uiVar.defaultIntValue + 1 : uiVar.defaultIntValue;
+				if (!uiVar.dropdownItems.empty() && item >= 0 && item < static_cast<int>(uiVar.dropdownItems.size()))
+					return uiVar.dropdownItems[item];
+				return std::to_string(uiVar.defaultIntValue);
+			}
+		case Effect::UIVariableType::Bool:
+			return uiVar.defaultBoolValue ? "On" : "Off";
+		default:
+			return FormatVector(uiVar.defaultVectorValue, ComponentCount(uiVar));
+		}
+	}
+
+	const char* WeatherSeparatedTooltip()
+	{
+		return "Weather-separated: each weather file keeps its own value.\n"
+			   "Edits change the value of the current weather.";
+	}
+
+	const char* CompileTimeTooltip()
+	{
+		return "Compile-time option: save, then click Reload Shaders to apply it.";
+	}
+
+	void DrawParameterTooltip(const Effect::UIVariable& uiVar, const Overlays::RowInfo* overlayRow)
+	{
+		const ui::Tooltip tooltip{};
+		if (!tooltip)
+			return;
+		ui::Text(uiVar.displayName);
+		ui::Text(uiVar.name, { .tone = ui::Tone::kMuted });
+
+		const bool isDropdown = uiVar.type == Effect::UIVariableType::Int && !uiVar.dropdownItems.empty();
+		if (uiVar.type == Effect::UIVariableType::Int && !isDropdown)
+			ui::Text(std::format("Range {} to {}", uiVar.intMin, uiVar.intMax));
+		else if (uiVar.type != Effect::UIVariableType::Int && uiVar.type != Effect::UIVariableType::Bool && !IsColorVector(uiVar))
+			ui::Text(std::format("Range {:.3f} to {:.3f}", uiVar.floatMin, uiVar.floatMax));
+		if (uiVar.hasDefaultValue)
+			ui::Text(std::format("Shader default {}", FormatDefault(uiVar)));
+		if (Effect::IsWeatherSeparated(uiVar))
+			ui::Text(WeatherSeparatedTooltip(), { .tone = ui::Tone::kInfo, .wrap = true });
+		if (uiVar.isDefine)
+			ui::Text(CompileTimeTooltip(), { .tone = ui::Tone::kWarning, .wrap = true });
+		if (overlayRow)
+			OverlayPanel::DrawRowTooltip(*overlayRow);
+		// FO4: the context menu opens from the row's button, not a right-click.
+		ui::Text("Use the ... button to reset, copy or paste.", { .tone = ui::Tone::kMuted });
+	}
+
+	bool DrawParameterContextMenu(Effect::UIVariable& uiVar)
+	{
+		bool changed = false;
+		if (uiVar.hasDefaultValue) {
+			const std::string label = std::format("{} ({})", "Reset to shader default", FormatDefault(uiVar));
+			if (ui::Selectable(label.c_str()))
+				changed = Effect::RestoreDefaultValue(uiVar);
+		}
+
+		if (uiVar.type == Effect::UIVariableType::Float) {
+			ui::Separator();
+			if (ui::Selectable("Copy"))
+				Effects11UI::Clipboard::SetFloat(uiVar.floatValue);
+			if (ui::Button({ .label = "Paste", .enabled = Effects11UI::Clipboard::HasFloat() })) {
+				uiVar.floatValue = std::clamp(Effects11UI::Clipboard::GetFloat(), uiVar.floatMin, uiVar.floatMax);
+				changed = true;
+			}
+		} else if (IsColorVector(uiVar)) {
+			ui::Separator();
+			if (ui::Selectable("Copy"))
+				Effects11UI::Clipboard::SetColor(uiVar.vectorValue);
+			if (ui::Button({ .label = "Paste", .enabled = Effects11UI::Clipboard::HasColor() })) {
+				Effects11UI::Clipboard::GetColor(uiVar.vectorValue);
+				for (int i = 0; i < Effects11UI::Clipboard::kColorComponents; ++i)
+					uiVar.vectorValue[i] = std::clamp(uiVar.vectorValue[i], uiVar.floatMin, uiVar.floatMax);
+				changed = true;
+			}
+		}
+
+		if (!uiVar.hasDefaultValue && uiVar.type != Effect::UIVariableType::Float && !IsColorVector(uiVar))
+			ui::Text("No actions for this parameter", { .tone = ui::Tone::kMuted });
+
+		return changed;
+	}
+
+	void RenderWidget(UITree::VarRef& ref, bool readOnly, RenderContext& ctx)
+	{
+		auto& uiVar = ref.effect->uiVariables[ref.index];
+
+		const ui::Id effectId{ ref.effect };
+		const ui::Id index{ ref.index };
+		const auto* overlayRow = ctx.view.overlayRow ? ctx.view.overlayRow(*ref.effect, static_cast<size_t>(ref.index)) : nullptr;
+		readOnly = readOnly || ctx.view.allLocked || (overlayRow && overlayRow->locked);
+		const std::string overlaidLabel = overlayRow ? uiVar.displayName + OverlayPanel::kOverlaidSuffix : std::string();
+		const Effects11UI::PropertyRow row{ overlayRow ? overlaidLabel.c_str() : uiVar.displayName.c_str(), readOnly };
+		DrawParameterTooltip(uiVar, overlayRow);
+		if (uiVar.isDefine) {
+			ui::Text("reload", { .tone = ui::Tone::kWarning, .badge = true });
+			ui::TooltipText(CompileTimeTooltip());
+		} else if (Effect::IsWeatherSeparated(uiVar)) {
+			ui::Text("W", { .tone = ui::Tone::kInfo, .badge = true });
+			ui::TooltipText(WeatherSeparatedTooltip());
+		}
+		row.Value();
+		const auto before = Overlays::ReadVariableValue(uiVar, false);
+		const ui::Disabled disabled{ readOnly };
+		bool changed = false;
+		switch (uiVar.type) {
+		case Effect::UIVariableType::Float:
+			changed = Effects11UI::FloatValue("value", &uiVar.floatValue, uiVar.floatMin, uiVar.floatMax);
+			break;
+		case Effect::UIVariableType::Int:
+			if ((uiVar.widgetType == Effect::UIWidgetType::Dropdown || uiVar.widgetType == Effect::UIWidgetType::Quality) && !uiVar.dropdownItems.empty()) {
+				const bool quality = uiVar.widgetType == Effect::UIWidgetType::Quality;
+				std::vector<ui::ChoiceOption<int>> choices;
+				for (int j = 0; j < static_cast<int>(uiVar.dropdownItems.size()); ++j)
+					choices.push_back({ quality ? j - 1 : j, uiVar.dropdownItems[j] });
+				changed = ui::Choice("choice", uiVar.intValue, choices).changed;
+			} else {
+				changed = Effects11UI::IntValue("value", &uiVar.intValue, uiVar.intMin, uiVar.intMax);
+			}
+			break;
+		case Effect::UIVariableType::Bool:
+			changed = ui::Toggle("value", uiVar.boolValue).changed;
+			break;
+		case Effect::UIVariableType::Float2:
+			changed = Effects11UI::FloatNValue("value", uiVar.vectorValue, 2, uiVar.floatMin, uiVar.floatMax);
+			break;
+		case Effect::UIVariableType::Float3:
+		case Effect::UIVariableType::Float4:
+			if (IsColorVector(uiVar)) {
+				changed = Effects11UI::ColorValue("value", uiVar.vectorValue, ComponentCount(uiVar), uiVar.floatMax > 1.0f);
+			} else if (uiVar.widgetType == Effect::UIWidgetType::Vector && uiVar.type == Effect::UIVariableType::Float3) {
+				changed = Effects11UI::FloatNValue("value", uiVar.vectorValue, 3, -1.0f, 1.0f);
+			} else {
+				changed = Effects11UI::FloatNValue("value", uiVar.vectorValue, ComponentCount(uiVar), uiVar.floatMin, uiVar.floatMax);
+			}
+			break;
+		}
+
+		if (!readOnly) {
+			if (const ui::Popup popup{ "actions", row.Actions(&uiVar) }; popup)
+				changed |= DrawParameterContextMenu(uiVar);
+		}
+		if (changed) {
+			ctx.changedEffects.insert(ref.effect);
+			ctx.changedVars.push_back({ ref.effect, static_cast<size_t>(ref.index), before });
+			ctx.view.changed = true;
+			if (uiVar.isDefine)
+				ctx.view.compileTimeChanged = true;
+		}
+	}
+
+	bool RenderVar(UITree::VarRef& ref, bool ancestorMatched, RenderContext& ctx)
+	{
+		auto& uiVar = ref.effect->uiVariables[ref.index];
+
+		if (!IsVarVisible(uiVar))
+			return false;
+		if (ctx.performanceMode && !uiVar.ignorePerfMode)
+			return false;
+		if (!IsPeriodShown(uiVar, ctx))
+			return false;
+		if (uiVar.isLabel ? ctx.Filtering() : !(ancestorMatched || MatchesFilter(uiVar, ctx)))
+			return false;
+
+		auto [bindVisible, bindReadOnly] = EvaluateBinding(uiVar, ctx.uniqueNameMap, ctx.fileUniqueNameMap);
+		if (!bindVisible)
+			return false;
+
+		if (uiVar.isLabel) {
+			ui::Text(uiVar.displayName, { .tone = uiVar.isReadOnly ? ui::Tone::kMuted : ui::Tone::kInherit, .wrap = true });
+		} else {
+			RenderWidget(ref, bindReadOnly, ctx);
+			ctx.view.drawn++;
+		}
+		return true;
+	}
+
+	void RenderTechniqueDropdown(Effect* effect, RenderContext& ctx, bool ancestorMatched)
+	{
+		if (ctx.Filtering() && !ancestorMatched && !Effects11UI::ContainsNoCase(effect->techniqueDropdown.name, ctx.view.filter))
+			return;
+
+		const ui::Id id{ effect };
+		const ui::Field field{ "technique", { .label = effect->techniqueDropdown.name, .help = "Selects which technique of this shader file runs." } };
+		if (!field)
+			return;
+		std::vector<ui::ChoiceOption<uint32_t>> choices;
+		for (uint32_t i = 0; i < effect->uiTechniques.size(); ++i)
+			choices.push_back({ i, effect->uiTechniques[i].displayName });
+		if (ui::Choice("technique", effect->selectedTechniqueIndex, choices)) {
+			ctx.changedEffects.insert(effect);
+			ctx.view.changed = true;
+		}
+		ctx.view.drawn++;
+	}
+
+	bool HasVisibleContent(const UITree::GroupNode& node, const RenderContext& ctx, bool ancestorMatched)
+	{
+		for (auto& item : node.items) {
+			if (item.type == UITree::Item::Type::Variable) {
+				auto& uiVar = item.var.effect->uiVariables[item.var.index];
+				if (!IsVarVisible(uiVar) || !IsPeriodShown(uiVar, ctx))
+					continue;
+				if (uiVar.isLabel ? !ctx.Filtering() : (ancestorMatched || MatchesFilter(uiVar, ctx)))
+					return true;
+			} else if (item.type == UITree::Item::Type::Group && item.group) {
+				if (HasVisibleContent(*item.group, ctx, ancestorMatched || GroupMatches(*item.group, ctx)))
+					return true;
+			}
+		}
+		return false;
+	}
+
+	void RenderGroupNode(UITree::GroupNode& node, RenderContext& ctx,
+		const std::vector<std::pair<Effect*, std::string>>& techDropdowns, bool ancestorMatched)
+	{
+		for (auto& [effect, group] : techDropdowns)
+			if (!group.empty() && group == node.fullPath && !effect->techniqueDropdown.topLevel)
+				RenderTechniqueDropdown(effect, ctx, ancestorMatched);
+
+		bool lastWasSeparator = false;
+
+		for (auto& item : node.items) {
+			switch (item.type) {
+			case UITree::Item::Type::Variable:
+				if (RenderVar(item.var, ancestorMatched, ctx))
+					lastWasSeparator = false;
+				break;
+
+			case UITree::Item::Type::Separator:
+				if (ctx.Filtering())
+					break;
+				if (!lastWasSeparator) {
+					ui::Separator();
+					lastWasSeparator = true;
+				}
+				break;
+
+			case UITree::Item::Type::Group:
+				{
+					if (!item.group)
+						break;
+					const bool groupMatched = ancestorMatched || GroupMatches(*item.group, ctx);
+					if (!HasVisibleContent(*item.group, ctx, groupMatched))
+						break;
+					lastWasSeparator = false;
+					const auto metaIt = ctx.meta.find(item.group->fullPath);
+					const bool expanded = metaIt != ctx.meta.end() && metaIt->second.defaultOpen;
+					const std::string name{ GroupDisplayName(*item.group, ctx.meta) };
+					if (const ui::Section group{ item.group->fullPath, { .title = name,
+																		   .collapsible = !ctx.Filtering(),
+																		   .collapsed = !expanded && !ctx.Filtering() } };
+						group)
+						RenderGroupNode(*item.group, ctx, techDropdowns, groupMatched);
+				}
+				break;
+			}
+		}
+	}
+}
+
+void ExtendedEffect::RenderImGui()
+{
+	Effect* self = this;
+	RenderMergedUI({ &self, 1 });
+}
+
+void ExtendedEffect::RenderMergedUI(std::span<Effect*> effects, UITree::FilterMode filter, UITree::ViewOptions* options)
+{
+	UITree::ViewOptions defaultView;
+	UITree::ViewOptions& view = options ? *options : defaultView;
+
+	UITree::Tree tree;
+	tree.Build(effects, filter);
+
+	std::vector<std::pair<Effect*, std::string>> techDropdowns;
+	for (auto* effect : effects) {
+		if (!effect->IsCompiled() || effect->uiTechniques.size() <= 1 || !effect->techniqueDropdown.visible)
+			continue;
+		techDropdowns.push_back({ effect, effect->techniqueDropdown.group });
+		if (!effect->techniqueDropdown.group.empty()) {
+			auto [it, inserted] = tree.meta.try_emplace(effect->techniqueDropdown.group);
+			if (inserted) {
+				it->second.displayName = effect->techniqueDropdown.groupName;
+				it->second.defaultOpen = effect->techniqueDropdown.groupOpen;
+				it->second.ordering = effect->techniqueDropdown.ordering;
+				it->second.hasOrdering = true;
+			}
+			UITree::TraverseGroupPath(tree.root, effect->techniqueDropdown.group, tree.meta);
+		}
+	}
+
+	tree.Sort();
+
+	std::unordered_set<Effect*> changedEffects;
+	std::vector<ChangedVar> changedVars;
+	RenderContext ctx{ tree.uniqueNameMap, tree.fileUniqueNameMap, changedEffects, changedVars, tree.meta, view,
+		EffectManager::GetSingleton().performanceMode };
+
+	if (filter != UITree::FilterMode::TopLevelOnly) {
+		for (auto& [effect, group] : techDropdowns)
+			if (effect->techniqueDropdown.topLevel || group.empty())
+				RenderTechniqueDropdown(effect, ctx, false);
+	}
+
+	RenderGroupNode(tree.root, ctx, techDropdowns, false);
+
+	if (!changedEffects.empty()) {
+		const uint32_t activeWeatherID = EffectManager::GetSingleton().GetDominantWeatherID();
+		for (const auto& changed : changedVars) {
+			if (view.takeEdit && view.takeEdit(*changed.effect, changed.index, changed.before))
+				continue;
+			if (auto* ext = dynamic_cast<ExtendedEffect*>(changed.effect))
+				ext->SyncWeatherVarFromUI(changed.index, activeWeatherID);
+		}
+		for (auto* effect : changedEffects)
+			effect->UpdateUIVariables();
+		view.changed = true;
+	}
+}
+
 #endif
