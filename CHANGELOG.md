@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **TruePBR**: Meshes, landscape, decals, grass, hair and item previews can use physically based materials from PBR BGSM files. They support parallax, clear coat, fuzz, subsurface, foliage and glints, recolor through vanilla palettes and color swaps, and the menu edits them live and saves them.
 - **Path Tracing**: Hardware path tracing through Creation Engine Raytracing, with optional DLSS Ray Reconstruction.
+- **Post Processing** adds colour grading, exposure, bloom, glare, camera effects and depth of field. Grades can change with the time, weather and location.
 - **Wetness Effects**: Rain wets surfaces and gathers in puddles, and covered spots stay dry. Walls carry running water, shores stay wet, puddles reflect the scene, and drops draw rings on rivers, lakes and the sea. Hair shines in the rain, and **Skin Wetness** sets how much.
 - **Real Rain**: Rain falls as drops that catch the sun and nearby lamps and lean with the wind. **Enable Gusts**, **Enable Shells** and **Rain Curtains** add gust sheets, haze and distant storm curtains.
 - **Wind**: Storm wind wanders, turns and lulls, and gusts sweep across the grass. Grass, nearby trees and cables turn with it.
