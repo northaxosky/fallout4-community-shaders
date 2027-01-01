@@ -51,8 +51,27 @@ namespace cs::features
 
 		// Game-thread hooks. After Sky::Update: steers lights, consumes transitions.
 		void OnSkyUpdated(RE::Sky* a_sky);
-		// Wraps Sky::UpdateColors: night colors, the dim, then flash to ambient.
-		void UpdateSkyColors(RE::Sky* a_sky, const REL::Relocation<void(RE::Sky*)>& a_original);
+		// After Sky::UpdateColors: rebuilds night colors, ahead of other features' color changes.
+		void ApplyMoonlightColors(RE::Sky* a_sky);
+		// Disc lighting in the shared frame uses the same phase intensities as ProcessMoon.
+		const Settings& GetMoonSettings() const noexcept { return _settings; }
+		// Render-thread snapshot. Outside the night handover, select from the visible discs.
+		enum class NightCaster : std::uint8_t
+		{
+			kAutomatic,
+			kMasser,
+			kSecunda,
+			kNone
+		};
+		NightCaster GetNightCaster() const noexcept
+		{
+			return IsEnabled() && IsHealthy() ? _nightCaster.load(std::memory_order_acquire) : NightCaster::kAutomatic;
+		}
+		// Query on the same sky job, after ApplyMoonlightColors and before the horizon dim.
+		bool UsesNightLight(const RE::Sky& a_sky) const { return CanRebuildNightColors(a_sky) && _settings.DimSunlightUnderHorizon; }
+		float MoonColorWeight(const RE::Sky& a_sky) const { return CanRebuildNightColors(a_sky) ? _twilightCap : 0.0f; }
+		// After those changes: dims sunlight.
+		void OnSkyUpdateColors(RE::Sky* a_sky);
 		// After Sky::GetGodraysSettings: scales or rebuilds the godrays.
 		void OnGodraySettings(RE::Sky* a_sky, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_postprocess);
 
@@ -139,6 +158,7 @@ namespace cs::features
 		float _twilightCap = 0.0f;
 		bool _sunBelowHorizon = false;
 		ShadowFader _shadowFader;
+		std::atomic<NightCaster> _nightCaster{ NightCaster::kAutomatic };
 
 		// Game-thread snapshot for telemetry.
 		struct TelemetryState
@@ -162,7 +182,6 @@ namespace cs::features
 
 		// Whether night colors replace the time-blended ones.
 		bool CanRebuildNightColors(const RE::Sky& a_sky) const;
-		void ApplyMoonlightColors(RE::Sky& a_sky);
 
 		// Radians of a sky-local direction above the effective horizon.
 		float GetHeightAboveHorizon(const RE::NiPoint3& a_dir) const;

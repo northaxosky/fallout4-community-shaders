@@ -38,15 +38,9 @@ namespace cs::render::forward_draw
 		thread_local Draw t_draw;
 		thread_local std::uint32_t t_addedFlags = 0;
 		thread_local bool t_active = false;
+		thread_local bool t_descriptorBound = false;
 
 		buffer::CachedConstantBuffer<ForwardDrawCB> g_buffer;
-
-		bool IsSunDraw(const RE::BSGeometry* a_geometry) noexcept
-		{
-			using enum RE::BSSkyShaderProperty::SkyObject;
-			const auto* property = engine::GetSkyShaderProperty(a_geometry);
-			return property && (property->skyObjectType == kSun || property->skyObjectType == kSunGlare);
-		}
 
 		bool BlendsBySourceAlpha(RE::BSRenderPass* a_pass) noexcept
 		{
@@ -71,12 +65,20 @@ namespace cs::render::forward_draw
 				.target = Target,
 				.inWorld = engine::IsWorldAccumulator(accumulator),
 				.firstPerson = accumulator && accumulator->firstPerson,
-				.sun = Target == engine::ShaderInjectionTarget::kBsSky && IsSunDraw(geometry),
 				.sourceAlphaBlend = Target == engine::ShaderInjectionTarget::kEffect && BlendsBySourceAlpha(a_pass),
 				.effectRadius = geometry ? geometry->worldBound.fRadius : 0.0f,
 				.weatherDrawIndex = Target == engine::ShaderInjectionTarget::kEffect && a_pass ? a_pass->weatherDrawIndex : 0u
 			};
 			t_addedFlags = 0;
+			if constexpr (Target == engine::ShaderInjectionTarget::kBsSky) {
+				using enum RE::BSSkyShaderProperty::SkyObject;
+				if (const auto* property = engine::GetSkyShaderProperty(geometry)) {
+					t_draw.sunGlare = property->skyObjectType == kSunGlare;
+					t_draw.sun = property->skyObjectType == kSun || t_draw.sunGlare;
+					t_draw.moon = property->skyObjectType == kMoon;
+				}
+			}
+			t_descriptorBound = false;
 			t_active = true;
 			for (const auto& subscription : g_subscriptions) {
 				if (!std::ranges::contains(subscription.targets, Target))
@@ -91,6 +93,14 @@ namespace cs::render::forward_draw
 			t_draw = {};
 			t_addedFlags = 0;
 		}
+	}
+
+	bool IsWorldSunDisc() noexcept
+	{
+		if (!t_active || !t_descriptorBound || !t_draw.inWorld || !t_draw.sun || t_draw.sunGlare)
+			return false;
+		const auto* defines = engine::GetActiveShaderInjectionVariantDefines(engine::ShaderInjectionTarget::kBsSky);
+		return defines && defines->contains("TEX") && !defines->contains("DITHER") && !defines->contains("CLOUDS") && !defines->contains("MOONMASK");
 	}
 
 	void Subscribe(Feature* a_owner, std::string_view a_label,
@@ -130,11 +140,16 @@ namespace cs::render::forward_draw
 					next.ExtraShaderDescriptor |= kIsSun;
 				if (t_draw.sourceAlphaBlend)
 					next.ExtraShaderDescriptor |= kSourceAlphaBlend;
+				if (t_draw.sunGlare)
+					next.ExtraShaderDescriptor |= kIsSunGlare;
+				if (t_draw.moon)
+					next.ExtraShaderDescriptor |= kIsMoon;
 				next.EffectRadius = t_draw.effectRadius;
 				next.WeatherDrawIndex = t_draw.weatherDrawIndex;
 			}
 			bound = g_buffer.Update(next);
 		});
+		t_descriptorBound = bound != nullptr;
 		for (const auto stage : { engine::ShaderStage::kVertex, engine::ShaderStage::kPixel })
 			engine::BindHostConstantBuffers(a_context, stage, kForwardDrawSlot, 1, &bound);
 	}

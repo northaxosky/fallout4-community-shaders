@@ -522,6 +522,25 @@ target("RuntimeShaderTests", function()
     })
 end)
 
+target("WorldShaderTests", function()
+    set_kind("binary")
+    set_default(false)
+    set_group("shaders")
+    set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/WorldShaderTests")
+    add_deps("ShaderStage", "ShaderTestSupport")
+    use_shader_test_cache()
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    add_defines('FO4CS_TEST_SHADER_DIR="' .. (path.join(os.projectdir(), "tests", "shaders"):gsub("\\", "/")) .. '"')
+    add_files("tests/WorldShaderTests.cpp", "tests/RaysTests.cpp", "features/Effects11/src/Rays.cpp")
+    add_syslinks("d3d11", "dxguid")
+    add_packages("vcpkg::directxmath")
+    after_build(stage_shader_compiler)
+    add_tests("WorldShaders", {
+        runargs = { path.join(os.projectdir(), "build/ShaderStage/Shaders") },
+        run_timeout = shader_test_timeout
+    })
+end)
+
 target("ShaderCacheTests", function()
     set_kind("binary")
     set_default(false)

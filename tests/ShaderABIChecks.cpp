@@ -1,6 +1,7 @@
 #include "ShaderABIChecks.h"
 
 #include "../features/CloudShadows/src/ShaderDefines.h"
+#include "../features/Effects11/src/ShaderDefines.h"
 #include "../features/LightLimitFix/src/LightData.h"
 #include "../features/VanillaPBR/src/BlurMatchConstants.h"
 #include "../features/VanillaPBR/src/ShaderDefines.h"
@@ -753,6 +754,9 @@ namespace
 
 std::string VerifyShaderABI(const std::filesystem::path& a_root)
 {
+	if (!cs::features::effects::kCloudDefines.RequiresShaderGraphicsPair(cs::engine::ShaderInjectionTarget::kBsSky) ||
+		!cs::features::effects::kMaterialDefines.RequiresShaderGraphicsPair(cs::engine::ShaderInjectionTarget::kEffect))
+		return "Effects11 requires the vertex and pixel stages for the sky gradient and particle motion.";
 	if (auto error = VerifySubstrateABI(a_root); !error.empty())
 		return "substrate ABI: " + error;
 	if (auto error = VerifySSGIABI(a_root); !error.empty())

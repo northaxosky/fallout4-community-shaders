@@ -10,6 +10,8 @@ namespace Permutation
 		static const uint IsSun = (1 << 4);
 		static const uint SourceAlphaBlend = (1 << 8);
 		static const uint Glass = (1 << 9);
+		static const uint IsMoon = (1 << 11);
+		static const uint IsSunGlare = (1 << 17);
 	}
 
 	cbuffer PerShader : register(b8)
