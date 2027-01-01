@@ -16,6 +16,7 @@
 #	endif
 
 #	include "Common/BRDF.hlsli"
+#	include "Common/Color.hlsli"
 
 namespace FO4EffectGlass
 {
@@ -43,14 +44,15 @@ namespace FO4EffectGlass
 		// Both faces reflect, so the normal turns to the viewer.
 		surface.normal = dot(normal, surface.view) < 0.0 ? -normal : normal;
 		const float single = BRDF::F_Schlick(F0, saturate(dot(surface.normal, surface.view))).x;
-		// A pane reflects at its front and its back.
 		// Filtered cutout edges fade within the first 1/16 of opacity.
 		surface.coverage = surface.active ? saturate(opacity * 16.0) : 0.0;
+		// A pane reflects at its front and its back.
 		surface.reflectance = surface.coverage * 2.0 * single / (1.0 + single);
 		return surface;
 	}
 
-	float3 GetHighlight(Surface surface, float3 towardLight, float3 lightColor)
+	/** @return Light the film on the glass takes. */
+	float3 AddLight(Surface surface, float3 towardLight, float3 lightColor, inout float3 highlight)
 	{
 		const float3 halfway = normalize(surface.view + towardLight);
 		const float NdotL = saturate(dot(surface.normal, towardLight));
@@ -58,7 +60,9 @@ namespace FO4EffectGlass
 		const float lobe = BRDF::D_GGX(Roughness, saturate(dot(surface.normal, halfway))) * BRDF::Vis_SmithJointApprox(Roughness, NdotV, NdotL) *
 		                   BRDF::F_Schlick(F0, saturate(dot(surface.view, halfway))).x;
 		// FO4: light colors already carry upstream's pi.
-		return lightColor * (surface.coverage * min(lobe * NdotL * Math::PI, MaxHighlight));
+		highlight += lightColor * (surface.coverage * min(lobe * NdotL * Math::PI, MaxHighlight));
+		// A thin film sends half of its light to each side.
+		return lightColor * abs(dot(surface.normal, towardLight)) * 0.5;
 	}
 
 	// Without the live cube the painted one still needs the scene's light.
@@ -71,13 +75,17 @@ namespace FO4EffectGlass
 	}
 
 	/** @param blocked Share of the background each channel loses. */
-	float3 Compose(Surface surface, float3 body, float film, float3 reflection, float3 highlight, float3 fogColor, float fog, out float3 blocked)
+	float3 Compose(Surface surface, float3 albedo, float3 body, float opacity, float3 reflection, float3 highlight, float3 fogColor, float fog, out float3 blocked)
 	{
 		const float transmittance = 1.0 - surface.reflectance;
+		float film = opacity;
 #	if defined(ADDBLEND)
 		blocked = 0.0;
 #	else
-		blocked = 1.0 - (1.0 - film) * transmittance;
+		// A bright film is grime and hides the view; a dark one only tints it.
+		film *= saturate(Color::RGBToLuminance(albedo) / 0.18);
+		const float3 tint = (albedo + 0.01) / (max(albedo.x, max(albedo.y, albedo.z)) + 0.01);
+		blocked = 1.0 - lerp(1.0, tint, opacity) * (1.0 - film) * transmittance;
 #	endif
 		const float3 radiance = body * film * transmittance + reflection * surface.reflectance + highlight;
 		return radiance * (1.0 - fog) + fogColor * blocked * fog;

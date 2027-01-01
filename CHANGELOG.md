@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Lamps, candles and fires cast small contact shadows. This is part of Screen Space Shadows and needs Light Limit Fix.
 - **Match refresh rate** in Frame Generation caps real frames so that generated output matches the display. It is on by default, applies with VSync off and never goes below 60 FPS.
 - **Interpolate UI** in Frame Generation makes the interface move at the output frame rate.
+- **Glass** in Vanilla PBR makes windows, beakers, car glass and other see-through glass reflect the world around them by viewing angle, catch the sun and lamps, and stay clear. Glass the game draws solid, such as most liquor bottles, does not change.
 - **Metal Tint** in Vanilla PBR colors metal highlights and live reflections with the metal's own texture. 0 restores the old look.
 - **Override Sky North** in Sky Sync turns the sky, the sun's path and its shadows to a heading you choose.
 - **Reflection Cubemap Distance Fallback** in Image Based Lighting fades distant ambient light and fog to the sky's. It works only in the Luminance Ratio and Color Ratio DALC modes.
@@ -109,6 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Wet ground reflects the outdoors after a load or fast travel.
 - Black or white water pixels and the shoreline fringe from 0.6.0 are fixed without a water feature on.
 - Matte surfaces such as dry grass and roads no longer turn white near lamps or against a low sun with Vanilla PBR.
+- Reflections on windows and other see-through objects no longer point the wrong way when the object is turned.
 - Nearby lights no longer make glossy surfaces flash or blow out with Vanilla PBR.
 - Reflective materials no longer keep the blur and metal tint of an earlier place after you move between interiors and exteriors.
 - Flickering fires and lamps no longer have shaking shadows with **Enable Local Shadows** on.

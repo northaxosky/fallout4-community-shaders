@@ -106,7 +106,7 @@ namespace FO4EffectLighting
 		dirColor *= dirShadow;
 #		if defined(FO4_EFFECT_GLASS)
 		[branch] if (glass.active)
-			highlight += FO4EffectGlass::GetHighlight(glass, SharedData::DirLightDirection.xyz, dirColor);
+			dirColor = FO4EffectGlass::AddLight(glass, SharedData::DirLightDirection.xyz, dirColor, highlight);
 #		endif
 
 #		if defined(SKYLIGHTING)

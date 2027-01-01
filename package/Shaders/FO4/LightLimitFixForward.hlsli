@@ -108,10 +108,10 @@ namespace FO4LightLimitFix
 			LightLimitFix::Light light = LightLimitFix::lights[clusteredLightIndex];
 			if (IsClusterLightSkipped(light))
 				continue;
-			const float3 color = GetEffectLightColor(clusteredLightIndex, light, viewPosition, worldPosition, screenPosition);
+			float3 color = GetEffectLightColor(clusteredLightIndex, light, viewPosition, worldPosition, screenPosition);
 #if defined(FO4_EFFECT_GLASS)
 			[branch] if (glass.active)
-				highlight += FO4EffectGlass::GetHighlight(glass, normalize(light.positionWS.xyz - worldPosition), color);
+				color = FO4EffectGlass::AddLight(glass, normalize(light.positionWS.xyz - worldPosition), color, highlight);
 #endif
 			result += color;
 		}

@@ -951,7 +951,7 @@ PSOutput main(PSInput input)
 #		if defined(FO4_EFFECT_GLASS)
 	[branch] if (glass.active)
 	{
-		output.Color.xyz = FO4EffectGlass::Compose(glass, lightColor, saturate(alpha),
+		output.Color.xyz = FO4EffectGlass::Compose(glass, baseColor.xyz, lightColor, saturate(alpha),
 			FO4EffectGlass::GetReflection(glass, authoredReflection, propertyColor), highlight,
 			FO4_FOG_FORWARD_COLOR(input.FogParam.xyz, input.Position.xyz), input.FogParam.w, output.Blocked.xyz);
 	}
