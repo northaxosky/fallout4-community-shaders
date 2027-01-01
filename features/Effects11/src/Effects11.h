@@ -40,6 +40,8 @@ public:
 	bool OwnsFeature(E11Handoff::Feature feature) const { return IsLoaded() && enableEffect && !IsHandedOff(feature); }
 
 	void DrawSettings() override;
+	const cs::host::FeatureWindow* GetWindow() override;
+	std::span<const cs::host::FeatureHotkey> GetHotkeys() override;
 	void Load() override;
 	void OnEnabledChanged(bool a_enabled) noexcept override;
 	bool PrepareInjectionVariants(std::string& a_error) override;
