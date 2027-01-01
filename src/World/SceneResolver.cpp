@@ -133,6 +133,8 @@ namespace cs::scene
 
 			void Update(Feature& a_feature, settings::LiveSettingsAccess& a_live)
 			{
+				if (a_live.resolvesOwnScenes)
+					return;
 				const auto& overrides = a_live.overrides;
 				const bool enabled = overrides.HasEnabled();
 				auto& applied = _applied[&a_live];

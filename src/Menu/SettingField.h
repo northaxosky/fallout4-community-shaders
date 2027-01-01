@@ -46,6 +46,7 @@ namespace cs::ui
 		std::string_view restart;
 		// The same for a setting outside a feature.
 		bool restartPending = false;
+		bool numericVector = false;
 	};
 
 	// A feature's row id, unique in the whole menu as search needs.

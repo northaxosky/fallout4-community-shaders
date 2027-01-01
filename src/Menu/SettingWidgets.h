@@ -48,7 +48,8 @@ namespace cs::ui
 		if constexpr (std::same_as<T, settings::StringList>) {
 			return StringList("value", a_value, { .addHint = "Add" });
 		} else if constexpr (std::same_as<T, settings::Float3>) {
-			// Every described Float3 is a color.
+			if (a_spec.numericVector)
+				return Vector("value", a_value, { .format = a_spec.look.format });
 			return EditColor(std::string(a_spec.id), a_value);
 		} else if constexpr (detail::kIsFloatArray<T>) {
 			return Vector("value", a_value, { .format = a_spec.look.format });
@@ -107,10 +108,10 @@ namespace cs::ui
 	// The control of a described number, toggle or vector.
 	inline Edit EditValue(const settings::FieldView& a_field, settings::Value& a_value)
 	{
-		const FieldSpec spec{ a_field.key };
+		const FieldSpec spec{ .id = a_field.key, .numericVector = a_field.numericVector };
 		return std::visit([&](auto& a_v) -> Edit {
 			using T = std::remove_cvref_t<decltype(a_v)>;
-			if constexpr (std::same_as<T, std::string> || std::same_as<T, settings::Float2> || std::same_as<T, settings::StringList>) {
+			if constexpr (std::same_as<T, std::string> || std::same_as<T, settings::Float2> || std::same_as<T, settings::Float8> || std::same_as<T, settings::StringList>) {
 				Text("Not editable here", { .tone = Tone::kDisabled });
 				return {};
 			} else {
@@ -185,7 +186,10 @@ namespace cs::ui
 			look.label = a_field.description;
 		if (look.help.empty())
 			look.help = help;
-		return { .id = a_field.key, .look = look, .restart = a_field.description };
+		FieldSpec spec{ .id = a_field.key, .look = look, .restart = a_field.description };
+		if constexpr (requires { a_field.numericVector; })
+			spec.numericVector = a_field.numericVector;
+		return spec;
 	}
 
 	// A schema value as a field row with a Reset to a_defaults.

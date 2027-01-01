@@ -72,6 +72,11 @@ namespace cs::scene
 			if (a_field.timing != settings::ApplyTiming::kImmediate || std::holds_alternative<settings::StringList>(a_field.defaultValue) ||
 				std::ranges::contains(kExcluded, std::pair{ a_feature, std::string_view(a_field.key) }))
 				return false;
+			// The grade has its own time and location layers. The scene editor supplies weather values.
+			if (a_feature == "PostProcessing")
+				return a_layer == Layer::kWeather && (std::holds_alternative<float>(a_field.defaultValue) ||
+														 std::holds_alternative<settings::Float3>(a_field.defaultValue) ||
+														 std::holds_alternative<settings::Color4>(a_field.defaultValue));
 			const bool sky = std::ranges::contains(kSkyFeatures, a_feature);
 			const bool interior = std::ranges::contains(kInteriorFeatures, a_feature);
 			switch (a_layer) {
