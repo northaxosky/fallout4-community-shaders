@@ -211,7 +211,32 @@ target(plugin_name .. "Version", function()
     end)
 end)
 
+-- The effect compiler and the preset manager call each other. Compile the
+-- sources as one archive until the feature registers its entry point.
+target("EffectRuntime", function()
+    set_kind("static")
+    set_default(false)
+    add_rules("fo4cs.directxtk")
+    add_deps("commonlibf4", plugin_name .. "Version")
+    add_files("features/Effects11/src/**.cpp")
+    add_includedirs(generated_include, "src", "extern", "features/Effects11/src", "extern/community-shaders-shared/src")
+    add_packages(
+        "vcpkg::detours",
+        "vcpkg::directx-headers",
+        "vcpkg::directxmath",
+        "vcpkg::directxtex",
+        "vcpkg::directxtk",
+        "vcpkg::effects11",
+        "vcpkg::magic-enum",
+        "vcpkg::nlohmann-json",
+        "vcpkg::tomlplusplus"
+    )
+    add_defines("_WINDOWS", "_AMD64_", "_UNICODE", "UNICODE", "COMMONLIB_RUNTIMECOUNT=3", "ENABLE_ENB_EXTENDER")
+    set_pcxxheader("src/PCH.h")
+end)
+
 target(plugin_name, function()
+    add_deps("EffectRuntime")
     set_kind("shared")
 
     add_rules("commonlibf4.plugin", {
@@ -228,6 +253,7 @@ target(plugin_name, function()
         "features/*/src/**.cpp",
         "extern/bethesda-devbench/include/DevBenchAPI.cpp"
     )
+    remove_files("features/Effects11/src/**.cpp")
     local resources = {
         ["src/Menu/Changelog.rc"] = { "CHANGELOG.md" }
     }
