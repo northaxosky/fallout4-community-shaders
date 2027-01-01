@@ -67,9 +67,14 @@ namespace
 			{ "DynamicCubemaps/SpecularIrradianceCS.hlsl" },
 			{ "FO4/CubemapPreviewCS.hlsl", "cs_5_0", {}, { Toggle("SINGLE_CHANNEL") } },
 
+			{ "FO4/Effects11/PadBloom.ps.hlsl", "ps_5_0" },
+			{ "FO4/Effects11/ColorCorrection.ps.hlsl", "ps_5_0" },
+			{ "FO4/Effects11/ColorCorrection.cs.hlsl" },
 			{ "Effects11/QuadVS.hlsl", "vs_4_0" },
 			{ "Effects11/CopyPS.hlsl", "ps_5_0" },
 			{ "Effects11/DownsamplePS.hlsl", "ps_5_0" },
+			{ "Effects11/AdaptationSunMaskPS.hlsl", "ps_5_0" },
+			{ "FO4/Effects11/Tonemap.ps.hlsl", "ps_5_0", {}, { { { { "OG", "1" } }, { { "NG", "1" } }, { { "AE", "1" } } }, { {}, { { "FADE", "1" } }, { { "FO4_UNFILTERED_GAMMA", "1" } } } } },
 			{ "ExtendedMaterials/HeightPyramid.cs.hlsl", "cs_5_0", {}, { { { { "PASS", "0" } }, { { "PASS", "1" } }, { { "PASS", "2" } } } } },
 
 			{ "HDRDisplay/HDROutputCS.hlsl" },
