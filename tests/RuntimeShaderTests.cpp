@@ -67,11 +67,21 @@ namespace
 			{ "DynamicCubemaps/SpecularIrradianceCS.hlsl" },
 			{ "FO4/CubemapPreviewCS.hlsl", "cs_5_0", {}, { Toggle("SINGLE_CHANNEL") } },
 			{ "FO4/PostProcessing/GradingLUT.cs.hlsl" },
+			{ "FO4/PostProcessing/PhysicalGlare/threshold.cs.hlsl", "cs_5_0", {}, {}, "CS_Threshold" },
+			{ "PostProcessing/PhysicalGlare/aperture.cs.hlsl", "cs_5_0", {}, {}, "CS_Aperture" },
+			{ "PostProcessing/PhysicalGlare/tearfilm.cs.hlsl", "cs_5_0", {}, {}, "CS_TearFilm" },
+			{ "PostProcessing/PhysicalGlare/psf.cs.hlsl", "cs_5_0", {}, {}, "CS_ChromaticBlur" },
+			{ "PostProcessing/PhysicalGlare/multiply.cs.hlsl", "cs_5_0", {}, {}, "CS_Multiply" },
+			{ "PostProcessing/PhysicalGlare/pack.cs.hlsl", "cs_5_0", {}, {}, "CS_Pack" },
+			{ "FO4/PostProcessing/PhysicalGlare/composite.cs.hlsl", "cs_5_0", {}, {}, "CS_Composite" },
+			{ "PostProcessing/PhysicalGlare/fft.cs.hlsl", "cs_5_0", {}, { { { { "ROW_PASS", "1" } }, { { "COL_PASS", "1" } } }, { { { "FORWARD", "1" } }, { { "INVERSE", "1" } } }, { { { "FFT_SIZE", "128" } }, { { "FFT_SIZE", "256" } }, { { "FFT_SIZE", "512" } }, { { "FFT_SIZE", "1024" } } } }, "CS_FFT" },
 			{ "PostProcessing/MotionBlur/motionblur_horizontalpass.cs.hlsl" },
 			{ "PostProcessing/MotionBlur/motionblur_verticalpass.cs.hlsl" },
 			{ "PostProcessing/MotionBlur/motionblur_neighborpass.cs.hlsl" },
 			{ "PostProcessing/MotionBlur/motionblur_blurpass.cs.hlsl" },
+			{ "FO4/PostProcessing/Vignette.cs.hlsl" },
 			{ "PostProcessing/fullscreen.hlsli", "vs_5_0", {}, {}, "FullscreenTriangleVS" },
+			{ "PostProcessing/PhysicalLensImaging/focus.cs.hlsl", "cs_5_0", {}, {}, "UpdateFocus" },
 			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_CalculateCoC" },
 			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_CoCTileFlatten" },
 			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_CoCTileDilateH" },
@@ -88,10 +98,66 @@ namespace
 			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_Combiner" },
 			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_PostSmoothing1" },
 			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_PostSmoothing2AndFocusing" },
+			{ "PostProcessing/PhysicalLensFlare/flare.cs.hlsl", "cs_5_0", {}, {}, "Extract" },
+			{ "FO4/PostProcessing/PhysicalLensFlare/flare.cs.hlsl", "cs_5_0", {}, {}, "Extract" },
+			{ "FO4/PostProcessing/PhysicalLensFlare/flare.cs.hlsl", "cs_5_0", {}, {}, "PrepareRegions" },
+			{ "FO4/PostProcessing/PhysicalLensFlare/flare.cs.hlsl", "cs_5_0", {}, {}, "ExtractLayers" },
+			{ "FO4/PostProcessing/PhysicalLensFlare/flare.cs.hlsl", "cs_5_0", {}, {}, "SelectSources" },
+			{ "FO4/PostProcessing/PhysicalLensFlare/flare.cs.hlsl", "cs_5_0", { { "PHYSICAL_LENS_AREA_LAYERS", "1" } }, {}, "BuildJobs" },
+			{ "PostProcessing/PhysicalLensFlare/planning.cs.hlsl", "cs_5_0", {}, {}, "ExpandCachedJobs" },
+			{ "PostProcessing/PhysicalLensFlare/planning.cs.hlsl", "cs_5_0", {}, {}, "RequestPlans" },
+			{ "PostProcessing/PhysicalLensFlare/planning.cs.hlsl", "cs_5_0", {}, {}, "BakeRequestedPlans" },
+			{ "PostProcessing/PhysicalLensFlare/beam.trace.cs.hlsl", "cs_5_0", { { "PHYSICAL_LENS_PLANNING", "1" } }, {}, "TraceBeams" },
+			{ "PostProcessing/PhysicalLensFlare/beam.trace.cs.hlsl", "cs_5_0", { { "PHYSICAL_LENS_AREA_LAYERS", "1" } }, {}, "ShadeBeams" },
+			{ "PostProcessing/PhysicalLensFlare/ghost_wave.cs.hlsl", "cs_5_0", {}, {}, "BuildMaterial" },
+			{ "PostProcessing/PhysicalLensFlare/ghost_wave.cs.hlsl", "cs_5_0", {}, {}, "BuildField" },
+			{ "PostProcessing/PhysicalLensFlare/ghost_wave.cs.hlsl", "cs_5_0", {}, {}, "Transform" },
+			{ "PostProcessing/PhysicalLensFlare/ghost_wave.cs.hlsl", "cs_5_0", {}, {}, "Accumulate" },
+			{ "FO4/PostProcessing/PhysicalLensFlare/flare.cs.hlsl", "cs_5_0", { { "PHYSICAL_LENS_PLANNING", "1" } }, {}, "ReduceGhosts" },
+			{ "PostProcessing/PhysicalLensFlare/area.resolve.cs.hlsl", "cs_5_0", {}, {}, "ResolveArea" },
+			{ "PostProcessing/PhysicalLensFlare/beam.hlsl", "vs_5_0", { { "PHYSICAL_LENS_AREA_LAYERS", "1" }, { "b5", "b1" } }, {}, "VSMain" },
+			{ "PostProcessing/PhysicalLensFlare/beam.hlsl", "ps_5_0", { { "b5", "b1" } }, {}, "PSMain" },
+			{ "PostProcessing/PhysicalLensFlare/beam.hlsl", "ps_5_0", { { "b5", "b1" } }, {}, "PSPackedViolet" },
+			{ "PostProcessing/PhysicalLensFlare/beam.hlsl", "ps_5_0", { { "b5", "b1" } }, {}, "PSArea" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction_detail.cs.hlsl", "cs_5_0", {}, {}, "BuildDetailedPupil" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction_detail.cs.hlsl", "cs_5_0", {}, {}, "TransformDetailed" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction_detail.cs.hlsl", "cs_5_0", {}, {}, "NormalizeDetailed" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction.cs.hlsl", "cs_5_0", {}, {}, "PrefixTail" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction_amplitude.cs.hlsl", "cs_5_0", {}, {}, "FilterAmplitudeSpectrum" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction.cs.hlsl", "cs_5_0", {}, {}, "BuildCoreKernel" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction.cs.hlsl", "cs_5_0", {}, {}, "BuildWaveMax" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction.cs.hlsl", "cs_5_0", {}, {}, "ReduceWaveMax" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction_detail.cs.hlsl", "cs_5_0", {}, {}, "PrefixDetailed" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction_sources.cs.hlsl", "cs_5_0", {}, {}, "BuildWaveSources" },
+			{ "FO4/PostProcessing/PhysicalLensImaging/diffraction_sources.cs.hlsl", "cs_5_0", {}, {}, "BuildWaveSources" },
+			{ "FO4/PostProcessing/PhysicalLensImaging/diffraction_sources.cs.hlsl", "cs_5_0", {}, {}, "BuildWaveTiles" },
+			{ "PostProcessing/PhysicalLensImaging/diffraction_tail.cs.hlsl", "cs_5_0", {}, {}, "BuildWaveTail" },
+			{ "PostProcessing/PhysicalLensImaging/trace.cs.hlsl", "cs_5_0", {}, {}, "BuildCameraMaps" },
 			{ "PostProcessing/Border/border_clear_mv.cs.hlsl" },
 			{ "FO4/PostProcessing/BorderMotion.cs.hlsl" },
 			{ "PostProcessing/Camera/camera.ps.hlsl", "ps_5_0" },
 			{ "PostProcessing/Camera/camera_finish.ps.hlsl", "ps_5_0" },
+			{ "FO4/PostProcessing/BloomThreshold.ps.hlsl", "ps_5_0" },
+			{ "PostProcessing/CODBloom/bloom.ps.hlsl", "ps_5_0", {}, { Toggle("FIRST_MIP", "1") }, "PS_Downsample" },
+			{ "PostProcessing/CODBloom/bloom.ps.hlsl", "ps_5_0", {}, {}, "PS_Upsample" },
+			{ "PostProcessing/HistogramAutoExposure/histogram.cs.hlsl", "cs_5_0", {}, {}, "CS_Histogram" },
+			{ "PostProcessing/HistogramAutoExposure/histogram.cs.hlsl", "cs_5_0", {}, {}, "CS_Average" },
+			{ "FO4/PostProcessing/LensFlare/lensflare.cs.hlsl", "cs_5_0", {}, {}, "CSThreshold" },
+			{ "FO4/PostProcessing/LensFlare/lensflare.cs.hlsl", "cs_5_0", {}, {}, "CSGhostHalo" },
+			{ "FO4/PostProcessing/LensFlare/lensflare.cs.hlsl", "cs_5_0", {}, {}, "CSFlareDown" },
+			{ "FO4/PostProcessing/LensFlare/lensflare.cs.hlsl", "cs_5_0", {}, {}, "CSFlareUp" },
+			{ "PostProcessing/LensFlare/lensflare_fft.cs.hlsl", "cs_5_0", {}, { { { { "ROW_PASS", "1" } }, { { "COL_PASS", "1" } } }, { { { "FORWARD", "1" } }, { { "INVERSE", "1" } } }, { { { "FFT_SIZE", "128" } }, { { "FFT_SIZE", "256" } }, { { "FFT_SIZE", "512" } }, { { "FFT_SIZE", "1024" } } } }, "CS_FFT" },
+			{ "PostProcessing/LensFlare/lensflare_fft.cs.hlsl", "cs_5_0", {}, {}, "CSFFTThreshold" },
+			{ "PostProcessing/LensFlare/lensflare_fft.cs.hlsl", "cs_5_0", {}, {}, "CSBokehPrepare" },
+			{ "PostProcessing/LensFlare/lensflare_fft.cs.hlsl", "cs_5_0", {}, {}, "CS_Multiply" },
+			{ "PostProcessing/LensFlare/lensflare_fft.cs.hlsl", "cs_5_0", {}, {}, "CSFFTGhostCompose" },
+			{ "PostProcessing/LensFlare/lensflare_fft.cs.hlsl", "cs_5_0", { { "FIRST_GROUP", "1" } }, {}, "CSFFTGhostCompose" },
+			{ "PostProcessing/LocalExposure/localexposure.cs.hlsl", "cs_5_0", {}, {}, "CSSetupLogLuminance" },
+			{ "PostProcessing/LocalExposure/localexposure.cs.hlsl", "cs_5_0", {}, {}, "CSDownsampleLogLuminance" },
+			{ "PostProcessing/LocalExposure/localexposure.cs.hlsl", "cs_5_0", {}, {}, "CSBlurHorizontal" },
+			{ "PostProcessing/LocalExposure/localexposure.cs.hlsl", "cs_5_0", {}, {}, "CSBlurVertical" },
+			{ "PostProcessing/LocalExposure/localexposure.cs.hlsl", "cs_5_0", {}, {}, "CSBuildLuminanceGrid" },
+			{ "FO4/PostProcessing/Tonemap.ps.hlsl", "ps_5_0", {}, { { { { "OG", "1" } }, { { "NG", "1" } }, { { "AE", "1" } } }, Toggle("FADE", "1") } },
 
 			{ "ExtendedMaterials/HeightPyramid.cs.hlsl", "cs_5_0", {}, { { { { "PASS", "0" } }, { { "PASS", "1" } }, { { "PASS", "2" } } } } },
 
@@ -262,6 +328,7 @@ namespace
 }
 
 void CheckCamera(const std::filesystem::path& root);
+void CheckOptics(const std::filesystem::path& root);
 
 int main(int a_argc, char** a_argv)
 {
@@ -270,6 +337,10 @@ int main(int a_argc, char** a_argv)
 		try {
 			if (test == "--camera") {
 				CheckCamera(a_argv[2]);
+				return 0;
+			}
+			if (test == "--optics") {
+				CheckOptics(a_argv[2]);
 				return 0;
 			}
 			throw std::invalid_argument("Unknown shader test");

@@ -513,8 +513,13 @@ target("RuntimeShaderTests", function()
     add_files("tests/CameraTests.cpp", "tests/BorderTests.cpp")
     add_includedirs("features/PostProcessing/src")
     add_packages("vcpkg::tomlplusplus")
+    add_files("tests/OpticsTests.cpp", "features/PostProcessing/src/PhysicalGlare.cpp", "src/Render/Annotation.cpp")
+    add_packages("vcpkg::nlohmann-json")
     add_tests("Camera", {
         runargs = { "--camera", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
+    })
+    add_tests("Optics", {
+        runargs = { "--optics", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
     })
     add_syslinks("d3d11", "dxguid")
     add_packages("vcpkg::directxmath")
