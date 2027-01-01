@@ -19,6 +19,7 @@ cbuffer PerFrame : register(b12)
 #	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
 #		define WEATHER
 #	endif
+#	include "FO4/EffectGlass.hlsli"
 
 Texture2D<float4> TexBaseSampler : register(t0);
 SamplerState SampBaseSampler : register(s0);
@@ -160,6 +161,10 @@ struct PSInput
 struct PSOutput
 {
 	float4 Color: SV_Target0;
+#	if defined(FO4_EFFECT_GLASS)
+	// Dual-source blending reads it as the second source.
+	float4 Blocked: SV_Target1;
+#	endif
 };
 
 #	if defined(LIGHTING)
@@ -789,6 +794,17 @@ PSOutput main(PSInput input)
 	reflection = -reflection;
 	float3 envmapColor =
 		TexEnvmapSampler.Sample(SampEnvmapSampler, reflection).xyz;
+#			if defined(FO4_EFFECT_GLASS)
+	const float3 authoredReflection = envmapColor;
+	const FO4EffectGlass::Surface glass = FO4EffectGlass::GetSurface(worldNormal, input.EyeVector.xyz,
+#				if !defined(IGNORE_TEX_ALPHA)
+		FO4_EFFECT_BASE_TEXTURE_ALPHA *
+#				endif
+			PropertyColor.w);
+	output.Blocked = 0.0;
+	if (glass.active)
+		envmapColor = 0.0;
+#			endif
 	envmapColor *= EnvmapScale_row0.x;
 	envmapColor *= normalColor.z;
 	envmapColor *=
@@ -811,6 +827,9 @@ PSOutput main(PSInput input)
 	float opacity = baseColor.w;
 #				if !defined(GRAYSCALE_TO_ALPHA)
 	opacity *= PropertyColor.w;
+#				endif
+#				if defined(FO4_EFFECT_GLASS)
+	opacity += glass.reflectance;
 #				endif
 	// Zero opacity contributes nothing; return keeps any depth write.
 	[branch] if (opacity == 0.0 && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SourceAlphaBlend))
@@ -927,6 +946,14 @@ PSOutput main(PSInput input)
 	output.Color = finalColor;
 #		elif defined(PIPBOY_SCREEN)
 	output.Color = finalColor;
+#		endif
+#		if defined(FO4_EFFECT_GLASS)
+	[branch] if (glass.active)
+	{
+		output.Color.xyz = FO4EffectGlass::Compose(glass, lightColor, saturate(alpha),
+			FO4EffectGlass::GetReflection(glass, authoredReflection, propertyColor),
+			FO4_FOG_FORWARD_COLOR(input.FogParam.xyz, input.Position.xyz), input.FogParam.w, output.Blocked.xyz);
+	}
 #		endif
 #		if defined(LIGHTING) && defined(LIGHT_LIMIT_FIX) && defined(LLFDEBUG) && !defined(MEMBRANE)
 	if (SharedData::lightLimitFixSettings.EnableLightsVisualisation) {

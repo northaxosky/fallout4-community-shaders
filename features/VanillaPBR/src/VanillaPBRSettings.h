@@ -25,6 +25,7 @@ namespace cs::features::vanilla_pbr
 		float MinF0 = 0.0f;
 		float metalTint = 1.0f;
 		bool LiveEnvironment = true;
+		bool glass = true;
 		bool SplitScreen = false;
 		SplitMode splitMode = SplitMode::kDirect;
 		float SplitPosition = 0.5f;
@@ -39,6 +40,7 @@ namespace cs::features::vanilla_pbr
 			settings::Field{ "MinF0", "Min F0", &Settings::MinF0, settings::Range{ 0.0f, 0.04f } },
 			settings::Field{ "metal_tint", "Metal Tint", &Settings::metalTint, settings::Range{ 0.0f, 1.0f } },
 			settings::Field{ "LiveEnvironment", "Live Environment", &Settings::LiveEnvironment },
+			settings::Field{ "glass", "Glass", &Settings::glass },
 			settings::Field{ "SplitScreen", "Split-Screen A/B", &Settings::SplitScreen },
 			settings::ChoiceField{ "SplitMode", "Split Mode", &Settings::splitMode, kSplitModes },
 			settings::Field{ "SplitPosition", "Split Position", &Settings::SplitPosition, settings::Range{ 0.0f, 1.0f } } }

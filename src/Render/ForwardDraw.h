@@ -29,7 +29,8 @@ namespace cs::render::forward_draw
 	{
 		kInWorld = 1u << 0,
 		kIsSun = 1u << 4,
-		kSourceAlphaBlend = 1u << 8
+		kSourceAlphaBlend = 1u << 8,
+		kGlass = 1u << 9
 	};
 
 	// Mirrors cbuffer PerShader in FO4\Permutation.hlsli.
@@ -59,6 +60,7 @@ namespace cs::render::forward_draw
 		RE::BSRenderPass* pass = nullptr;
 		engine::ShaderInjectionTarget target = engine::ShaderInjectionTarget::kCount;
 		bool inWorld = false;
+		bool firstPerson = false;
 		// Sky sun or sun glare, as upstream's IsSun.
 		bool sun = false;
 		// Alpha 0 leaves the target unchanged.
@@ -72,6 +74,11 @@ namespace cs::render::forward_draw
 	// Startup only; runs before the engine SetupGeometry, quarantined.
 	void Subscribe(Feature* a_owner, std::string_view a_label,
 		std::initializer_list<engine::ShaderInjectionTarget> a_targets, Observer a_observer);
+
+	// From an observer: marks the observed draw for its shader.
+	void AddExtraFlag(ExtraFlags a_flag) noexcept;
+	// True while the observed draw carries the flag.
+	[[nodiscard]] bool HasExtraFlag(ExtraFlags a_flag) noexcept;
 
 	void Install();
 	void Initialize(ID3D11Device* a_device);
