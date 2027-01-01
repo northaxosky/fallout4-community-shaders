@@ -315,6 +315,12 @@ namespace cs::render
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		struct BSImagespaceShaderFXAA_IsActive
+		{
+			static bool thunk(RE::ImageSpaceEffect* a_this);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		struct DrawWorldBegin_SetDynamicViewport
 		{
 			static void thunk(RE::BSGraphics::RenderTargetManager* a_this, bool a_enabled);
@@ -410,12 +416,6 @@ namespace cs::render
 		struct RenderPreUI_Forward
 		{
 			static void thunk(void* a_this);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSImageSpace_Init_FXAA
-		{
-			static void thunk(RE::ImageSpaceManager* a_this);
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 

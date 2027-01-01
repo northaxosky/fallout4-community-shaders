@@ -89,6 +89,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Motion Vector Fixes is now part of Shader Fixes, so it is always on and has no switch. Remove the standalone Motion Vector Fixes mod: all features stay off while it is installed.
 
 ### Fixed
+- The game's own FXAA no longer blurs the picture with Upscaling on.
 - The game's own TAA stays on when Upscaling is off at startup. Hair, wet surfaces, grass and the sky no longer show a fixed noise pattern with it.
 - The view through reflex sights and other clear weapon glass no longer doubles while you turn with Frame Generation.
 - Frames no longer wait for the display with VSync off, so variable refresh rate works in borderless mode without High FPS Physics Fix.
