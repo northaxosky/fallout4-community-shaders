@@ -1519,6 +1519,9 @@ VSOutput main(VSInput input)
 #				ifdef SKINNED
 	outputNormal = TransformAxis(boneTransform, outputNormal);
 #				endif
+#			elif defined(SHADER_FIXES) && !defined(SKINNED)
+	// World rotates the normal below; stock passes it already rotated.
+	float3 outputNormal = localNormal;
 #			else
 	float3 outputNormal = modelViewNormal;
 #			endif
