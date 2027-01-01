@@ -133,7 +133,6 @@ namespace cs::render
 		std::uint32_t EnableVolumetricRays;
 		float VolumetricRaysIntensity, VolumetricRaysDensity, VolumetricRaysSkyColorAmount;
 		float VolumetricRaysDesaturation, VolumetricRaysColorFilter[3];
-		// Effects11 blocks; FO4 has no Effects11, so they stay zero.
 		std::uint32_t EnableCloudsScattering;
 		float SkyScatteringIntensity, SkyScatteringShadowAmount, SkyScatteringAmount;
 		float SkyScatteringColor[3], SkyScatteringDustDarkening;
@@ -146,7 +145,7 @@ namespace cs::render
 		float CloudsLightingDesaturation, CloudsLightingForwardScattering, CloudsLightingDensity;
 		float CloudsColorFilter[3], CloudsIntensity;
 		float CloudsVertexAlphaBoost, CloudsEdgeClamp, CloudsEdgeFadePower, SunBillboardTan;
-		float MasserBillboardTan, SecundaBillboardTan, SkyScaleMultiplier, SkyScatteringPad0;
+		float MasserBillboardTan, SecundaBillboardTan, SkyScaleMultiplier = 1.0f, SkyScatteringPad0;
 		std::uint32_t EnableWater;
 		float WaterWavesAmplitude, WaterMuddiness, WaterSunLightingMultiplier;
 		float WaterSunSpecularMultiplier, WaterFresnelMin, WaterFresnelMax, WaterFresnelMultiplier;

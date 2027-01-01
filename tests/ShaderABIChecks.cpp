@@ -334,7 +334,7 @@ namespace
 			ABI(FO4SharedDataCB, EnabledLightLimitFix), ABI(FO4SharedDataCB, pad0),
 			ABI(FO4SharedDataCB, WaterNormalMipBias), ABI(FO4SharedDataCB, SunGlareColor),
 			ABI(FO4SharedDataCB, SunGlareDirection),
-			ABI(FO4SharedDataCB, PresetAmbient), ABI(FO4SharedDataCB, PresetCloudOpacity), ABI(FO4SharedDataCB, PresetSky), ABI(FO4SharedDataCB, PresetPadding),
+			ABI(FO4SharedDataCB, PresetAmbient), ABI(FO4SharedDataCB, PresetCloudOpacity), ABI(FO4SharedDataCB, PresetSky), ABI(FO4SharedDataCB, PresetDropEnabled),
 			ABI(FO4SharedDataCB, PresetLight), ABI(FO4SharedDataCB, PresetFog), ABI(FO4SharedDataCB, PresetFogColor), ABI(FO4SharedDataCB, PresetFogSun),
 			ABI(FO4SharedDataCB, PresetSkyTop), ABI(FO4SharedDataCB, PresetSkyBottom), ABI(FO4SharedDataCB, PresetWater),
 			ABI(FO4SharedDataCB, PresetDrops), ABI(FO4SharedDataCB, PresetMaterials), ABI(FO4SharedDataCB, PresetReflections),
@@ -343,7 +343,7 @@ namespace
 			ABI(FO4SharedDataCB, PresetDisplacement), ABI(FO4SharedDataCB, PresetMotionBlur), ABI(FO4SharedDataCB, PresetSplash),
 			ABI(FO4SharedDataCB, PresetDropSamples), ABI(FO4SharedDataCB, PresetDropTexture), ABI(FO4SharedDataCB, PresetWaterSSR),
 			ABI(FO4SharedDataCB, PresetSpecular), ABI(FO4SharedDataCB, PresetParallax), ABI(FO4SharedDataCB, PresetVisor),
-			ABI(FO4SharedDataCB, PresetFlare), ABI(FO4SharedDataCB, PresetCloudShadows), ABI(FO4SharedDataCB, MaterialPadding)
+			ABI(FO4SharedDataCB, PresetFlare), ABI(FO4SharedDataCB, PresetCloudShadows), ABI(FO4SharedDataCB, PresetDropStretch), ABI(FO4SharedDataCB, PresetDropTransparency)
 		};
 		const ConstantBufferABI buffers[]{
 			{ "PerFrame", 4, sizeof(FrameDataCB), frame }, { "SharedData", 5, sizeof(SharedDataCB), shared },

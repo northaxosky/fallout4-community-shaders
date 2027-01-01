@@ -384,14 +384,42 @@ float WaterDistanceBlendFactor(float distanceFactor)
 	return distanceBlendFactor;
 }
 
+float3 waterTint(float3 color)
+{
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	return color * FO4SharedData::PresetWater.x;
+#	else
+	return color;
+#	endif
+}
+
+float reflectionBlur(float amount)
+{
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	return amount * FO4SharedData::PresetWater.y;
+#	else
+	return amount;
+#	endif
+}
+
+float3 waveAmplitude()
+{
+	float3 amplitude = perMaterial[9].xyz;
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (SharedData::enbSettings.EnableWater)
+		amplitude *= SharedData::enbSettings.WaterWavesAmplitude;
+#	endif
+	return amplitude;
+}
+
 float3 blendedNormal(float2 uv0, float2 uv1, float2 uv2, float fade)
 {
 	float3 detail0 = unpackNormal(SAMPLE_WATER_NORMAL(texture4, sampler4, uv0).xy);
-	float3 normal = lerp(float3(0.0, 0.0, 1.0), detail0, perMaterial[9].x);
+	float3 normal = lerp(float3(0.0, 0.0, 1.0), detail0, waveAmplitude().x);
 	float3 detail1 = unpackNormal(SAMPLE_WATER_NORMAL(texture5, sampler5, uv1).xy);
 	float3 detail2 = unpackNormal(SAMPLE_WATER_NORMAL(texture6, sampler6, uv2).xy);
-	detail1 = detail1 * perMaterial[9].y;
-	detail2 = detail2 * perMaterial[9].z;
+	detail1 = detail1 * waveAmplitude().y;
+	detail2 = detail2 * waveAmplitude().z;
 	normal = detail1 * fade + normal;
 	normal = detail2 * fade + normal;
 	return normal;
@@ -407,16 +435,35 @@ float3 surfaceNormal(PS_INPUT input, float fade, out float2 parallaxOffset)
 	float2 uv1 = input.normalUv01.zw;
 	float2 uv2 = input.normalUv2.xy;
 #		ifdef WATER_PARALLAX
-	[branch] if (FO4SharedData::EnabledWaterEffects != 0)
+	bool useParallax = FO4SharedData::EnabledWaterEffects != 0;
+#			if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	useParallax = useParallax && FO4SharedData::PresetWater.w != 0;
+#			endif
+	[branch] if (useParallax)
 	{
 		float3 normalScalesRcp = rcp(input.normalsScale);
-		parallaxOffset = WaterEffects::GetParallaxOffset(input, perMaterial[9].xyz, normalScalesRcp);
+		parallaxOffset = WaterEffects::GetParallaxOffset(input, waveAmplitude(), normalScalesRcp);
 		uv0 += parallaxOffset * normalScalesRcp.x;
 		uv1 += parallaxOffset * normalScalesRcp.y;
 		uv2 += parallaxOffset * normalScalesRcp.z;
 	}
 #		endif
-	return blendedNormal(uv0, uv1, uv2, fade);
+	float3 surface = blendedNormal(uv0, uv1, uv2, fade);
+#		if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	[branch] if (FO4SharedData::PresetSplash > 0.0)
+	{
+		// Follow the moving wave UVs. Restrict each expanding ring to its own cell.
+		float2 grid = uv0 * 24.0;
+		float seed = frac(dot(floor(grid), float2(0.1031, 0.11369)));
+		float phase = frac(SharedData::Timer * 1.8 + frac(seed * 59.73));
+		float2 centre = frac(grid) - 0.5 + 0.2 * (frac(seed * float2(41.7, 89.1)) - 0.5);
+		float radius = length(centre);
+		float ring = (radius - 0.38 * phase) * 28.0;
+		float strength = FO4SharedData::PresetSplash * (1.0 - phase) * (1.0 - saturate(fade));
+		surface.xy += centre * (0.12 * strength * ring * exp2(-ring * ring) / max(radius, 0.01));
+	}
+#		endif
+	return surface;
 }
 
 float3 rainRipples(PS_INPUT input, float3 normal, float2 parallaxOffset)
@@ -450,6 +497,20 @@ float3 refractedScene(float2 screenPosition, float3 normal, out float3 unclipped
 	texel.y = (screenPosition.y * perGeometry[0].y + offset.y) * size.y;
 	float3 direct = texture1.Sample(sampler1, screenPosition * perGeometry[0].xy).xyz;
 	float3 refracted = texture1.Load(int3(texel, 0)).xyz;
+#		if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	[branch] if (FO4SharedData::PresetDispersion > 0.0)
+	{
+		int2 shift = int2(round(float2(-offset.x, offset.y) * size * (0.06 * FO4SharedData::PresetDispersion)));
+		int3 red = int3(texel + shift, 0);
+		int3 blue = int3(texel - shift, 0);
+		// Each wavelength must respect the same water stencil as the centre sample.
+		float2 mask = float2(texture11.Load(red).w, texture11.Load(blue).w) * 255.0;
+		if (abs(mask.x - 2.5) < 0.75)
+			refracted.r = texture1.Load(red).r;
+		if (abs(mask.y - 2.5) < 0.75)
+			refracted.b = texture1.Load(blue).b;
+	}
+#		endif
 	float stencil = texture11.Load(int3(texel, 0)).w * 255.0;
 	float3 accepted = (abs(stencil - 2.0) < 0.25 || abs(stencil - 3.0) < 0.25) ? refracted : direct;
 #		ifdef SHADER_FIXES
@@ -487,6 +548,14 @@ float3 surfaceColor(
 	float distanceFactor,
 	float skylightingSpecular)
 {
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (FO4SharedData::PresetFlatness > 0.0) {
+		normal.xy *= 1.0 - FO4SharedData::PresetFlatness;
+		normal.z = lerp(normal.z, 1.0, FO4SharedData::PresetFlatness);
+		reflectionDirection = reflect(eyeDirection, normalize(normal));
+		slope = reflectionDirection.z;
+	}
+#	endif
 	float3 color = lerp(perMaterial[3].xyz, perMaterial[4].xyz, saturate(slope + 0.75));
 	color = lerp(color, perMaterial[5].xyz, saturate(slope * 1.9 + 0.35));
 #	if defined(REFLECTIONS) || defined(DYNAMIC_CUBEMAPS)
@@ -541,6 +610,10 @@ float3 surfaceColor(
 	}
 #		endif
 #		if defined(REFLECTIONS) && defined(SSLR)
+#			if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (!FO4SharedData::PresetWaterSSR)
+		return color;
+#			endif
 #			if defined(OG)
 	// OG 1.10.163 samples the reflection with the unclamped screen UV.
 	float2 clamped = screenUv;
@@ -564,13 +637,13 @@ float3 surfaceColor(
 #					endif
 		float4 ssrReflectionColorBlurred = texture10.SampleLevel(sampler10, ssrReflectionUv, 0.0);
 		float4 ssrReflectionColorRaw = texture9.SampleLevel(sampler9, ssrReflectionUv, 0.0);
-		float4 ssrReflectionColor = lerp(ssrReflectionColorBlurred, ssrReflectionColorRaw, ssrAmount * 0.7);
+		float4 ssrReflectionColor = lerp(ssrReflectionColorBlurred, ssrReflectionColorRaw, 1.0 - reflectionBlur(1.0 - ssrAmount * 0.7));
 		float ssrFraction = saturate(ssrReflectionColor.w * distanceFactor * ssrAmount);
 		return lerp(color, max(0, ssrReflectionColor.xyz), ssrFraction);
 #				endif
 	}
 #			endif
-	float4 reflection = lerp(texture9.SampleLevel(sampler9, clamped, 0.0), texture10.SampleLevel(sampler10, clamped, 0.0), WATER_PER_GEOMETRY(7).x);
+	float4 reflection = lerp(texture9.SampleLevel(sampler9, clamped, 0.0), texture10.SampleLevel(sampler10, clamped, 0.0), reflectionBlur(WATER_PER_GEOMETRY(7).x));
 	color = lerp(color, reflection.xyz, reflection.w);
 #		endif
 #	endif
@@ -584,6 +657,13 @@ float fresnelTerm(float grazing)
 	// FO4 translation: Skyrim-scale F0 is FO4's F0 times its reflection amount.
 	if (DynamicCubemaps::IsUsable())
 		f0 *= perMaterial[8].y;
+#	endif
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (SharedData::enbSettings.EnableWater) {
+		f0 = GuardedPow(abs(f0), SharedData::enbSettings.WaterFresnelMultiplier);
+		float fresnel = (1.0 - f0) * pow(grazing, 5) + f0;
+		return lerp(SharedData::enbSettings.WaterFresnelMin, SharedData::enbSettings.WaterFresnelMax, fresnel) * SharedData::enbSettings.WaterReflectionAmount;
+	}
 #	endif
 	return (1.0 - f0) * pow(grazing, 5) + f0;
 }
@@ -656,7 +736,7 @@ float4 main(PS_INPUT input) : SV_Target0
 float4 main(PS_INPUT input) : SV_Target0
 {
 	float3 normal = unpackNormal(SAMPLE_WATER_NORMAL(texture4, sampler4, input.normalUv01.xy).xy);
-	normal = lerp(float3(0.0, 0.0, 1.0), lerp(float3(0.0, 0.0, 1.0), normal, perMaterial[9].x), perMaterial[11].y);
+	normal = lerp(float3(0.0, 0.0, 1.0), lerp(float3(0.0, 0.0, 1.0), normal, waveAmplitude().x), perMaterial[11].y);
 	normal = normalize(normal);
 
 	float3 viewNormal;
@@ -675,12 +755,18 @@ float4 main(PS_INPUT input) : SV_Target0
 	float3 specular = ShaderFixes::Pow(saturate(dot(reflected, WATER_PER_GEOMETRY(2).xyz)), perMaterial[8].x) * lightColor;
 	float3 ambient = ShaderFixes::Pow(saturate(dot(normal, float3(-0.099, -0.099, 0.990))), perMaterial[0].w) * lightColor;
 	ambient = ambient * perMaterial[10].z;
+#		if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (SharedData::enbSettings.EnableWater) {
+		specular *= SharedData::enbSettings.WaterSunSpecularMultiplier;
+		ambient *= SharedData::enbSettings.WaterSunLightingMultiplier;
+	}
+#		endif
 	float3 lighting = specular * perMaterial[1].w + ambient;
 
 	float3 eyeDirection = normalize(input.eyeVector.xyz);
 	float3 reflectionDirection = reflect(eyeDirection, normal);
 	float slope = reflectionDirection.z;
-	float3 color = lerp(perMaterial[2].xyz, surfaceColor(slope, input.screenPosition.xy * perGeometry[0].xy, eyeDirection, normal, reflectionDirection, length(input.eyeVector.xyz), 0.0, skylightingSpecularVisibility(input.eyeVector.xyz, normal, eyeDirection)), perMaterial[2].w) + lighting;
+	float3 color = lerp(waterTint(perMaterial[2].xyz), surfaceColor(slope, input.screenPosition.xy * perGeometry[0].xy, eyeDirection, normal, reflectionDirection, length(input.eyeVector.xyz), 0.0, skylightingSpecularVisibility(input.eyeVector.xyz, normal, eyeDirection)), perMaterial[2].w) + lighting;
 	float fogAlpha;
 	float3 fog = atmosphere(input.eyeToPosition, fogAlpha);
 	fog = lerp(fog, WATER_PER_GEOMETRY(3).xyz, sunGlare);
@@ -730,8 +816,25 @@ float4 main(PS_INPUT input) : SV_Target0
 #		ifdef WADING
 float3 displacedNormal(float2 uv, float3 surface)
 {
+#			if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (FO4SharedData::PresetWater.z == 0)
+		return surface;
+#			endif
 	float3 wave;
-	wave.xy = (texture2.Sample(sampler2, uv).zw - 0.5) * perMaterial[9].w;
+	float2 displacement = texture2.Sample(sampler2, uv).zw;
+#			if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (FO4SharedData::PresetDisplacement == 0) {
+		float2 dx = ddx(uv) * 0.25;
+		float2 dy = ddy(uv) * 0.25;
+		displacement = 0.25 * (texture2.Sample(sampler2, uv - dx - dy).zw + texture2.Sample(sampler2, uv + dx - dy).zw +
+								  texture2.Sample(sampler2, uv - dx + dy).zw + texture2.Sample(sampler2, uv + dx + dy).zw);
+	} else if (FO4SharedData::PresetDisplacement == 2) {
+		uint width, height;
+		texture2.GetDimensions(width, height);
+		displacement = texture2.Load(int3(frac(uv) * float2(width, height), 0)).zw;
+	}
+#			endif
+	wave.xy = (displacement - 0.5) * perMaterial[9].w;
 	wave.z = 0.04;
 	wave = normalize(wave);
 	return lerp(wave, surface, wave.z);
@@ -761,7 +864,7 @@ float4 main(PS_INPUT input) : SV_Target0
 	float3 reflectionDirection = reflect(eyeDirection, normal);
 	float slope = reflectionDirection.z;
 	float grazing = 1.0 - saturate(dot(-eyeDirection, -normal));
-	float3 water = lerp(perMaterial[0].xyz, surfaceColor(slope, input.screenPosition.xy * perGeometry[0].xy, eyeDirection, normal, reflectionDirection, length(input.eyeVector.xyz), WaterDistanceBlendFactor(fade), skylightingSpecularVisibility(input.eyeVector.xyz, normal, eyeDirection)), 0.5);
+	float3 water = lerp(waterTint(perMaterial[0].xyz), surfaceColor(slope, input.screenPosition.xy * perGeometry[0].xy, eyeDirection, normal, reflectionDirection, length(input.eyeVector.xyz), WaterDistanceBlendFactor(fade), skylightingSpecularVisibility(input.eyeVector.xyz, normal, eyeDirection)), 0.5);
 #		ifdef LIGHT_LIMIT_FIX
 	[branch] if (FO4LightLimitFix::UseClusteredLights())
 		water += 0.5 * FO4LightLimitFix::GetWaterSpecularLighting(input.eyeToPosition, FrameBuffer::ViewToWorld(input.eyeToPosition), normal, perMaterial[13].w, input.screenPosition.xy);
@@ -872,7 +975,7 @@ PS_OUTPUT_SSLR main(PS_INPUT input)
 	float3 startScreen = start * float3(0.5, -0.5, 1.0) + float3(0.5, 0.5, 0.0);
 
 	float3 normal = unpackNormal(SAMPLE_WATER_NORMAL(texture4, sampler4, input.normalUv01.xy).xy);
-	normal = lerp(float3(0.0, 0.0, 1.0), lerp(float3(0.0, 0.0, 1.0), normal, perMaterial[9].x), 0.5 * perMaterial[11].y);
+	normal = lerp(float3(0.0, 0.0, 1.0), lerp(float3(0.0, 0.0, 1.0), normal, waveAmplitude().x), 0.5 * perMaterial[11].y);
 	normal = normalize(normal);
 #		elif defined(BSWATER_RAY_UNDERWATER)
 	float fade = saturate((input.eyeVector.w - 8192.0) / (perMaterial[10].x - 8192.0));
@@ -1006,12 +1109,16 @@ float4 main(PS_INPUT input) : SV_Target0
 		length(input.eyeVector.xyz),
 		WaterDistanceBlendFactor(fade),
 		skylightingSpecularVisibility(input.eyeVector.xyz, normal, eyeDirection));
-	float3 tinted = lerp(perMaterial[2].xyz, water, perMaterial[2].w);
+	float3 tinted = lerp(waterTint(perMaterial[2].xyz), water, perMaterial[2].w);
 
 	float3 unclipped;
 	float3 refraction = refractedScene(input.screenPosition.xy, normal, unclipped);
-	float3 absorbed = lerp(perMaterial[7].xyz, perMaterial[6].xyz, refraction);
+	float3 absorbed = waterTint(lerp(perMaterial[7].xyz, perMaterial[6].xyz, refraction));
 	float clarity = 1.0 - tint;
+#		if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (SharedData::enbSettings.EnableWater)
+		clarity *= SharedData::enbSettings.WaterMuddiness;
+#		endif
 	absorbed = absorbed - refraction;
 	refraction = perMaterial[6].w * (clarity * absorbed) + refraction;
 
@@ -1034,6 +1141,12 @@ float4 main(PS_INPUT input) : SV_Target0
 	viewNormal.z = dot(WorldToView[2], float4(normal, 1.0));
 	float3 reflected = reflect(-viewDirection, viewNormal);
 	float3 specular = ShaderFixes::Pow(saturate(dot(reflected, WATER_PER_GEOMETRY(2).xyz)), perMaterial[8].x) * lightColor;
+#			if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_WATER)
+	if (SharedData::enbSettings.EnableWater) {
+		specular *= SharedData::enbSettings.WaterSunSpecularMultiplier;
+		ambient *= SharedData::enbSettings.WaterSunLightingMultiplier;
+	}
+#			endif
 	float3 lighting = specular * perMaterial[1].w + ambient;
 #		endif
 

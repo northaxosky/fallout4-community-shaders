@@ -85,8 +85,8 @@ float3 DecodeOctahedralNormal(float2 encoded)
 	return float3(decodedXY, decodedZ);
 }
 
+#	include "FO4/AmbientConsumer.hlsli"
 #	if DFTILEDLIGHTING_VARIANT == 2
-#		include "FO4/AmbientConsumer.hlsli"
 float3 EvaluateAmbientGradient(float3 direction)
 {
 	float4 directionH = float4(direction, 1.0);
@@ -258,7 +258,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 		FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView, positionView);
 #	endif
 
-		float roughness = 1.0 - material.x;
+		float roughness = FO4Ambient::SpecularRoughness(1.0 - material.x);
 #	if DFTILEDLIGHTING_VARIANT == 1
 		float specularScale = material.y * 3.1415927;
 		bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
@@ -315,6 +315,9 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 				lightData = LightLimitFixLights[TileLists[tileIndex].Indices[i]];
 				light.Color = FO4LightLimitFix::GetColor(light.Color, lightData);
 			}
+#	endif
+#	if defined(FO4CS_SUBSTRATE) && defined(EFFECTS11_ENVIRONMENT)
+			light.Color = FO4Preset::LocalLight(light.Color);
 #	endif
 			float3 toLight = light.PositionRadius.xyz - positionView;
 			float distanceSquared = dot(toLight, toLight);
@@ -554,7 +557,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 
 	diffuseAccum *= TiledParams[2].y * 0.333333343;
 	float4 diffuseOutput = float4(diffuseAccum, 0.0);
-	float4 specularOutput = float4(specularAccum, 0.0);
+	float4 specularOutput = float4(FO4Ambient::ScaleSpecular(specularAccum), 0.0);
 	DiffuseOutput[pixel] = diffuseOutput;
 	SpecularOutput[pixel] = specularOutput;
 }

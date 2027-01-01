@@ -208,6 +208,7 @@ namespace cs::render
 	inline constexpr SlotBlock kDofGatherSlot{ SlotKind::kTexture, kSlotCompute, true, 17, { "TexGatherCoC3" } };
 	inline constexpr SlotBlock kLlfTiledSlot{ SlotKind::kTexture, kSlotCompute, false, 8, { "LightLimitFixLights" } };
 	inline constexpr SlotBlock kSssConstantsSlot{ SlotKind::kConstantBuffer, kSlotCompute, 1 };
+	inline constexpr SlotBlock kSssLayersSlot{ SlotKind::kConstantBuffer, kSlotCompute, 0 };
 
 	// Render targets, by owner.
 	inline constexpr SlotBlock kCloudCaptureTargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 2, 2 };
