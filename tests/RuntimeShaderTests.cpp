@@ -75,6 +75,12 @@ namespace
 			{ "Effects11/DownsamplePS.hlsl", "ps_5_0" },
 			{ "Effects11/AdaptationSunMaskPS.hlsl", "ps_5_0" },
 			{ "FO4/Effects11/Tonemap.ps.hlsl", "ps_5_0", {}, { { { { "OG", "1" } }, { { "NG", "1" } }, { { "AE", "1" } } }, { {}, { { "FADE", "1" } }, { { "FO4_UNFILTERED_GAMMA", "1" } } } } },
+			{ "Effects11/RaymarchVolumetricRaysPS.hlsl", "ps_5_0", { { "CLOUD_SHADOWS_SUN_DIRECTION", "SharedData::SunDirection.xyz" } }, { Toggle("TERRAIN_SHADOWS", "1"), Toggle("CLOUD_SHADOWS", "1") } },
+			{ "Effects11/ApplyVolumetricRaysPS.hlsl", "ps_5_0" },
+			{ "Effects11/BlurVolumetricRaysCS.hlsl", "cs_5_0", {}, { Toggle("HORIZONTAL", "1") } },
+			{ "Effects11/SunRaysPS.hlsl", "ps_5_0", { { "MASK", "1" } }, { Toggle("CLOUD_SHADOWS", "1") } },
+			{ "Effects11/SunRaysPS.hlsl", "ps_5_0", { { "BLUR", "1" } } },
+			{ "Effects11/SunRaysPS.hlsl", "ps_5_0", { { "COMPOSITE", "1" } } },
 			{ "ExtendedMaterials/HeightPyramid.cs.hlsl", "cs_5_0", {}, { { { { "PASS", "0" } }, { { "PASS", "1" } }, { { "PASS", "2" } } } } },
 
 			{ "HDRDisplay/HDROutputCS.hlsl" },

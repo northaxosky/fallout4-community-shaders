@@ -9,6 +9,7 @@
 #include "World/CelestialTransition.h"
 #include "World/Moon.h"
 #include "World/Sky.h"
+#include "World/SkyHooks.h"
 #include "World/SunPlacement.h"
 #include "World/Weather.h"
 
@@ -106,25 +107,6 @@ namespace cs::features
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		struct Sky_UpdateColors
-		{
-			static void thunk(RE::Sky* a_sky)
-			{
-				SkySync::GetSingleton()->UpdateSkyColors(a_sky, func);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct Sky_GetGodraysSettings
-		{
-			static void thunk(RE::Sky* a_sky, RE::NVGodrays::MediumSettings* a_medium, RE::NVGodrays::PostprocessSettings* a_postprocess)
-			{
-				func(a_sky, a_medium, a_postprocess);
-				SkySync::GetSingleton()->OnGodraySettings(a_sky, *a_medium, *a_postprocess);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 	}
 
 	SkySync* SkySync::GetSingleton()
@@ -136,11 +118,19 @@ namespace cs::features
 	void SkySync::Load()
 	{
 		static bool updateInstalled = false;
-		static bool colorsInstalled = false;
-		static bool godraysInstalled = false;
+		const auto godrays = [](RE::Sky* a_sky, RE::NVGodrays::MediumSettings& a_medium, RE::NVGodrays::PostprocessSettings& a_postprocess) {
+			GetSingleton()->OnGodraySettings(a_sky, a_medium, a_postprocess);
+		};
+		const auto flash = [](RE::Sky* a_sky) {
+			const auto* sync = GetSingleton();
+			return sync->IsEnabled() && sync->_active && a_sky ? sync->_weatherFlashDirectional : nullptr;
+		};
+		const auto moonlight = [](RE::Sky* a_sky) { GetSingleton()->ApplyMoonlightColors(a_sky); };
+		const auto dim = [](RE::Sky* a_sky) { GetSingleton()->OnSkyUpdateColors(a_sky); };
 		if (!engine::EnsureDetourInstalled<Sky_Update>(updateInstalled, RE::ID::Sky::Update, "Sky::Update") ||
-			!engine::EnsureDetourInstalled<Sky_UpdateColors>(colorsInstalled, RE::ID::Sky::UpdateColors, "Sky::UpdateColors") ||
-			!engine::EnsureDetourInstalled<Sky_GetGodraysSettings>(godraysInstalled, RE::ID::Sky::GetGodraysSettings, "Sky::GetGodraysSettings")) {
+			!engine::RegisterPostSkyUpdateColors(*this, moonlight, engine::HookPriority::Early, flash) ||
+			!engine::RegisterPostSkyUpdateColors(*this, dim, engine::HookPriority::Late) ||
+			!engine::RegisterPostGodraySettings(*this, godrays, engine::HookPriority::Early)) {
 			FailLoad("Sky Sync sky hooks failed to install.");
 			return;
 		}
@@ -175,6 +165,14 @@ namespace cs::features
 			_active = false;
 			engine::SetCelestialTransitionHandlerAvailable(false);
 		}
+		// Publish the target and its validity together. Render hooks must not read the mutable fader.
+		auto caster = NightCaster::kAutomatic;
+		if (_active && _sunBelowHorizon) {
+			caster = _shadowFader.target == Caster::kMasser  ? NightCaster::kMasser :
+			         _shadowFader.target == Caster::kSecunda ? NightCaster::kSecunda :
+			                                                   NightCaster::kNone;
+		}
+		_nightCaster.store(caster, std::memory_order_release);
 	}
 
 	void SkySync::PublishTelemetry(bool a_completedTransition)
@@ -208,22 +206,10 @@ namespace cs::features
 			.Field("completed_transitions", _telemetry.completedTransitions.load(std::memory_order_relaxed));
 	}
 
-	void SkySync::UpdateSkyColors(RE::Sky* a_sky, const REL::Relocation<void(RE::Sky*)>& a_original)
+	void SkySync::OnSkyUpdateColors(RE::Sky* a_sky)
 	{
-		const bool lit = IsEnabled() && _active && a_sky;
-		if (!lit || !_weatherFlashDirectional) {
-			a_original(a_sky);
-		} else {
-			// Keep the flash out of the sun's colors; AddFlashAmbient places it
-			const float flashScale = _weatherFlashDirectional->GetFloat();
-			_weatherFlashDirectional->SetFloat(0.0f);
-			a_original(a_sky);
-			_weatherFlashDirectional->SetFloat(flashScale);
-		}
-		if (!lit)
+		if (!IsEnabled() || !_active || !a_sky)
 			return;
-
-		ApplyMoonlightColors(*a_sky);
 
 		const float lightFactor = GetLightFactor(_settings.DimSunlightUnderHorizon);
 		auto& dirLight = a_sky->skyColor[RE::TESWeather::kSunlight];
@@ -264,30 +250,30 @@ namespace cs::features
 			engine::AddOverheadAmbient({ total.x - base.x, total.y - base.y, total.z - base.z });
 	}
 
-	void SkySync::ApplyMoonlightColors(RE::Sky& a_sky)
+	void SkySync::ApplyMoonlightColors(RE::Sky* a_sky)
 	{
-		if (!CanRebuildNightColors(a_sky))
+		if (!a_sky || !CanRebuildNightColors(*a_sky))
 			return;
 
 		// Vanilla's night blend outlasts the sun, so drop the time blend
-		const float currentWeight = a_sky.currentWeatherPct;
-		const float lastWeight = a_sky.lastWeather ? 1.0f - currentWeight : 0.0f;
+		const float currentWeight = a_sky->currentWeatherPct;
+		const float lastWeight = a_sky->lastWeather ? 1.0f - currentWeight : 0.0f;
 
 		auto nightBlend = [&](std::size_t a_type) {
 			auto nightColor = [a_type](const RE::TESWeather* a_weather) {
 				return a_weather ? a_weather->colorData[a_type][static_cast<std::size_t>(RE::TESWeather::ColorTime::kNight)] : 0u;
 			};
-			return RE::Sky::COLOR_BLEND{ { nightColor(a_sky.currentWeather), 0u, nightColor(a_sky.lastWeather), 0u }, { currentWeight, 0.0f, lastWeight, 0.0f } };
+			return RE::Sky::COLOR_BLEND{ { nightColor(a_sky->currentWeather), 0u, nightColor(a_sky->lastWeather), 0u }, { currentWeight, 0.0f, lastWeight, 0.0f } };
 		};
 
 		// Full night at once as the light dims out; undimmed, keep vanilla's blend
 		if (_settings.DimSunlightUnderHorizon)
-			a_sky.SetColor(a_sky.skyColor[RE::TESWeather::kSunlight], nightBlend(RE::TESWeather::kSunlight), 0.0f);
+			a_sky->SetColor(a_sky->skyColor[RE::TESWeather::kSunlight], nightBlend(RE::TESWeather::kSunlight), 0.0f);
 
 		// Moon::Update tints the discs with this; ease it in with the moonlight
 		RE::NiColor nightMoonGlare;
-		a_sky.SetColor(nightMoonGlare, nightBlend(RE::TESWeather::kMoonGlare), 0.0f);
-		auto& moonGlare = a_sky.skyColor[RE::TESWeather::kMoonGlare];
+		a_sky->SetColor(nightMoonGlare, nightBlend(RE::TESWeather::kMoonGlare), 0.0f);
+		auto& moonGlare = a_sky->skyColor[RE::TESWeather::kMoonGlare];
 		moonGlare = { moonGlare.r + (nightMoonGlare.r - moonGlare.r) * _twilightCap,
 			moonGlare.g + (nightMoonGlare.g - moonGlare.g) * _twilightCap,
 			moonGlare.b + (nightMoonGlare.b - moonGlare.b) * _twilightCap };

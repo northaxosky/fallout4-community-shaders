@@ -11,5 +11,5 @@
 | N/A | EVLaS, DVLaSS and Moon and Stars conflict checks | Omitted | Skyrim-only mods |
 | N/A | Default disabled worldspaces: Blackreach, Alftand, Sovngarde, Soul Cairn, Boneyard, Apocrypha | Empty list | No FO4 worldspace keeps one light around the clock |
 | N/A | `LinearLighting` sunlight color path | Omitted | Upstream never assigns its colors; FO4 sunlight is already linear |
-| Pending | Celestial direction and moon-light caster queries, moon night weights | Not exposed | Their consumers (Effects11 grading, shared lighting moon colors) are not ported |
+| Forced | Moon weights and night light selection | Sky Sync exposes the current night caster and moon weight to the preset | The shared frame uses the same phase and handover as the visible discs |
 | Pending | Scene Manager's location scope sets `OverrideSkyNorth` and `SkyNorthAngle` per cell | One value for all cells | Needs Scene Manager |
