@@ -2,6 +2,7 @@
 
 #include "Render/SubstrateSlots.h"
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <d3d11shader.h>
@@ -71,12 +72,13 @@ namespace cs::util
 		}
 	}
 
+	using SubstrateSlotMask = std::array<std::uint64_t, (render::kSlotTable.size() + 63) / 64>;
+
 	struct SubstrateSlotScan
 	{
 		std::string error;
-		std::uint64_t bound = 0;  // bit i: binds kSlotTable[i] under a listed name
+		SubstrateSlotMask bound{};  // bit i: binds kSlotTable[i] under a listed name
 	};
-	static_assert(render::kSlotTable.size() <= 64);
 
 	// Exclusive slots accept only the reflected names the table lists.
 	[[nodiscard]] inline SubstrateSlotScan ScanSubstrateSlots(ID3D11ShaderReflection* reflection)
@@ -107,7 +109,7 @@ namespace cs::util
 				exclusive |= block->exclusive;
 				if (slot_detail::NameMatches(name, claim)) {
 					claimed = true;
-					scan.bound |= std::uint64_t{ 1 } << slot;
+					scan.bound[slot / 64] |= std::uint64_t{ 1 } << (slot % 64);
 				}
 			}
 			if (exclusive && !claimed)

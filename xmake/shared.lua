@@ -55,6 +55,7 @@ function main(target)
             "features/Hair Specular/Shaders/Hair/TangentShift.dds",
             "features/IBL/Shaders/IBL/DiffuseIBLCS.hlsl",
             "features/IBL/Shaders/IBL/IBL.hlsli",
+            "features/Post Processing/Shaders/PostProcessing/fullscreen.hlsli",
             "features/Real Rain/Shaders/RealRain/Curtains.hlsl",
             "features/Real Rain/Shaders/RealRain/DropLight.hlsli",
             "features/Real Rain/Shaders/RealRain/DropSkyLight.hlsl",

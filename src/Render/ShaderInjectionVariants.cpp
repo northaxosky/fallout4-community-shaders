@@ -1,6 +1,7 @@
 #include "RE/B/BSComputeShader.h"
 #include "Render/ShaderInjection.h"
 
+#include "Feature.h"
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Render/Engine.h"
@@ -10,6 +11,7 @@
 #include "Render/ShaderFamilyDescriptor.h"
 #include "Render/ShaderInjectionInternal.h"
 #include "Render/ShaderVariantCompilation.h"
+#include "Utils/ShaderCompile.h"
 #include "Utils/ShaderInclude.h"
 
 #include <algorithm>
@@ -382,6 +384,115 @@ namespace cs::engine
 
 	}
 
+	bool RegisterCinematicTonemap(ShaderInjectionFeature& a_owner, TonemapMode a_mode,
+		ID3D11PixelShader* a_normal, ID3D11PixelShader* a_fade, TonemapBind a_bind, TonemapReady a_ready,
+		CinematicOverrides a_overrides)
+	{
+		if (!a_normal || !a_fade || a_mode >= TonemapMode::kCount || !a_bind || (a_overrides.gamma == nullptr) != (a_overrides.skipLut == nullptr))
+			return false;
+		auto shaders = std::make_shared<CinematicTonemap>();
+		shaders->owner = &a_owner;
+		shaders->mode = a_mode;
+		const auto set = [&](CinematicPass pass, ID3D11PixelShader* shader, TonemapBind bind, TonemapReady ready) {
+			auto& program = shaders->Get(pass);
+			program.shader.copy_from(shader);
+			program.bind = bind;
+			program.ready = ready;
+		};
+		using enum CinematicPass;
+		set(kNormal, a_normal, a_bind, a_ready);
+		set(kFade, a_fade, a_bind, a_ready);
+		set(kGamma, a_overrides.gamma, a_overrides.bindGamma, a_overrides.skipLut);
+		if (a_overrides.skipDof) {
+			winrt::com_ptr<ID3D11Device> device;
+			a_normal->GetDevice(device.put());
+			for (auto pass : { kDepth, kDepthFog, kBokeh, kBokehFog }) {
+				const bool bokeh = pass == kBokeh || pass == kBokehFog;
+				const wchar_t* path = bokeh ? L"Data\\Shaders\\ISBokehBlur.hlsl" : L"Data\\Shaders\\ISDepthOfField.hlsl";
+				std::vector<std::pair<const char*, const char*>> defines{ { "PSHADER", "1" }, { "FO4CS_SUBSTRATE", "1" }, { "FO4_SKIP_DOF", "1" } };
+				if (bokeh)
+					defines.emplace_back("COMPOSITE", "1");
+				if (pass == kDepthFog || pass == kBokehFog)
+					defines.emplace_back("FOGGED", "1");
+				std::string error;
+				const auto blob = util::CompileShaderToBlob(path, defines, "ps_5_0", "main", &error);
+				winrt::com_ptr<ID3D11PixelShader> shader;
+				if (!blob || FAILED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, shader.put()))) {
+					L->warn("Keeping native depth of field for {}. {}", a_owner.GetName(), error);
+					for (auto p : { kDepth, kDepthFog, kBokeh, kBokehFog })
+						shaders->Get(p) = {};
+					break;
+				}
+				const auto bind = pass == kDepthFog ? a_overrides.bindDofFog :
+				                  pass == kBokeh    ? a_overrides.bindBokeh :
+				                  pass == kBokehFog ? a_overrides.bindBokehFog :
+				                                      nullptr;
+				set(pass, shader.get(), bind ? bind : a_overrides.bindDof, a_overrides.skipDof);
+			}
+		}
+		return RegisterReplacement({ .targetId = ShaderInjectionTarget::kImageSpace,
+			.contributor = std::string(a_owner.GetName()),
+			.feature = &a_owner,
+			.tonemap = std::move(shaders) });
+	}
+
+	bool IsCinematicTonemapEnabled(TonemapMode a_mode) noexcept
+	{
+		const auto plan = GetService().published.load(std::memory_order_acquire);
+		const auto* target = plan ? FindPublishedTarget(*plan, ShaderInjectionTarget::kImageSpace) : nullptr;
+		if (!target)
+			return false;
+		// Match the priority used by the draw bindings even if registration order differs.
+		bool enabled = false;
+		for (const auto& entry : target->contributions) {
+			const auto& route = entry.tonemap;
+			if (!route || route->mode > a_mode)
+				continue;
+			const auto ready = route->Get(CinematicPass::kNormal).ready;
+			if (!route->owner->IsInjectionOperational() || !route->owner->IsHealthy() || !route->owner->IsEnabled() ||
+				(ready && !ready()))
+				continue;
+			if (route->mode < a_mode)
+				return false;
+			enabled = true;
+		}
+		return enabled;
+	}
+
+	std::unique_ptr<TonemapBindings> injection::ResolveCinematicTonemap(const PublishedTarget& a_target, const NativeVariantKey& a_key,
+		RE::BSGraphics::PixelShader* a_native)
+	{
+		const auto& family = a_key.family;
+		const auto pass = GetCinematicPass(family.nativeSourceGroup, family.nativeClassName,
+			family.nativeMacros.contains("COMPOSITE"), family.nativeMacros.contains("FOGGED"));
+		if (pass == CinematicPass::kCount)
+			return {};
+
+		std::unique_ptr<TonemapBindings> bindings;
+		for (const auto& route : a_target.contributions) {
+			if (!route.tonemap)
+				continue;
+			auto& program = route.tonemap->Get(pass);
+			if (!program.shader)
+				continue;
+			auto& service = GetService();
+			std::scoped_lock lock(service.nativeVariantMutex);
+			if (service.blockedVariant == a_key)
+				return {};
+			if (!program.variant)
+				program.variant = std::make_shared<NativeVariant>();
+			if (!bindings)
+				bindings = std::make_unique<TonemapBindings>();
+			(*bindings)[std::to_underlying(route.tonemap->mode)] = {
+				.owner = route.tonemap->owner,
+				.pixel = CacheNativeReplacementWrapper(*program.variant, a_native, program.shader.get()),
+				.bind = program.bind,
+				.ready = program.ready
+			};
+		}
+		return bindings;
+	}
+
 	void injection::RecordNativeComputeShader(
 		NativeVariantKey a_key,
 		ID3D11ComputeShader* a_shader,
@@ -610,6 +721,17 @@ namespace cs::engine
 		void RetireNativeVariants(Service& a_service, TPredicate a_dropped)
 		{
 			auto& retired = a_service.retiredVariants;
+			// The effect stays compiled, but the copied native constant tables belong to this generation.
+			if (a_dropped(NativeVariantKey{ .family = { .target = ShaderInjectionTarget::kImageSpace } })) {
+				for (const auto& route : a_service.registrations) {
+					if (!route.tonemap)
+						continue;
+					for (auto& program : route.tonemap->programs) {
+						if (program.variant)
+							retired.push_back(std::move(program.variant));
+					}
+				}
+			}
 			std::erase_if(a_service.nativeVariants, [&](auto& a_entry) {
 				if (!a_dropped(a_entry.first))
 					return false;

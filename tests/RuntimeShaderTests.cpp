@@ -1,7 +1,7 @@
 #include "../features/VanillaPBR/src/BlurMatchConstants.h"
 #include "ParallelFor.h"
 #include "Render/DirectionalShadowLightData.h"
-#include "ShaderTestCache.h"
+#include "ShaderPass.h"
 #include "Utils/ShaderCompile.h"
 
 #include <algorithm>
@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -29,6 +30,7 @@ namespace
 		const char* profile = "cs_5_0";
 		Defines fixed = {};
 		std::vector<Axis> axes = {};
+		const char* entry = "main";
 	};
 
 	Axis Toggle(const char* a_define, const char* a_value = "")
@@ -55,6 +57,8 @@ namespace
 	{
 		static const std::vector<Shader> shaders{
 			{ "FO4/CanonicalDepthCS.hlsl" },
+			{ "ISDepthOfField.hlsl", "ps_5_0", { { "PSHADER", "1" }, { "FO4CS_SUBSTRATE", "1" }, { "FO4_SKIP_DOF", "1" } }, { Toggle("FOGGED", "1") } },
+			{ "ISBokehBlur.hlsl", "ps_5_0", { { "PSHADER", "1" }, { "FO4CS_SUBSTRATE", "1" }, { "FO4_SKIP_DOF", "1" }, { "COMPOSITE", "1" } }, { Toggle("FOGGED", "1") } },
 
 			{ "FO4/DynamicCubemaps/PrepareCaptureCS.hlsl", "cs_5_0", {}, { Toggle("REFLECTIONS") } },
 			{ "DynamicCubemaps/DetectCaptureLightingCS.hlsl", "cs_5_0", { { "DYNAMIC_CUBEMAPS_PREPARED_CAPTURE", "1" } } },
@@ -210,7 +214,7 @@ namespace
 
 	std::string Describe(const Job& a_job)
 	{
-		auto text = std::string(a_job.shader->file) + " " + a_job.shader->profile;
+		auto text = std::string(a_job.shader->file) + " " + a_job.shader->profile + " " + a_job.shader->entry;
 		for (const auto& [name, value] : a_job.defines)
 			text += std::string(" ") + name + "=" + value;
 		return text;
@@ -220,7 +224,7 @@ namespace
 	{
 		std::string error;
 		const auto path = a_root / a_job.shader->file;
-		if (cs::shader_test::CompileToBlob(path, a_job.defines, a_job.shader->profile, &error, a_root))
+		if (cs::shader_test::CompileToBlob(path, a_job.defines, a_job.shader->profile, &error, a_root, a_job.shader->entry))
 			return {};
 		return error.substr(0, error.find('\n'));
 	}

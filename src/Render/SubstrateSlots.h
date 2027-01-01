@@ -87,11 +87,31 @@ namespace cs::render
 
 	// Pixel, host-owned.
 	// Engine owns s0-s15; ShaderInjection binds this per draw, never per frame.
+	inline constexpr SlotBlock kLensSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 11, { "PostLensSampler" } };
+	inline constexpr SlotBlock kBloomSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 12, { "PostBloomSampler" } };
 	inline constexpr SlotBlock kLinearClampSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 13, { "LinearSampler" } };
 	// Stock Sky reads the world depth at the canonical slot under its own name.
 	inline constexpr SlotBlock kSkyDepthSlot{ SlotKind::kTexture, kSlotPixel, true, 17, { "TexDepthSampler" } };
 
 	// Pixel, by owner.
+	inline constexpr SlotBlock kDropSceneSlot{ SlotKind::kTexture, kSlotPixel, true, 54, { "DropScene" } };
+	inline constexpr SlotBlock kEffectOutputSlot{ SlotKind::kTexture, kSlotPixel, true, 89, { "EffectOutput" } };
+	inline constexpr SlotBlock kGradingLutSlot{ SlotKind::kTexture, kSlotPixel, true, 62, { "GradingLUT" } };
+	inline constexpr SlotBlock kExternalLutSlot{ SlotKind::kTexture, kSlotPixel, true, 96, { "PostLut2D", "PostLut3D" } };
+	inline constexpr SlotBlock kDisplayLutSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 120, { "TexDisplayLut0", "TexDisplayLut1", "TexDisplayLut2", "TexDisplayLut3" } };
+	inline constexpr SlotBlock kFinishingLutSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 124, { "TexFinishingLut0", "TexFinishingLut1", "TexFinishingLut2", "TexFinishingLut3" } };
+	inline constexpr SlotBlock kGradeCurveSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 1, { "ColorCB" } };
+	inline constexpr SlotBlock kPostGradeSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 11, { "PostGradeData" } };
+	inline constexpr SlotBlock kPostInputsSlot{ SlotKind::kTexture, kSlotPixel, true, 63, { "PostBloom", "PostAdaptation" } };
+	inline constexpr SlotBlock kGhostSlot{ SlotKind::kTexture, kSlotPixel, true, 90, { "TexPhysicalFlare", "TexWaveTiles" } };
+	inline constexpr SlotBlock kDiffractionSlot{ SlotKind::kTexture, kSlotPixel, true, 92, { "TexWaveKernel", "TexWaveRegions", "TexWaveSources", "TexWaveTail" } };
+	inline constexpr SlotBlock kDiffractionConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 13, { "DiffractionParameters" } };
+	inline constexpr SlotBlock kPostSceneSlot{ SlotKind::kTexture, kSlotPixel, true, 116, { "PostScene", "PostFlare", "PostLens", "PostGlare" } };
+	inline constexpr SlotBlock kOpticsSlot{ SlotKind::kTexture, kSlotPixel, true, 114, { "PostCamera", "PostDepth" } };
+	inline constexpr SlotBlock kOpticsConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 12, { "PostOptics" } };
+	inline constexpr SlotBlock kPostCompositeSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 3, { "PostCompositeData" } };
+	inline constexpr SlotBlock kLocalExposureSlot{ SlotKind::kTexture, kSlotPixel, true, 99, { "TexLocalExposureLog", "TexLuminanceGrid", "TexBlurredLuminance" } };
+	inline constexpr SlotBlock kLocalExposureConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8, { "LocalExposureCB" } };
 	inline constexpr SlotBlock kCloudShadowsSlot{ SlotKind::kTexture, kSlotPixel, true, 25, { "CloudShadowsTexture" } };
 	inline constexpr SlotBlock kCloudLayerCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 26, { "CloudLayerTexture" } };
 	inline constexpr SlotBlock kHairTangentShiftSlot{ SlotKind::kTexture, kSlotPixel, true, 73, { "TexTangentShift" } };
@@ -184,6 +204,8 @@ namespace cs::render
 	inline constexpr SlotBlock kVanillaPbrEnvmapTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "EnvmapTableTexture" } };
 
 	// Compute, by owner.
+	// Far gather borrows CS t17 for a CoC mip. The compute pass saves and restores the borrowed slot.
+	inline constexpr SlotBlock kDofGatherSlot{ SlotKind::kTexture, kSlotCompute, true, 17, { "TexGatherCoC3" } };
 	inline constexpr SlotBlock kLlfTiledSlot{ SlotKind::kTexture, kSlotCompute, false, 8, { "LightLimitFixLights" } };
 	inline constexpr SlotBlock kSssConstantsSlot{ SlotKind::kConstantBuffer, kSlotCompute, 1 };
 
@@ -208,7 +230,12 @@ namespace cs::render
 		&kTruePBRRecordTableSlot, &kTruePBRGlintNoiseSlot, &kTruePBRDecalDrawSlot, &kTruePBRForwardDrawSlot,
 		&kTruePBRForwardTexturesSlot, &kGBufferViewSlot, &kGBufferEnvironmentSlot, &kIblSHSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot,
-		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot, &kGrassWindSlot
+		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot, &kGrassWindSlot,
+		&kLensSamplerSlot, &kBloomSamplerSlot, &kGradingLutSlot, &kExternalLutSlot, &kDisplayLutSlot,
+		&kFinishingLutSlot, &kGradeCurveSlot, &kPostGradeSlot, &kPostInputsSlot, &kPostCompositeSlot,
+		&kLocalExposureSlot, &kLocalExposureConstantsSlot, &kOpticsSlot, &kOpticsConstantsSlot, &kPostSceneSlot,
+		&kGhostSlot, &kDiffractionSlot, &kDiffractionConstantsSlot, &kEffectOutputSlot, &kDropSceneSlot,
+		&kDofGatherSlot
 	};
 
 	// Shader reflection sees one shader, never two owners of one binding.

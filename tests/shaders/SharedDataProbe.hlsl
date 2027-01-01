@@ -17,6 +17,7 @@
 #ifdef CLOUD_SHADOWS
 #	include "FO4/WorldShadowConsumer.hlsli"
 #endif
+Texture2D<float4> EffectOutput : register(t89);
 #ifdef ABI_SLOT_COLLISION
 cbuffer Collision : register(ABI_SLOT_COLLISION)
 {
@@ -30,7 +31,7 @@ float4 main(float4 position : SV_Position) : SV_Target
 	float value = FrameBuffer::CameraViewProj[0][0] + FrameBuffer::DynamicResolutionParams2.w;
 	value += SharedData::WaterData[24].w + SharedData::HDRData.w;
 	value += SharedData::grassLightingSettings.Glossiness + SharedData::extendedHorizonSettings.farWaterDistance;
-	value += FO4SharedData::DeltaTime;
+	value += FO4SharedData::DeltaTime + EffectOutput.Load(int3(position.xy, 0)).x;
 	value += SharedData::DepthTexture.Load(int3(position.xy, 0)).x;
 #	ifdef VOLUMETRIC_SHADOWS
 	value += FO4VolumetricShadows::GetSoftShadow(position.xyz) + FO4VolumetricShadows::GetWaterSurfaceShadow(position.xyz, position.xy);

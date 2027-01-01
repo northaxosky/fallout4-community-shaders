@@ -104,6 +104,8 @@ Heightmaps by [Terrain Shadows](deviations/TerrainShadows.md), which ships five 
   draw through Effect PARTICLES, so upstream's particle shadow consumer needs an FO4 sun term (extension).
 - **Effects11.** Replaces ENB's enbeffect natively; ColorCorrection can ship first.
 
+- **Cinematic passes.** Post Processing and Effects11 share the HDR-to-LDR draw. Only one can replace it at a time.
+
 ## Port order
 
 Port a Release upstream feature, core or optional, when FO4 has its engine path, neither vanilla nor CS-FO4
@@ -113,7 +115,6 @@ features' pending slices are in rows and deviation records.
 **Later**
 - Physical Sky with the shared Atmosphere and Fog volume and Exponential Height Fog's layers (L): upstream beta.
 - Interior Sun (M/L): `feat/interior-sun`; lands with window shadows.
-- Effects11 and Post Processing (L): churning upstream; alternative modes sharing the HDR-to-LDR tonemap.
 
 ## Extension slices
 
