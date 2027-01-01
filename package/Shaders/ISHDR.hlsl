@@ -170,35 +170,129 @@ float4 main(PS_INPUT input) : SV_Target0
 	float materialClass = PipboyMask.Sample(PipboyMaskSampler, input.TexCoord).w;
 	float3 scene = original;
 	float2 sceneUV = input.TexCoord;
+#		ifdef FO4_POST_PROCESSING
+	// Diffraction and bloom need the whole pixel quad. A neighbour may be
+	// covered by the Pip-Boy or the border, even in an unmasked draw at the edge.
+	float2 pixelWidth = fwidth(input.TexCoord);
+	uint sceneWidth, sceneHeight;
+	PostScene.GetDimensions(sceneWidth, sceneHeight);
+	[branch] if (DiffractionEnabled > 0 && !HasCamera)
+	{
+		if (sceneWidth && sceneHeight)
+			scene = SamplePhysicalLensWave(PostScene, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+		else
+			scene = SamplePhysicalLensWave(SceneTexture, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+	}
+#		endif
 	if (abs(materialClass * 255.0 - PipboyClass) < 0.25) {
 		return float4(original, 1.0);
 	}
 
 	float3 bloom;
-	bloom = BloomTexture.Sample(BloomSampler, sceneUV * BloomUvScale).xyz;
+#		ifdef FO4_POST_PROCESSING
+	float3 screen;
+	[branch] if (ScreenPixel(input.TexCoord, screen))
+	{
+		float4 result = float4(screen, 1);
+#			ifdef FADE
+		result = lerp(result, Fade, Fade.w * PostGameFade);
+#			endif
+		return result;
+	}
+	[branch] if (!DiffractionEnabled)
+	{
+		uint mapWidth, mapHeight, bands;
+		PostLens.GetDimensions(mapWidth, mapHeight, bands);
+		if (bands == 3) {
+			if (sceneWidth && sceneHeight)
+				scene = SamplePhysicalLensImage(PostScene, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+			else
+				scene = SamplePhysicalLensImage(SceneTexture, PostLens, PostLensSampler, input.TexCoord, sceneUV);
+		} else if (sceneWidth && sceneHeight)
+			scene = PostScene.Load(int3(input.Position.xy, 0)).rgb;
+	}
+#		endif
+#		ifdef FO4_POST_PROCESSING
+	if (PostRadius > 0.0)
+		bloom = PostMix > 0.0 ? SamplePostBloom(sceneUV, pixelWidth, PostRadius, PostMix) : 0;
+	else
+#		endif
+		bloom = BloomTexture.Sample(BloomSampler, sceneUV * BloomUvScale).xyz;
 	float adaptedLuminance = Avg.Sample(AvgSampler, input.TexCoord).x;
 
 	float exposure = CinematicExposure(adaptedLuminance, Param.xyz);
 
+#		ifdef FO4_POST_PROCESSING
+	float meterTarget;
+	exposure = PostExposure(exposure, Param.xyz, meterTarget);
+	float3 exposed = PostComposite(scene, bloom, input.Position.xy, input.TexCoord, sceneUV, exposure, meterTarget, PostLensSampler);
+#		else
 	float3 exposed = (scene + bloom) * exposure;
+#		endif
 	float3 curve = FilmicCurve(ExposureBias * exposed, Param.w);
 	float whiteScale =
 		1.0 / FilmicCurve(float3(LinearWhitePoint, 0, 0), Param.w).x;
 	float3 toned = curve * whiteScale;
-#		ifdef HDR_OUTPUT
+#		ifdef FO4_POST_PROCESSING
+	float4 controls = FO4SharedData::PostOutput;
+	// FO4 already binds a linear clamp sampler for the half-size bloom input.
+	float3 inputColor = controls.z > 0.0 ? exposed : toned;
+	if (PostInputGamma != 1.0)
+		inputColor = pow(abs(inputColor), PostInputGamma);
+	toned = inputColor;
+	[branch] if (!PostBypass)
+	{
+		[branch] if (skipLUT)
+			toned = EvaluateGrade(max(inputColor, 0.0));
+		else toned = GradingLUT.SampleLevel(BloomSampler, EncodeGrade(inputColor), 0).rgb;
+	}
+	// FO4 refraction, tint, fades and the interface share a linear BT.709 target.
+	// The presenter converts the combined image to BT.2020 for PQ encoding.
+	if (enableHDR)
+		toned = Color::BT2020ToBT709(toned);
+	if (controls.x != 1.0)
+		toned = Saturation(toned, controls.x);
+	if (controls.y != 1.0)
+		toned = pow(max(toned, 0.0), controls.y);
+#		endif
+#		if defined(HDR_OUTPUT) && !defined(FO4_POST_PROCESSING)
 	const bool hdr = FO4HDR::IsActive();
 	if (hdr)
 		toned = FilmicContinued(ExposureBias * exposed, Param.w, whiteScale);
 #		endif
 
 	float luminance = dot(toned, float3(0.2125, 0.7154, 0.0721));
-	float4 saturated = lerp(luminance, float4(toned, 0.0), Cinematic.x);
-	float4 tinted = lerp(saturated, luminance * Tint, Tint.w);
-	float4 graded = lerp(adaptedLuminance, Cinematic.w * tinted, Cinematic.z);
-#		ifdef FADE
-	graded = lerp(graded, Fade, Fade.w);
+	float3 cinematic = Cinematic.xwz;
+#		ifdef FO4_POST_PROCESSING
+	cinematic = lerp(1.0, cinematic, PostGameBlend);
+	float4 saturated = cinematic.x == 1.0 ? float4(toned, 0.0) : lerp(luminance, float4(toned, 0.0), cinematic.x);
+#		else
+	float4 saturated = lerp(luminance, float4(toned, 0.0), cinematic.x);
 #		endif
-#		ifdef HDR_OUTPUT
+	float tintWeight = Tint.w;
+#		ifdef FO4_POST_PROCESSING
+	tintWeight *= controls.w;
+#		endif
+	float4 tinted = lerp(saturated, luminance * Tint, tintWeight);
+#		ifdef FO4_POST_PROCESSING
+	// At full scene weight the game average is unused. Subtracting a bright
+	// average and adding it back can discard several stops of shadow detail.
+	float4 graded = cinematic.z == 1.0 ? cinematic.y * tinted : lerp(adaptedLuminance, cinematic.y * tinted, cinematic.z);
+	[branch] if (PostLutType >= 0)
+		graded.rgb = ExternalGrade(graded.rgb, BloomSampler);
+	if (PostAutoHDR)
+		graded.rgb = ExpandCinematic(graded.rgb);
+#		else
+	float4 graded = lerp(adaptedLuminance, cinematic.y * tinted, cinematic.z);
+#		endif
+#		ifdef FADE
+#			ifdef FO4_POST_PROCESSING
+	graded = lerp(graded, Fade, Fade.w * PostGameFade);
+#			else
+	graded = lerp(graded, Fade, Fade.w);
+#			endif
+#		endif
+#		if defined(HDR_OUTPUT) && !defined(FO4_POST_PROCESSING)
 	if (hdr)
 		graded.xyz = DisplayMap(graded.xyz);
 #		endif
