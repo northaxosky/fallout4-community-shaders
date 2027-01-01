@@ -73,9 +73,13 @@ namespace cs::engine
 		virtual void Demand(const std::shared_ptr<ShaderVariantCompilationHandle>& a_handle) = 0;
 		// Caps running compiles below the worker count; running ones finish.
 		virtual void SetConcurrency(std::size_t a_limit) = 0;
+		virtual std::uint64_t Generation() const noexcept = 0;
 		virtual void Invalidate() = 0;
 		virtual void Stop() noexcept = 0;
 	};
+
+	// Runtime passes use the published device pool so cache clears and shutdown reach their work.
+	std::shared_ptr<ShaderVariantCompilationCache> GetShaderVariantCompilationCache(ID3D11Device* a_device) noexcept;
 
 	using ShaderCompileBatchObserver = std::function<void(const ShaderCompileBatch&)>;
 

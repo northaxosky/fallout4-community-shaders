@@ -66,6 +66,31 @@ namespace
 			{ "DynamicCubemaps/InferCubemapCS.hlsl", "cs_5_0", {}, { { {}, { { "REFLECTIONS", "" } }, { { "FAKEREFLECTIONS", "" } } } } },
 			{ "DynamicCubemaps/SpecularIrradianceCS.hlsl" },
 			{ "FO4/CubemapPreviewCS.hlsl", "cs_5_0", {}, { Toggle("SINGLE_CHANNEL") } },
+			{ "PostProcessing/MotionBlur/motionblur_horizontalpass.cs.hlsl" },
+			{ "PostProcessing/MotionBlur/motionblur_verticalpass.cs.hlsl" },
+			{ "PostProcessing/MotionBlur/motionblur_neighborpass.cs.hlsl" },
+			{ "PostProcessing/MotionBlur/motionblur_blurpass.cs.hlsl" },
+			{ "PostProcessing/fullscreen.hlsli", "vs_5_0", {}, {}, "FullscreenTriangleVS" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_CalculateCoC" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_CoCTileFlatten" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_CoCTileDilateH" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_CoCTileDilateV" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_Downsample" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_DownsampleLegacy" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_ReduceColorCoC" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_ReduceColor" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, { { { { "GATHER_RING_COUNT", "4" } }, { { "GATHER_RING_COUNT", "5" } } } }, "CS_FarGather" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, { { { { "GATHER_RING_COUNT", "4" } }, { { "GATHER_RING_COUNT", "5" } } } }, "CS_NearGather" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_FarBlur" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_NearBlur" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_GatherPostfilter" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_Combiner" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_PostSmoothing1" },
+			{ "PostProcessing/DoF/dof.cs.hlsl", "cs_5_0", {}, {}, "CS_PostSmoothing2AndFocusing" },
+			{ "PostProcessing/Border/border_clear_mv.cs.hlsl" },
+			{ "FO4/PostProcessing/BorderMotion.cs.hlsl" },
+			{ "PostProcessing/Camera/camera.ps.hlsl", "ps_5_0" },
+			{ "PostProcessing/Camera/camera_finish.ps.hlsl", "ps_5_0" },
 
 			{ "ExtendedMaterials/HeightPyramid.cs.hlsl", "cs_5_0", {}, { { { { "PASS", "0" } }, { { "PASS", "1" } }, { { "PASS", "2" } } } } },
 
@@ -230,8 +255,23 @@ namespace
 	}
 }
 
+void CheckCamera(const std::filesystem::path& root);
+
 int main(int a_argc, char** a_argv)
 {
+	if (a_argc == 3) {
+		const std::string_view test(a_argv[1]);
+		try {
+			if (test == "--camera") {
+				CheckCamera(a_argv[2]);
+				return 0;
+			}
+			throw std::invalid_argument("Unknown shader test");
+		} catch (const std::exception& e) {
+			std::fprintf(stderr, "%s\n", e.what());
+			return 1;
+		}
+	}
 	if (a_argc != 2) {
 		std::fprintf(stderr, "Usage: RuntimeShaderTests <shader-root>\n");
 		return 1;

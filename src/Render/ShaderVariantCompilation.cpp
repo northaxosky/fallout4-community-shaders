@@ -1,6 +1,7 @@
 #include "Render/ShaderVariantCompilation.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <exception>
@@ -293,6 +294,11 @@ namespace cs::engine
 				return handle;
 			}
 
+			std::uint64_t Generation() const noexcept override
+			{
+				return _generation.load(std::memory_order_acquire);
+			}
+
 			void Invalidate() override
 			{
 				std::list<CompilationTask> invalidated;
@@ -319,6 +325,7 @@ namespace cs::engine
 					if (_stopped)
 						return;
 					_stopped = true;
+					++_generation;
 					_entries.clear();
 					stopped = TakeQueuedTasks();
 				}
@@ -414,7 +421,7 @@ namespace cs::engine
 
 			std::mutex _mutex;
 			std::condition_variable_any _condition;
-			std::uint64_t _generation = 1;
+			std::atomic<std::uint64_t> _generation{ 1 };
 			bool _stopped = false;
 			std::size_t _concurrency = 1;
 			std::size_t _running = 0;
