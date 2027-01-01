@@ -22,12 +22,13 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 | Forced | Ambient SH projects sRGB-decoded DALC axis colors | Axis colors decode with power 2.2; vanilla ambient replays from b7 DALC rows | Native lighting evaluates DALC with power 2.2 |
 | Forced | One sun and one ambient set for every cell | Inside a clip volume, the shared sun and ambient are the cell's own; sun glare, Terrain Shadows, Cloud Shadows and Sky Sync keep the weather's | FO4 lights rooms with a view of distant land by the cell's light, and only the land outside by the weather |
 | Forced | Linear Lighting is optional | Shaders always compile with `ENABLE_LL`; b6 publishes identity diffuse decode and no pi on sun radiance | FO4 deferred HDR and sun inputs are already linear |
+| Forced | `EFFECTS11` is defined for engine shaders while a preset runs | Never defined | It would replace `ENABLE_LL` paths of the shared `ColorManagement.hlsli`, which FO4 always compiles |
 | Divergence | b7 LLF block; zero `cubemapCreatorSettings` semantics | One FO4-only 240-byte b7 holds debug-view state, `DeltaTime`, per-feature enable flags, DALC rows, the sun glare color and direction, the grass wind clock and Vanilla PBR settings; b6 `cubemapCreatorSettings` stays zero | Single-substrate ABI |
 | Forced | `Util::IsInterior()`: interior cell, or `kNoSky`/`kFixedDimensions` worldspace | `engine::IsInterior()`: interior cell, `kNoSky`, or `Sky::mode != kFull`; shared by Skylighting, Dynamic Cubemaps | FO4 sets `kFixedDimensions` on open-sky worldspaces such as Diamond City |
 | Pending | FrameParams (except y), celestial/HDR/map/shadow fields | Zero or absent; FrameParams.y is 1 | No FO4 source is consumed yet; y selects the clustered grid's screen UV |
 | Forced | Effect lighting reads `input.WorldPosition` and `ExtraFlags` | Position rebuilt from `SV_POSITION` and depth; `InWorld` is published per draw in a b8 descriptor | FO4 `BSEffect` PS has no world position or per-draw flags |
 | Forced | Skyrim point-light term in `Effect.hlsl` | FO4's four-light term stays for draws outside the world or without a built light grid; world draws replace it with the clustered term | FO4 `PerGeometry` layout |
-| Divergence | Lit effects always take scene sun and ambient | Only while an effect-lighting consumer (Skylighting, Terrain, Volumetric or Cloud Shadows, IBL) is enabled; otherwise stock `DLightColor` | Effect lighting stays stock unless a loaded feature consumes it; a live-disabled consumer matches unloaded |
+| Divergence | Lit effects always take scene sun and ambient | Only while an effect-lighting consumer (Skylighting, Terrain, Volumetric or Cloud Shadows, IBL) is enabled; otherwise stock `DLightColor` | Effect lighting stays stock unless a loaded feature consumes it; a live-disabled consumer matches unloaded. When only the preset controls cloud shadows on uncoloured reflective falloff materials without blend or palette flags, the shadow attenuates the original sun component |
 | Divergence | Stock shader families | Effect, DistantTree, Sky and Lighting are replaced for feature consumers; Utility, Particle and BloodSplatter stay stock | No current feature consumes the stock ones |
 | Forced | Startup shader compilation blocks the main thread at `kDataLoaded` | The main menu holds Continue, Load and New Game behind a spinner until compilation ends or the player presses Esc; loads that bypass the menu are not held | FO4 presents on the main thread, so blocking it freezes the window |
 | Divergence | Startup compile threads last until the player skips to background mode | They drop to half the performance core threads when the player skips the wait or the main menu closes | Loads are held until the batch ends, so later compiles run during play |
@@ -83,5 +84,6 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Shader Fixes](ShaderFixes.md)
 - [Wind](Wind.md)
 - [CS Editor](CSEditor.md)
+- [Effects11](Effects11.md)
 
 [upstream]: https://github.com/community-shaders/skyrim-community-shaders
