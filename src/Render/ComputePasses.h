@@ -28,11 +28,11 @@ namespace cs::render
 		UINT a_width, UINT a_height, DXGI_FORMAT a_format,
 		std::string_view a_name, UINT a_mips = 1);
 
-	// Preserves CS t8-t15 (ComputeScope owns t0-t7) and an optional cbuffer slot.
+	// Preserves CS t8-t19 (ComputeScope owns t0-t7) and an optional cbuffer slot.
 	class ComputePasses
 	{
 	public:
-		static constexpr UINT kSrvSlots = 16;
+		static constexpr UINT kSrvSlots = 20;
 		static constexpr UINT kUavSlots = 8;
 
 		explicit ComputePasses(ID3D11DeviceContext* a_context);
