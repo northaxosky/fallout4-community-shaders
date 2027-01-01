@@ -66,6 +66,7 @@ namespace
 			{ "DynamicCubemaps/InferCubemapCS.hlsl", "cs_5_0", {}, { { {}, { { "REFLECTIONS", "" } }, { { "FAKEREFLECTIONS", "" } } } } },
 			{ "DynamicCubemaps/SpecularIrradianceCS.hlsl" },
 			{ "FO4/CubemapPreviewCS.hlsl", "cs_5_0", {}, { Toggle("SINGLE_CHANNEL") } },
+			{ "FO4/PostProcessing/GradingLUT.cs.hlsl" },
 			{ "PostProcessing/MotionBlur/motionblur_horizontalpass.cs.hlsl" },
 			{ "PostProcessing/MotionBlur/motionblur_verticalpass.cs.hlsl" },
 			{ "PostProcessing/MotionBlur/motionblur_neighborpass.cs.hlsl" },
@@ -230,6 +231,11 @@ namespace
 				continue;
 			const auto relative = entry.path().lexically_relative(a_root);
 			if (!relative.has_parent_path() || *relative.begin() == "Common")
+				continue;
+			// RenoDX ships headers as .hlsl. GradingLUT includes the shared grading entry point.
+			if (relative == "FO4/PostProcessing/ColorGrading/colorgrading.hlsl" ||
+				relative == "PostProcessing/ColorGrading/colorgrading.hlsl" ||
+				relative.generic_string().starts_with("PostProcessing/ColorGrading/Include/renodx/"))
 				continue;
 			if (!listed.contains(Key(relative.generic_string())))
 				uncovered.push_back(relative.generic_string());

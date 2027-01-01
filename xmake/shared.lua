@@ -63,6 +63,7 @@ function main(target)
             "features/Post Processing/Shaders/PostProcessing/Camera",
             "package/Shaders/Common/MotionBlur.hlsli",
             "features/Post Processing/Shaders/PostProcessing/MotionBlur",
+            "features/Post Processing/Shaders/PostProcessing/ColorGrading/Include",
             "features/Post Processing/Shaders/PostProcessing/fullscreen.hlsli",
             "features/Real Rain/Shaders/RealRain/Curtains.hlsl",
             "features/Real Rain/Shaders/RealRain/DropLight.hlsli",
