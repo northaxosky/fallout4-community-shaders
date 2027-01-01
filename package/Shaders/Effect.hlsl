@@ -1,4 +1,8 @@
 #ifdef BSEFFECT_PS_SOURCE
+#	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
+#		define WEATHER
+#	endif
+#	include "FO4/EffectGlass.hlsli"
 #	include "FO4/FogConsumer.hlsli"
 #	include "FO4/EffectLightingConsumer.hlsli"
 #	include "FO4/RealRainConsumer.hlsli"
@@ -16,10 +20,6 @@ cbuffer PerFrame : register(b12)
 #	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW))
 #		define FO4_EFFECT_EARLY_ALPHA_TEST
 #	endif
-#	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
-#		define WEATHER
-#	endif
-#	include "FO4/EffectGlass.hlsli"
 
 Texture2D<float4> TexBaseSampler : register(t0);
 SamplerState SampBaseSampler : register(s0);
@@ -173,7 +173,7 @@ float3 GetLightingColor(float3 msPosition
 	,
 	float3 screenPosition
 #		endif
-)
+		FO4_EFFECT_GLASS_PARAMS)
 {
 	float4 lightDistX = msPosition.xxxx - PLightPositionX;
 	float4 lightDistY = msPosition.yyyy - PLightPositionY;
@@ -206,7 +206,7 @@ float3 GetLightingColor(float3 msPosition
 
 	float3 color = DLightColor.xyz;
 #		if defined(FO4_EFFECT_LIGHTING)
-	color = FO4EffectLighting::GetLightingColor(color, screenPosition, FirstPersonClipToView);
+	color = FO4EffectLighting::GetLightingColor(color, screenPosition, FirstPersonClipToView FO4_EFFECT_GLASS_ARGS);
 #		endif
 #		if defined(LIGHT_LIMIT_FIX)
 	// FO4: the cluster loop in main replaces native lanes while LLF is healthy.
@@ -801,6 +801,7 @@ PSOutput main(PSInput input)
 		FO4_EFFECT_BASE_TEXTURE_ALPHA *
 #				endif
 			PropertyColor.w);
+	float3 highlight = 0.0;
 	output.Blocked = 0.0;
 	if (glass.active)
 		envmapColor = 0.0;
@@ -851,13 +852,13 @@ PSOutput main(PSInput input)
 		,
 		input.Position.xyz
 #				endif
-	);
+			FO4_EFFECT_GLASS_ARGS);
 #				if defined(LIGHT_LIMIT_FIX)
 	uint lightCount = 0;
 	[branch] if (FO4LightLimitFix::UseClusteredLights())
 	{
 		float3 viewPosition = FO4Forward::ViewPosition(input.Position.xyz, FirstPersonClipToView);
-		propertyColor += FO4LightLimitFix::GetEffectLighting(viewPosition, FrameBuffer::ViewToWorld(viewPosition), input.Position.xy, lightCount);
+		propertyColor += FO4LightLimitFix::GetEffectLighting(viewPosition, FrameBuffer::ViewToWorld(viewPosition), input.Position.xy, lightCount FO4_EFFECT_GLASS_ARGS);
 	}
 #				endif
 #			endif
@@ -951,7 +952,7 @@ PSOutput main(PSInput input)
 	[branch] if (glass.active)
 	{
 		output.Color.xyz = FO4EffectGlass::Compose(glass, lightColor, saturate(alpha),
-			FO4EffectGlass::GetReflection(glass, authoredReflection, propertyColor),
+			FO4EffectGlass::GetReflection(glass, authoredReflection, propertyColor), highlight,
 			FO4_FOG_FORWARD_COLOR(input.FogParam.xyz, input.Position.xyz), input.FogParam.w, output.Blocked.xyz);
 	}
 #		endif

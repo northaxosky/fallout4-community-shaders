@@ -1,6 +1,8 @@
 #ifndef FO4_EFFECT_LIGHTING_CONSUMER
 #define FO4_EFFECT_LIGHTING_CONSUMER
 
+#include "FO4/EffectGlass.hlsli"
+
 // Scene lighting replaces DLightColor only with a feature that shapes it.
 #if defined(LIGHTING) && (defined(SKYLIGHTING) || defined(TERRAIN_SHADOWS) || defined(VOLUMETRIC_SHADOWS) || defined(CLOUD_SHADOWS) || defined(IBL))
 #	define FO4_EFFECT_LIGHTING
@@ -67,7 +69,7 @@ namespace FO4EffectLighting
 		return SceneLightingEnabled() ? GetAuthoredColorScale(light) : 1.0;
 	}
 
-	float3 GetLightingColor(float3 dLightColor, float3 screenPosition, row_major float4x4 firstPersonInverse)
+	float3 GetLightingColor(float3 dLightColor, float3 screenPosition, row_major float4x4 firstPersonInverse FO4_EFFECT_GLASS_PARAMS)
 	{
 		[branch] if (!SceneLightingEnabled()) return dLightColor;
 		float3 viewPosition = FO4Forward::ViewPosition(screenPosition, firstPersonInverse);
@@ -102,6 +104,10 @@ namespace FO4EffectLighting
 			dirShadow = ShadowSampling::Get3DFilteredShadow(worldPosition.xyz, viewDirection, screenPosition.xy, unusedSurfaceShadow);
 
 		dirColor *= dirShadow;
+#		if defined(FO4_EFFECT_GLASS)
+		[branch] if (glass.active)
+			highlight += FO4EffectGlass::GetHighlight(glass, SharedData::DirLightDirection.xyz, dirColor);
+#		endif
 
 #		if defined(SKYLIGHTING)
 #			if defined(IBL)

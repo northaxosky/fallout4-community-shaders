@@ -1,6 +1,7 @@
 #ifndef FO4_LIGHT_LIMIT_FIX_FORWARD_HLSLI
 #define FO4_LIGHT_LIMIT_FIX_FORWARD_HLSLI
 
+#include "FO4/EffectGlass.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
 #include "FO4/LightLimitFixConsumer.hlsli"
 #include "FO4/LinearSampler.hlsli"
@@ -96,7 +97,7 @@ namespace FO4LightLimitFix
 		return LightLimitFix::IsLightIgnored(light) || ((light.lightFlags & LightLimitFix::LightFlags::ShadowCaster) != 0 && !HasLocalShadow(light));
 	}
 
-	float3 GetEffectLighting(float3 viewPosition, float3 worldPosition, float2 screenPosition, out uint lightCount)
+	float3 GetEffectLighting(float3 viewPosition, float3 worldPosition, float2 screenPosition, out uint lightCount FO4_EFFECT_GLASS_PARAMS)
 	{
 		float3 result = 0.0;
 		uint lightOffset;
@@ -107,7 +108,12 @@ namespace FO4LightLimitFix
 			LightLimitFix::Light light = LightLimitFix::lights[clusteredLightIndex];
 			if (IsClusterLightSkipped(light))
 				continue;
-			result += GetEffectLightColor(clusteredLightIndex, light, viewPosition, worldPosition, screenPosition);
+			const float3 color = GetEffectLightColor(clusteredLightIndex, light, viewPosition, worldPosition, screenPosition);
+#if defined(FO4_EFFECT_GLASS)
+			[branch] if (glass.active)
+				highlight += FO4EffectGlass::GetHighlight(glass, normalize(light.positionWS.xyz - worldPosition), color);
+#endif
+			result += color;
 		}
 		return result;
 	}
