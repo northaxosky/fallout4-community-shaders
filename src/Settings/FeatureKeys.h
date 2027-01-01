@@ -39,6 +39,7 @@ namespace cs::feature_config
 		"FrameGeneration",
 		"HDRDisplay",
 		"PerformanceOverlay",
+		"PostProcessing",
 		"RenderDoc",
 		"Screenshot",
 		"RemoteControl",

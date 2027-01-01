@@ -189,6 +189,18 @@ namespace cs::settings
 		ValueType Settings::* member;
 		ApplyTiming timing;
 
+		// Three numbers normally open the colour picker. A grade may need
+		// negative offsets or values above one.
+		bool numericVector = false;
+
+		constexpr FloatArrayField AsVector() const
+			requires(N == 3)
+		{
+			auto result = *this;
+			result.numericVector = true;
+			return result;
+		}
+
 		constexpr FloatArrayField(std::string_view a_key, std::string_view a_description, ValueType Settings::* a_member,
 			ApplyTiming a_timing = ApplyTiming::kImmediate) :
 			key(a_key), description(a_description), member(a_member), timing(a_timing)
@@ -335,24 +347,49 @@ namespace cs::settings
 		std::conditional_t<std::same_as<T, typename Field::ValueType>, std::type_identity<Field>, FieldFor<T, Rest...>>
 	{};
 
+	// MSVC instantiates tuple_element recursively for every index in std::apply.
+	// Keep large field lists in a single pack so visiting them stays linear.
 	template <class... Fields>
-	struct Schema
+	struct FieldList
 	{
-		using SettingsType = typename std::tuple_element_t<0, std::tuple<Fields...>>::SettingsType;
-		static_assert((std::same_as<SettingsType, typename Fields::SettingsType> && ...));
+		static constexpr auto Pack(Fields... a_fields)
+		{
+			return [=](auto&& a_visit) -> decltype(auto) { return a_visit(a_fields...); };
+		}
 
-		std::tuple<Fields...> fields;
-		constexpr Schema(std::tuple<Fields...> a_fields) :
-			fields(std::move(a_fields))
-		{}
+		decltype(Pack(std::declval<Fields>()...)) visit;
+		constexpr FieldList(Fields... a_fields) : visit(Pack(a_fields...)) {}
+	};
+
+	template <class List>
+	struct Schema;
+
+	template <class List>
+	Schema(List) -> Schema<List>;
+
+	template <template <class...> class List, class First, class... Rest>
+	struct Schema<List<First, Rest...>>
+	{
+		using SettingsType = typename First::SettingsType;
+		static_assert((std::same_as<SettingsType, typename Rest::SettingsType> && ...));
+		List<First, Rest...> fields;
+
+		template <class Fn>
+		constexpr decltype(auto) Apply(Fn&& a_visit) const
+		{
+			if constexpr (requires { fields.visit; })
+				return fields.visit(a_visit);
+			else
+				return std::apply(a_visit, fields);
+		}
 
 		// The field bound to a settings member.
 		template <class T>
-		constexpr const typename FieldFor<T, Fields...>::type& Find(T SettingsType::* a_member) const
+		constexpr const typename FieldFor<T, First, Rest...>::type& Find(T SettingsType::* a_member) const
 		{
-			using Found = typename FieldFor<T, Fields...>::type;
+			using Found = typename FieldFor<T, First, Rest...>::type;
 			const Found* found = nullptr;
-			std::apply([&](const auto&... a_fields) {
+			Apply([&](const auto&... a_fields) {
 				const auto match = [&](const auto& a_field) {
 					if constexpr (std::same_as<Found, std::remove_cvref_t<decltype(a_field)>>) {
 						if (a_field.member == a_member)
@@ -360,8 +397,7 @@ namespace cs::settings
 					}
 				};
 				(match(a_fields), ...);
-			},
-				fields);
+			});
 			if (!found)
 				throw std::invalid_argument("Settings member is not in the schema");
 			return *found;
@@ -401,13 +437,13 @@ namespace cs::settings
 		}
 	}
 
-	template <class... Fields>
+	template <class List>
 	SchemaView MakeSchemaView(
-		const Schema<Fields...>& a_schema,
-		const typename Schema<Fields...>::SettingsType& a_defaults = {})
+		const Schema<List>& a_schema,
+		const typename Schema<List>::SettingsType& a_defaults = {})
 	{
 		SchemaView result;
-		std::apply([&](const auto&... a_fields) {
+		a_schema.Apply([&](const auto&... a_fields) {
 			const auto append = [&](const auto& field) {
 				using F = std::remove_cvref_t<decltype(field)>;
 				FieldView view{
@@ -426,6 +462,8 @@ namespace cs::settings
 						return FieldValue(field, value);
 					}
 				};
+				if constexpr (requires { field.numericVector; })
+					view.numericVector = field.numericVector;
 				if constexpr (requires { field.accepted.min; }) {
 					view.minimum = EncodeValue(field.accepted.min);
 					view.maximum = EncodeValue(field.accepted.max);
@@ -435,34 +473,32 @@ namespace cs::settings
 				result.push_back(std::move(view));
 			};
 			(append(a_fields), ...);
-		},
-			a_schema.fields);
+		});
 		return result;
 	}
 
-	template <class... Fields>
+	template <class List>
 	bool ParseTable(
-		const Schema<Fields...>& a_schema,
+		const Schema<List>& a_schema,
 		const toml::table& a_table,
-		typename Schema<Fields...>::SettingsType& a_candidate,
+		typename Schema<List>::SettingsType& a_candidate,
 		std::string& a_error)
 	{
 		a_error.clear();
 		auto candidate = a_candidate;
-		const bool valid = std::apply([&](const auto&... a_fields) {
+		const bool valid = a_schema.Apply([&](const auto&... a_fields) {
 			return (a_fields.Read(a_table, candidate, a_error) && ...);
-		},
-			a_schema.fields);
+		});
 		if (valid)
 			a_candidate = std::move(candidate);
 		return valid;
 	}
 
-	template <class... Fields>
+	template <class List>
 	bool Parse(
-		const Schema<Fields...>& a_schema,
+		const Schema<List>& a_schema,
 		const toml::table& a_featureTable,
-		typename Schema<Fields...>::SettingsType& a_candidate,
+		typename Schema<List>::SettingsType& a_candidate,
 		std::string& a_error)
 	{
 		a_error.clear();
@@ -480,34 +516,32 @@ namespace cs::settings
 		return false;
 	}
 
-	template <class... Fields>
+	template <class List>
 	toml::table SerializeFull(
-		const Schema<Fields...>& a_schema,
-		const typename Schema<Fields...>::SettingsType& a_value)
+		const Schema<List>& a_schema,
+		const typename Schema<List>::SettingsType& a_value)
 	{
 		toml::table table;
-		std::apply([&](const auto&... a_fields) {
+		a_schema.Apply([&](const auto&... a_fields) {
 			(a_fields.Write(table, a_value), ...);
-		},
-			a_schema.fields);
+		});
 		return table;
 	}
 
-	template <class... Fields>
+	template <class List>
 	toml::table SerializeDelta(
-		const Schema<Fields...>& a_schema,
-		const typename Schema<Fields...>::SettingsType& a_value,
-		const typename Schema<Fields...>::SettingsType& a_defaults)
+		const Schema<List>& a_schema,
+		const typename Schema<List>::SettingsType& a_value,
+		const typename Schema<List>::SettingsType& a_defaults)
 	{
 		toml::table table;
-		std::apply([&](const auto&... a_fields) {
+		a_schema.Apply([&](const auto&... a_fields) {
 			const auto write = [&](const auto& a_field) {
 				if (a_value.*a_field.member != a_defaults.*a_field.member)
 					a_field.Write(table, a_value);
 			};
 			(write(a_fields), ...);
-		},
-			a_schema.fields);
+		});
 		return table;
 	}
 }
