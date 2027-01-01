@@ -1,0 +1,442 @@
+#include "Scenes.h"
+
+#include "Log.h"
+#include "Menu/SettingWidgets.h"
+#include "Menu/UI.h"
+#include "Render/FrameState.h"
+#include "Settings/LiveSettings.h"
+#include "World/Climate.h"
+#include "World/EditorIDs.h"
+#include "World/FormKey.h"
+#include "World/GameTime.h"
+#include "World/Sky.h"
+#include "World/Weather.h"
+
+#include <RE/B/BGSKeyword.h>
+#include <RE/B/BGSLocation.h>
+#include <RE/I/ImageSpaceManager.h>
+#include <RE/P/PlayerCharacter.h>
+#include <RE/S/Setting.h>
+#include <RE/S/Sky.h>
+#include <RE/T/TESDataHandler.h>
+#include <RE/T/TESFile.h>
+#include <RE/T/TESImageSpace.h>
+#include <RE/T/TESObjectCELL.h>
+#include <RE/T/TESRegion.h>
+#include <RE/T/TESRegionList.h>
+#include <RE/T/TESWeather.h>
+#include <RE/T/TESWorldSpace.h>
+
+namespace cs::features::post_processing
+{
+	namespace
+	{
+		constexpr auto kSceneDirectory = "Data/F4SE/Plugins/FO4CommunityShaders/PostProcessing";
+
+		std::string FormKey(std::string_view category, const RE::TESForm* form)
+		{
+			if (const auto key = engine::FormKey(form); !key.empty())
+				return std::format("{}/{}", category, key);
+			return {};
+		}
+
+		// Take a snapshot only when the category changes. Keep strings, never form pointers.
+		std::vector<std::pair<std::string, std::string>> ListForms(std::string_view category)
+		{
+			std::vector<std::pair<std::string, std::string>> forms;
+			auto* data = RE::TESDataHandler::GetSingleton();
+			if (!data)
+				return forms;
+			const auto collect = [&]<class T>() {
+				for (auto* form : data->GetFormArray<T>()) {
+					auto key = FormKey(category, form);
+					if (key.empty())
+						continue;
+					auto name = engine::GetEditorID(form);
+					if constexpr (std::same_as<T, RE::BGSKeyword>) {
+						name = form->formEditorID.c_str();
+						if (!name.starts_with("LocType"))
+							continue;
+					}
+					auto label = name.empty() ? key : std::format("{} ({})", name, key);
+					forms.emplace_back(std::move(label), std::move(key));
+				}
+			};
+			if (category == "weather")
+				collect.operator()<RE::TESWeather>();
+			else if (category == "world")
+				collect.operator()<RE::TESWorldSpace>();
+			else if (category == "image")
+				collect.operator()<RE::TESImageSpace>();
+			else if (category == "type")
+				collect.operator()<RE::BGSKeyword>();
+			else if (category == "region")
+				collect.operator()<RE::TESRegion>();
+			else if (category == "location")
+				collect.operator()<RE::BGSLocation>();
+			else if (category == "cell")
+				collect.operator()<RE::TESObjectCELL>();
+			std::ranges::sort(forms);
+			return forms;
+		}
+
+		SceneContext CaptureScene(const SceneLayers* layers)
+		{
+			const auto needs = [&](std::string_view category) { return !layers || layers->HasRules(category); };
+			SceneContext c;
+			c.interior = engine::IsInterior();
+			c.hour = engine::GetGameHour().value_or(12.f);
+			if (!c.interior && (!layers || !layers->Empty())) {
+				const auto weather = engine::SnapshotWeather();
+				c.weather = engine::FormKey(weather.current);
+				c.previous = engine::FormKey(weather.previous);
+				c.weight = std::isfinite(weather.transitionPct) ? weather.transitionPct : 0.f;
+			}
+			if (const auto* sky = RE::Sky::GetSingleton(); sky && sky->currentClimate) {
+				const auto timing = engine::climate::GetTiming(*sky->currentClimate);
+				constexpr float unit = engine::climate::kHoursPerTimingUnit;
+				const auto collection = RE::GameSettingCollection::GetSingleton();
+				const auto* setting = collection ? collection->GetSetting("fDaytimeColorExtension") : nullptr;
+				const float extension = setting ? setting->GetFloat() : .5f;
+				const float dawn = std::max(0.f, timing.sunrise.begin * unit - extension);
+				const float day = timing.sunrise.end * unit;
+				const float sunset = timing.sunset.begin * unit;
+				const float night = std::min(23.99f, timing.sunset.end * unit + extension);
+				if (dawn < day && day < sunset && sunset < night)
+					c.starts = { dawn, (dawn + day) * .5f, day, sunset, (sunset + night) * .5f, night };
+			}
+			const auto add = [&](std::string_view type, const RE::TESForm* form) {
+				if (auto key = FormKey(type, form); !key.empty())
+					c.locations.push_back(std::move(key));
+			};
+			// The active base image space identifies the layer. FO4 still blends its live cinematic modifiers.
+			const auto* manager = RE::ImageSpaceManager::GetSingleton();
+			auto* data = RE::TESDataHandler::GetSingleton();
+			if (manager && data && needs("image/")) {
+				const auto* active = manager->overRideBaseData ? manager->overRideBaseData : manager->baseData;
+				for (auto* image : data->GetFormArray<RE::TESImageSpace>())
+					if (image && &image->data == active) {
+						add("image", image);
+						break;
+					}
+			}
+			if (!needs("image/") && !needs("world/") && !needs("cell/") && !needs("location/") &&
+				!needs("type/") && !needs("region/"))
+				return c;
+			if (const auto* player = RE::PlayerCharacter::GetSingleton()) {
+				if (auto* cell = player->GetParentCell()) {
+					if (!c.interior) {
+						c.place.cell = cell->GetFormID();
+						if (const auto* world = player->GetWorldSpace()) {
+							c.place.world = world->GetFormID();
+							add("world", world);
+						}
+					}
+					const auto* location = player->GetCurrentLocation();
+					if (!location)
+						location = cell->GetLocation();
+					if (location && needs("type/")) {
+						// Only the innermost location contributes types. Resolve ties by form key.
+						const auto first = c.locations.size();
+						location->ForEachKeyword([&](const RE::BGSKeyword* key) {
+							if (std::string_view(key->formEditorID.c_str()).starts_with("LocType"))
+								add("type", key);
+							return RE::BSContainer::ForEachResult::kContinue;
+						});
+						auto start = c.locations.begin() + first;
+						std::sort(start, c.locations.end());
+						c.locations.erase(std::unique(start, c.locations.end()), c.locations.end());
+					}
+					if (!c.interior && needs("region/")) {
+						const auto* sky = RE::Sky::GetSingleton();
+						const auto* region = SceneContext::SelectRegion(sky ? sky->currentRegion : nullptr, *cell);
+						if (region)
+							c.place.region = region->GetFormID();
+						add("region", region);
+					}
+					std::vector<const RE::BGSLocation*> parents;
+					for (auto* loc = location; loc && std::ranges::find(parents, loc) == parents.end(); loc = loc->parentLoc)
+						parents.push_back(loc);
+					for (auto it = parents.rbegin(); it != parents.rend(); ++it)
+						add("location", *it);
+					add("cell", cell);
+				}
+			}
+			return c;
+		}
+	}
+
+	void Scenes::DrawEditor(const Settings& base)
+	{
+		const ui::Section section{ "post-scenes", { .title = "Scene overrides", .collapsible = true, .collapsed = true } };
+		if (section) {
+			bool preview = previewBase.load();
+			if (ui::PickToggle({ "scene-preview", { .label = "Preview base grade without scene overrides" } }, preview).changed)
+				previewBase = preview;
+			if (ui::Button({ .label = "Reload scene files" })) {
+				Reload();
+				panel = {};
+			}
+			if (loadError)
+				ui::Text("Could not load scene files. Check the log. Previous settings are still in use.");
+			if (render::GetFrameState().mainOrLoading || settings::liveComparisonActive.load()) {
+				ui::Text("Edit scenes in game with preset comparison off.");
+				return;
+			}
+			try {
+				DrawFields(base);
+			} catch (const std::exception& e) {
+				panel.message = e.what();
+			}
+			if (!panel.message.empty())
+				ui::Text(panel.message);
+		}
+	}
+
+	void Scenes::DrawFields(const Settings& base)
+	{
+		// Keep the selected form stable if the player changes cells with the menu open.
+		if (ui::Button({ .label = "Refresh current location" }) || (panel.targets.empty() && panel.message.empty())) {
+			panel = {};
+			panel.document = SceneEdits::Read(kSceneDirectory);
+			auto scene = CaptureScene(nullptr);
+			panel.targets = std::move(scene.locations);
+			panel.targets.insert(panel.targets.begin(), { "time", "interior" });
+			panel.target = panel.targets.back();
+			if (!scene.weather.empty())
+				panel.targets.push_back("weather/" + scene.weather);
+			// Keep old overrides editable when their cell or plugin is no longer loaded.
+			for (const auto& [name, table] : panel.document)
+				if (name.str() != "time" && name.str() != "interior" && table.is_table())
+					for (const auto& [id, entry] : *table.as_table()) {
+						const auto key = std::format("{}/{}", name.str(), id.str());
+						if (entry.is_table() && !std::ranges::contains(panel.targets, key))
+							panel.targets.push_back(key);
+					}
+		}
+		if (panel.targets.empty())
+			return;
+		static const ui::Option<std::string> categories[]{
+			{ "", "Current and saved scenes" }, { "weather", "weather" }, { "world", "world" },
+			{ "image", "image" }, { "type", "type" }, { "region", "region" }, { "location", "location" }, { "cell", "cell" }
+		};
+		if (ui::PickChoice({ "scene-browse", { .label = "Browse" } }, panel.category, categories)) {
+			panel.search.clear();
+			panel.forms = ListForms(panel.category);
+		}
+		std::vector<ui::Option<std::string>> targets;
+		if (panel.category.empty()) {
+			for (const auto& label : panel.targets)
+				targets.push_back({ label, label });
+		} else {
+			const ui::FieldSpec filter{ "scene-filter", { .label = "Filter forms" } };
+			ui::DrawActionField(filter, [&] { return ui::EditControl(filter, panel.search, settings::Range<std::string>{}); });
+			const auto fold = [](char c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : int(c); };
+			for (const auto& [label, target] : panel.forms)
+				if (panel.search.empty() || !std::ranges::search(label, panel.search, {}, fold, fold).empty())
+					targets.push_back({ target, label });
+		}
+		if (!targets.empty() && ui::PickChoice({ "scene-target", { .label = "Scene" } }, panel.target, targets)) {
+			panel.period.clear();
+			panel.value.reset();
+		}
+		const bool interior = panel.target == "interior";
+		const bool weather = panel.target.starts_with("weather/");
+		if (weather)
+			ui::Text("CS Editor weather values take precedence over these period settings.");
+		if (!interior) {
+			std::vector<ui::Option<std::string>> periods{ { "", "All day" } };
+			for (const auto name : SceneLayers::names)
+				periods.push_back({ std::string(name), std::string(name) });
+			if (ui::PickChoice({ "scene-period", { .label = "Period" } }, panel.period, periods))
+				panel.value.reset();
+		}
+
+		SceneEdits::Address path;
+		const auto split = panel.target.find('/');
+		path.push_back(panel.target.substr(0, split));
+		if (split != std::string::npos)
+			path.push_back(panel.target.substr(split + 1));
+		if (!panel.period.empty())
+			path.push_back(panel.period);
+		const auto* table = SceneEdits::Find(panel.document, path);
+		const auto& schema = SceneEdits::Fields();
+		const bool continuous = SceneEdits::Continuous(path);
+		if (continuous && !SceneEdits::Numeric(schema[panel.field].defaultValue)) {
+			panel.field = std::ranges::find(schema, "exposure_ev", &settings::FieldView::key) - schema.begin();
+			panel.value.reset();
+		}
+		std::vector<ui::Option<std::size_t>> fields;
+		for (std::size_t i = 0; i < schema.size(); ++i) {
+			const auto& field = schema[i];
+			if (continuous && !SceneEdits::Numeric(field.defaultValue))
+				continue;
+			const bool saved = table && table->contains(field.key);
+			fields.push_back({ i, std::format("{}{} ({})", saved ? "* " : "", field.description, field.key) });
+		}
+		if (ui::PickChoice({ "scene-setting", { .label = "Setting" } }, panel.field, fields))
+			panel.value.reset();
+		const auto& field = schema.at(panel.field);
+		const auto* saved = table ? table->get(field.key) : nullptr;
+		if (!panel.value) {
+			panel.message.clear();
+			const auto document = settings::SerializeFull(kSchema, base);
+			const auto* node = saved ? saved : document.get(field.key);
+			if (!node)
+				throw std::runtime_error("Missing base setting.");
+			const auto parsed = field.read(*node);
+			if (!parsed)
+				throw std::runtime_error(parsed.error());
+			panel.value = *parsed;
+			const auto duration = table ? (*table)["entryTransitions"][field.key].value<float>() : std::optional<float>{};
+			panel.custom = duration.has_value();
+			panel.seconds = duration.value_or(5.f);
+		}
+		ui::Text(saved ? "Editing saved override" : "New override starting from the base grade");
+		if (field.minimum && field.maximum)
+			ui::Text(std::format("Range {} to {}", settings::FormatValue(*field.minimum), settings::FormatValue(*field.maximum)));
+		const auto control = [](std::string_view id, std::string_view label, auto& value) {
+			const ui::FieldSpec spec{ id, { .label = label } };
+			using T = std::remove_cvref_t<decltype(value)>;
+			ui::DrawActionField(spec, [&] { return ui::EditControl(spec, value, settings::Range<T>{}); });
+		};
+		std::visit([&]<class T>(T& value) {
+			if constexpr (settings::FloatArray<T>) {
+				for (std::size_t i = 0; i < value.size(); ++i)
+					control(std::format("scene-component-{}", i), std::format("Component {}", i + 1), value[i]);
+			} else if constexpr (std::same_as<T, std::string>) {
+				if (field.key == "currentTonemapper") {
+					std::vector<ui::Option<std::string>> choices;
+					for (const auto& choice : kCurves)
+						choices.push_back({ std::string(choice.text), std::string(choice.text) });
+					ui::PickChoice({ "scene-curve", { .label = "Curve" } }, value, choices);
+				} else {
+					control("scene-value", "Value", value);
+				}
+			} else if constexpr (std::is_arithmetic_v<T>) {
+				control("scene-value", "Value", value);
+			}
+		},
+			*panel.value);
+		if (!interior && !continuous && SceneEdits::Numeric(field.defaultValue)) {
+			static_cast<void>(ui::PickToggle({ "scene-custom", { .label = "Custom entry time" } }, panel.custom).changed);
+			if (panel.custom)
+				control("scene-seconds", "Seconds", panel.seconds);
+		}
+		const bool paused = SceneEdits::Paused(table, field.key);
+		if (paused)
+			ui::Text("Paused here, including matching entries from other files. Saving resumes this value.");
+		const bool save = ui::Button({ .label = "Save scene value" });
+		const bool remove = saved && ui::Button({ .label = "Remove scene value" });
+		const bool pause = ui::Button({ .label = paused ? "Resume this setting" : "Pause this setting here" });
+
+		if (table && ui::Button({ .label = "Copy saved settings from this scene" })) {
+			panel.source = path;
+			panel.targetsToCopy.clear();
+			panel.sourceLabel = panel.target + (panel.period.empty() ? "" : " / " + panel.period);
+			panel.replace = false;
+		}
+		bool paste = false;
+		if (!panel.source.empty()) {
+			ui::Text(std::format("Copy from {}", panel.sourceLabel));
+			if (panel.source != path) {
+				if (panel.targetsToCopy.contains(path)) {
+					if (ui::Button({ .label = "Remove destination" }))
+						panel.targetsToCopy.erase(path);
+				} else if (ui::Button({ .label = "Add destination" }))
+					panel.targetsToCopy.insert(path);
+			}
+			if (!interior && ui::Button({ .label = "Add all six periods for this scene" }))
+				SceneEdits::AddPeriods(panel.targetsToCopy, path, panel.source);
+			if (!panel.targetsToCopy.empty()) {
+				for (const auto& target : panel.targetsToCopy) {
+					std::string label = target.front();
+					for (std::size_t i = 1; i < target.size(); ++i)
+						label += " / " + target[i];
+					ui::Text(label);
+				}
+				if (ui::Button({ .label = "Clear destinations" }))
+					panel.targetsToCopy.clear();
+			}
+			if (!panel.targetsToCopy.empty() || panel.source != path) {
+				static_cast<void>(ui::PickToggle({ "scene-replace", { .label = "Replace conflicting settings" } }, panel.replace).changed);
+				const auto counts = panel.targetsToCopy.empty() ?
+				                        SceneEdits::Transfer(panel.document, panel.source, path, panel.replace) :
+				                        SceneEdits::Preview(panel.document, panel.source, panel.targetsToCopy, panel.replace);
+				ui::Text(std::format("{} to copy, {} conflicts, {} incompatible", counts.copied, counts.conflicts, counts.incompatible));
+				paste = counts.copied && ui::Button({ .label = panel.targetsToCopy.empty() ? "Paste into this scene" : "Paste into listed destinations" });
+			}
+			if (ui::Button({ .label = "Cancel copy" })) {
+				panel.source.clear();
+				panel.targetsToCopy.clear();
+			}
+		}
+		if (save || remove || pause || paste) {
+			if (paste) {
+				if (panel.targetsToCopy.empty())
+					panel.targetsToCopy.insert(path);
+				SceneEdits::CopyBatch(kSceneDirectory, panel.document, panel.source, panel.targetsToCopy, panel.replace);
+				panel.targetsToCopy.clear();
+			} else if (pause)
+				SceneEdits::Pause(kSceneDirectory, panel.document, path, field.key, !paused);
+			else
+				SceneEdits::Save(kSceneDirectory, panel.document, path, field.key, remove ? nullptr : &*panel.value,
+					panel.custom ? std::optional{ panel.seconds } : std::nullopt);
+			panel.replace = false;
+			Reload();
+			panel.document = SceneEdits::Read(kSceneDirectory);
+			panel.value.reset();
+		}
+	}
+
+	const Settings& Scenes::Resolve(const Settings& base, const scene::Overrides& profiles) noexcept
+	{
+		const auto state = render::GetFrameState();
+		if (frame == state.engineFrame)
+			return current ? *current : base;
+		current = nullptr;
+		const auto version = profiles.Revision();
+		const bool load = reload.exchange(false);
+		if (load || version != revision) {
+			try {
+				if (load || !layers) {
+					auto next = SceneLayers::Load(kSceneDirectory);
+					next->SetWeather(profiles);
+					layers.swap(next);
+					loadError = false;
+				} else {
+					layers->SetWeather(profiles);
+				}
+			} catch (const std::exception& e) {
+				loadError = true;
+				cs::log::Get("cs.feature.postprocessing")->warn("Keeping previous scene settings. {}", e.what());
+				// A broken scene file at startup must not disable the editor's independent weather profiles.
+				if (!layers) {
+					try {
+						layers = std::make_unique<SceneLayers>(toml::table{});
+						layers->SetWeather(profiles);
+					} catch (const std::exception& profileError) {
+						cs::log::Get("cs.feature.postprocessing")->warn("Cannot load weather overrides. {}", profileError.what());
+					}
+				}
+			}
+			revision = version;
+		}
+		try {
+			if (layers && (base.skyrim_scenes || !layers->Empty())) {
+				if (!frame || *frame + 1 != state.engineFrame || state.HasReset() || state.mainOrLoading)
+					layers->Reset();
+				if (!state.mainOrLoading) {
+					const auto* timer = RE::BSTimer::GetSingleton();
+					const float dt = timer && !state.paused ? timer->realTimeDelta : 0.f;
+					current = &layers->Resolve(base, CaptureScene(layers.get()), dt, previewBase.load());
+				}
+			}
+		} catch (const std::exception& e) {
+			cs::log::Get("cs.feature.postprocessing")->warn("Cannot resolve scene grade. {}", e.what());
+			layers.reset();
+		}
+		frame = state.engineFrame;
+		return current ? *current : base;
+	}
+}

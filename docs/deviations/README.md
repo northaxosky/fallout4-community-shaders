@@ -54,6 +54,7 @@ Classification rules live in [FEATURES](../FEATURES.md#classification).
 - [Real Rain](RealRain.md)
 - [Unified Water](UnifiedWater.md)
 - [Performance Overlay](PerformanceOverlay.md)
+- [Post Processing](PostProcessing.md)
 - [Terrain Shadows](TerrainShadows.md)
 - [LOD Blending](LODBlending.md)
 - [Terrain Variation](TerrainVariation.md)

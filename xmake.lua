@@ -515,11 +515,22 @@ target("RuntimeShaderTests", function()
     add_packages("vcpkg::tomlplusplus")
     add_files("tests/OpticsTests.cpp", "features/PostProcessing/src/PhysicalGlare.cpp", "src/Render/Annotation.cpp")
     add_packages("vcpkg::nlohmann-json")
+    add_files("tests/ExposureTests.cpp", "tests/GradingTests.cpp", "tests/BloomTests.cpp")
+    add_files("features/PostProcessing/src/GradePreset.cpp", "features/PostProcessing/src/FlareConvolution.cpp",
+              "features/PostProcessing/src/BokehMask.cpp", "src/Utils/Bitmap.cpp")
+    add_packages("vcpkg::directxtex")
+    add_syslinks("ole32", "windowscodecs")
     add_tests("Camera", {
         runargs = { "--camera", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
     })
     add_tests("Optics", {
         runargs = { "--optics", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
+    })
+    add_tests("Exposure", {
+        runargs = { "--exposure", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
+    })
+    add_tests("Grading", {
+        runargs = { "--grading", path.join(os.projectdir(), "build/ShaderStage/Shaders") }
     })
     add_syslinks("d3d11", "dxguid")
     add_packages("vcpkg::directxmath")

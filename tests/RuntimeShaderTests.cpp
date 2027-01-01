@@ -329,6 +329,8 @@ namespace
 
 void CheckCamera(const std::filesystem::path& root);
 void CheckOptics(const std::filesystem::path& root);
+void CheckExposure(const std::filesystem::path& root);
+int TestGrading(const std::filesystem::path& a_root);
 
 int main(int a_argc, char** a_argv)
 {
@@ -343,6 +345,12 @@ int main(int a_argc, char** a_argv)
 				CheckOptics(a_argv[2]);
 				return 0;
 			}
+			if (test == "--exposure") {
+				CheckExposure(a_argv[2]);
+				return 0;
+			}
+			if (test == "--grading")
+				return TestGrading(a_argv[2]);
 			throw std::invalid_argument("Unknown shader test");
 		} catch (const std::exception& e) {
 			std::fprintf(stderr, "%s\n", e.what());
