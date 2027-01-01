@@ -48,6 +48,27 @@ namespace Skylighting
 	// FO4: ambient is a linear addend and gamma is the identity, so scale it.
 	float3 GetAmbientScale(sh2 skylightingSH, float3 positionMS, float3 normalWS, float3 albedo, float vertexAO, float occluderOpacity)
 	{
+		// A normal-biased probe can lie beyond the roof edge. Resolve overhead
+		// coverage at the receiver before applying the ambient floor.
+		if ((FO4SharedData::EnabledSkylighting & 2u) != 0 && !SharedData::InInterior) {
+			float fade = GetFadeOutFactor(positionMS);
+			float sky = CosineLobeVisibility(skylightingSH, float3(0, 0, 1), fade);
+			float gap;
+			uint2 dims;
+			if (SampleZenith(SkylightingZenithDepth, positionMS, gap, dims)) {
+				float cell = CELL_SIZE.z * abs(SharedData::skylightingSettings.ZenithViewProj[2][2]);
+				// Match the probe grid clearance before darkening the receiver.
+				float roof = smoothstep(0.0, max(cell, EPSILON_DIVISION), gap - cell);
+				// A roof blocks the zenith, but a wall can still receive light
+				// from the open side. Bound it by the unobstructed response
+				// so an overhead blocker cannot brighten the surface.
+				float projected = saturate(0.5 + 0.5 * normalWS.z);
+				float side = CosineLobeVisibility(skylightingSH, normalWS, fade);
+				sky = lerp(sky, (1.0 - projected) * min(side, sky), fade * roof);
+			}
+			// The lighting pass already includes baked visibility.
+			return OccluderVisibility(saturate(MixDiffuse(sky) / max(vertexAO, EPSILON_DIVISION)), occluderOpacity);
+		}
 		return MultiBounceAO(albedo, OccluderVisibility(GetSkylightingDiffuse(skylightingSH, positionMS, normalWS, vertexAO), occluderOpacity));
 	}
 

@@ -1711,7 +1711,7 @@ float2 goboUV = float2(omniUV.x,
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 		float2 contactShadow;
 		FO4_TRUE_PBR_THIN_CONTACT(pbr, contactShadow, input.position.xyz, depth, LightVector.xyz)
-		contactShadow = FO4SurfaceContactShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
+		contactShadow = FO4SurfaceContactShadow(g_tMainDepth, input.position.xyz, depth, dot(normalView, LightVector.xyz));
 		shadow *= contactShadow.x;
 		// FO4: the native shared shadow term already applies front-facing visibility.
 		float transmissionContactShadow = dot(normalView, LightVector.xyz) < 0.0 ? contactShadow.y : 1.0;
@@ -2533,7 +2533,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			float2 contactShadow;
 			FO4_TRUE_PBR_THIN_CONTACT(pbr, contactShadow, input.position.xyz, depth, LightVector.xyz)
-			contactShadow = FO4SurfaceContactShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
+			contactShadow = FO4SurfaceContactShadow(g_tMainDepth, input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			shadow *= contactShadow.x;
 			// FO4: the native shared shadow term already applies front-facing visibility.
 			float transmissionContactShadow = dot(normalView, LightVector.xyz) < 0.0 ? contactShadow.y : 1.0;
@@ -3559,7 +3559,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(DIRECTIONAL) && defined(SCREEN_SPACE_SHADOWS)
 			float2 contactShadow;
 			FO4_TRUE_PBR_THIN_CONTACT(pbr, contactShadow, input.position.xyz, depth, LightVector.xyz)
-			contactShadow = FO4SurfaceContactShadow(input.position.xyz, depth, dot(normalView, LightVector.xyz));
+			contactShadow = FO4SurfaceContactShadow(g_tMainDepth, input.position.xyz, depth, dot(normalView, LightVector.xyz));
 			shadow *= contactShadow.x;
 			// FO4: the native shared shadow term already applies front-facing visibility.
 			float transmissionContactShadow = dot(normalView, LightVector.xyz) < 0.0 ? contactShadow.y : 1.0;
@@ -5674,7 +5674,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #		ifdef SCREEN_SPACE_SHADOWS
 			float2 contactShadow;
 			FO4_TRUE_PBR_THIN_CONTACT(pbr, contactShadow, input.position.xyz, depth, lightDir)
-			contactShadow = FO4SurfaceContactShadow(input.position.xyz, depth, NdotL_raw);
+			contactShadow = FO4SurfaceContactShadow(g_tMainDepth, input.position.xyz, depth, NdotL_raw);
 			float transmissionContactShadow = contactShadow.y;
 			finalDiffuse *= contactShadow.x;
 			FO4_SOFT_LOBE_SCALE_UNLOADED(softDiffuse, contactShadow.x);

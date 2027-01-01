@@ -37,7 +37,7 @@ RWTexture2D<float4> MainColor : register(u3);
 	const float4 albedo = Albedo[pixel];
 	AlbedoOut[pixel] = float4(albedo.rgb, 1.0);
 	// FO4: the first composite added SSGI; the second one adds it after the blur.
-	[branch] if (ScreenSpaceGI::Enabled)
+	[branch] if (ScreenSpaceGI::GIActive)
 	{
 		float3 diffuse = Diffuse[pixel];
 		if (ScreenSpaceGI::Tiled)

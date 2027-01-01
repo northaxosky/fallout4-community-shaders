@@ -101,6 +101,12 @@ namespace
 
 			{ "FrameGeneration/CopyDepthForFrameGenerationCS.hlsl" },
 
+			{ "FO4/ScreenSpaceGI/Preset.cs.hlsl", "cs_5_0", {}, { kScreenSpaceGIAxes[0], Toggle("TEMPORAL_DENOISER"), Toggle("GI") } },
+			{ "FO4/ScreenSpaceGI/Preset.cs.hlsl", "cs_5_0", { { "THREE_QUARTER_RES", "" } }, { Toggle("TEMPORAL_DENOISER"), Toggle("GI") } },
+			{ "FO4/ScreenSpaceGI/Working.cs.hlsl", "cs_5_0", {}, { kScreenSpaceGIAxes[0], { { { "SSGI_HISTORY", "" } }, { { "SSGI_BLUR", "" } } }, Toggle("TEMPORAL_DENOISER"), Toggle("GI") } },
+			{ "FO4/ScreenSpaceGI/Working.cs.hlsl", "cs_5_0", { { "THREE_QUARTER_RES", "" } }, { { { { "SSGI_HISTORY", "" } }, { { "SSGI_BLUR", "" } } }, Toggle("TEMPORAL_DENOISER"), Toggle("GI") } },
+			{ "FO4/ScreenSpaceGI/Pyramid.cs.hlsl", "cs_5_0", {}, { { {}, { { "HALF_RES", "" } }, { { "QUARTER_RES", "" } }, { { "THREE_QUARTER_RES", "" } } }, { { { "SSGI_DEPTH", "" }, { "LINEAR_FILTER", "" } }, { { "SSGI_RADIANCE", "" } }, { { "SSGI_NORMALS", "" } } } } },
+			{ "FO4/ScreenSpaceGI/Resolve.cs.hlsl", "cs_5_0", {}, { { { { "HALF_RES", "" } }, { { "QUARTER_RES", "" } }, { { "THREE_QUARTER_RES", "" } } } } },
 			{ "FO4/ScreenSpaceGI/Prepare.cs.hlsl", "cs_5_0", {}, kScreenSpaceGIAxes },
 			{ "FO4/ScreenSpaceGI/PreviewCS.hlsl", "cs_5_0", {}, kScreenSpaceGIPreviewAxes },
 			{ "ScreenSpaceGI/prefilterDepths.cs.hlsl", "cs_5_0", { { "LINEAR_FILTER", "" } }, kScreenSpaceGIAxes },

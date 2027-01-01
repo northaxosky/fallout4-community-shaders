@@ -26,4 +26,19 @@ namespace cs::features::ssgi
 	static_assert(sizeof(Constants) == 224);
 	static_assert(offsetof(Constants, NumSlices) == 132);
 	static_assert(offsetof(Constants, MaxAccumFrames) == 204);
+
+	// FO4 preparation and deferred composition share b10.
+	struct alignas(16) ConsumerCB
+	{
+		std::uint32_t GIActive{}, Tiled{}, Specular{};
+		float Amount = 1;
+		float Indirect = 1;
+		std::uint32_t Preset{}, Combined{}, RejectSelf{};
+		std::uint32_t ComplexAO{}, SourceMip{};
+		float FilterRadius{};
+		std::uint32_t FilterTaps{};
+		std::uint32_t RenderWidth{}, RenderHeight{}, pad[2]{};
+		bool operator==(const ConsumerCB&) const = default;
+	};
+	static_assert(sizeof(ConsumerCB) == 64 && offsetof(ConsumerCB, Indirect) == 16 && offsetof(ConsumerCB, RenderWidth) == 48);
 }

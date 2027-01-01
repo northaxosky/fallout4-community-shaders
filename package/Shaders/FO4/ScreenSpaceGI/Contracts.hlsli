@@ -8,10 +8,19 @@ namespace ScreenSpaceGI
 	// FO4: readiness and native radiance selection belong to the consumer, not b7.
 	cbuffer Consumer : register(b10)
 	{
-		bool Enabled;
+		bool GIActive;
 		bool Tiled;
 		bool Specular;
-		uint pad;
+		float Amount;
+		float Indirect;
+		bool Preset;
+		bool Combined;
+		bool RejectSelf;
+		bool ComplexAO;
+		uint SourceMip;
+		float FilterRadius;
+		uint FilterTaps;
+		uint2 RenderSize;
 	};
 }
 #endif

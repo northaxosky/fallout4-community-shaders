@@ -416,7 +416,20 @@ namespace
 		D3D11_SHADER_TYPE_DESC matrix{};
 		if (FAILED(cb->GetVariableByName("PrevInvViewMat")->GetType()->GetDesc(&matrix)) || matrix.Class != D3D_SVC_MATRIX_COLUMNS)
 			return "SSGICB.PrevInvViewMat: expected column-major storage";
-		return {};
+		using Consumer = cs::features::ssgi::ConsumerCB;
+		const ABIField consumerFields[]{
+			ABI(Consumer, GIActive), ABI(Consumer, Tiled), ABI(Consumer, Specular), ABI(Consumer, Amount),
+			ABI(Consumer, Indirect), ABI(Consumer, Preset), ABI(Consumer, Combined), ABI(Consumer, RejectSelf),
+			ABI(Consumer, ComplexAO), ABI(Consumer, SourceMip), ABI(Consumer, FilterRadius), ABI(Consumer, FilterTaps),
+			{ "RenderSize", offsetof(Consumer, RenderWidth), sizeof(Consumer::RenderWidth) + sizeof(Consumer::RenderHeight) }
+		};
+		auto prepare = cs::shader_test::CompileToBlob(a_root / "FO4/ScreenSpaceGI/Prepare.cs.hlsl",
+			{ { "GI", "1" } }, "cs_5_0", &error, a_root);
+		if (!prepare)
+			return error;
+		if (FAILED(D3DReflect(prepare->GetBufferPointer(), prepare->GetBufferSize(), IID_PPV_ARGS(reflection.ReleaseAndGetAddressOf()))))
+			return "SSGI consumer reflection failed";
+		return CheckConstantBuffer(reflection.Get(), { "Consumer", 10, sizeof(Consumer), consumerFields });
 	}
 	std::string VerifySubsurfaceScatteringABI(const std::filesystem::path& a_root)
 	{
