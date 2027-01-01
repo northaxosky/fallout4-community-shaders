@@ -231,6 +231,9 @@ namespace cs::telemetry
 		{
 			if (a_feature.SupportsEnableToggle())
 				a_sink.Field("enabled", a_feature.IsSwitchedOn());
+			if (a_feature.LightingInput())
+				a_sink.Field("effective_switch", a_feature.IsLoaded() && a_feature.IsHealthy() && a_feature.IsEnabled())
+					.Field("preset_only", a_feature.IsPresetOnly());
 			if (a_feature.FollowsShaderOwnership())
 				a_sink.Field("suspended", a_feature.IsSuspended());
 			if (a_feature.ProducesTelemetry())
