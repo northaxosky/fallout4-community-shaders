@@ -421,10 +421,16 @@ float4 Wrapped() { return SharedValue(); }
 			_condition.wait(lock, [&] { return _released; });
 		}
 
-		void WaitEntered()
+		[[nodiscard]] bool WaitEntered()
 		{
 			std::unique_lock lock(_mutex);
-			_condition.wait(lock, [&] { return _entered; });
+			if (_condition.wait_for(lock, std::chrono::seconds(10), [&] { return _entered; }))
+				return true;
+
+			// A late worker must be able to exit while the fixture joins it.
+			_released = true;
+			FAIL("compiler worker did not reach the gate within 10 seconds");
+			return false;
 		}
 
 		void Release()
@@ -529,7 +535,8 @@ float4 Wrapped() { return SharedValue(); }
 				});
 			}
 		}
-		fixture.gate.WaitEntered();
+		if (!fixture.gate.WaitEntered())
+			return;
 		CHECK_MSG(
 			std::ranges::all_of(handles, [&](const auto& handle) { return handle == handles.front(); }) && fixture.attempts.load() == 1,
 			"concurrent requests must coalesce to one handle and one compile");
@@ -556,7 +563,8 @@ float4 Wrapped() { return SharedValue(); }
 		const auto first = fixture.cache->Request(fixture.Request("B"));
 		const auto second = fixture.cache->Request(fixture.Request("C"));
 		const auto third = fixture.cache->Request(fixture.Request("D"));
-		fixture.gate.WaitEntered();
+		if (!fixture.gate.WaitEntered())
+			return;
 		fixture.cache->Demand(third);
 		// A running or already promoted handle must not be requeued.
 		fixture.cache->Demand(inflight);
@@ -583,7 +591,8 @@ float4 Wrapped() { return SharedValue(); }
 		fixture.cache->SetConcurrency(1);
 		const auto first = fixture.cache->Request(fixture.Request("A"));
 		const auto second = fixture.cache->Request(fixture.Request("B"));
-		fixture.gate.WaitEntered();
+		if (!fixture.gate.WaitEntered())
+			return;
 		std::this_thread::sleep_for(std::chrono::milliseconds(100));
 		CHECK_MSG(fixture.attempts.load() == 1, "an idle worker must not exceed the concurrency limit");
 
@@ -610,7 +619,8 @@ float4 Wrapped() { return SharedValue(); }
 
 		const auto inflight = fixture.cache->Request(fixture.Request("A"));
 		const auto queued = fixture.cache->Request(fixture.Request("B"));
-		fixture.gate.WaitEntered();
+		if (!fixture.gate.WaitEntered())
+			return;
 
 		std::thread stopping([&] { fixture.cache->Stop(); });
 		// Stop fails queued work before it joins, so the worker is provably still blocked here.
