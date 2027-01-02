@@ -151,8 +151,7 @@ namespace cs::render
 	inline constexpr SlotBlock kWaterCausticsSlot{ SlotKind::kTexture, kSlotPixel, true, 65, { "WaterCaustics" } };
 	inline constexpr SlotBlock kWaterCausticsSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 14, { "SampColorSampler" } };
 
-	// Pixel and compute, host-owned.
-	// Aux: R parallax shadow, G skin or contact, B AO, A clump, lean or PBR.
+	// GBufferViews.hlsli defines the shared Aux channel layout.
 	inline constexpr SlotBlock kPrepassAuxSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 66, { "Aux" } };
 	// The record target: a PBR pixel's F0 or skin masks, and the record id.
 	inline constexpr SlotBlock kPrepassRecordSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 67, { "F0" } };

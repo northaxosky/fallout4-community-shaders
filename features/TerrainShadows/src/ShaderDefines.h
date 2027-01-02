@@ -11,4 +11,11 @@ namespace cs::features::terrain_shader
 	};
 
 	inline const engine::RegisterShaderContribution kRegisterShaderContribution{ "TerrainShadows", kShaderDefines };
+
+	// Forward receivers still work without ownership of the deferred prepass.
+	inline const engine::ShaderDefineDeclaration kLodDepthDefines{
+		"TERRAIN_SHADOWS_LOD_DEPTH", { engine::ShaderInjectionTarget::kDeferredPrepass }
+	};
+	inline constexpr std::string_view kLodDepthContribution = "TerrainShadowsLodDepth";
+	inline const engine::RegisterShaderContribution kRegisterLodDepth{ kLodDepthContribution, kLodDepthDefines };
 }

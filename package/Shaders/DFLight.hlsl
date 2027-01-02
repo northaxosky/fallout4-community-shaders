@@ -1725,7 +1725,7 @@ float2 goboUV = float2(omniUV.x,
 		FO4_LIT_HAIR_SHADOW(hairShadow, shadow);
 		FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
-		FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
+		FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetDeferredMult(posView, input.position.xy, matStored.w));
 #	endif
 #	if defined(DIRECTIONAL) && defined(WATER_EFFECTS)
 		float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(posView, input.position.xy);
@@ -2546,7 +2546,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_LIT_HAIR_SHADOW(hairShadow, shadow);
 			FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
-			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
+			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetDeferredMult(posView, input.position.xy, matStored.w));
 #	endif
 #	if defined(DIRECTIONAL) && defined(WATER_EFFECTS)
 			float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(posView, input.position.xy);
@@ -3571,7 +3571,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_LIT_HAIR_SHADOW(hairShadow, shadow);
 			FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
-			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
+			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetDeferredMult(posView, input.position.xy, matStored.w));
 #	endif
 #	if defined(DIRECTIONAL) && defined(WATER_EFFECTS)
 			float3 causticsMult = WaterEffects::GetCausticsMultFromViewPosition(posView, input.position.xy);
@@ -5701,7 +5701,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
-			float worldShadowMult = WorldShadow::GetMultFromViewPosition(posView);
+			float worldShadowMult = WorldShadow::GetDeferredMult(posView, input.position.xy, matStored.w);
 			finalDiffuse *= worldShadowMult;
 			FO4_SOFT_LOBE_SCALE(softDiffuse, worldShadowMult);
 			brdfSpecular *= worldShadowMult;

@@ -128,6 +128,7 @@ namespace cs::features
 		};
 
 		TerrainShadows() = default;
+		engine::OwnedShaderDefineProvider _lodDepthDefines{ terrain_shader::kLodDepthDefines, *this };
 
 		void DiscoverHeightMaps();
 		void ScanHeightMapDirectory(

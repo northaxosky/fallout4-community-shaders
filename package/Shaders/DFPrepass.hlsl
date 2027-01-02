@@ -183,8 +183,7 @@
 #		define FO4_PREPASS_VERTEX_AO 1
 #	endif
 
-// FO4: R parallax shadow, G skin or contact, B AO, A clump, lean or PBR.
-#	if defined(EXTENDED_MATERIALS) || defined(SUBSURFACE_SCATTERING) || defined(FO4_TRUE_PBR) || defined(CS_SKIN) || defined(GRASS_LIGHTING) || defined(TERRAIN_BLENDING)
+#	if defined(EXTENDED_MATERIALS) || defined(SUBSURFACE_SCATTERING) || defined(FO4_TRUE_PBR) || defined(CS_SKIN) || defined(GRASS_LIGHTING) || defined(TERRAIN_BLENDING) || defined(TERRAIN_SHADOWS_LOD_DEPTH)
 #		define FO4_PREPASS_AUX
 #	endif
 
@@ -196,6 +195,10 @@
 // FO4: loaded landscape replays over the objects that stand in it.
 #	if defined(TERRAIN_BLENDING) && LANDSCAPE && !BLEND && !INSTANCED
 #		define FO4_TERRAIN_BLENDING
+#	endif
+
+#	if defined(TERRAIN_SHADOWS_LOD_DEPTH) && LOD_LANDSCAPE && !BONE_TINTING && !BLEND
+#		define FO4_TERRAIN_LOD_DEPTH
 #	endif
 
 #	if defined(OG)
@@ -238,6 +241,9 @@
 #	endif
 
 #	include "FO4/FO4ShaderData.hlsli"
+#	if defined(FO4_TERRAIN_LOD_DEPTH)
+#		include "FO4/TerrainShadows/LodDepth.hlsli"
+#	endif
 #	include "FO4/ShaderFixes.hlsli"
 #	if LANDSCAPE
 #		include "FO4/LandscapeSeams.hlsli"
@@ -2414,6 +2420,10 @@ struct PS_OUTPUT
 		const float auxCoverage = 0.0;
 #		endif
 		output.aux = float4(auxParallaxShadow, auxSurface, 1, auxCoverage);
+#		if defined(FO4_TERRAIN_LOD_DEPTH)
+		// FO4: clip W preserves the mesh depth before D24 rounds it.
+		output.aux.gb = TerrainLodDepth::Encode(currClipW);
+#		endif
 #		if defined(TERRAIN_BLENDING) && !LANDSCAPE && !BLEND
 		if (groundContact)
 			output.aux.w = GroundContact::EncodeLean(contactNormal.xy);

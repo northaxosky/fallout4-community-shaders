@@ -7,6 +7,10 @@
 
 #	include "FO4/FO4ShaderData.hlsli"
 #	include "FO4/ShadowSamplingConsumer.hlsli"
+#	ifdef TERRAIN_SHADOWS
+#		include "FO4/GBufferViews.hlsli"
+#		include "FO4/TerrainShadows/LodDepth.hlsli"
+#	endif
 
 namespace WorldShadow
 {
@@ -34,6 +38,14 @@ namespace WorldShadow
 	float GetMultFromViewPosition(float3 viewPosition)
 	{
 		return GetMultFromWorldPosition(FrameBuffer::ViewToWorld(viewPosition));
+	}
+
+	float GetDeferredMult(float3 viewPosition, float2 pixelPosition, float materialClass)
+	{
+#	ifdef TERRAIN_SHADOWS
+		viewPosition = TerrainLodDepth::Receiver(viewPosition, pixelPosition, materialClass);
+#	endif
+		return GetMultFromViewPosition(viewPosition);
 	}
 }
 #endif

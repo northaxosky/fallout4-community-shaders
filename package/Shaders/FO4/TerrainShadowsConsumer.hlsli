@@ -36,12 +36,23 @@ namespace TerrainShadows
 		return true;
 	}
 
+	bool TryGetDeferredDebugColor(float3 viewPosition, float2 pixelPosition, out float4 color)
+	{
+		// Only PBR lobes can put other material data in the LOD depth range.
+#	ifdef FO4_TRUE_PBR
+		float materialClass = FO4SharedData::EnabledTruePBR != 0 ? FO4GBufferViews::Material.Load(int3(pixelPosition, 0)).w : 1.0;
+#	else
+		float materialClass = 1.0;
+#	endif
+		return TryGetDebugColorFromViewPosition(TerrainLodDepth::Receiver(viewPosition, pixelPosition, materialClass), color);
+	}
+
 	bool TryGetDebugColorFromScreenPosition(float2 pixelPosition, out float4 color)
 	{
-		return TryGetDebugColorFromViewPosition(FO4Forward::SceneViewPosition(pixelPosition), color);
+		return TryGetDeferredDebugColor(FO4Forward::SceneViewPosition(pixelPosition), pixelPosition, color);
 	}
 #else
-	bool TryGetDebugColorFromViewPosition(float3 viewPosition, out float4 color)
+	bool TryGetDeferredDebugColor(float3 viewPosition, float2 pixelPosition, out float4 color)
 	{
 		color = 0.0;
 		return false;

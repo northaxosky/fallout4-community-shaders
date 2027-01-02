@@ -28,6 +28,7 @@
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
 #include "Render/ShaderInjection.h"
@@ -485,8 +486,13 @@ namespace cs::features
 
 	void TerrainShadows::Load()
 	{
-		if (!cs::engine::RegisterFeatureShaderBindings(*this)) {
+		if (!cs::engine::RegisterFeatureShaderBindings(*this) ||
+			!engine::RegisterFeatureShaderBindings(terrain_shader::kLodDepthContribution, _lodDepthDefines)) {
 			FailLoad("Terrain shadow shader contribution registration failed.");
+			return;
+		}
+		if (!engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kTerrainLodDepth, [this] { return IsShadowFieldReady(); })) {
+			FailLoad("Terrain shadow LOD depth registration failed.");
 			return;
 		}
 
@@ -698,7 +704,8 @@ namespace cs::features
 			a_error = "terrain shadow bootstrap is incomplete (" + ts::MissingBootstrapPrerequisites(readiness) + ")";
 			return false;
 		}
-		return RequireSharedData(a_error, "b5 and b6 carry no terrain shadow data");
+		return engine::ValidateShaderInjectionRoutes(terrain_shader::kLodDepthContribution, a_error) &&
+		       RequireSharedData(a_error, "b5 and b6 carry no terrain shadow data");
 	}
 
 	std::string TerrainShadows::ResolveWorldspaceEditorId()

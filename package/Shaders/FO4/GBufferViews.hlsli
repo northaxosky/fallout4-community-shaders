@@ -15,7 +15,7 @@ namespace FO4GBufferViews
 	// Prepass MRT2: x reflection mask, y envmap slot, w rain scale or water film.
 	Texture2D<float4> Environment : register(t43);
 
-	// Aux: R parallax shadow, G skin or contact, B AO, A clump, lean or PBR.
+	// R parallax, G skin/contact, B AO, GB land depth, A clump/lean/PBR.
 	Texture2D<float4> Aux : register(t66);
 	Texture2D<float4> F0 : register(t67);
 

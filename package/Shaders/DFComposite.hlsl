@@ -382,7 +382,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 #	ifdef TERRAIN_SHADOWS
 	float4 terrainDebugColor;
-	if (TerrainShadows::TryGetDebugColorFromViewPosition(positionView, terrainDebugColor)) {
+	if (TerrainShadows::TryGetDeferredDebugColor(positionView, input.position.xy, terrainDebugColor)) {
 		output.color = terrainDebugColor;
 		return output;
 	}
@@ -733,7 +733,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 #	ifdef TERRAIN_SHADOWS
 	float4 terrainDebugColor;
-	if (TerrainShadows::TryGetDebugColorFromViewPosition(positionView, terrainDebugColor)) {
+	if (TerrainShadows::TryGetDeferredDebugColor(positionView, input.position.xy, terrainDebugColor)) {
 		output.color = terrainDebugColor;
 		return output;
 	}
@@ -1168,7 +1168,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 		reconstructViewPosition(coordinate, linearizedDepth, row0, row1, row2, row3);
 #		ifdef TERRAIN_SHADOWS
 	float4 terrainDebugColor;
-	if (TerrainShadows::TryGetDebugColorFromViewPosition(terrainViewPosition, terrainDebugColor)) {
+	if (TerrainShadows::TryGetDeferredDebugColor(terrainViewPosition, position.xy, terrainDebugColor)) {
 		return terrainDebugColor;
 	}
 #		endif
@@ -1418,7 +1418,7 @@ float4 main(float4 svpos : SV_POSITION) : SV_Target
 
 #	ifdef TERRAIN_SHADOWS
 	float4 terrainDebugColor;
-	if (TerrainShadows::TryGetDebugColorFromViewPosition(pos.xyz, terrainDebugColor)) {
+	if (TerrainShadows::TryGetDeferredDebugColor(pos.xyz, svpos.xy, terrainDebugColor)) {
 		return terrainDebugColor;
 	}
 #	endif
@@ -1896,7 +1896,7 @@ PS_OUTPUT main(PS_INPUT input)
 		terrainPositionViewH.xyz / terrainPositionViewH.w;
 #		ifdef TERRAIN_SHADOWS
 	float4 terrainDebugColor;
-	if (TerrainShadows::TryGetDebugColorFromViewPosition(terrainViewPosition, terrainDebugColor)) {
+	if (TerrainShadows::TryGetDeferredDebugColor(terrainViewPosition, input.position.xy, terrainDebugColor)) {
 		output.color = terrainDebugColor;
 		return output;
 	}
@@ -2392,7 +2392,7 @@ float4 main(PSInput input) : SV_Target0
 		terrainPositionViewH.xyz / terrainPositionViewH.w;
 #		ifdef TERRAIN_SHADOWS
 	float4 terrainDebugColor;
-	if (TerrainShadows::TryGetDebugColorFromViewPosition(terrainViewPosition, terrainDebugColor)) {
+	if (TerrainShadows::TryGetDeferredDebugColor(terrainViewPosition, input.position.xy, terrainDebugColor)) {
 		return terrainDebugColor;
 	}
 #		endif
@@ -3078,7 +3078,7 @@ float4 main(float4 position : SV_POSITION) : SV_Target0
 	terrainReconstructed.xyz /= terrainReconstructed.w;
 #		ifdef TERRAIN_SHADOWS
 	float4 terrainDebugColor;
-	if (TerrainShadows::TryGetDebugColorFromViewPosition(terrainReconstructed.xyz, terrainDebugColor)) {
+	if (TerrainShadows::TryGetDeferredDebugColor(terrainReconstructed.xyz, position.xy, terrainDebugColor)) {
 		return terrainDebugColor;
 	}
 #		endif
