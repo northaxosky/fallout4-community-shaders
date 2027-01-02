@@ -1,6 +1,8 @@
 set_xmakever("3.0.0")
 
 set_config("commonlib_xbyak", true)
+set_policy("build.ccache", true)
+set_policy("build.ccache.global_storage", true)
 
 -- CommonLibF4 owns the plugin, install, and package rules.
 includes("extern/CommonLibF4")
