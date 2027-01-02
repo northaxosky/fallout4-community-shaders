@@ -4,10 +4,12 @@
 #include "LogThrottle.h"
 #include "Render/Engine.h"
 #include "Render/ForwardDraw.h"
+#include "Render/FrameState.h"
 #include "Render/RendererContext.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderInjectionInternal.h"
 #include "Render/SharedData.h"
+#include "Render/TemporalPipeline.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
 
@@ -466,9 +468,11 @@ namespace cs::engine
 			const ScopedShaderDefine* scoped = nullptr;
 			std::uint8_t matches = 0;
 			bool resolved = false;
+			bool cinematicPixel = false;
 			const PublishedTarget* published = nullptr;
 			// Set only when the engine will run the replacement pixel shader.
 			std::shared_ptr<NativeVariant> pixelVariant;
+			std::unique_ptr<TonemapBindings> tonemap;
 			std::array<PendingCompile, 2> pending;
 
 			bool PendingDone() const noexcept
@@ -493,6 +497,7 @@ namespace cs::engine
 			a_entry.matches = 0;
 			a_entry.published = nullptr;
 			a_entry.pixelVariant.reset();
+			a_entry.tonemap = {};
 			a_entry.pending = {};
 			const auto& family = *a_entry.family;
 			const auto& native = a_entry.native;
@@ -525,15 +530,18 @@ namespace cs::engine
 				}
 				if (native.pixel && native.pixel->id == a_entry.pixelId) {
 					++a_entry.matches;
+					const auto key = MakeVariantKey(a_entry, { family, ShaderStage::kPixel, a_entry.pixelId,
+																 NativePixelForcesEarlyDepthStencil(native.pixel) });
 					if (auto* replacement =
 							AcquireNativeReplacementWrapper<RE::BSGraphics::PixelShader, ID3D11PixelShader>(
 								*a_plan, *target,
-								MakeVariantKey(a_entry, { family, ShaderStage::kPixel, a_entry.pixelId,
-															NativePixelForcesEarlyDepthStencil(native.pixel) }),
+								key,
 								native.pixel, &pixel)) {
 						a_entry.replaced.pixel = replacement;
 					}
 					notePending(pixel);
+					if (family.target == ShaderInjectionTarget::kImageSpace && !requiresGraphicsPair)
+						a_entry.tonemap = ResolveCinematicTonemap(*target, key, native.pixel);
 				}
 				// Host-added interpolators cannot pair a replacement with a native stage.
 				if (requiresGraphicsPair && (a_entry.replaced.vertex == native.vertex || a_entry.replaced.pixel == native.pixel))
@@ -620,9 +628,22 @@ namespace cs::engine
 		}
 		if (miss)
 			Tally(t_drawMetrics.bindResolveMisses);
-		t_bound = &entry;
 		auto& runtime = service.runtime[ToIndex(entry.target)];
 		Tally(runtime.matches, entry.matches);
+		entry.cinematicPixel = false;
+		if (entry.tonemap && !render::GetFrameState().mainOrLoading &&
+			(!render::TemporalPipeline::Get().IsHdrContainerActive() || render::IsSharedDataReady())) {
+			for (const auto& mode : *entry.tonemap) {
+				if (!mode.pixel || !mode.owner->IsInjectionOperational() || !mode.owner->IsEnabled() || !mode.owner->IsHealthy() ||
+					(mode.ready && !mode.ready()))
+					continue;
+				t_bound = &entry;
+				Tally(runtime.substitutions, 1 + (entry.replaced.vertex != native.vertex));
+				entry.cinematicPixel = true;
+				return { entry.replaced.vertex, mode.pixel };
+			}
+		}
+		t_bound = &entry;
 		Tally(runtime.substitutions, (entry.replaced.vertex != native.vertex) + (entry.replaced.pixel != native.pixel));
 		if (native.pixel && entry.replaced.pixel == native.pixel)
 			runtime.frameNativeDraws.fetch_add(1, std::memory_order_relaxed);
@@ -713,6 +734,17 @@ namespace cs::engine
 	void DispatchInjectionsForBoundPixelShader(
 		ID3D11DeviceContext* a_context) noexcept
 	{
+		if (t_bound && t_bound->tonemap) {
+			const auto* state = GetEngineShadowState();
+			if (a_context && state) {
+				for (const auto& mode : *t_bound->tonemap) {
+					if (mode.bind && state->currentPixelShader == mode.pixel) {
+						mode.bind(a_context);
+						return;
+					}
+				}
+			}
+		}
 		if (const auto* bound = FindBoundPixelVariant()) {
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
@@ -776,7 +808,7 @@ namespace cs::engine
 				if (!entry.resolved || !ShaderEnabled(entry.target))
 					continue;
 				add(entry.native.vertex != entry.replaced.vertex, MakeVariantKey(entry, { *entry.family, ShaderStage::kVertex, entry.vertexId }));
-				add(entry.native.pixel != entry.replaced.pixel, MakeVariantKey(entry, { *entry.family, ShaderStage::kPixel, entry.pixelId, NativePixelForcesEarlyDepthStencil(entry.native.pixel) }));
+				add(entry.cinematicPixel || entry.native.pixel != entry.replaced.pixel, MakeVariantKey(entry, { *entry.family, ShaderStage::kPixel, entry.pixelId, NativePixelForcesEarlyDepthStencil(entry.native.pixel) }));
 			}
 			return active;
 		}

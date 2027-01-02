@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Log.h"
+#include "Render/CinematicPass.h"
 #include "Render/ShaderFamilyDescriptor.h"
 #include "Render/ShaderInjection.h"
 #include "Render/ShaderVariantCompilation.h"
@@ -308,6 +309,18 @@ namespace cs::engine::injection
 		// Set while the result may still change.
 		PendingCompile pending;
 	};
+	struct TonemapBinding
+	{
+		ShaderInjectionFeature* owner = nullptr;
+		RE::BSGraphics::PixelShader* pixel = nullptr;
+		TonemapBind bind = nullptr;
+		TonemapReady ready = nullptr;
+	};
+
+	// First healthy, enabled mode wins. Cache both wrappers so a live toggle needs no recompile.
+	using TonemapBindings = std::array<TonemapBinding, static_cast<std::size_t>(TonemapMode::kCount)>;
+	std::unique_ptr<TonemapBindings> ResolveCinematicTonemap(const PublishedTarget& a_target, const NativeVariantKey& a_key,
+		RE::BSGraphics::PixelShader* a_native);
 
 	// The replacement whose injections are binding on this thread.
 	inline thread_local const NativeVariant* t_activeVariant = nullptr;
@@ -332,4 +345,23 @@ namespace cs::engine::injection
 
 	// The last frame's draw metrics; empty unless telemetry is on.
 	ShaderInjectionDrawMetrics CompletedDrawMetrics() noexcept;
+}
+
+namespace cs::engine
+{
+	struct CinematicTonemap
+	{
+		struct Program
+		{
+			winrt::com_ptr<ID3D11PixelShader> shader;
+			std::shared_ptr<injection::NativeVariant> variant;
+			TonemapBind bind = nullptr;
+			TonemapReady ready = nullptr;
+		};
+
+		ShaderInjectionFeature* owner;
+		TonemapMode mode;
+		std::array<Program, static_cast<std::size_t>(CinematicPass::kCount)> programs;
+		Program& Get(CinematicPass a_pass) noexcept { return programs[static_cast<std::size_t>(a_pass)]; }
+	};
 }

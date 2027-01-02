@@ -6,8 +6,7 @@
 
 namespace cs::feature_config
 {
-	inline constexpr std::array<std::string_view, 37> kAllFeatureKeys{
-		"ScreenSpaceGI",
+	inline constexpr auto kAllFeatureKeys = std::to_array<std::string_view>({ "ScreenSpaceGI",
 		"SubsurfaceScattering",
 		"HairSpecular",
 		"Skin",
@@ -43,8 +42,7 @@ namespace cs::feature_config
 		"RenderDoc",
 		"Screenshot",
 		"RemoteControl",
-		"CSEditor"
-	};
+		"CSEditor" });
 
 	// Activation follows this order, and IBL fails to load before Dynamic Cubemaps.
 	static_assert(std::ranges::find(kAllFeatureKeys, "DynamicCubemaps") < std::ranges::find(kAllFeatureKeys, "ImageBasedLighting"));

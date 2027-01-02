@@ -6,6 +6,7 @@
 typedef VS_OUTPUT PS_INPUT;
 
 #	ifdef BLEND
+#		include "FO4/CinematicExposure.hlsli"
 // Rows the stock layout keeps but the code never reads.
 cbuffer ISHDRConstants : register(b2)
 {
@@ -56,6 +57,18 @@ float3 GetTonemapFactorHejlBurgessDawson(float3 value, bool isHDR = false)
 	return value;
 }
 #			include "Common/DisplayMapping.hlsli"
+
+#			if defined(FO4_POST_PROCESSING) || defined(FO4_EFFECTS11)
+// FO4 composites the UI before HDR presentation. Expand only the linear world
+// here so the game can still fade it, and leave menus and Pip-Boy pixels alone.
+float3 ExpandCinematic(float3 color)
+{
+	if (!FO4HDR::IsActive())
+		return color;
+	float4 display = SharedData::HDRData;
+	return DisplayMapping::PumboAutoHDR(max(color, 0.0), display.z, max(display.y, 1.0), 2.75, 1.0);
+}
+#			endif
 #		endif
 
 float3 FilmicCurve(float3 x, float toeNumerator)
@@ -153,20 +166,19 @@ float3 DisplayMap(float3 color)
 
 float4 main(PS_INPUT input) : SV_Target0
 {
-	float3 scene = SceneTexture.Sample(SceneSampler, input.TexCoord).xyz;
+	float3 original = SceneTexture.Sample(SceneSampler, input.TexCoord).xyz;
 	float materialClass = PipboyMask.Sample(PipboyMaskSampler, input.TexCoord).w;
+	float3 scene = original;
+	float2 sceneUV = input.TexCoord;
 	if (abs(materialClass * 255.0 - PipboyClass) < 0.25) {
-		return float4(scene, 1.0);
+		return float4(original, 1.0);
 	}
 
-	float3 bloom = BloomTexture.Sample(
-								   BloomSampler, input.TexCoord * BloomUvScale)
-	                   .xyz;
+	float3 bloom;
+	bloom = BloomTexture.Sample(BloomSampler, sceneUV * BloomUvScale).xyz;
 	float adaptedLuminance = Avg.Sample(AvgSampler, input.TexCoord).x;
 
-	float exposure = Param.z / (adaptedLuminance + 0.001);
-	exposure = exposure < Param.y ? Param.y : exposure;
-	exposure = Param.x < exposure ? Param.x : exposure;
+	float exposure = CinematicExposure(adaptedLuminance, Param.xyz);
 
 	float3 exposed = (scene + bloom) * exposure;
 	float3 curve = FilmicCurve(ExposureBias * exposed, Param.w);

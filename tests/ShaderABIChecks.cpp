@@ -6,6 +6,7 @@
 #include "../features/VanillaPBR/src/ShaderDefines.h"
 #include "../features/VolumetricShadows/src/ShaderDefines.h"
 #include "../features/Wind/src/GrassWindConstants.h"
+#include "Render/CinematicPass.h"
 #include "Render/DirectionalShadowLightData.h"
 #include "Render/ForwardDraw.h"
 #include "Render/PrepassLane.h"
@@ -29,6 +30,16 @@
 
 namespace
 {
+	using cs::engine::CinematicPass;
+	using cs::engine::GetCinematicPass;
+	static_assert(GetCinematicPass("ISHDR", "BSImagespaceShaderHDRTonemapBlendCinematic", false, false) == CinematicPass::kNormal);
+	static_assert(GetCinematicPass("ISHDR", "BSImagespaceShaderHDRTonemapBlendCinematicFade", false, false) == CinematicPass::kFade);
+	static_assert(GetCinematicPass("ISGamma", "BSImagespaceShaderGammaCorrectLUT", false, false) == CinematicPass::kGamma);
+	static_assert(GetCinematicPass("ISDepthOfField", "BSImagespaceShaderDepthOfFieldFogged", false, true) == CinematicPass::kDepthFog);
+	static_assert(GetCinematicPass("ISDepthOfField", "BSImagespaceShaderDepthOfFieldFogged", false, false) == CinematicPass::kCount);
+	static_assert(GetCinematicPass("ISBokehBlur", "BSImagespaceShaderBokehDepthOfFieldPass4", false, false) == CinematicPass::kCount);
+	static_assert(GetCinematicPass("ISBokehBlur", "BSImagespaceShaderBokehDepthOfFieldPass4", true, true) == CinematicPass::kBokehFog);
+
 	// A test-only shader; it compiles against the staged tree but is never staged.
 	const std::filesystem::path& ProbeShader()
 	{
@@ -314,6 +325,7 @@ namespace
 			ABI(FO4SharedDataCB, EnabledGrassCollision), ABI(FO4SharedDataCB, VanillaPBRMetalTint), ABI(FO4SharedDataCB, EnabledTruePBR),
 			ABI(FO4SharedDataCB, EnabledGrassWind), ABI(FO4SharedDataCB, GrassSwayScale),
 			ABI(FO4SharedDataCB, GrassStormTime), ABI(FO4SharedDataCB, GrassStormTimePrevious),
+			ABI(FO4SharedDataCB, PostGrade), ABI(FO4SharedDataCB, PostOutput), ABI(FO4SharedDataCB, PostVignette),
 			ABI(FO4SharedDataCB, EnabledDynamicCubemaps), ABI(FO4SharedDataCB, EnabledWaterEffects),
 			ABI(FO4SharedDataCB, EnabledTerrainVariation), ABI(FO4SharedDataCB, EnabledSkylighting),
 			ABI(FO4SharedDataCB, EnabledScreenSpaceGI), ABI(FO4SharedDataCB, EnabledUnifiedWater),
@@ -321,7 +333,17 @@ namespace
 			ABI(FO4SharedDataCB, DirectionalAmbient), ABI(FO4SharedDataCB, EnabledLODBlending),
 			ABI(FO4SharedDataCB, EnabledLightLimitFix), ABI(FO4SharedDataCB, pad0),
 			ABI(FO4SharedDataCB, WaterNormalMipBias), ABI(FO4SharedDataCB, SunGlareColor),
-			ABI(FO4SharedDataCB, SunGlareDirection)
+			ABI(FO4SharedDataCB, SunGlareDirection),
+			ABI(FO4SharedDataCB, PresetAmbient), ABI(FO4SharedDataCB, PresetCloudOpacity), ABI(FO4SharedDataCB, PresetSky), ABI(FO4SharedDataCB, PresetPadding),
+			ABI(FO4SharedDataCB, PresetLight), ABI(FO4SharedDataCB, PresetFog), ABI(FO4SharedDataCB, PresetFogColor), ABI(FO4SharedDataCB, PresetFogSun),
+			ABI(FO4SharedDataCB, PresetSkyTop), ABI(FO4SharedDataCB, PresetSkyBottom), ABI(FO4SharedDataCB, PresetWater),
+			ABI(FO4SharedDataCB, PresetDrops), ABI(FO4SharedDataCB, PresetMaterials), ABI(FO4SharedDataCB, PresetReflections),
+			ABI(FO4SharedDataCB, PresetPuddles), ABI(FO4SharedDataCB, PresetCaustics), ABI(FO4SharedDataCB, PresetRefraction),
+			ABI(FO4SharedDataCB, PresetPower), ABI(FO4SharedDataCB, PresetFlatness), ABI(FO4SharedDataCB, PresetDispersion),
+			ABI(FO4SharedDataCB, PresetDisplacement), ABI(FO4SharedDataCB, PresetMotionBlur), ABI(FO4SharedDataCB, PresetSplash),
+			ABI(FO4SharedDataCB, PresetDropSamples), ABI(FO4SharedDataCB, PresetDropTexture), ABI(FO4SharedDataCB, PresetWaterSSR),
+			ABI(FO4SharedDataCB, PresetSpecular), ABI(FO4SharedDataCB, PresetParallax), ABI(FO4SharedDataCB, PresetVisor),
+			ABI(FO4SharedDataCB, PresetFlare), ABI(FO4SharedDataCB, PresetCloudShadows), ABI(FO4SharedDataCB, MaterialPadding)
 		};
 		const ConstantBufferABI buffers[]{
 			{ "PerFrame", 4, sizeof(FrameDataCB), frame }, { "SharedData", 5, sizeof(SharedDataCB), shared },
@@ -346,6 +368,14 @@ namespace
 			if (error.find("slot collision") == std::string::npos && error.find("overlap") == std::string::npos && error.find("cbuffer bank") == std::string::npos)
 				return "ABI collision failed for an unrelated reason: " + error;
 		}
+		const auto use = cs::util::ReflectShaderResources(reflection.Get());
+		if (!use)
+			return "Cinematic slot reflection failed";
+		cs::util::AtomicShaderResourceUse published;
+		published.store(*use);
+		const auto bound = published.load();
+		if (!bound.Binds(kCanonicalDepthSlot) || !bound.Binds(kEffectOutputSlot) || bound.Binds(kDropSceneSlot))
+			return "Cinematic slot mask lost or aliased a binding";
 		return CheckSubstrateBlocks(reflection.Get());
 	}
 	std::string VerifySSGIABI(const std::filesystem::path& a_root)

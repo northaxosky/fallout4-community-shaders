@@ -17,12 +17,12 @@ namespace cs::util
 		// Unknown (never reflected) assumes every slot is declared.
 		std::uint16_t declared = UINT16_MAX;
 		// Bit i: binds render::kSlotTable[i] under a listed name.
-		std::uint64_t slots = 0;
+		SubstrateSlotMask slots{};
 
 		[[nodiscard]] bool Binds(const render::SlotBlock& a_block) const noexcept
 		{
 			const auto index = render::SlotTableIndex(a_block);
-			return index < render::kSlotTable.size() && ((slots >> index) & 1) != 0;
+			return index < render::kSlotTable.size() && ((slots[index / 64] >> (index % 64)) & 1) != 0;
 		}
 	};
 
@@ -32,19 +32,23 @@ namespace cs::util
 	public:
 		void store(const ShaderResourceUse& a_use) noexcept
 		{
-			_slots.store(a_use.slots, std::memory_order_relaxed);
+			for (std::size_t i = 0; i < _slots.size(); ++i)
+				_slots[i].store(a_use.slots[i], std::memory_order_relaxed);
 			_declared.store(a_use.declared, std::memory_order_release);
 		}
 
 		[[nodiscard]] ShaderResourceUse load() const noexcept
 		{
 			const auto declared = _declared.load(std::memory_order_acquire);
-			return { .declared = declared, .slots = _slots.load(std::memory_order_relaxed) };
+			ShaderResourceUse use{ .declared = declared };
+			for (std::size_t i = 0; i < _slots.size(); ++i)
+				use.slots[i] = _slots[i].load(std::memory_order_relaxed);
+			return use;
 		}
 
 	private:
 		std::atomic<std::uint16_t> _declared{ ShaderResourceUse{}.declared };
-		std::atomic<std::uint64_t> _slots{ ShaderResourceUse{}.slots };
+		std::array<std::atomic<std::uint64_t>, SubstrateSlotMask{}.size()> _slots{};
 	};
 
 	[[nodiscard]] inline std::optional<ShaderResourceUse> ReflectShaderResources(ID3D11ShaderReflection* reflection)
