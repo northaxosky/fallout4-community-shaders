@@ -677,6 +677,8 @@ namespace cs::engine
 
 			// FO4 moves the sky before publishing this frame's camera.
 			const auto eye = sky->root->world.translate;
+			if (!std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z))
+				return;
 			if (!EnsureCamera())
 				return;
 
