@@ -31,7 +31,12 @@ namespace cs::shader_test
 				GetEnvironmentVariableW(L"FO4CS_SHADER_TEST_CACHE", value.data(), static_cast<DWORD>(value.size()));
 			}
 			value.resize(length < value.size() ? length : value.size() - 1);
-			return value.empty() ? std::optional<std::filesystem::path>{} : std::optional(std::filesystem::path(value));
+			if (value.empty())
+				return std::optional<std::filesystem::path>{};
+			std::filesystem::path path(value);
+			std::string error;
+			shader_cache::CreateCacheDirectories(path, error);
+			return std::optional(path);
 		}();
 		return root;
 	}

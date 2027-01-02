@@ -63,6 +63,11 @@ namespace cs::shader_cache
 		ShaderCacheStage a_stage,
 		const sha256::Sha256Result& a_logicalDigest);
 
+	// Workers only create files; every record folder must exist first.
+	bool CreateCacheDirectories(
+		const std::filesystem::path& a_cacheRoot,
+		std::string& a_error) noexcept;
+
 	enum class RecordWriteStatus : std::uint8_t
 	{
 		kWritten,

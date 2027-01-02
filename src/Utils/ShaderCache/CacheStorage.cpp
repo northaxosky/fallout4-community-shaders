@@ -6,6 +6,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <charconv>
@@ -24,6 +25,11 @@ namespace cs::shader_cache
 		constexpr std::string_view kIdentitySchema =
 			"FO4CS.compiler-identity.v1";
 		constexpr std::uint64_t kMaxIdentityBytes = 256ull * 1024ull;
+		constexpr std::array kStages{
+			ShaderCacheStage::kVertex,
+			ShaderCacheStage::kPixel,
+			ShaderCacheStage::kCompute
+		};
 
 		class ScopedHandle
 		{
@@ -230,10 +236,7 @@ namespace cs::shader_cache
 				return static_cast<bool>(error);
 			if (!std::filesystem::is_directory(a_cacheRoot, error))
 				return true;
-			for (const auto stage : {
-					 ShaderCacheStage::kVertex,
-					 ShaderCacheStage::kPixel,
-					 ShaderCacheStage::kCompute }) {
+			for (const auto stage : kStages) {
 				if (std::filesystem::exists(
 						a_cacheRoot / DescribeStage(stage),
 						error)) {
@@ -408,6 +411,7 @@ namespace cs::shader_cache
 				ReadFileBytes(identityPath, kMaxIdentityBytes, bytes);
 
 			bool resetRequired = false;
+			bool identityCurrent = false;
 			if (readStatus == FileReadStatus::kMissing) {
 				result.firstRun = !CacheRootHasRecords(a_cacheRoot);
 				resetRequired = !result.firstRun;
@@ -427,16 +431,15 @@ namespace cs::shader_cache
 						storedIdentity.recordSchemaVersion != a_recordSchemaVersion;
 					const bool compilerChanged =
 						storedIdentity.compilerFields != currentCompilerFields;
-					if (!schemaChanged && !compilerChanged)
-						return result;
-					resetRequired = true;
+					identityCurrent = !schemaChanged && !compilerChanged;
+					resetRequired = !identityCurrent;
 					if (schemaChanged) {
 						result.resetMessage =
 							"shader cache reset: record schema " + std::to_string(storedIdentity.recordSchemaVersion) + " -> " + std::to_string(a_recordSchemaVersion);
 						if (compilerChanged) {
 							result.resetMessage += ", compiler " + storedIdentity.compiler + " -> " + currentCompiler;
 						}
-					} else {
+					} else if (compilerChanged) {
 						result.resetMessage =
 							"shader cache reset: compiler " + storedIdentity.compiler + " -> " + currentCompiler;
 					}
@@ -458,9 +461,16 @@ namespace cs::shader_cache
 				result.reset = true;
 			}
 
+			std::string writeError;
+			if (!CreateCacheDirectories(a_cacheRoot, writeError)) {
+				result.error = writeError;
+				return result;
+			}
+			if (identityCurrent)
+				return result;
+
 			const auto* first =
 				reinterpret_cast<const std::uint8_t*>(current.data());
-			std::string writeError;
 			if (WriteRecord(
 					identityPath,
 					std::span(first, current.size()),
@@ -485,7 +495,35 @@ namespace cs::shader_cache
 		return a_cacheRoot / DescribeStage(a_stage) / digest.substr(0, 2) / (digest + ".fxc");
 	}
 
+	bool CreateCacheDirectories(
+		const std::filesystem::path& a_cacheRoot,
+		std::string& a_error) noexcept
+	{
+		a_error.clear();
+		try {
+			for (const auto stage : kStages) {
+				sha256::Sha256Result prefix{};
+				for (unsigned value = 0; value < 256; ++value) {
+					prefix.bytes.front() = static_cast<std::uint8_t>(value);
+					const auto directory =
+						BuildRecordPath(a_cacheRoot, stage, prefix).parent_path();
+					std::error_code error;
+					std::filesystem::create_directories(directory, error);
+					if (error && !std::filesystem::is_directory(directory)) {
+						a_error = "create_directories failed: " + error.message();
+						return false;
+					}
+				}
+			}
+			return true;
+		} catch (...) {
+			a_error = "unexpected failure while creating cache folders";
+			return false;
+		}
+	}
+
 	// No temp-file rename: MO2's usvfs mishandles it, and torn records fail digest validation.
+	// Nor folders: concurrent creation corrupts usvfs, so startup makes them.
 	RecordWriteStatus WriteRecord(
 		const std::filesystem::path& a_path,
 		std::span<const std::uint8_t> a_bytes,
@@ -493,16 +531,6 @@ namespace cs::shader_cache
 	{
 		a_error.clear();
 		try {
-			const auto directory = a_path.parent_path();
-			if (!directory.empty()) {
-				std::error_code error;
-				std::filesystem::create_directories(directory, error);
-				if (error && !std::filesystem::is_directory(directory)) {
-					a_error = "create_directories failed: " + error.message();
-					return RecordWriteStatus::kFailed;
-				}
-			}
-
 			// exclusive share: concurrent readers and writers treat an in-progress record as absent
 			const ScopedHandle file(CreateFileW(
 				a_path.c_str(),

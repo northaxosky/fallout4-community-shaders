@@ -53,7 +53,8 @@ namespace
 			_root = std::filesystem::temp_directory_path() / ("fo4cs-shader-cache-" + std::string(a_name) + "-" + std::to_string(counter.fetch_add(1)));
 			std::filesystem::remove_all(_root);
 			std::filesystem::create_directories(Sources() / "Sub");
-			std::filesystem::create_directories(CacheRoot());
+			std::string error;
+			CreateCacheDirectories(CacheRoot(), error);
 		}
 
 		~Workspace()
@@ -301,7 +302,7 @@ float4 Wrapped() { return SharedValue(); }
 	void TestCompilerIdentityReset()
 	{
 		Workspace workspace("identity-reset");
-		const auto root = workspace.CacheRoot();
+		const auto root = workspace.Root() / "Identity";
 		const auto module = workspace.Root() / "D3DCompiler_47.dll";
 		const auto oldIdentity = MakeVersionCompilerIdentity(
 			module, 4'669'440, { 10, 0, 26'100, 9'168 });
@@ -315,13 +316,49 @@ float4 Wrapped() { return SharedValue(); }
 			"first identity must initialize without a reset");
 
 		const auto record = root / "ps" / "record.fxc";
-		std::filesystem::create_directories(record.parent_path());
 		WriteAll(record, { 1, 2, 3, 4 });
 		const auto changed =
 			SynchronizeCacheIdentity(root, newIdentity, kRecordSchemaVersion);
 		CHECK_MSG(
 			changed.reset && changed.error.empty() && !std::filesystem::exists(record),
 			"compiler replacement must discard incompatible records");
+	}
+
+	void TestCacheDirectoriesPrecreated()
+	{
+		Workspace workspace("directories");
+		const auto root = workspace.Root() / "Fresh";
+		const auto identity = MakeVersionCompilerIdentity(
+			workspace.Root() / "D3DCompiler_47.dll", 4'669'440, { 10, 0, 26'100, 9'168 });
+		cs::sha256::Sha256Result digest{};
+		digest.bytes.front() = 0xAB;
+		const auto record = BuildRecordPath(root, ShaderCacheStage::kCompute, digest);
+		const std::vector<std::uint8_t> bytes{ 1, 2, 3, 4 };
+
+		std::string error;
+		CHECK_MSG(
+			WriteRecord(record, bytes, error) == RecordWriteStatus::kFailed && !std::filesystem::exists(record.parent_path()),
+			"record writes must not create folders");
+
+		CHECK_MSG(
+			SynchronizeCacheIdentity(root, identity, kRecordSchemaVersion).error.empty(),
+			"first identity must initialize");
+		std::filesystem::remove(record.parent_path());
+		CHECK_MSG(
+			SynchronizeCacheIdentity(root, identity, kRecordSchemaVersion).error.empty(),
+			"current identity must still succeed");
+		for (const auto stage : { ShaderCacheStage::kVertex, ShaderCacheStage::kPixel, ShaderCacheStage::kCompute }) {
+			for (unsigned value = 0; value < 256; ++value) {
+				digest.bytes.front() = static_cast<std::uint8_t>(value);
+				if (!std::filesystem::is_directory(BuildRecordPath(root, stage, digest).parent_path())) {
+					FAIL("identity sync must create every record folder");
+					return;
+				}
+			}
+		}
+		CHECK_MSG(
+			WriteRecord(record, bytes, error) == RecordWriteStatus::kWritten,
+			"records must write into the prepared folders");
 	}
 
 	void TestCorruptRecord()
@@ -635,6 +672,7 @@ float4 Wrapped() { return SharedValue(); }
 		{ "identical-text-shares-bytecode", &TestIdenticalTextSharesBytecode },
 		{ "debug-compile-separates-cache", &TestDebugCompileSeparatesCache },
 		{ "compiler-identity-reset", &TestCompilerIdentityReset },
+		{ "cache-directories-precreated", &TestCacheDirectoriesPrecreated },
 		{ "corrupt-record", &TestCorruptRecord },
 		{ "concurrent-writers", &TestConcurrentWriters },
 		{ "variant-compilation-coalesces", &TestVariantCompilationCoalescesAndPublishes },

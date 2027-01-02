@@ -100,6 +100,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - DLSS and FSR show as unavailable when their D3D12 device cannot start, and TAA runs instead. The menu shows the step that failed and its error code.
 - VATS, workshop highlights and item previews no longer turn off upscaling and frame generation until a restart while Windows HDR is on.
 - Changing the upscaling quality mode no longer hitches.
+- The game no longer crashes at startup under Mod Organizer 2 while shaders compile.
 - Ground textures blend across land borders instead of ending in a straight line.
 - Distant ground no longer sags by up to 230 units along the edge of the loaded area.
 - Ambient light no longer leaves black pixels, and lit surfaces no longer show rare bright specks at low angles.
