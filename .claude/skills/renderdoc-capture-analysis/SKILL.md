@@ -8,6 +8,14 @@ description: Use to inspect an existing Fallout 4 RenderDoc capture with the rep
 `scripts\rdoc-analyze.ps1` replays a capture in `qrenderdoc.exe` without its window and prints one
 JSON result.
 
+## Replay safety
+
+- Run one replay at a time on the whole machine, across all sessions. Each can take several GiB
+  of RAM and GPU memory.
+- Before each replay, confirm that no `qrenderdoc.exe` or `renderdoccmd.exe` is running, also
+  after a timeout. If one stays, stop; never close the user's processes.
+- Gameplay can continue if enough RAM and GPU memory is free.
+
 ## Setup
 
 - The script needs an installed RenderDoc. It looks in `-RenderDocPath`, then `RENDERDOC_PATH`,
