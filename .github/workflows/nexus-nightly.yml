@@ -1,0 +1,66 @@
+name: Nexus nightly
+
+on:
+  schedule:
+    # Off the hour, when the scheduler queue is shorter.
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# Separate group: a queued nightly would replace a pending release.
+concurrency:
+  group: nexus-nightly
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Upload nightly to Nexus
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      NEXUSMODS_MOD_ID: '4943507467138'
+      NEXUSMODS_FILE_NAME: Community Shaders - Nightly
+      NEXUSMODS_DESCRIPTION: |-
+        WARNING: EXPECT BUGS AND CRASHES.
+
+        Nightly build for testing only. Install instead of the main file.
+
+        Report bugs on GitHub ONLY. Include your build number and steps to reproduce.
+        https://github.com/northaxosky/fallout4-community-shaders
+
+    steps:
+      - name: Check out the script
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/nexus-nightly.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Pick the nightly and check the Nexus target
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEXUSMODS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+          NEXUSMODS_FILE_ID: ${{ vars.NEXUSMODS_FILE_ID }}
+        run: bash scripts/nexus-nightly.sh
+
+      - name: Upload to Nexus Mods
+        if: steps.plan.outputs.upload == 'true'
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+          file_id: ${{ vars.NEXUSMODS_FILE_ID }}
+          filename: ${{ steps.plan.outputs.file }}
+          version: ${{ steps.plan.outputs.version }}
+          display_name: ${{ env.NEXUSMODS_FILE_NAME }}
+          description: ${{ env.NEXUSMODS_DESCRIPTION }}
+          category: optional
+          archive_existing_version: true
+          primary_mod_manager_download: false
+          update_mod_version: false

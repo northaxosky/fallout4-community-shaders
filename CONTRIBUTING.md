@@ -147,3 +147,9 @@ xmake install
 For development, `pwsh scripts\deploy-dev.ps1 -Mod <folder> [-Toml <file> | -Preset taa-all|dlss-all] [-NoRenderDoc] [-PathTracing] [-WhatIf]` builds, mirrors the isolated install into an MO2 mod folder, overwrites its settings TOML with RemoteControl and CSEditor loaded and RenderDoc loaded unless `-NoRenderDoc` and Path Tracing off unless `-PathTracing`, raises the shader cache cap to 16 GiB unless the TOML sets `max_size_mb`, and verifies the DLL and PDB hashes. Switch on Advanced > Reload shaders on save first; `-ShadersOnly` then copies only changed shader files while the game runs, and the game reloads them.
 
 Launch through MO2/F4SE. Enable only the features being tested in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch.
+
+## Nexus nightly
+
+`.github\workflows\nexus-nightly.yml` uploads the newest dev prerelease to the Nexus nightly file
+daily. It needs the `NEXUSMODS_API_KEY` secret and the `NEXUSMODS_FILE_ID` variable (the file's ID,
+not a version's). Upload the first version by hand.
