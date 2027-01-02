@@ -11,6 +11,7 @@ format, deploy and pull requests.
   `extern\community-shaders-shared` submodule commit pins the upstream revision.
 - `docs\FEATURES.md` classifies features as port, extension, mixed, N/A or superseded and maps the
   unfinished ones. `docs\deviations\` records each FO4 difference in output, behavior or coverage.
+- `docs\authoring\` holds the guides for mod authors.
 - `src\` owns lifecycle, render hooks, settings and host UI. `features\<Name>\` attaches its sources
   to the single DLL.
 - `package\` mirrors `Data\`. Reconstructed engine HLSL lives in `package\Shaders\`. Feature HLSL
@@ -27,6 +28,8 @@ format, deploy and pull requests.
   lifecycle contracts, settings and shader ownership.
 - Fix an upstream or shared-code bug at its source and open an upstream pull request
   (`upstream-contribution` skill). A note or an FO4-only patch leaves the bug in upstream.
+- A fix for a vanilla game bug goes in the always-on Shader Fixes. A fix for a bug in our feature
+  goes in that feature.
 - Every change deletes the code it replaces. Leave no parallel path, dead helper, shim or stale
   comment.
 - Reach the engine through typed CommonLibF4 (`RE::ID::`, wrappers) and `src\Render\Engine.h`.

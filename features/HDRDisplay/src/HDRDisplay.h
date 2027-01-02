@@ -32,7 +32,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kDisplay; }
 		std::string GetFeatureSummary() const override
 		{
-			return "HDR10 output for HDR displays with configurable paper white and peak brightness.";
+			return "HDR for HDR displays, with your own brightness settings.";
 		}
 
 		void Load() override;

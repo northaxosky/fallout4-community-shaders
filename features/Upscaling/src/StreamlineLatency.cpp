@@ -215,11 +215,32 @@ namespace cs::features
 		_reflexGpuFrameTimeUs.store(latest->gpuFrameTimeUs, std::memory_order_relaxed);
 	}
 
+	render::temporal::LatencyUnavailableReason Streamline::LatencyUnavailable() const noexcept
+	{
+		using Reason = render::temporal::LatencyUnavailableReason;
+		if (IsLatencyAvailable()) {
+			// sl.reflex loads on every GPU and reports the driver's support here.
+			const bool unsupported = _reflexStatePolled.load(std::memory_order_relaxed) &&
+			                         !_reflexLowLatencyAvailable.load(std::memory_order_relaxed);
+			return unsupported ? Reason::kUnsupportedAdapter : Reason::kNone;
+		}
+		switch (_reflexSupport) {
+		case sl::Result::eErrorNoSupportedAdapterFound:
+		case sl::Result::eErrorAdapterNotSupported:
+		case sl::Result::eErrorDriverOutOfDate:
+		case sl::Result::eErrorFeatureNotSupported:
+			return Reason::kUnsupportedAdapter;
+		default:
+			return Reason::kInitializeFailed;
+		}
+	}
+
 	render::temporal::LatencyDiagnostics
 	Streamline::GetLatencyDiagnostics() const noexcept
 	{
 		render::temporal::LatencyDiagnostics diagnostics;
 		diagnostics.available = IsLatencyAvailable();
+		diagnostics.unavailableReason = LatencyUnavailable();
 		diagnostics.markersAvailable = featurePCL && slPCLSetMarker;
 		{
 			std::scoped_lock lock(_latencyMutex);

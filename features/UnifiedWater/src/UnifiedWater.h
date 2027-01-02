@@ -23,7 +23,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kWater; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Replaces distant terrain water tiles with close water and unifies their optical distance response. Placed water retains its vanilla distance rendering.";
+			return "Distant water looks the same as water up close.";
 		}
 		void Load() override;
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB& a_fo4) override;
@@ -95,6 +95,7 @@ namespace cs::features
 		std::unordered_set<Chunk*> _attached;
 		std::atomic_bool _appliedEnabled{ true };
 		bool _applying = false;
+		bool _regenerationScheduled = false;
 		std::atomic_bool _ready{ false };
 		std::atomic_bool _hooks{ false };
 		std::atomic_bool _tilesHidden{ true };

@@ -5,7 +5,7 @@
 
 float3 ApplyFog(float3 a_color, uint2 a_pixel)
 {
-	const float depth = WorldDepth.Load(int3(a_pixel, 0));
+	const float depth = SceneDepth.Load(int3(a_pixel, 0));
 	if (depth >= 1.0)
 		return a_color;
 

@@ -2,8 +2,8 @@
 // MIT License - glm dependency removed; FO4 uses dmui::ui::Vec2.
 #pragma once
 
+#include <DearModdingUI/Draw.h>
 #include <DearModdingUI/UI.h>
-#include <DearModdingUI/UI/DrawList.h>
 
 #include <algorithm>
 #include <array>
@@ -136,22 +136,25 @@ namespace ImGuiUtils
 		float GetPeakFrameTime() const { return peakFrameTime; }
 
 		/**
-		 * @brief Render the profiler graph and optional legend into the current window.
-		 * @param graphWidth Width of the graph area in pixels.
-		 * @param legendWidth Width of the legend area (0 to hide legend).
-		 * @param height Height of the entire widget in pixels.
+		 * @brief Render the profiler graph with its legend beside it.
+		 * @param legendUnits Width of the legend in units of body text height.
+		 * @param heightUnits Height of the graph and the legend in the same units.
 		 * @param frameIndexOffset Offset backwards from the current frame to display.
 		 * @param maxFrameTime Time value corresponding to the full graph height.
 		 * @param uiScale DPI scale factor for rendering.
 		 */
-		void RenderTimings(float graphWidth, float legendWidth, float height, int frameIndexOffset, float maxFrameTime, float uiScale = 1.0f)
+		void RenderTimings(float legendUnits, float heightUnits, int frameIndexOffset, float maxFrameTime, float uiScale = 1.0f)
 		{
-			const auto drawList = dmui::ui::WindowDrawList();
-			const Vec2 widgetPos = dmui::ui::GetCursorScreenPos();
-			RenderGraph(drawList, widgetPos, Vec2{ graphWidth, height }, frameIndexOffset, maxFrameTime, uiScale);
-			if (legendWidth > 0.0f)
-				RenderLegend(drawList, Vec2{ widgetPos.x + graphWidth, widgetPos.y }, Vec2{ legendWidth, height }, frameIndexOffset, maxFrameTime, uiScale);
-			dmui::ui::Dummy(Vec2{ graphWidth + legendWidth, height });
+			namespace ui = dmui::ui;
+			const ui::Layout row{ "timings", { ui::Fill(), ui::Units(legendUnits) } };
+			if (!row)
+				return;
+			row.Next();
+			const auto graph = ui::Canvas("graph", { .heightUnits = heightUnits });
+			ui::Draw([&](ui::Shapes& shapes) { RenderGraph(shapes, graph.min, Vec2{ graph.Width(), graph.Height() }, frameIndexOffset, maxFrameTime, uiScale); });
+			row.Next();
+			const auto legend = ui::Canvas("legend", { .heightUnits = heightUnits });
+			ui::Draw([&](ui::Shapes& shapes) { RenderLegend(shapes, legend.min, Vec2{ legend.Width(), legend.Height() }, frameIndexOffset, maxFrameTime, uiScale); });
 		}
 
 	private:
@@ -189,9 +192,9 @@ namespace ImGuiUtils
 			}
 		}
 
-		void RenderGraph(const dmui::ui::DrawList& drawList, Vec2 graphPos, Vec2 graphSize, size_t frameIndexOffset, float maxFrameTime, float uiScale)
+		void RenderGraph(dmui::ui::Shapes& shapes, Vec2 graphPos, Vec2 graphSize, size_t frameIndexOffset, float maxFrameTime, float uiScale)
 		{
-			Rect(drawList, graphPos, Vec2{ graphPos.x + graphSize.x, graphPos.y + graphSize.y }, 0xffffffff, false);
+			Rect(shapes, graphPos, Vec2{ graphPos.x + graphSize.x, graphPos.y + graphSize.y }, 0xffffffff, false);
 			const float scaledFrameWidth = std::max(1.0f, static_cast<float>(frameWidth) * uiScale);
 			const float scaledFrameSpacing = std::max(1.0f, static_cast<float>(frameSpacing) * uiScale);
 			const float heightThreshold = uiScale;
@@ -208,12 +211,12 @@ namespace ImGuiUtils
 					float taskStartHeight = (float(task.startTime) / maxFrameTime) * graphSize.y;
 					float taskEndHeight = (float(task.endTime) / maxFrameTime) * graphSize.y;
 					if (std::abs(taskEndHeight - taskStartHeight) > heightThreshold)
-						Rect(drawList, Vec2{ taskPos.x, taskPos.y - taskStartHeight }, Vec2{ taskPos.x + scaledFrameWidth, taskPos.y - taskEndHeight }, task.color, true);
+						Rect(shapes, Vec2{ taskPos.x, taskPos.y - taskStartHeight }, Vec2{ taskPos.x + scaledFrameWidth, taskPos.y - taskEndHeight }, task.color, true);
 				}
 			}
 		}
 
-		void RenderLegend(const dmui::ui::DrawList& drawList, Vec2 legendPos, Vec2 legendSize, size_t frameIndexOffset, float maxFrameTime, float uiScale)
+		void RenderLegend(dmui::ui::Shapes& shapes, Vec2 legendPos, Vec2 legendSize, size_t frameIndexOffset, float maxFrameTime, float uiScale)
 		{
 			float markerLeftRectMargin = 3.0f * uiScale;
 			float markerLeftRectWidth = 5.0f * uiScale;
@@ -223,7 +226,7 @@ namespace ImGuiUtils
 			float markerRightRectHeight = 10.0f * uiScale;
 			float markerRightRectSpacing = 4.0f * uiScale;
 			// FO4: DmUI's font is far taller than ImGui's 13px; rows space by it.
-			const float fontSize = dmui::ui::GetFontSize();
+			const float fontSize = dmui::ui::Metrics().fontSize;
 			const float rowPitch = std::max(markerRightRectHeight, fontSize) + markerRightRectSpacing;
 			float textMarginX = 5.0f * uiScale;
 
@@ -257,45 +260,45 @@ namespace ImGuiUtils
 
 				Vec2 markerRightRectMin{ legendPos.x + markerLeftRectMargin + markerLeftRectWidth + markerMidWidth, legendPos.y + legendSize.y - markerRigthRectMargin - rowPitch * float(stat.onScreenIndex) };
 				Vec2 markerRightRectMax{ markerRightRectMin.x + markerRightRectWidth, markerRightRectMin.y - markerRightRectHeight };
-				RenderTaskMarker(drawList, markerLeftRectMin, markerLeftRectMax, markerRightRectMin, markerRightRectMax, task.color);
+				RenderTaskMarker(shapes, markerLeftRectMin, markerLeftRectMax, markerRightRectMin, markerRightRectMax, task.color);
 
 				uint32_t textColor = useColoredLegendText ? task.color : legit::Colors::imguiText;
 
 				float taskTimeMs = float(task.endTime - task.startTime);
 				// FO4: one string; a fixed name offset overlaps DmUI's wider digits.
 				const float textY = (markerRightRectMin.y + markerRightRectMax.y - fontSize) * 0.5f;
-				Text(drawList, Vec2{ markerRightRectMax.x + textMarginX, textY }, textColor, std::format("[{:.2f}ms] {}", taskTimeMs * 1000.0f, task.name));
+				Text(shapes, Vec2{ markerRightRectMax.x + textMarginX, textY }, textColor, std::format("[{:.2f}ms] {}", taskTimeMs * 1000.0f, task.name));
 			}
 		}
 
-		static void Rect(const dmui::ui::DrawList& drawList, Vec2 minPoint, Vec2 maxPoint, uint32_t col, bool filled = true)
+		static void Rect(dmui::ui::Shapes& shapes, Vec2 minPoint, Vec2 maxPoint, uint32_t col, bool filled = true)
 		{
 			// FO4: DmUI rejects the inverted rects ImGui accepts; bars draw bottom-up.
 			const Vec2 lo{ std::min(minPoint.x, maxPoint.x), std::min(minPoint.y, maxPoint.y) };
 			maxPoint = Vec2{ std::max(minPoint.x, maxPoint.x), std::max(minPoint.y, maxPoint.y) };
 			minPoint = lo;
 			if (filled)
-				drawList.AddRectFilled(minPoint, maxPoint, col);
+				shapes.RectFilled(minPoint, maxPoint, col);
 			else
-				drawList.AddRect(minPoint, maxPoint, col);
+				shapes.Rect(minPoint, maxPoint, col);
 		}
 
-		static void Text(const dmui::ui::DrawList& drawList, Vec2 point, uint32_t col, const std::string& text)
+		static void Text(dmui::ui::Shapes& shapes, Vec2 point, uint32_t col, const std::string& text)
 		{
-			drawList.AddText(point, col, text);
+			shapes.Text(point, col, text);
 		}
 
-		static void RenderTaskMarker(const dmui::ui::DrawList& drawList, Vec2 leftMinPoint, Vec2 leftMaxPoint, Vec2 rightMinPoint, Vec2 rightMaxPoint, uint32_t col)
+		static void RenderTaskMarker(dmui::ui::Shapes& shapes, Vec2 leftMinPoint, Vec2 leftMaxPoint, Vec2 rightMinPoint, Vec2 rightMaxPoint, uint32_t col)
 		{
-			Rect(drawList, leftMinPoint, leftMaxPoint, col, true);
-			Rect(drawList, rightMinPoint, rightMaxPoint, col, true);
+			Rect(shapes, leftMinPoint, leftMaxPoint, col, true);
+			Rect(shapes, rightMinPoint, rightMaxPoint, col, true);
 			std::array<Vec2, 4> points = {
 				Vec2{ leftMaxPoint.x, leftMinPoint.y },
 				Vec2{ leftMaxPoint.x, leftMaxPoint.y },
 				Vec2{ rightMinPoint.x, rightMaxPoint.y },
 				Vec2{ rightMinPoint.x, rightMinPoint.y }
 			};
-			drawList.AddPolygonFilled(points, col);
+			shapes.PolygonFilled(points, col);
 		}
 
 		struct FrameData

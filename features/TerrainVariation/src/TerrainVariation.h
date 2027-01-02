@@ -21,7 +21,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Stochastic texture sampling that breaks up terrain tiling.";
+			return "Hides repeating ground textures.";
 		}
 
 		void Load() override;

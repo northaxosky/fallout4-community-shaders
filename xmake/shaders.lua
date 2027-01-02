@@ -6,6 +6,8 @@ local function excluded(relative)
         or relative:startswith("Upscaling/Streamline/")
 end
 
+local manifest_include = path.join(root, "build", ".gens", "ShaderStage")
+
 local function stage_shaders()
     local shared = import("xmake.shared", { rootdir = root }).main()
     local shared_root = path.join(root, shared.root)
@@ -73,10 +75,14 @@ local function stage_shaders()
         os.mkdir(path.directory(output))
         os.cp(entry.source, output)
     end
+    import("xmake.shader_manifest", { rootdir = root }).main(destination, path.join(manifest_include, "ShaderManifest.h"))
 end
 
 target("ShaderStage", function()
     set_kind("phony")
     set_default(false)
+    -- Dependents compile the manifest, so they wait for the stage.
+    set_policy("build.fence", true)
+    add_includedirs(manifest_include, { public = true })
     on_build(stage_shaders)
 end)

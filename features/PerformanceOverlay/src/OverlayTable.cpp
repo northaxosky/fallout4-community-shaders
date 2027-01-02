@@ -1,6 +1,5 @@
 #include "OverlayTable.h"
 
-#include "Host/HostClient.h"
 #include "PerformanceOverlaySettings.h"
 
 #include <cmath>
@@ -15,20 +14,20 @@ namespace cs::features::performance_overlay
 		return a_value < 0.1f ? std::format("{:.3f} ms", a_value) : std::format("{:.2f} ms", a_value);
 	}
 
-	dmui::TextTone ComparisonTone(float a_left, float a_right)
+	ui::Tone ComparisonTone(float a_left, float a_right)
 	{
-		return a_left < a_right ? dmui::TextTone::kSuccess : a_left > a_right ? dmui::TextTone::kError :
-		                                                                        dmui::TextTone::kInherit;
+		return a_left < a_right ? ui::Tone::kSuccess : a_left > a_right ? ui::Tone::kError :
+		                                                                  ui::Tone::kInherit;
 	}
 
-	void DrawMilliseconds(float a_value, dmui::TextTone a_tone, bool a_microseconds)
+	void DrawMilliseconds(float a_value, ui::Tone a_tone, bool a_microseconds)
 	{
 		std::string text;
 		if (a_microseconds && a_value < Settings::kMicrosecondThreshold)
 			text = std::abs(a_value * 1000.0f) < 1e-4f ? "0 us" : std::format("{:.2f} us", a_value * 1000.0f);
 		else
 			text = Milliseconds(a_value);
-		(void)dmui::DrawStyledText(host::HostClient::Get().Client(), text, { .tone = a_tone });
+		ui::Text(text, { .tone = a_tone });
 	}
 
 	void DrawDelta(float a_baseline, float a_test)
@@ -38,7 +37,6 @@ namespace cs::features::performance_overlay
 		auto text = (delta > 0.0f ? "+" : "") + Milliseconds(delta);
 		if (std::abs(percent) >= Settings::kPercentDisplayThreshold)
 			text += std::format(" ({:+.1f}%)", percent);
-		(void)dmui::DrawStyledText(host::HostClient::Get().Client(), text,
-			{ .tone = ComparisonTone(a_test, a_baseline) });
+		ui::Text(text, { .tone = ComparisonTone(a_test, a_baseline) });
 	}
 }

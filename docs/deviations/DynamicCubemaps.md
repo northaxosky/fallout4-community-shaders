@@ -21,5 +21,3 @@
 | Forced | Water SSR hits add the previous frame's alpha-only target, reprojected, times `fAlphaWeight` | Not added | FO4 effect shaders write no separate alpha-only target |
 | Divergence | `ApplyReflections` is disabled, so SSR reaches water only | Puddles take the water march; other deferred surfaces keep native SSLR and its Hi-Z tracer | Upstream applies no reflections to deferred surfaces, so no surface slice remains to port |
 | N/A | Forward `Lighting.hlsl` sentinel path | | FO4 world and first-person emit no forward BSLighting passes |
-| Pending | Authored per-material selection and complex material reflectance | Needs an FO4 reflectance/selection contract and authored assets | |
-| Pending | Material authoring/export workflow replacing the Creator sentinel DDS export | Needs the selection contract first; 1x1 sentinel cubes cannot select native deferred materials | |

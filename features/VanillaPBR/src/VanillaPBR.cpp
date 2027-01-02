@@ -1,10 +1,11 @@
 #include "VanillaPBR.h"
 
 #include "DynamicCubemaps.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
+#include "Render/ForwardDraw.h"
 #include "Render/FrameBindings.h"
 #include "Render/GBufferViews.h"
 #include "Render/ShaderFamilyDescriptor.h"
@@ -12,8 +13,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
-
-#include <DearModdingUI/Client.h>
 
 namespace cs::features
 {
@@ -29,6 +28,21 @@ namespace cs::features
 			FeatureDebugView{ "metalness", "Metalness", FeatureDebugViewKind::kFullscreen }
 		};
 
+		// Glass adds its own light and dims each channel behind it separately.
+		D3D11_BLEND_DESC DeriveGlassBlend(D3D11_BLEND_DESC a_desc)
+		{
+			auto& target = a_desc.RenderTarget[0];
+			target.SrcBlend = D3D11_BLEND_ONE;
+			target.DestBlend = D3D11_BLEND_INV_SRC1_COLOR;
+			return a_desc;
+		}
+
+		// FO4_EFFECT_GLASS in FO4\EffectGlass.hlsli.
+		bool IsGlassVariant() noexcept
+		{
+			const auto has = [](std::string_view a_define) { return engine::ActiveShaderInjectionVariantHasDefine(engine::ShaderInjectionTarget::kEffect, a_define); };
+			return has("ENVMAP") && has("VANILLA_PBR") && !has("PIPBOY_SCREEN") && !has("ENVCUBE_RAIN") && !has("ENVCUBE_SNOW") && !has("MULTBLEND");
+		}
 	}
 
 	VanillaPBR* VanillaPBR::GetSingleton()
@@ -51,10 +65,18 @@ namespace cs::features
 					};
 				else if (registration.targetId == Target::kBsdfLight || registration.targetId == Target::kDfTiledLighting)
 					registration.bind = [this](ID3D11DeviceContext* a_context) { BindMaterialInputs(a_context); };
+				else if (registration.targetId == Target::kEffect)
+					registration.bind = [this](ID3D11DeviceContext* a_context) { BindGlassBlend(a_context); };
 			})) {
 			FailLoad("Vanilla PBR shader contribution registration failed.");
 			return;
 		}
+		render::forward_draw::Subscribe(this, "Vanilla PBR glass", { engine::ShaderInjectionTarget::kEffect }, [](const render::forward_draw::Draw& a_draw) {
+			// First-person effects are weapon sights and the Pip-Boy's glass.
+			const auto& self = *GetSingleton();
+			if (self._settings.glass && self.IsEnabled() && a_draw.inWorld && !a_draw.firstPerson && a_draw.sourceAlphaBlend)
+				render::forward_draw::AddExtraFlag(render::forward_draw::kGlass);
+		});
 		if (!vanilla_pbr::BlurMatch::InstallSlotTracking())
 			Log()->warn("Envmap slot tracking unavailable; a reused slot keeps its old blur until re-profiled.");
 	}
@@ -96,6 +118,20 @@ namespace cs::features
 		engine::BindGBufferEnvironmentView(a_context);
 	}
 
+	void VanillaPBR::BindGlassBlend(ID3D11DeviceContext* a_context)
+	{
+		if (!render::forward_draw::HasExtraFlag(render::forward_draw::kGlass) || !IsGlassVariant())
+			return;
+		winrt::com_ptr<ID3D11BlendState> bound;
+		std::array<FLOAT, 4> factor{};
+		UINT sampleMask = 0;
+		a_context->OMGetBlendState(bound.put(), factor.data(), &sampleMask);
+		if (!bound || !engine::CaptureShaderInjectionBlendState(a_context))
+			return;
+		a_context->OMSetBlendState(_glassBlend.Resolve(bound.get(), 0, [](const D3D11_BLEND_DESC& a_desc) { return std::optional{ DeriveGlassBlend(a_desc) }; }), factor.data(), sampleMask);
+		_glassDraws.fetch_add(1, std::memory_order_relaxed);
+	}
+
 	bool VanillaPBR::ValidateInjectionPrerequisites(std::string& a_error)
 	{
 		if (!render::IsSharedDataReady()) {
@@ -130,17 +166,18 @@ namespace cs::features
 		using namespace vanilla_pbr;
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "vanilla-pbr-general", "General" }; section) {
-			field(&Settings::EnableGGX, { .help = "Replace direct Phong specular with GGX." });
+		if (const ui::Section section{ "vanilla-pbr-general", { .title = "General" } }; section) {
+			field(&Settings::EnableGGX, { .help = "More realistic shine from lights." });
 			field(&Settings::EnableEyeSpecialHandling);
 			field(&Settings::RoughnessMultiplier);
 			field(&Settings::SpecularRoughnessBlend);
 			field(&Settings::BaseF0Multiplier);
-			field(&Settings::MinF0, { .help = "Minimum dielectric F0." });
-			field(&Settings::metalTint, { .help = "Color metal highlights and live reflections with the metal's own texture color." });
-			field(&Settings::LiveEnvironment, { .help = "Envmapped materials reflect the live Dynamic Cubemaps world through vanilla's envmap formula instead of their authored cubemap." });
-			field(&Settings::SplitScreen, { .help = "Native on the left; selected Vanilla PBR paths on the right." });
-			field.Choice(&Settings::splitMode, { .help = "Choose which feature paths use the split-screen side; Reflections is the live environment." });
+			field(&Settings::MinF0, { .help = "The least a non-metal surface can reflect." });
+			field(&Settings::metalTint, { .help = "Colors a metal's shine and reflections with its own texture." });
+			field(&Settings::LiveEnvironment, { .help = "Shiny objects reflect the world around you. Needs Dynamic Cubemaps." });
+			field(&Settings::glass, { .help = "Glass reflects the world around it, most at shallow angles, and lets you see through." });
+			field(&Settings::SplitScreen, { .help = "Splits the screen. The game's look is on the left, Vanilla PBR on the right." });
+			field.Choice(&Settings::splitMode, { .help = "Picks which parts the split screen compares." });
 			field(&Settings::SplitPosition);
 		}
 	}
@@ -158,6 +195,7 @@ namespace cs::features
 			.Field("blur_match_authored_slots", _blurMatch.AuthoredSlots())
 			.Field("blur_match_profiled_slots", _blurMatch.ProfiledSlots())
 			.Field("blur_match_live_ready", _blurMatch.LiveReady())
+			.Field("glass_draws", _glassDraws.load(std::memory_order_relaxed))
 			.Field("injection_operational", IsInjectionOperational());
 	}
 	namespace

@@ -20,7 +20,7 @@ namespace cs::features
 		std::string_view GetName() const override { return "ExtendedMaterials"; }
 		std::string_view GetDisplayName() const override { return "Extended Materials"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
-		std::string GetFeatureSummary() const override { return "Parallax occlusion mapping for objects and terrain."; }
+		std::string GetFeatureSummary() const override { return "Gives flat textures on objects and terrain real depth."; }
 
 		void Load() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;

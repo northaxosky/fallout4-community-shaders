@@ -5,7 +5,6 @@
 #include <span>
 
 struct ID3D11PixelShader;
-struct ID3D11VertexShader;
 
 namespace cs
 {
@@ -15,7 +14,6 @@ namespace cs
 namespace RE
 {
 	class BSBatchRenderer;
-	class BSGeometry;
 	class BSRenderPass;
 	class BSShadowLight;
 }
@@ -95,6 +93,9 @@ namespace cs::engine
 	// After a spot or parabolic Render; that light's map is still bound.
 	CS_DECLARE_HOOK(LocalShadowLightCallback, RegisterPostLocalShadowLightRender);
 
+	// After Render_PreUI returns, before the job threads may update the sky.
+	CS_DECLARE_RENDER_HOOK(RegisterPostWorldRender);
+
 	// Start of Render_UI, before the ImageSpace chain.
 	CS_DECLARE_RENDER_HOOK(RegisterPreImagespace);
 
@@ -139,13 +140,6 @@ namespace cs::engine
 		HookPriority a_priority = HookPriority::Default);
 	// Draws a held bucket via the engine; valid only inside the replay callback.
 	void ReplayHeldPrepassBucket(const HeldPrepassBucket& a_bucket);
-
-	// Vertex shader for one opaque world Z-prepass draw; null keeps the engine's.
-	using ZPrepassVertexShaderSelector = ID3D11VertexShader* (*)(const RE::BSGeometry& a_geometry) noexcept;
-	// The first non-null selection binds for that draw only.
-	bool RegisterWorldZPrepassVertexShader(
-		ZPrepassVertexShaderSelector a_selector,
-		HookPriority a_priority = HookPriority::Default);
 
 	// PS for alpha-tested Z-prepass draws; null keeps the engine's.
 	using ZPrepassPixelShaderSelector = ID3D11PixelShader* (*)() noexcept;

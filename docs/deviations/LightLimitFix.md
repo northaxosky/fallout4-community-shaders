@@ -24,6 +24,14 @@
 | Forced | CPU-decoded light color, `BRDFScale` 1/pi after `PointLight` | Applied to inverse-square radiance; unflagged color decodes with signed power 2.2 in deferred and forward consumers; negative lights are kept and subtract | Native local BRDF has no 1/pi and light color is `pow(diffuse, 2.2)` |
 | Forced | 256-entry cluster list | Native 127-index tile appends are guarded so enlarged radii cannot spill into adjacent tiles | Native tile list size |
 | Forced | `BSLight_GetLuminance` | Same attenuation on mean preconversion diffuse x dimmer x 4; render-only `currentFade` excluded | |
-| Divergence | Lights are inverse-square only when authored | `derive_unauthored_lights` (default off, restart) fits `inverse_square`, `size` and an intensity scale per instance to the native falloff and radius; native radius kept; a TOML entry is authoritative | Gives every light inverse-square falloff without authoring |
+| Divergence | Lights are inverse-square only when authored | `derive_unauthored_lights` (default off, restart) fits `inverse_square`, `size` and an intensity scale per instance to the native falloff and radius; native radius kept; a TOML entry that sets the falloff is authoritative | Gives every light inverse-square falloff without authoring |
 | Divergence | Authored radius recomputed from the animated dimmer | Derived lights keep the native radius and the dimmer scales only fade | `LIGH::Update` writes only the dimmer for flicker/pulse; recomputing reach would slide the fade window |
-| Pending | CSEditor per-light overrides, hide-regular/hide-ISL diagnostics, Light Placer override API | TOML supplies authored semantics; authoring is restart-only | |
+| Divergence | CS Editor light edits last for the session or go to a Light Placer entry | Edits save to `Lights\CSEditor.toml`, per placed light or per form, with undo and one Reset per light; the file loads last | FO4 has no Light Placer, and edits save at once, so Delete would equal Reset |
+| Forced | Flag edits change the light form | The hook on the light update passes a copy of the form with the authored flags | Native forms are shared, and each cell updates only the lights whose form animates |
+| Forced | Position edit moves the reference | An authored offset moves the light alone | Moving a reference writes it to the save |
+| Pending | External emittance in the light editor | Not editable; an authored color replaces it | Not very useful right now; FO4 updates a region's color only while an object in the cell uses it |
+| Divergence | The light editor picks a light by list | Also by a click on its marker in the CS Editor window | |
+| Pending | Shadow type in the light editor | Not editable | Not very useful right now; it is fixed when the light is created |
+| Pending | Slow Pulse, Dynamic and Portal Strict in the light editor | Not in the editor; `flags` in the TOML sets slow pulse | Not very useful right now; slow pulse looks the same as Pulse in FO4 |
+| Pending | The light editor adds new lights to objects | Edits loaded lights only | Not very useful right now; it needs a counterpart to Light Placer |
+| N/A | Light Placer override API | | FO4 has no Light Placer |

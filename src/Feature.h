@@ -7,8 +7,10 @@
 #include "Settings/LiveSettings.h"
 #include "Settings/SettingsMetadata.h"
 #include "Utils/CSUtil.h"
+#include "Utils/UndoHistory.h"
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -39,6 +41,18 @@ namespace cs
 	namespace feature_config
 	{
 		struct ShaderOwnershipConfig;
+	}
+
+	namespace host
+	{
+		struct FeatureHotkey;
+		struct FeatureWindow;
+		struct WorldView;
+	}
+
+	namespace ui
+	{
+		class EditSession;
 	}
 
 	namespace telemetry
@@ -76,8 +90,8 @@ namespace cs
 		virtual bool DefaultEnabled() const { return true; }
 		// The enabled presets' switch, else the default.
 		bool BaseEnabled() const { return _baseEnabled.value_or(DefaultEnabled()); }
-		// The `load` value when the TOML has none; existing users get it too.
-		virtual bool DefaultLoaded() const { return false; }
+		// Has no settings section; only a compatibility rule can turn it off.
+		virtual bool AlwaysLoaded() const { return false; }
 		// Effective state: the switch, unless shader ownership suspends the feature.
 		bool IsEnabled() const noexcept
 		{
@@ -99,6 +113,10 @@ namespace cs
 		virtual void Load() {}
 		virtual ActivationResult Activate();
 		virtual void OnDataLoaded() {}
+		// Main thread, before the game saves or loads.
+		virtual void OnBeforeSaveOrLoad() {}
+		// Main thread, before a save loads or a new game starts.
+		virtual void GameReset() {}
 		virtual void Prepass() {}
 		virtual void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB&) {}
 		// Fills the b5 frame block the host built; the b6 and b8 writers cannot reach it.
@@ -121,6 +139,10 @@ namespace cs
 		// Settings transaction; null without schema fields.
 		virtual settings::LiveSettingsAccess* GetLiveSettings() { return nullptr; }
 		settings::LiveSettingsAccess* GetLiveSettings() const { return const_cast<Feature*>(this)->GetLiveSettings(); }
+		// Sections under `[features.X]` whose entries are keyed by a form or place.
+		std::span<settings::KeyedSection* const> KeyedSections() const noexcept { return _keyedSections; }
+		// Before FeatureManager::BuildRegistry; a_section stays bound for good.
+		void AddKeyedSection(settings::KeyedSection& a_section) { _keyedSections.push_back(&a_section); }
 		settings::SchemaView GetSettingsSchema() const
 		{
 			auto* live = GetLiveSettings();
@@ -147,6 +169,15 @@ namespace cs
 		virtual bool HasDebugUI() const { return false; }
 		virtual void DrawDebug() {}
 
+		// A page in the CS Editor; an empty title adds none.
+		virtual std::string_view GetEditorTitle() const { return {}; }
+		// a_view holds the game picture while a window draws the page.
+		// a_edits saves what the page changes.
+		virtual void DrawEditor(const std::optional<host::WorldView>&, ui::EditSession&) {}
+
+		// Pinned values Remote Control can set; the Debug section draws them.
+		virtual std::span<FeatureDebugOverride> GetDebugOverrides() noexcept { return {}; }
+
 		virtual std::span<const FeatureDebugView> GetDebugViews() const noexcept { return {}; }
 		// Selected GetDebugViews() index plus one; zero while none is selected.
 		std::uint32_t GetDebugView() const noexcept { return _debugView.load(std::memory_order_acquire); }
@@ -170,6 +201,11 @@ namespace cs
 
 		// True while DrawOverlay needs frames.
 		virtual bool IsOverlayActive() const { return false; }
+
+		// A window apart from the shared overlay; read once at registration.
+		virtual const host::FeatureWindow* GetWindow() { return nullptr; }
+		// Besides the window's own; read once at registration.
+		virtual std::span<const host::FeatureHotkey> GetHotkeys() { return {}; }
 
 		// Warning toast posted once when the host UI is ready; empty posts none.
 		virtual std::string GetStartupNotice() const { return {}; }
@@ -249,6 +285,7 @@ namespace cs
 		bool _loaded = false;
 		std::atomic_bool _enabled{ true };
 		std::optional<bool> _baseEnabled;
+		std::vector<settings::KeyedSection*> _keyedSections;
 		std::atomic_bool _suspended{ false };
 		std::atomic_uint32_t _debugView{ 0 };
 		std::string _loadFailureReason;
@@ -341,9 +378,13 @@ namespace cs
 
 		void Register(Feature* a_feature);
 
+		// Binds each feature's stored sections and describes them to the store.
+		settings::Registry BuildRegistry();
 		void PrepareAll();
 		void ActivateAll();
 		void OnDataLoadedAll();
+		void OnBeforeSaveOrLoadAll();
+		void GameResetAll();
 		void OnPostPostLoadAll();
 		void PrepassAll();
 
@@ -400,22 +441,16 @@ namespace cs
 			const settings::ComparisonKey* a_key = nullptr);
 		// Sets the enabled presets' values; LoadAllSettings makes them live.
 		void SetBase(const toml::table& a_base);
-		// Absent keys mean the base value; `enabled` composes in.
-		std::optional<settings::PreparedLiveSettings> PrepareLiveSettingsFromOverrides(
-			Feature& a_feature,
-			const toml::table* a_overrides,
-			const toml::node* a_enabled,
-			settings::Persist a_persist,
-			std::string_view a_phase,
-			std::string& a_error);
 		// Prepares and applies one feature's commit at the frame boundary.
+		// A kNow commit is one undo step unless a_undoable is false.
 		bool CommitLiveSettings(
 			Feature& a_feature,
 			const toml::table& a_values,
 			settings::Scope a_scope,
 			settings::Persist a_persist,
 			std::string_view a_phase,
-			std::string& a_error);
+			std::string& a_error,
+			bool a_undoable = true);
 		// Resets non-settings state, then commits every default and saves.
 		bool RestoreDefaults(Feature& a_feature, std::string& a_error);
 		// UI thread: posts the page's edits as one commit.
@@ -425,6 +460,12 @@ namespace cs
 		bool SaveAllSettings(std::string& a_error);
 		bool LoadAllSettings(std::string& a_error);
 		bool ResetAllSettings(std::string& a_error);
+
+		// Main thread only; a preset change or a load clears it.
+		util::UndoHistory& History() noexcept { return _history; }
+		// Runs a_change as one undo step of the features' stored tables.
+		void RecordChange(std::string a_label, std::vector<Feature*> a_features, const std::function<void()>& a_change);
+		void RecordChange(Feature& a_feature, const std::function<void()>& a_change);
 
 		// Notify each feature on first D3D11 device creation.
 		void OnD3D11ReadyAll(IDXGIAdapter* a_adapter, ID3D11Device* a_device);
@@ -456,11 +497,19 @@ namespace cs
 		FeatureManager() = default;
 		void RefreshShaderOwnership();
 		bool SaveFeature(Feature& a_feature);
+		// Values from `[features.X]`; absent keys mean the base value.
+		std::optional<settings::PreparedLiveSettings> PrepareStored(
+			Feature& a_feature,
+			const toml::table& a_stored,
+			std::string_view a_phase,
+			std::string& a_error);
+		std::expected<void, std::string> RestoreStored(Feature& a_feature, const toml::table& a_stored);
 		std::vector<Feature*> _registeredFeatures;
 		std::vector<Feature*> _loadedFeatures;
 		std::atomic<Feature*> _fullscreenDebugFeature{ nullptr };
 		bool _d3d11ReadyDone = false;
 		std::string _ownershipSummary;
+		util::UndoHistory _history;
 	};
 
 	// A static instance registers T; kAllFeatureKeys order is lifecycle order.

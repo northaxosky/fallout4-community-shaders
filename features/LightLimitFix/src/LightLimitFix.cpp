@@ -1,10 +1,12 @@
 #include "LightLimitFix.h"
 #include "Authoring/LightDerivation.h"
+#include "Authoring/LightStore.h"
 #include "Clustered/ClusterGrid.h"
 #include "Clustered/LightGather.h"
 #include "Clustered/StrictLights.h"
 #include "Contact/ContactLights.h"
 #include "Deferred/DeferredLights.h"
+#include "Editor/LightEditor.h"
 #include "Flicker/FlickerTracker.h"
 #include "LocalShadow/LocalShadows.h"
 #include "RE/B/BSDFTiledLighting.h"
@@ -16,16 +18,21 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstring>
 #include <format>
 #include <limits>
 #include <mutex>
 #include <utility>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ForwardDraw.h"
+#include "Render/FrameBoundary.h"
+#include "Render/FrameDispatcher.h"
+#include "Render/FrameState.h"
 #include "Render/LocalLights.h"
 #include "Render/RuntimeCallback.h"
 #include "Render/ShaderFamilyDescriptor.h"
@@ -51,8 +58,9 @@ namespace cs::features
 		{
 			std::mutex mutex;
 			LightSidecar sidecar;
-			std::vector<LightDefinition> definitions;
-			std::unordered_map<RE::TESFormID, AuthoredLight> forms, references;
+			LightStore store;
+			LightView view;
+			std::uint32_t blinkUntil = 0;
 			DeferredLights deferred;
 			LightGather gather;
 			ClusterGrid grid;
@@ -103,7 +111,7 @@ namespace cs::features
 				return {};
 			std::scoped_lock lock(g_state.mutex);
 			const auto* data = g_state.sidecar.Refresh(*light, a_light->IsShadowLight());
-			if (!data)
+			if (!data || !data->HasFalloff())
 				return {};
 			auto result = data->shaderData;
 			if (a_renderFade)
@@ -131,6 +139,55 @@ namespace cs::features
 			g_state.contact.Add(a_light, a_data, g_state.sidecar.Find(*a_light.GetSourceLight()), g_state.flicker);
 		}
 
+		// Resolves what the light should look like; callers hold the mutex.
+		void ResolveAuthoring(RuntimeLightData& a_data)
+		{
+			const auto authored = g_state.store.Find(a_data.formID, a_data.referenceID);
+			std::optional<DerivedLight> derived;
+			// Authored falloff is authoritative: derivation never merges with it.
+			if (!authored.SetsFalloff() && LightLimitFix::GetSingleton()->DeriveUnauthoredLights())
+				derived = DeriveLight(a_data.created);
+			LightSidecar::Author(a_data, authored, derived);
+		}
+
+		bool IsHidden(const RE::NiLight& a_light, const RuntimeLightData& a_data)
+		{
+			const auto& view = g_state.view;
+			if (&a_light == view.blinking && render::GetFrameState().engineFrame < g_state.blinkUntil) {
+				using namespace std::chrono;
+				constexpr auto kHalfPeriod = 250ms;
+				return (steady_clock::now().time_since_epoch() / kHalfPeriod) % 2 != 0;
+			}
+			return (IsInverseSquare(a_data.shaderData) ? view.hideInverseSquare : view.hideRegular) ||
+			       std::ranges::contains(view.off, LightKey::Of(a_data));
+		}
+
+		// Writes the authored values and the editor's view; callers hold the mutex.
+		const RuntimeLightData* ApplyAuthoring(const RE::NiLight& a_light, std::optional<bool> a_shadowCaster = {})
+		{
+			const auto* data = g_state.sidecar.Find(a_light);
+			return data ? g_state.sidecar.Apply(a_light, IsHidden(a_light, *data), a_shadowCaster) : nullptr;
+		}
+
+		std::optional<std::uint32_t> AuthoredFlags(const RE::NiLight& a_light)
+		{
+			std::scoped_lock lock(g_state.mutex);
+			const auto* data = g_state.sidecar.Find(a_light);
+			return data && data->authored.flags ? std::optional{ data->flags } : std::nullopt;
+		}
+		// FO4: a cell updates only the lights whose form animates when they attach.
+		void StartUpdates(RE::TESFormID a_reference)
+		{
+			auto* reference = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_reference);
+			auto* cell = reference ? reference->GetParentCell() : nullptr;
+			if (!cell || !cell->loadedData)
+				return;
+			auto& lights = cell->loadedData->flickeringLights;
+			const auto handle = reference->GetHandle();
+			if (std::ranges::find(lights, handle) == lights.end())
+				lights.push_back(handle);
+		}
+
 		// FO4: GenDynamic and AddLight jointly identify the form, NiLight and shadow wrapper.
 		struct CreateLight
 		{
@@ -144,63 +201,23 @@ namespace cs::features
 				auto* wrapper = std::exchange(g_createdLight, previous);
 				if (!light || !a_form || !a_root || !Capturing())
 					return light;
-				const bool derive = LightLimitFix::GetSingleton()->DeriveUnauthoredLights();
 				// GetFade locks the reference's ExtraDataList; keep it outside our mutex.
-				const float fade = derive && a_reference ? a_reference->GetFade(a_form->fade) : a_form->fade;
+				const float fade = a_reference ? a_reference->GetFade(a_form->fade) : a_form->fade;
 				std::scoped_lock lock(g_state.mutex);
-				const auto referenceID = a_reference ? a_reference->GetFormID() : 0;
 				const auto* existing = g_state.sidecar.Find(*light);
-				const auto radius = existing && light->GetRadius() == existing->shaderData.radius ?
-				                        existing->nativeRadius :
-				                        light->GetRadius();
 				const auto shadow = wrapper  ? wrapper->IsShadowLight() :
 				                    existing ? existing->shadowCaster :
 				                               a_form->data.flags.any(Flag::kShadowSpotlight, Flag::kShadowHemisphere,
 												   Flag::kShadowOmnidirectional);
-				AuthoredLight authored;
-				float intensityScale = 1;
-				bool found = false;
-				bool fromDerivation = false;
-				if (const auto it = g_state.forms.find(a_form->GetFormID()); it != g_state.forms.end()) {
-					authored = it->second;
-					found = true;
-				}
-				if (const auto it = g_state.references.find(referenceID); it != g_state.references.end()) {
-					authored.Apply(it->second);
-					found = true;
-				}
-				// A TOML entry is authoritative: derivation never merges with it.
-				if (!found && derive) {
-					const auto& data = a_form->data;
-					if (const auto derived = DeriveLight({ .radius = radius,
-							.fade = fade,
-							.a = data.attenConstant,
-							.b = data.attenScalar,
-							.c = data.attenExponent })) {
-						authored = derived->authored;
-						intensityScale = derived->intensityScale;
-						found = true;
-						fromDerivation = true;
-						++g_state.derived;
-					} else {
-						++g_state.keptNative;
-					}
-				}
-				if (!found) {
-					// A reused light may carry a stale entry from an earlier conversion.
-					if (existing) {
-						g_state.sidecar.Remove(*light);
-						light->SetRadius(radius);
-					}
-					return light;
-				}
-				const auto& data = g_state.sidecar.CaptureAuthoredLight(*light, *a_form,
-					referenceID, authored, radius, shadow, intensityScale, fromDerivation);
-				// While suspended, keep the native radius; CullLight applies ours on resume.
-				if (!Enabled())
-					g_state.sidecar.RestoreNativeRadius(*light);
-				else if (IsInverseSquare(data.shaderData))
-					light->SetRadius(data.shaderData.radius);
+				auto& data = g_state.sidecar.Track(*light, *a_form, a_reference ? a_reference->GetFormID() : 0, fade, shadow);
+				ResolveAuthoring(data);
+				if (data.derived)
+					++g_state.derived;
+				else if (!data.HasFalloff() && LightLimitFix::GetSingleton()->DeriveUnauthoredLights())
+					++g_state.keptNative;
+				// While suspended the light stays native; CullLight writes on resume.
+				if (Enabled())
+					ApplyAuthoring(*light);
 				++g_state.created;
 				return light;
 			}
@@ -249,34 +266,44 @@ namespace cs::features
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// FO4: refresh animated dimmer before native bounds and lists consume the radius.
+		// FO4: LIGH::Update rewrites the dimmer and position; authoring goes on top.
 		struct UpdateLight
 		{
 			static void thunk(RE::TESObjectLIGH* a_form, RE::NiPointer<RE::NiLight>& a_light,
 				RE::TESObjectREFR* a_reference, float a_delta)
 			{
-				func(a_form, a_light, a_reference, a_delta);
-				if (!a_light || !Enabled())
+				if (!a_light || !Enabled()) {
+					func(a_form, a_light, a_reference, a_delta);
 					return;
+				}
+				// The form is shared, so authored flags go on a copy that only this call reads.
+				alignas(RE::TESObjectLIGH) std::array<std::byte, sizeof(RE::TESObjectLIGH)> copy;
+				if (const auto flags = AuthoredFlags(*a_light)) {
+					std::memcpy(copy.data(), a_form, copy.size());
+					a_form = reinterpret_cast<RE::TESObjectLIGH*>(copy.data());
+					a_form->data.flags = static_cast<Flag>(*flags);
+				}
+				func(a_form, a_light, a_reference, a_delta);
 				std::scoped_lock lock(g_state.mutex);
-				g_state.flicker.Note(*a_light, *a_form);
-				if (const auto* data = g_state.sidecar.Refresh(*a_light);
-					data && IsInverseSquare(data->shaderData))
-					a_light->SetRadius(data->shaderData.radius);
+				const auto* data = ApplyAuthoring(*a_light);
+				g_state.flicker.Note(*a_light, *a_form, data ? data->RestPosition() : RE::NiPoint3{});
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+		// FO4: also covers external emittance, which rewrites the color each frame.
 		struct CullLight
 		{
 			static std::uint32_t thunk(RE::BSLight* a_light, void* a_frustum)
 			{
-				const auto data = Snapshot(a_light, false);
-				if (IsInverseSquare(data)) {
-					auto* light = a_light->GetSourceLight();
-					light->SetRadius(data.radius);
-				}
 				if (auto* light = a_light->GetSourceLight()) {
 					std::scoped_lock lock(g_state.mutex);
+					if (Enabled()) {
+						const auto* data = ApplyAuthoring(*light, a_light->IsShadowLight());
+						if (data && g_state.sidecar.QueueUpdates(*light))
+							render::PostToFrame([id = data->referenceID] { StartUpdates(id); });
+					}
+					if (a_light->IsShadowLight())
+						g_state.sidecar.UpdateShadowBias(*light, static_cast<RE::BSShadowLight*>(a_light)->shadowDepthBias, Enabled());
 					if (g_state.sidecar.UpdateCullRadius(*light))
 						a_light->InvalidateSpotCone();
 				}
@@ -456,6 +483,22 @@ namespace cs::features
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		// Frame boundary: makes the edited values live on every loaded light.
+		void ApplyEdits(const std::vector<LightDefinition>& a_definitions)
+		{
+			std::scoped_lock lock(g_state.mutex);
+			g_state.store.SetEditor(a_definitions);
+			g_state.authored = g_state.store.Rebuild();
+			g_state.sidecar.ForEach([](RE::NiLight& a_light, RuntimeLightData& a_data) {
+				ResolveAuthoring(a_data);
+				if (Enabled())
+					ApplyAuthoring(a_light);
+			});
+		}
+		LightEdits g_edits{ kDirectory, &ApplyEdits };
+		LightEditor g_editor{ g_edits };
+
 		template <class T>
 		void InstallHook(REL::VariantID a_id)
 		{
@@ -463,6 +506,28 @@ namespace cs::features
 			if (!T::func.address())
 				throw std::runtime_error("Unable to install LLF native hook");
 		}
+	}
+
+	std::vector<TrackedLight> light_limit_fix::GetTrackedLights()
+	{
+		std::vector<TrackedLight> lights;
+		std::scoped_lock lock(g_state.mutex);
+		g_state.sidecar.ForEach([&](const RE::NiLight& a_light, const RuntimeLightData& a_data) {
+			lights.push_back({ &a_light, a_data, a_light.world.translate });
+		});
+		return lights;
+	}
+	AuthoredLight light_limit_fix::GetAuthoredLight(RE::TESFormID a_form, RE::TESFormID a_reference)
+	{
+		std::scoped_lock lock(g_state.mutex);
+		return g_state.store.Find(a_form, a_reference);
+	}
+	void light_limit_fix::SetLightView(const LightView& a_view)
+	{
+		std::scoped_lock lock(g_state.mutex);
+		g_state.view = a_view;
+		// The next frame still counts, until the page draws again.
+		g_state.blinkUntil = render::GetFrameState().engineFrame + 2;
 	}
 
 	LightLimitFix* LightLimitFix::GetSingleton()
@@ -499,6 +564,10 @@ namespace cs::features
 			return std::nullopt;
 		return g_state.contact.Lights();
 	}
+	LightData LightLimitFix::GetEffectLight(RE::BSLight& a_light, const RE::NiLight& a_source)
+	{
+		return light_limit_fix::GetEffectLight(a_light, a_source, &Snapshot);
+	}
 	void LightLimitFix::Load()
 	{
 		std::string error;
@@ -510,7 +579,9 @@ namespace cs::features
 		for (const auto& rejection : documents.rejected)
 			Log()->warn("Rejected LLF light document {}", rejection);
 		g_state.rejectedDocuments = documents.rejected.size();
-		g_state.definitions = std::move(documents.definitions);
+		g_state.store.SetFiles(std::move(documents.definitions));
+		g_state.store.SetEditor(documents.editor);
+		g_edits.Load(std::move(documents.editor), std::move(documents.editorError));
 		render::forward_draw::Subscribe(this, "LLF strict lights",
 			{ engine::ShaderInjectionTarget::kEffect, engine::ShaderInjectionTarget::kBsWater }, &OnForwardDraw);
 		if (!engine::RegisterFeatureShaderBindings(*this, [](engine::ShaderReplacementRegistration& registration) {
@@ -574,19 +645,8 @@ namespace cs::features
 	}
 	void LightLimitFix::OnDataLoaded()
 	{
-		auto* handler = RE::TESDataHandler::GetSingleton();
 		std::scoped_lock lock(g_state.mutex);
-		for (const auto& entry : g_state.definitions) {
-			auto* form = handler->LookupForm(entry.identity.formID, entry.identity.plugin);
-			if (!form || (entry.reference ? !form->As<RE::TESObjectREFR>() : !form->As<RE::TESObjectLIGH>())) {
-				Log()->warn("Ignoring LLF identity {}:{:06X}: missing or wrong form type",
-					entry.identity.plugin, entry.identity.formID);
-				continue;
-			}
-			auto& target = entry.reference ? g_state.references : g_state.forms;
-			target[form->GetFormID()].Apply(entry.data);
-			++g_state.authored;
-		}
+		g_state.authored = g_state.store.Rebuild(Log());
 		if (auto* setting = RE::GameSettingCollection::GetSingleton()->GetSetting("iMagicLightMaxCount")) {
 			setting->SetInt(std::numeric_limits<std::int32_t>::max());
 			Log()->info("[LLF] Unlocked magic light limit");
@@ -620,7 +680,7 @@ namespace cs::features
 		g_state.localShadows.Clear();
 		g_state.contact.Clear();
 		g_state.flicker.Clear();
-		g_state.sidecar.RestoreNativeRadii();
+		g_state.sidecar.RestoreNative();
 		g_state.deferred.Clear();
 	}
 	void LightLimitFix::OnEnabledChanged(bool a_enabled) noexcept
@@ -628,7 +688,7 @@ namespace cs::features
 		if (a_enabled)
 			return;
 		std::scoped_lock lock(g_state.mutex);
-		g_state.sidecar.RestoreNativeRadii();
+		g_state.sidecar.RestoreNative();
 	}
 	std::span<const FeatureDebugView> LightLimitFix::GetDebugViews() const noexcept
 	{
@@ -715,21 +775,31 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "llf-general", "General" }; section) {
+		if (const ui::Section section{ "llf-general", { .title = "General" } }; section) {
 			const auto help = std::format(
-				"Off: only lights authored in {}\\*.toml are inverse-square. On: lights "
-				"without an entry convert from their native falloff; an entry is "
-				"authoritative and never merged. Changes require a restart.",
+				"Off uses real falloff only for lights set up in {}\\*.toml. On uses it for every light. Needs a restart.",
 				kDirectory);
 			field(&Settings::deriveUnauthoredLights, { .help = help });
 		}
-		if (const ui::Section section{ "llf-local-shadows", "Local Shadows" }; section) {
+		if (const ui::Section section{ "llf-local-shadows", { .title = "Local Shadows" } }; section) {
 			field(&Settings::enableLocalShadows, { .label = "Enable Local Shadows" });
-			field(&Settings::localShadowSlots, { .label = "Shadow Cache Slots" });
+			const auto& draft = field.Values();
+			const ui::Disabled off{ !draft.enableLocalShadows };
+			const auto cacheBytes = LocalShadows::CacheBytes({ .enabled = draft.enableLocalShadows,
+				.slots = draft.localShadowSlots,
+				.resolution = static_cast<std::uint32_t>(draft.localShadowResolution),
+				.samples = static_cast<std::uint32_t>(draft.localShadowSamples),
+				.filterScale = draft.localShadowFilterScale });
+			const auto slots = cacheBytes ? std::format("%u ({} MB)", cacheBytes >> 20) : "%u";
+			field(&Settings::localShadowSlots, { .label = "Shadow Cache Slots", .format = slots.c_str() });
 			field.Choice(&Settings::localShadowResolution, { .label = "Shadow Cache Resolution" });
 			field.Choice(&Settings::localShadowSamples, { .label = "Shadow Filter Samples" });
 			field(&Settings::localShadowFilterScale, { .label = "Shadow Filter Scale" });
 		}
+	}
+	void LightLimitFix::DrawEditor(const std::optional<host::WorldView>& a_view, ui::EditSession& a_edits)
+	{
+		g_editor.Draw(a_view, a_edits);
 	}
 	std::string LightLimitFix::GetStartupNotice() const
 	{

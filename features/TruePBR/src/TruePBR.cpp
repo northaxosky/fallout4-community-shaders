@@ -7,7 +7,6 @@
 #include "MaterialRegistry.h"
 #include "MaterialTagHooks.h"
 #include "MaterialTags.h"
-#include "Menu/Section.h"
 #include "Menu/SettingWidgets.h"
 #include "Menu/SettingsEdit.h"
 #include "PrepassClassifier.h"
@@ -16,10 +15,12 @@
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/GBufferViews.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassLane.h"
 #include "Render/RenderHooks.h"
 #include "Render/RenderTargetFormats.h"
 #include "Render/ShaderInjection.h"
+#include "Render/SharedData.h"
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
@@ -52,7 +53,6 @@ namespace cs::features
 		constexpr UINT kGlintNoiseSize = 128;
 
 		constexpr std::uint8_t kRgbMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
-		constexpr std::uint8_t kRgbaMask = D3D11_COLOR_WRITE_ENABLE_ALL;
 
 		constexpr std::array kDebugViews{
 			FeatureDebugView{ "classified", "Classified draws", FeatureDebugViewKind::kFullscreen },
@@ -118,9 +118,15 @@ namespace cs::features
 		render::annotation::ScopedEvent timing("TruePBR/EmissiveClamp");
 		constexpr float kBlendFactor[4]{};
 		context->OMSetBlendState(_clampBlend.get(), kBlendFactor, 0xFFFFFFFFu);
+		render::BindSharedData(context, engine::ShaderStage::kPixel);
 		context->PSSetShaderResources(0, 1, &material);
 		pass.Draw(_clampShader.get());
 		_clampFrames.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	bool TruePBR::HasMaterials() const noexcept
+	{
+		return IsEnabled() && IsInjectionOperational() && true_pbr::Records().Count() != 0;
 	}
 
 	bool TruePBR::EnabledThisFrame() noexcept
@@ -130,8 +136,8 @@ namespace cs::features
 		if (frame != _latchedFrame) {
 			_latchedFrame = frame;
 			// Last frame's views: tagging needs both targets to exist.
-			_latchedEnabled = IsInjectionOperational() && _records.SRV() && _f0Target &&
-			                  engine::GetPrepassExtraTargetSRV(*_f0Target) &&
+			_latchedEnabled = HasMaterials() && _records.SRV() &&
+			                  engine::GetPrepassRecordSRV() &&
 			                  engine::GetPrepassAuxSRV(engine::PrepassAuxChannel::kMaterialAO);
 		}
 		return _latchedEnabled;
@@ -170,19 +176,8 @@ namespace cs::features
 
 	bool TruePBR::RegisterMaterialTargets()
 	{
-		// Without a PBR material, the full-screen targets hold nothing.
-		const auto active = [this] { return IsEnabled() && IsInjectionOperational() && true_pbr::Records().Count() != 0; };
-		_f0Target = engine::RegisterPrepassExtraTarget(*this, { .name = "TruePBR/F0",
-																  .rtvSlot = render::kTruePBRF0TargetSlot,
-																  .format = DXGI_FORMAT_R16G16B16A16_UNORM,
-																  .clear = { 0.04f, 0.04f, 0.04f, 0.0f },
-																  .publishSlot = render::kTruePBRF0Slot.first,
-																  .publishStages = engine::ShaderStageBit(engine::ShaderStage::kPixel) | engine::ShaderStageBit(engine::ShaderStage::kCompute),
-																  .active = active,
-																  // Terrain fades neutral F0 like color, and owns alpha where it wins.
-																  .terrain = { engine::PrepassExtraWrite{ .blend = true, .mask = kRgbMask }, engine::PrepassExtraWrite{ .mask = D3D11_COLOR_WRITE_ENABLE_ALPHA }, engine::PrepassExtraWrite{ .mask = kRgbaMask } },
-																  .materialMask = kRgbaMask });
-		return _f0Target && engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kMaterialAO, active);
+		const auto active = [this] { return HasMaterials(); };
+		return engine::RegisterPrepassRecordTarget(*this, active, true) && engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kMaterialAO, active);
 	}
 
 	bool TruePBR::RegisterForwardDefines()
@@ -316,13 +311,13 @@ namespace cs::features
 	void TruePBR::DrawDebug()
 	{
 		using namespace true_pbr;
-		dmui::ui::Text("Records: %zu  Live tagged materials: %zu", Records().Count(), Tags().Count());
-		dmui::ui::Text("Rejected files: %zu  Texture warnings: %zu", Notices().RejectedCount(), Notices().WarningCount());
+		ui::Text(std::format("Records: {}  Live tagged materials: {}", Records().Count(), Tags().Count()));
+		ui::Text(std::format("Rejected files: {}  Texture warnings: {}", Notices().RejectedCount(), Notices().WarningCount()));
 		if (const auto last = Notices().LastRejection(); !last.empty())
-			dmui::ui::Text("Last rejection: %s", last.c_str());
+			ui::Text("Last rejection: " + last, { .wrap = true });
 		for (const auto& [id, live] : Tags().LiveByRecord()) {
 			if (const auto* record = Records().Get(id))
-				dmui::ui::Text("id %u  live %zu  %s", static_cast<unsigned>(id), live, record->name.c_str());
+				ui::Text(std::format("id {}  live {}  {}", static_cast<unsigned>(id), live, record->name));
 		}
 	}
 
@@ -330,15 +325,15 @@ namespace cs::features
 	{
 		using namespace true_pbr;
 		const auto records = Records().Count();
-		ui::DrawStatusText(Log(), std::format("{} PBR material files loaded this session.", records), dmui::TextTone::kInherit);
+		ui::Text(std::format("{} PBR material files loaded this session.", records), { .wrap = true });
 		if (!IsEnabled() && records != 0)
-			ui::DrawStatusText(Log(), "True PBR is switched off, but loaded PBR materials keep their PBR textures and render through vanilla shading until restart.", dmui::TextTone::kStatusWarning);
+			ui::Text("True PBR is off. Loaded PBR materials keep their textures but use the game's shading until you restart.", { .tone = ui::Tone::kWarning, .wrap = true });
 		const auto* extendedMaterials = FeatureManager::Get().Find("ExtendedMaterials");
 		if (!extendedMaterials || !extendedMaterials->IsLoaded() || !extendedMaterials->IsEnabled())
-			ui::DrawStatusText(Log(), "PBR parallax needs Extended Materials, which is not active; PBR surfaces render flat.", dmui::TextTone::kStatusWarning);
+			ui::Text("PBR materials look flat because Extended Materials is off.", { .tone = ui::Tone::kWarning, .wrap = true });
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "true-pbr-global", "Global Settings" }; section) {
+		if (const ui::Section section{ "true-pbr-global", { .title = "Global Settings" } }; section) {
 			field(&Settings::VertexAOStrength);
 			field(&Settings::EnableMicroShadows);
 			if (_settings.EnableMicroShadows)

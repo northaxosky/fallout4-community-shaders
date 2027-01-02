@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Settings/SceneOverrides.h"
+#include "Settings/KeyedSection.h"
 #include "Settings/SettingsSchema.h"
 
 namespace cs::settings
@@ -159,20 +159,16 @@ namespace cs::settings
 		Registry& a_registry,
 		std::string_view a_key,
 		SchemaView a_schema,
-		bool a_loadDefault,
-		const SchemaView& a_sceneSchema = {},
+		std::span<KeyedSection* const> a_keyedSections = {},
 		std::optional<bool> a_enabledDefault = std::nullopt)
 	{
 		auto activation = MakeSchemaView(core::kActivation);
-		activation.front().defaultValue = a_loadDefault;
 		if (a_enabledDefault)
 			activation.push_back(EnabledField(*a_enabledDefault));
 		a_registry.push_back({ { "features", std::string(a_key) }, std::move(activation) });
 		if (!a_schema.empty())
 			a_registry.push_back({ { "features", std::string(a_key), "settings" }, std::move(a_schema) });
-		for (const auto section : scene::kSections) {
-			if (auto entry = scene::EntryFields(section, a_key, a_sceneSchema); !entry.empty())
-				a_registry.push_back({ .path = { "features", std::string(a_key), std::string(section) }, .openMap = true, .entry = std::move(entry), .entryName = [section](std::string_view a_name) { return scene::CanonicalEntry(section, a_name); } });
-		}
+		for (const auto* section : a_keyedSections)
+			a_registry.push_back(section->Describe());
 	}
 }

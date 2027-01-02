@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -18,6 +19,29 @@ namespace cs
 	{
 		kTexturePreview,
 		kFullscreen
+	};
+
+	// A value pinned for testing; it lasts until cleared and is never saved.
+	class FeatureDebugOverride
+	{
+	public:
+		constexpr FeatureDebugOverride(std::string_view a_id, std::string_view a_label, float a_maximum) noexcept :
+			id(a_id), label(a_label), maximum(a_maximum) {}
+
+		std::optional<float> Get() const noexcept
+		{
+			const float value = _value.load(std::memory_order_relaxed);
+			return value < 0.0f ? std::nullopt : std::optional{ value };
+		}
+		void Set(std::optional<float> a_value) noexcept { _value.store(a_value.value_or(-1.0f), std::memory_order_relaxed); }
+
+		const std::string_view id;
+		const std::string_view label;
+		// The accepted range starts at zero.
+		const float maximum;
+
+	private:
+		std::atomic<float> _value{ -1.0f };
 	};
 
 	struct FullscreenDebugData

@@ -105,13 +105,13 @@ namespace cs::render
 		// Engine DALC rows, so vanilla ambient replays exactly beside the linear SH.
 		DirectX::XMFLOAT4 DirectionalAmbient[3]{};
 		std::uint32_t EnabledLODBlending = 0, EnabledLightLimitFix = 0;
-		std::uint32_t EnabledMotionVectorFixes = 0;
+		std::uint32_t pad0 = 0;
 		float WaterNormalMipBias = 0.0f;
 		// BSDFComposite's fog sun glare color; w is its weight, zero when off.
 		DirectX::XMFLOAT4 SunGlareColor{};
 		std::uint32_t VanillaPBREnable = 0, VanillaPBREnableGGX = 0;
 		float VanillaPBRRoughnessMultiplier = 1.0f, VanillaPBRSpecularRoughnessBlend = 0.0f;
-		float VanillaPBRBaseF0Multiplier = 0.2f, VanillaPBRMinF0 = 0.02f;
+		float VanillaPBRBaseF0Multiplier = 0.2f, VanillaPBRMinF0 = 0.0f;
 		std::uint32_t VanillaPBRSplitScreen = 0;
 		float VanillaPBRSplitPosition = 0.5f;
 		std::uint32_t VanillaPBREnableEyeSpecialHandling = 0;
@@ -120,9 +120,15 @@ namespace cs::render
 		std::uint32_t EnabledGrassCollision = 0;
 		float VanillaPBRMetalTint = 1.0f;
 		std::uint32_t EnabledTruePBR = 0;
+		std::uint32_t EnabledGrassWind = 0;
+		float GrassSwayScale = 1.0f;
+		// The storm wave clock over the engine's grass clock, now and last frame.
+		float GrassStormTime = 1.0f, GrassStormTimePrevious = 1.0f;
 		std::uint32_t EnabledGlobalIllumination = 0;
+		// Towards the weather sun; DirLightDirection is the room's own indoors.
+		DirectX::XMFLOAT4 SunGlareDirection{};
 	};
-	static_assert(sizeof(FO4SharedDataCB) == 208);
+	static_assert(sizeof(FO4SharedDataCB) == 240);
 	static_assert(offsetof(FO4SharedDataCB, DebugOwner) == 0);
 	static_assert(offsetof(FO4SharedDataCB, DebugMode) == 4);
 	static_assert(offsetof(FO4SharedDataCB, EnabledSSR) == 8);
@@ -139,7 +145,6 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, DirectionalAmbient) == 64);
 	static_assert(offsetof(FO4SharedDataCB, EnabledLODBlending) == 112);
 	static_assert(offsetof(FO4SharedDataCB, EnabledLightLimitFix) == 116);
-	static_assert(offsetof(FO4SharedDataCB, EnabledMotionVectorFixes) == 120);
 	static_assert(offsetof(FO4SharedDataCB, WaterNormalMipBias) == 124);
 	static_assert(offsetof(FO4SharedDataCB, SunGlareColor) == 128);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBREnable) == 144);
@@ -157,7 +162,9 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, EnabledGrassCollision) == 192);
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRMetalTint) == 196);
 	static_assert(offsetof(FO4SharedDataCB, EnabledTruePBR) == 200);
-	static_assert(offsetof(FO4SharedDataCB, EnabledGlobalIllumination) == 204);
+	static_assert(offsetof(FO4SharedDataCB, EnabledGrassWind) == 204);
+	static_assert(offsetof(FO4SharedDataCB, EnabledGlobalIllumination) == 220);
+	static_assert(offsetof(FO4SharedDataCB, SunGlareDirection) == 224);
 
 	[[nodiscard]] inline FrameDataCB PackFrameData(
 		const engine::WorldCameraRecord& a_camera, DirectX::XMFLOAT2 a_ratio,
@@ -190,5 +197,22 @@ namespace cs::render
 		data.DynamicResolutionParams2 = { 1.0f / a_ratio.x, 1.0f / a_ratio.y,
 			a_ratio.x - a_clampOffset, a_previousRatio.x - a_clampOffset };
 		return data;
+	}
+
+	// Raw main depth for CameraViewProj, its inverse and CameraData only.
+	inline void MapToNativeDepth(FrameDataCB& a_frame, SharedDataCB& a_shared) noexcept
+	{
+		constexpr float kScale = 1.01f;
+		constexpr float kOffset = 0.01f;
+		auto& project = a_frame.CameraViewProj.m;
+		for (std::size_t column = 0; column < 4; ++column)
+			project[2][column] = (project[2][column] + kOffset * project[3][column]) / kScale;
+		for (auto& row : a_frame.CameraViewProjInverse.m) {
+			row[3] -= kOffset * row[2];
+			row[2] *= kScale;
+		}
+		auto& depth = a_shared.CameraData;
+		depth.x += kOffset * depth.z;
+		depth.z *= kScale;
 	}
 }

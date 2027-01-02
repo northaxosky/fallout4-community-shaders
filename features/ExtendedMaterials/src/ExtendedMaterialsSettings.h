@@ -16,10 +16,10 @@ namespace cs::features::extended_materials
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple{
-			settings::Field{ "EnableParallax", "Enable Parallax", &Settings::EnableParallax }.Help("Enables parallax on standard meshes made for parallax."),
-			settings::Field{ "EnableTerrain", "Enable Terrain Parallax", &Settings::EnableTerrain }.Help("Enables terrain parallax using the alpha channel of each landscape specular (_s) texture. Layers without a height map stay flat."),
-			settings::Field{ "EnableHeightBlending", "Enable Terrain Height Blending", &Settings::EnableHeightBlending }.Help("Enables landscape texture blending based on parallax."),
-			settings::Field{ "EnableShadows", "Enable Shadows", &Settings::EnableShadows }.Help("Enables cheap soft shadows when using parallax. This applies to sunlight."),
-			settings::Field{ "EnableParallaxWarpingFix", "Enable Parallax Warping Fix", &Settings::EnableParallaxWarpingFix }.Help("Enables a fix reducing parallax scale on curved and smooth normal triangles.") }
+			settings::Field{ "EnableParallax", "Enable Parallax", &Settings::EnableParallax }.Help("Adds depth to objects whose textures support it."),
+			settings::Field{ "EnableTerrain", "Enable Terrain Parallax", &Settings::EnableTerrain }.Help("Adds depth to terrain textures that have a height map. Others stay flat."),
+			settings::Field{ "EnableHeightBlending", "Enable Terrain Height Blending", &Settings::EnableHeightBlending }.Help("Blends ground textures by height, so stones poke through dirt."),
+			settings::Field{ "EnableShadows", "Enable Shadows", &Settings::EnableShadows }.Help("Lets the added depth cast soft sun shadows. Cheap."),
+			settings::Field{ "EnableParallaxWarpingFix", "Enable Parallax Warping Fix", &Settings::EnableParallaxWarpingFix }.Help("Stops textures from stretching on curved surfaces.") }
 	};
 }

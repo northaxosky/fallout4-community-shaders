@@ -6,6 +6,7 @@
 
 #ifdef FO4_LOCAL_CONTACT
 #	include "FO4/ForwardPosition.hlsli"
+#	include "FO4/GBufferViews.hlsli"
 #	include "FO4/LightLimitFixConsumer.hlsli"
 #	include "ScreenSpaceShadows/ScreenSpaceShadows.hlsli"
 
@@ -18,25 +19,45 @@ namespace FO4LocalContact
 		float3 faceNormal;
 	};
 
-	float3 PixelPosition(int2 pixel)
+	float PixelDepth(int2 pixel)
 	{
-		const float2 uv = FO4Forward::ScreenUV(float3(float2(pixel) + 0.5, 0.0));
-		return FO4Forward::Unproject(uv, SharedData::DepthTexture.Load(int3(pixel, 0)).x);
+		return SharedData::DepthTexture.Load(int3(pixel, 0)).x;
 	}
 
-	// The neighbor closer in depth lies on the same surface.
-	float3 Tangent(int2 pixel, int2 axis, float3 position)
+	float3 PixelPosition(int2 pixel, float depth)
 	{
-		const float3 next = PixelPosition(pixel + axis) - position;
-		const float3 previous = position - PixelPosition(pixel - axis);
-		return abs(next.z) < abs(previous.z) ? next : previous;
+		return FO4Forward::Unproject(FO4Forward::ScreenUV(float3(float2(pixel) + 0.5, 0.0)), depth);
+	}
+
+	// Steps along one face agree; the two closest skip edges and cracks.
+	float DepthSlope(int2 pixel, int2 axis, float depth)
+	{
+		const float next = PixelDepth(pixel + axis);
+		const float previous = PixelDepth(pixel - axis);
+		const float4 steps = float4(previous - PixelDepth(pixel - 2 * axis), depth - previous,
+			next - depth, PixelDepth(pixel + 2 * axis) - next);
+		const float2 low = min(steps.xy, steps.zw);
+		const float2 high = max(steps.xy, steps.zw);
+		const float2 middle = float2(max(low.x, low.y), min(high.x, high.y));
+		const float4 sorted = float4(min(low.x, low.y), min(middle.x, middle.y),
+			max(middle.x, middle.y), max(high.x, high.y));
+		const float3 gaps = sorted.yzw - sorted.xyz;
+		const float2 closest = gaps.y <= min(gaps.x, gaps.z) ? sorted.yz :
+		                       gaps.x < gaps.z               ? sorted.xy :
+		                                                       sorted.zw;
+		return 0.5 * (closest.x + closest.y);
 	}
 
 	// FO4: deferred lights have no mesh derivatives; depth gives the face.
 	float3 FaceNormal(int2 pixel)
 	{
-		const float3 position = PixelPosition(pixel);
-		const float3 normal = normalize(cross(Tangent(pixel, int2(1, 0), position), Tangent(pixel, int2(0, 1), position)));
+		const float depth = PixelDepth(pixel);
+		const float3 position = PixelPosition(pixel, depth);
+		const int2 right = int2(1, 0);
+		const int2 down = int2(0, 1);
+		const float3 normal = normalize(cross(
+			PixelPosition(pixel + right, depth + DepthSlope(pixel, right, depth)) - position,
+			PixelPosition(pixel + down, depth + DepthSlope(pixel, down, depth)) - position));
 		return dot(normal, position) > 0.0 ? -normal : normal;
 	}
 
@@ -51,9 +72,8 @@ namespace FO4LocalContact
 		uint width, height;
 		ScreenSpaceShadows::LocalContactShadowTexture.GetDimensions(width, height);
 		// FO4: first person casts but never receives; class 1 is alpha-tested hair.
-		const bool isHair = abs(materialClass * 255.0 - 1.0) < 0.25;
 		receiver.active = width > 0 && FO4SharedData::EnabledLightLimitFix != 0 && IsFlagged(lightFlags) &&
-		                  !FO4Depth::IsFirstPerson(rawDepth) && !isHair;
+		                  !FO4Depth::IsFirstPerson(rawDepth) && !FO4GBufferViews::IsHair(materialClass);
 		[branch] if (receiver.active)
 		{
 			const int2 pixel = int2(pixelPosition);

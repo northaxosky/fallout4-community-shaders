@@ -20,8 +20,6 @@
 
 namespace cs::features
 {
-	// Raytraced indirect light for the raster scene through the Creation Engine Raytracing (CERT) runtime.
-	// The game keeps its direct light; its ambient and reflection terms give way to the traced result.
 	class GlobalIllumination : public ShaderFeature<global_illumination::kShaderDefines>
 	{
 	public:
@@ -41,6 +39,7 @@ namespace cs::features
 		void Load() override;
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device) override;
 		void OnEnabledChanged(bool a_enabled) noexcept override;
+		[[nodiscard]] bool TracedThisFrame() const;
 		void WriteSharedData(render::SharedFeatureDataCB&, render::FO4SharedDataCB&) override;
 		void DrawSettings() override;
 		bool HasDebugUI() const override { return true; }
@@ -61,10 +60,8 @@ namespace cs::features
 		void UpdateDebugTexture(ID3D11DeviceContext* a_context);
 		[[nodiscard]] FeatureDebugTexture GetDebugTexture() const;
 
-		// Without its shader injections the vanilla ambient would stay under the traced light.
+		// The injected passes remove the native indirect light.
 		[[nodiscard]] bool WantsTrace() const noexcept { return _shadersReady && IsHealthy() && IsEnabled() && IsInjectionOperational(); }
-		// True once this frame's indirect light is traced.
-		[[nodiscard]] bool TracedThisFrame() const;
 		[[nodiscard]] render::cert::Settings BuildSettings() const;
 
 		settings::LiveSettings<global_illumination::kSchema> _live{ { .finalize = [](const Settings&) { render::raytracing::Runtime::Get().MarkSettingsDirty(); } } };
@@ -72,6 +69,7 @@ namespace cs::features
 
 		render::raytracing::SceneComposite _composite;
 		winrt::com_ptr<ID3D11ComputeShader> _compositeCS;
+		winrt::com_ptr<ID3D11ShaderResourceView> _sceneDepth;
 
 		// The selected debug view, converted to displayable color.
 		winrt::com_ptr<ID3D11ComputeShader> _debugCS;

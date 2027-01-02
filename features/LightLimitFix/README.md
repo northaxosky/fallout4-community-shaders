@@ -11,11 +11,12 @@ Explicit opt-outs retain native attenuation and color.
 
 `[features.LightLimitFix.settings] derive_unauthored_lights` (default
 `false`, applies at next launch) set to `true` converts every light with no
-TOML entry from its native falloff when it is created; `false` leaves unlisted
+authored falloff from its native falloff when it is created; `false` leaves those
 lights native, so only authored lights are inverse-square.
-A matching TOML entry, base form or reference, is authoritative:
-only its fields apply, omitted fields take defaults with intensity scale 1,
-and derived values are never merged with it.
+A matching TOML entry, base form or reference, that sets `inverse_square`, `linear`,
+`cutoff` or `size` is authoritative: omitted falloff fields take defaults with
+intensity scale 1, and derived values are never merged with it.
+The other fields apply on top of a derived light.
 Derivation fills only `inverse_square`, `size` and an intensity scale
 (equivalent to retuning LIGH fade). `size` makes the half-intensity distance
 match the native curve's (clamped to 0.01 to just below 50, the sqrt(2) sentinel).
@@ -37,14 +38,21 @@ size = 1.41421356
 plugin = "MyLights.esp"
 form_id = 0x801
 inverse_square = false
+color = "#FFC080"
+fade = 1.5
+radius = 300.0
+offset = [0.0, 0.0, 12.0]
 ```
 
 `lights` identifies a LIGH base form; `references` identifies a placed reference.
 `form_id` is a nonzero plugin-local ID, not a load-order-prefixed runtime ID.
 Files merge in filename order; later supplied fields override earlier fields.
+`CSEditor.toml` always loads last. The Lights page of the CS Editor writes only that file, and
+its edits show at once.
 Reference fields override their base form and inherit omitted fields.
 Invalid types, unknown fields and nonfinite numbers reject the document.
-Missing or wrong-type forms are logged and ignored. Changes require restart.
+Missing plugins and wrong-type forms are logged and ignored. A change made outside
+the game requires a restart.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -52,6 +60,12 @@ Missing or wrong-type forms are logged and ignored. Changes require restart.
 | `linear` | `false` | Per-light linear-color flag |
 | `cutoff` | `1.0` | Clamped to 0.01-1; exactly 1 selects 0.05 for nonshadow lights or 0.022 for shadow lights |
 | `size` | sqrt(2) | Source size in meters; values >= 50 select sqrt(2), then clamp to 0.01-50 |
+| `color` | native | `"#RRGGBB"`; it also replaces external emittance |
+| `fade` | native | Intensity, at least 0; flicker and pulse stay around it |
+| `radius` | native | Game units, at least 0.1; ignored while the light is inverse-square |
+| `offset` | none | `[x, y, z]` in game units along the light's own axes; `references` only |
+| `shadow_depth_bias` | native (1) | Shadow lights only, at least 0; a higher value removes shadow stripes and moves the shadow away from its caster |
+| `flags` | native | Any of `"negative"`, `"flicker"`, `"pulse"`, `"pulse_slow"`; replaces all four, `[]` clears them. Period and amplitudes come from the form |
 
 `[features.LightLimitFix.settings] enable_local_shadows` (default `false`, applies live) lets
 shadow-casting lights light effects and water with their own shadow. Each light's map is copied into

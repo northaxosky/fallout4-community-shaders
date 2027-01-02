@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Tonemaps a raytracing target for the debug views.
 
 Texture2D<float4> Source : register(t0);
 RWTexture2D<unorm float4> Output : register(u0);

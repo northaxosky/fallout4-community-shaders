@@ -29,7 +29,7 @@ namespace cs::features
 		std::string_view GetName() const override { return "SubsurfaceScattering"; }
 		std::string_view GetDisplayName() const override { return "Subsurface Scattering"; }
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
-		std::string GetFeatureSummary() const override { return "Screen-space subsurface scattering for skin."; }
+		std::string GetFeatureSummary() const override { return "Light shines softly through skin."; }
 		void Load() override;
 		void OnDataLoaded() override;
 		void OnD3D11Ready(IDXGIAdapter*, ID3D11Device*) override;

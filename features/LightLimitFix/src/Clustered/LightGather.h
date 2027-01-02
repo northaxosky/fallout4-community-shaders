@@ -28,6 +28,9 @@ namespace cs::features::light_limit_fix
 	// Sees each lit light before the view cull; may be null.
 	using ContactLightVisitor = void (*)(const RE::BSLight&, const LightData&);
 
+	// One light as the effects light with it, authored or native.
+	LightData GetEffectLight(RE::BSLight& a_light, const RE::NiLight& a_source, SidecarSnapshot a_snapshot);
+
 	struct GatherStats
 	{
 		std::uint32_t lights = 0;

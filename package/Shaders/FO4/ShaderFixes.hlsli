@@ -2,6 +2,7 @@
 #define FO4_SHADER_FIXES_HLSLI
 // SHADER_FIXES implies the substrate, which declares GuardedPow.
 #include "FO4/FO4ShaderData.hlsli"
+#include "FO4/GBufferViews.hlsli"
 
 namespace ShaderFixes
 {
@@ -32,6 +33,16 @@ namespace ShaderFixes
 		return GuardedPow(x, power);
 #else
 		return pow(x, power);
+#endif
+	}
+
+	// A strand direction longer than 1 lifts the base above 1, and pow blows up.
+	float HairLobeBase(float x)
+	{
+#ifdef SHADER_FIXES
+		return saturate(x);
+#else
+		return max(x, 0.0);
 #endif
 	}
 
@@ -66,8 +77,7 @@ namespace ShaderFixes
 	float4 VanillaMaterial(float4 material)
 	{
 #ifdef FO4CS_SUBSTRATE
-		bool hair = abs(material.w * 255.0 - 1.0) < 0.25;
-		if (hair && HairDirectionEncoded())
+		if (FO4GBufferViews::IsHair(material.w) && HairDirectionEncoded())
 			material.xyz = saturate(material.xyz * 2.0 - 1.0);
 #endif
 		return material;

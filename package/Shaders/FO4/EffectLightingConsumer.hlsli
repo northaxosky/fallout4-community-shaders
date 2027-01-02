@@ -1,6 +1,8 @@
 #ifndef FO4_EFFECT_LIGHTING_CONSUMER
 #define FO4_EFFECT_LIGHTING_CONSUMER
 
+#include "FO4/EffectGlass.hlsli"
+
 // Scene lighting replaces DLightColor only with a feature that shapes it.
 #if defined(LIGHTING) && (defined(SKYLIGHTING) || defined(TERRAIN_SHADOWS) || defined(VOLUMETRIC_SHADOWS) || defined(CLOUD_SHADOWS) || defined(IBL))
 #	define FO4_EFFECT_LIGHTING
@@ -18,10 +20,7 @@
 #		include "FO4/SkylightingConsumer.hlsli"
 #	endif
 
-#	include "FO4/Permutation.hlsli"
-
-#	define EFFECT
-#	include "FO4/ShadowSamplingConsumer.hlsli"
+#	include "FO4/EffectShadowSampling.hlsli"
 #	include "FO4/WorldShadowConsumer.hlsli"
 
 namespace FO4EffectLighting
@@ -105,6 +104,9 @@ namespace FO4EffectLighting
 			dirShadow = ShadowSampling::Get3DFilteredShadow(worldPosition.xyz, viewDirection, screenPosition.xy, unusedSurfaceShadow);
 
 		dirColor *= dirShadow;
+#		if defined(FO4_EFFECT_GLASS)
+		dirColor = FO4EffectGlass::AddLight(SharedData::DirLightDirection.xyz, dirColor);
+#		endif
 
 #		if defined(SKYLIGHTING)
 #			if defined(IBL)

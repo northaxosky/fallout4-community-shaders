@@ -145,7 +145,8 @@
       "displacement": "",
       "rmaos": "architecture\\rock_s.dds",
       "features0": "",
-      "features1": ""
+      "features1": "",
+      "palette": ""
     },
     "features": {
       "subsurface": false,

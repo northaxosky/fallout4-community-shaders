@@ -1,8 +1,10 @@
 #include "Settings/PresetFile.h"
 
+#include "Settings/PresetPictures.h"
 #include "Settings/SceneOverrides.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/StringCompare.h"
+#include "World/FormKey.h"
 
 #include <algorithm>
 #include <charconv>
@@ -14,8 +16,6 @@ namespace cs
 {
 	namespace
 	{
-		bool IsSection(std::string_view a_key) { return std::ranges::contains(scene::kSections, a_key); }
-
 		// Files keep a feature's settings beside its switch, without `settings`.
 		toml::table Nest(const toml::table& a_features)
 		{
@@ -26,7 +26,7 @@ namespace cs
 					continue;
 				toml::table feature, held;
 				for (const auto& [key, value] : *values)
-					(key.str() == "enabled" || IsSection(key.str()) ? feature : held).insert(key, value);
+					(key.str() == "enabled" || feature_config::IsKeyedSection(name.str(), key.str()) ? feature : held).insert(key, value);
 				feature.insert("settings", std::move(held));
 				features.insert(name, std::move(feature));
 			}
@@ -48,14 +48,6 @@ namespace cs
 				a_text.remove_prefix(1);
 			}
 			return std::nullopt;
-		}
-
-		bool IsWindowsReservedName(std::string_view a_name)
-		{
-			const auto name = util::ToLowerAscii(a_name);
-			if (std::ranges::contains(std::array<std::string_view, 4>{ "con", "prn", "aux", "nul" }, name))
-				return true;
-			return name.size() == 4 && (name.starts_with("com") || name.starts_with("lpt")) && name[3] >= '1' && name[3] <= '9';
 		}
 	}
 
@@ -81,9 +73,35 @@ namespace cs
 		feature_config::Sanitize(settings::MakeSchemaView(kPresetManifest), *meta, "meta", preset.warnings);
 		std::string ignored;
 		settings::ParseTable(kPresetManifest, *meta, preset.manifest, ignored);
+		CheckPictures(preset.manifest, preset.warnings);
 		if (const auto* features = loaded.table["features"].as_table())
 			preset.layer = feature_config::ReadLayer(Nest(*features), preset.warnings);
 		return preset;
+	}
+
+	void AddRequiredPlugins(PresetManifest& a_manifest, const toml::table& a_features)
+	{
+		const auto add = [&](std::string_view a_key) {
+			const auto parsed = engine::ParseFormKey(scene::SplitKey(a_key).target);
+			if (!parsed)
+				return;
+			const auto plugin = util::ToLowerAscii(parsed->second);
+			if (!std::ranges::contains(a_manifest.requiredPlugins, plugin, [](const std::string& a_name) { return util::ToLowerAscii(a_name); }))
+				a_manifest.requiredPlugins.push_back(plugin);
+		};
+		for (const auto& [name, feature] : a_features) {
+			for (const auto& [key, section] : *feature.as_table()) {
+				if (!feature_config::IsKeyedSection(name.str(), key.str()))
+					continue;
+				for (const auto& [entry, values] : *section.as_table()) {
+					add(entry.str());
+					for (const auto& [field, value] : *values.as_table()) {
+						if (const auto* text = value.as_string())
+							add(text->get());
+					}
+				}
+			}
+		}
 	}
 
 	std::string WritePreset(std::string_view a_name, const PresetManifest& a_manifest, const toml::table& a_layer)
@@ -137,7 +155,7 @@ namespace cs
 			a_err = "The name needs 1 to 64 characters.";
 		else if (!std::ranges::all_of(a_name, [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; }))
 			a_err = "The name takes only letters, digits, underscore and hyphen.";
-		else if (util::ToLowerAscii(a_name) == "builtin" || IsWindowsReservedName(a_name))
+		else if (util::ToLowerAscii(a_name) == "builtin" || util::IsWindowsReservedName(a_name))
 			a_err = "Windows or Community Shaders reserves this name.";
 		else
 			return true;

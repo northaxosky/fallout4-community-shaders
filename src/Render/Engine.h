@@ -70,33 +70,6 @@ namespace cs::engine
 	// Exponent the light shaders decode light colors with.
 	inline constexpr float kLightGamma = 2.2f;
 
-	// World-space directional ambient: channel c is pow(max(0, dot(rows[c], float4(N, 1))), 2.2).
-	[[nodiscard]] inline bool TryGetDirectionalAmbientRows(DirectX::XMFLOAT4 (&a_rows)[3]) noexcept
-	{
-		const auto* state = RE::BSShaderManager::State::GetSingleton();
-		if (!state)
-			return false;
-		const auto* transform = &state->GetDirectionalAmbientTransform();
-		// BSDFLightShader::SetupGeometry scales rotation by scale, appends (translate, 1), and evaluates (N, 1) * M.
-		const auto& rotate = transform->rotate.entry;
-		const float scale = transform->scale;
-		const float translate[3]{ transform->translate.x, transform->translate.y, transform->translate.z };
-		const auto column = [&](const RE::NiPoint4& a_row, std::size_t a_channel) {
-			return (a_channel == 0 ? a_row.x : a_channel == 1 ? a_row.y :
-																a_row.z) *
-			       scale;
-		};
-		for (std::size_t channel = 0; channel < 3; ++channel) {
-			a_rows[channel] = {
-				column(rotate[0], channel),
-				column(rotate[1], channel),
-				column(rotate[2], channel),
-				translate[channel]
-			};
-		}
-		return std::isfinite(scale);
-	}
-
 	// Adds linear light from above to the ambient Sky::UpdateColors just wrote.
 	inline void AddOverheadAmbient(const DirectX::XMFLOAT3& a_light) noexcept
 	{
@@ -424,6 +397,12 @@ namespace cs::engine
 		return rendererData ? reinterpret_cast<ID3D11Device*>(rendererData->device) : nullptr;
 	}
 
+	[[nodiscard]] inline HWND GetGameWindow()
+	{
+		auto* rendererData = RE::BSGraphics::GetRendererData();
+		return rendererData ? reinterpret_cast<HWND>(rendererData->renderWindow[0].hwnd) : nullptr;
+	}
+
 	[[nodiscard]] inline ID3D11DeviceContext* GetImmediateContext()
 	{
 		auto* rendererData = RE::BSGraphics::GetRendererData();
@@ -548,6 +527,14 @@ namespace cs::engine
 				return true;
 		}
 		return false;
+	}
+	// Null for a missing file, for which the engine returns a stand-in.
+	[[nodiscard]] inline RE::NiPointer<RE::NiTexture> LoadGameTexture(const std::string& a_path, bool a_srgb)
+	{
+		RE::NiPointer<RE::NiTexture> texture;
+		// The engine passes allowDegrade false on its loader threads.
+		RE::BSShaderManager::GetTexture(a_path.c_str(), true, texture, false, a_srgb, false);
+		return IsEngineDefaultTexture(texture.get()) ? nullptr : texture;
 	}
 
 	// Mirrors the engine's inlined Renderer::SetTexture plus mode writes.

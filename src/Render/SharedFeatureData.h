@@ -10,7 +10,9 @@ namespace cs::render
 	{
 		float Glossiness, SpecularStrength, SubsurfaceScatteringAmount;
 		std::uint32_t OverrideComplexGrassSettings;
-		float BasicGrassBrightness, ComplexGrassThreshold, MidLODBrightness, FarLODBrightness;
+		// A disabled feature writes nothing, and zero would blacken grass.
+		float BasicGrassBrightness = 1.0f;
+		float ComplexGrassThreshold, MidLODBrightness, FarLODBrightness;
 		float PBRWrappedLightingAmount, SubsurfaceBalance, CanopyOcclusion, ClumpShading;
 	};
 	struct CPMSettings
@@ -249,7 +251,7 @@ namespace cs::render
 		std::uint32_t dirLightDiskIndex;
 		DirectX::XMFLOAT4 dirLightDisc, diskBillboardScale, moonDiscRadiance[2], dirLightDiskSinCos;
 	};
-	// Shared SharedData.hlsli declares Real Rain; FO4 zero-fills it.
+	// Shared SharedData.hlsli declares Real Rain.
 	struct RealRainSettings
 	{
 		std::uint32_t Enable;

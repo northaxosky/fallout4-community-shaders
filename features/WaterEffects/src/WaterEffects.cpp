@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include <DearModdingUI/Client.h>
 #include <DirectXTex.h>
 #include <d3d11.h>
 
@@ -16,8 +15,8 @@
 
 #include "Log.h"
 #include "LogThrottle.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/Engine.h"

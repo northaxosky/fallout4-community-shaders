@@ -54,12 +54,15 @@ namespace cs::feature_config
 	toml::table GetRoot();
 	std::optional<toml::table> GetFeature(std::string_view a_key);
 
+	// A section of [features.X] whose entries are keyed by a form or place.
+	bool IsKeyedSection(std::string_view a_feature, std::string_view a_name);
+
 	// The enabled presets; the file keeps only what differs from them.
 	void SetBase(toml::table a_base);
 	std::optional<toml::table> GetBaseFeature(std::string_view a_key);
 	// Keeps the registered settings that apply live; warns for the rest.
 	toml::table ReadLayer(toml::table a_document, std::vector<std::string>& a_warnings);
-	// Lays a_over on a_layer; a scene entry replaces the one with its key.
+	// Lays a_over on a_layer; an entry replaces the one with its key or merges.
 	void MergeLayer(toml::table& a_layer, const toml::table& a_over);
 
 	// Settings that two layers hold different values for.
@@ -138,6 +141,8 @@ namespace cs::feature_config
 	WriteResult DropEdits(const toml::table& a_layer);
 	// Drops the player's values that the enabled presets give anyway.
 	WriteResult DropBaseEdits();
+	// Puts a table from GetFeature back; the load flag stays as it is.
+	WriteResult RestoreFeature(std::string_view a_key, toml::table a_stored);
 	WriteResult UpdateFeatureLoad(std::string_view a_featureKey, bool a_load);
 	WriteResult UpdateFeatureEnabled(std::string_view a_featureKey, bool a_enabled);
 	WriteResult UpdateTopLevelSection(
@@ -186,6 +191,6 @@ namespace cs::feature_config
 		double a_max = std::numeric_limits<double>::max());
 	ScalarReadStatus ReadString(const toml::table& a_table, std::string_view a_key, std::string& a_value);
 
-	// A missing load key takes the feature's registered default.
-	bool ParseActivation(std::string_view a_key, const toml::table& a_feature);
+	// A missing load key means the feature stays off.
+	bool ParseActivation(const toml::table& a_feature);
 }

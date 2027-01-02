@@ -2,6 +2,7 @@
 
 #include "../Shaders/FO4/TruePBR/Record.h"
 #include "MaterialTags.h"
+#include "RecordTextures.h"
 #include "Render/PrepassLane.h"
 #include "ShaderDefines.h"
 
@@ -35,11 +36,17 @@ namespace cs::features::true_pbr
 			}
 			return record;
 		}
+
+		std::uint16_t ClassifyLand(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos)
+		{
+			const auto* record = FindLandscapeRecord(a_set, a_rmaos);
+			return record ? record->id : std::uint16_t{};
+		}
 	}
 
 	bool RegisterPrepassClassifier(Feature& a_owner, ShadingEnabled a_enabled)
 	{
 		g_shadingEnabled = a_enabled;
-		return engine::RegisterPrepassRecordClassifier(a_owner, &ClassifyRecord, kPrepassDraw);
+		return engine::RegisterPrepassRecordClassifier(a_owner, { .classify = &ClassifyRecord, .variant = &kPrepassDraw, .classifyLand = &ClassifyLand });
 	}
 }

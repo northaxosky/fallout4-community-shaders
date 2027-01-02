@@ -73,6 +73,8 @@ namespace cs::features::grass_optimizations
 		std::atomic<std::uint32_t> readbackClipped{ 0 };
 	};
 
+	class FarGrass;
+
 	// Grass fades out between these distances from the camera.
 	struct Fade
 	{
@@ -95,12 +97,12 @@ namespace cs::features::grass_optimizations
 		// Before shutdown: ends the background work.
 		void Stop() noexcept { _farClumps.Stop(); }
 
-		// No a_fade: the engine's own. False leaves grass to the engine.
+		// False leaves grass to the engine.
 		[[nodiscard]] bool Cull(
 			RE::BGSGrassManager& a_manager,
 			const engine::WorldCameraRecord& a_camera,
 			const Settings& a_settings,
-			const std::optional<Fade>& a_fade,
+			const FarGrass& a_farGrass,
 			const std::optional<ObjectMap::View>& a_objects,
 			const std::optional<TerrainMap::View>& a_terrain);
 
@@ -131,8 +133,8 @@ namespace cs::features::grass_optimizations
 			std::uint32_t outputBase;
 			float meshCost;
 			float alphaTestRef;
-			// The second draw has a simpler clump.
-			std::uint32_t hasFarClump;
+			// Its far clump's reach past the bound; negative without one.
+			float farReach;
 		};
 
 		struct Entry

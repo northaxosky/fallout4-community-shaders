@@ -5,13 +5,11 @@
 #include <cstddef>
 #include <cstring>
 
-#include <DearModdingUI/Client.h>
-
 #include "Api/CommunityShadersAPI.h"
 #include "HDRDetection.h"
 #include "Log.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -140,7 +138,7 @@ namespace cs::features
 		std::string error;
 		if (!FeatureManager::Get().CommitLiveSettings(
 				*this, toml::table{ { "enableHDR", capability->hdrEnabled }, { "autoDetected", true } },
-				settings::Scope::kImmediate, settings::Persist::kNow, "HDRDisplay::SeedFromDisplay", error))
+				settings::Scope::kImmediate, settings::Persist::kNow, "HDRDisplay::SeedFromDisplay", error, false))
 			L->error("HDR display seeding failed: {}", error);
 	}
 
@@ -318,21 +316,27 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		constexpr auto clamped = dmui::ui::SliderFlags::kAlwaysClamp;
 
-		if (const ui::Section section{ "hdr-display-output", "Output" }; section) {
+		if (const ui::Section section{ "hdr-display-output", { .title = "Output" } }; section) {
 			if (!render::TemporalPipeline::Get().IsHdrContainerActive())
-				dmui::ui::TextDisabled("HDR output is inactive; it needs windowed or borderless mode and Windows HDR on at launch.");
+				ui::Text("HDR is off. It needs windowed or borderless mode, and Windows HDR on before you start the game.", { .tone = ui::Tone::kDisabled, .wrap = true });
 			else if (_displayKnown.load(std::memory_order_acquire))
-				dmui::ui::TextDisabled(_windowsHdrOn.load(std::memory_order_acquire)       ? "Windows HDR is on." :
-									   _displaySupportsHdr.load(std::memory_order_acquire) ? "Windows HDR is off for this display." :
-																							 "This display does not report HDR.");
+				ui::Text(_windowsHdrOn.load(std::memory_order_acquire)       ? "Windows HDR is on." :
+						 _displaySupportsHdr.load(std::memory_order_acquire) ? "Windows HDR is off for this display." :
+																			   "This display does not report HDR.",
+					{ .tone = ui::Tone::kDisabled, .wrap = true });
 			field(&Settings::enableHDR);
-			field(&Settings::paperWhite, { .format = "%d nits", .flags = clamped });
-			field(&Settings::peakNits, { .format = "%d nits", .flags = clamped | dmui::ui::SliderFlags::kLogarithmic });
+			const bool hdrOff = !field.Values().enableHDR;
+			{
+				// Windows HDR shows the SDR picture at paper white too.
+				const ui::Disabled unused{ hdrOff && !_windowsHdrOn.load(std::memory_order_acquire) };
+				field(&Settings::paperWhite, { .format = "%d nits", .clamp = true });
+			}
+			const ui::Disabled off{ hdrOff };
+			field(&Settings::peakNits, { .format = "%d nits", .logarithmic = true, .clamp = true });
 			if (const float peak = _displayPeakNits.load(std::memory_order_acquire); peak > 0.0f)
-				dmui::ui::TextDisabled("Your display reports a peak of %.0f nits.", peak);
-			field(&Settings::uiBrightness, { .format = "%.2f", .flags = clamped });
+				ui::Text(std::format("Your display reports a peak of {:.0f} nits.", peak), { .tone = ui::Tone::kDisabled, .wrap = true });
+			field(&Settings::uiBrightness, { .format = "%.2fx", .clamp = true });
 		}
 	}
 

@@ -4,6 +4,7 @@
 #include "Render/FrameBoundary.h"
 #include "Render/FrameState.h"
 #include "World/Climate.h"
+#include "World/EditorIDs.h"
 #include "World/FormKey.h"
 #include "World/GameTime.h"
 #include "World/Location.h"
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <functional>
 #include <unordered_map>
 
@@ -92,6 +94,8 @@ namespace cs::scene
 		class Resolver
 		{
 		public:
+			const Resolved& Get(const settings::LiveSettingsAccess& a_live) { return _applied[&a_live].resolved; }
+
 			void Update()
 			{
 				Advance();
@@ -117,6 +121,8 @@ namespace cs::scene
 			{
 				settings::Value from;
 				float start = 0.0f;
+				// The place's own length.
+				std::optional<float> seconds;
 			};
 			struct Applied
 			{
@@ -157,13 +163,14 @@ namespace cs::scene
 					a_applied.moves.clear();
 					return;
 				}
-				auto keys = a_applied.resolved.located;
-				keys.insert(a_resolved.located.begin(), a_resolved.located.end());
-				for (const auto& key : keys) {
+				// The place entered sets the length, else the one left.
+				auto located = a_resolved.located;
+				located.insert(a_applied.resolved.located.begin(), a_applied.resolved.located.end());
+				for (const auto& [key, seconds] : located) {
 					// Mid-move this is the moving value, so turning back never jumps.
 					const auto& from = ValueOf(a_applied.resolved, a_base, key);
 					if (CanBlend(from) && from != ValueOf(a_resolved, a_base, key))
-						a_applied.moves.insert_or_assign(key, Move{ from, _time });
+						a_applied.moves.insert_or_assign(key, Move{ from, _time, seconds });
 				}
 			}
 
@@ -172,9 +179,10 @@ namespace cs::scene
 				std::erase_if(a_applied.moves, [&](const auto& a_move) {
 					const auto& [key, move] = a_move;
 					const float elapsed = _time - move.start;
-					if (elapsed >= g_transitions.locationSeconds)
+					const float seconds = move.seconds.value_or(g_transitions.locationSeconds);
+					if (elapsed >= seconds)
 						return true;
-					a_resolved.values.insert_or_assign(key, Blend(move.from, ValueOf(a_resolved, a_base, key), Ease(elapsed / g_transitions.locationSeconds, g_transitions.ease)));
+					a_resolved.values.insert_or_assign(key, Blend(move.from, ValueOf(a_resolved, a_base, key), Ease(elapsed / seconds, g_transitions.ease)));
 					return false;
 				});
 			}
@@ -242,6 +250,46 @@ namespace cs::scene
 			std::chrono::steady_clock::time_point _lastUpdate = std::chrono::steady_clock::now();
 			std::unordered_map<const settings::LiveSettingsAccess*, Applied> _applied;
 		};
+
+		Resolver& GetResolver()
+		{
+			static Resolver resolver;
+			return resolver;
+		}
+	}
+
+	std::string DescribeEntry(Layer a_layer, std::string_view a_key)
+	{
+		if (a_layer == Layer::kInterior)
+			return "Interior";
+		const auto [target, periodKey] = SplitKey(a_key);
+		const auto period = std::ranges::find(kPeriods, periodKey);
+		const std::string time = period != kPeriods.end() ? kPeriodNames[static_cast<std::size_t>(period - kPeriods.begin())] : "";
+		if (a_layer == Layer::kTimeOfDay)
+			return "Time of day: " + time;
+		const auto* form = engine::LookupFormKey(target);
+		const bool weather = a_layer == Layer::kWeather;
+		const auto name = !form   ? std::string(target) :
+		                  weather ? engine::DescribeForm(form) :
+		                            engine::DescribeLocationTarget(*form);
+		return std::format("{}: {}{}{}", weather ? "Weather" : "Location", name, time.empty() ? "" : ", ", time);
+	}
+
+	const Resolved& GetResolved(const settings::LiveSettingsAccess& a_live)
+	{
+		return GetResolver().Get(a_live);
+	}
+
+	float GetPeriodMiddle(std::size_t a_period)
+	{
+		const auto starts = GetPeriodStarts();
+		return std::fmod((starts[a_period] + PeriodEnd(starts, a_period)) * 0.5f, 24.0f);
+	}
+
+	std::size_t GetPeriodAt(float a_hour)
+	{
+		const auto shares = GetPeriodShares(a_hour);
+		return static_cast<std::size_t>(std::ranges::max_element(shares) - shares.begin());
 	}
 
 	void SetTransitions(const Transitions& a_transitions)
@@ -258,6 +306,6 @@ namespace cs::scene
 
 	void InstallResolver()
 	{
-		render::RegisterPostSwap([resolver = std::make_shared<Resolver>()] { resolver->Update(); });
+		render::RegisterPostSwap([] { GetResolver().Update(); });
 	}
 }

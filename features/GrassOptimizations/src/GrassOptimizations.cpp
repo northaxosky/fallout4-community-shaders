@@ -1,7 +1,7 @@
 #include "GrassOptimizations.h"
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "RE/C/CreateGrassParams.h"
 #include "RE/G/GrassParam.h"
 #include "RE/M/Main.h"
@@ -22,8 +22,6 @@
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
 #include "Telemetry/Telemetry.h"
-
-#include <DearModdingUI/Client.h>
 
 #include <cstring>
 
@@ -346,7 +344,7 @@ namespace cs::features
 			_culledFrame = frame;
 			_camera = *camera;
 			FeatureManager::Get().RunRuntimeCallback(*this, "Grass cull", [&] {
-				_culled = _culler.Cull(*manager, _camera, _settings, _farGrass.GetFade(), _objectMap.GetView(), _terrainMap.GetView());
+				_culled = _culler.Cull(*manager, _camera, _settings, _farGrass, _objectMap.GetView(), _terrainMap.GetView());
 			});
 			(_culled ? _culledFrames : _uncullableFrames).fetch_add(1, std::memory_order_relaxed);
 		}
@@ -363,33 +361,41 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "grass-distance", "Distance" }; section) {
-			field(&Settings::RenderDistanceOverride, { .format = "%.0f" });
+		const auto& draft = field.Values();
+		if (const ui::Section section{ "grass-distance", { .title = "Distance" } }; section) {
+			field(&Settings::RenderDistanceOverride, { .format = ui::DistanceFormat(draft.RenderDistanceOverride).c_str() });
 			field(&Settings::EnableEdgeFade);
-			field(&Settings::EdgeFadeFraction, { .format = "%.2f" });
-			field(&Settings::InvisibleFadeCull, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "grass-density", "Density" }; section) {
-			field(&Settings::MinDensity, { .format = "%.2f" });
-			field(&Settings::FullDetailPixelSize, { .format = "%.1f px" });
+		if (const ui::Section section{ "grass-density", { .title = "Density" } }; section) {
+			field(&Settings::MinDensity, { .format = "%.1f%%", .scale = 100.0f });
 			field(&Settings::FarClumpPixelSize, { .format = "%.1f px" });
-			field(&Settings::MeshCostBias, { .format = "%.2f" });
-			field(&Settings::CostBiasStartDistance, { .format = "%.0f" });
+			field(&Settings::MeshCostBias, { .format = "%.1f%%", .scale = 100.0f });
 		}
-		if (const ui::Section section{ "grass-far", "Far Grass" }; section) {
+		if (const ui::Section section{ "grass-far", { .title = "Far Grass" } }; section) {
 			field(&Settings::FarGrassRadius);
 			field(&Settings::FarGrassMemory);
 			if (_farGrass.GetStats().memoryFull.load(std::memory_order_relaxed))
-				dmui::ui::TextWrapped("%s", "Far grass reached its memory limit, so the farthest cells stay bare.");
+				ui::Text("Far grass hit its memory limit, so the farthest cells stay bare.", { .wrap = true });
 		}
-		if (const ui::Section section{ "grass-occlusion", "Occlusion" }; section) {
+		if (const ui::Section section{ "grass-culling", { .title = "Culling" } }; section) {
 			field(&Settings::EnableOcclusionCulling);
-			field(&Settings::OcclusionDepthBias, { .format = "%.1f%%", .scale = 100.0f });
-			field(&Settings::OcclusionTightness, { .format = "%.2f" });
-		}
-		if (const ui::Section section{ "grass-objects", "Objects" }; section) {
 			field(&Settings::EnableObjectClipping);
-			field(&Settings::ObjectClearance, { .format = "%.0f" });
+		}
+		if (const ui::Section section{ "grass-advanced", { .title = "Advanced", .collapsible = true, .collapsed = true } }; section) {
+			{
+				const ui::Disabled noFade{ !draft.EnableEdgeFade };
+				field(&Settings::EdgeFadeFraction, { .format = "%.1f%%", .scale = 100.0f });
+			}
+			field(&Settings::InvisibleFadeCull, { .format = "%.2f" });
+			field(&Settings::FullDetailPixelSize, { .format = "%.1f px" });
+			field(&Settings::CostBiasStartDistance, { .format = ui::DistanceFormat(draft.CostBiasStartDistance).c_str() });
+			{
+				const ui::Disabled noOcclusion{ !draft.EnableOcclusionCulling };
+				field(&Settings::OcclusionDepthBias, { .format = "%.1f%%", .scale = 100.0f });
+				field(&Settings::OcclusionTightness, { .format = "%.2f" });
+			}
+			const ui::Disabled noClipping{ !draft.EnableObjectClipping };
+			field(&Settings::ObjectClearance, { .format = ui::DistanceFormat(draft.ObjectClearance).c_str() });
 		}
 	}
 
@@ -411,10 +417,11 @@ namespace cs::features
 	void GrassOptimizations::DrawDebug()
 	{
 		const auto& stats = _culler.GetStats();
-		dmui::ui::Text("Instances drawn: %u of %u", stats.readbackSurviving.load(std::memory_order_relaxed), stats.readbackSubmitted.load(std::memory_order_relaxed));
-		dmui::ui::Text("Instances with a simpler clump: %u", stats.readbackFarClumps.load(std::memory_order_relaxed));
-		dmui::ui::Text("Instances inside objects: %u", stats.readbackClipped.load(std::memory_order_relaxed));
-		dmui::ui::Text("Groups in view: %u of %u", stats.visibleGroups.load(std::memory_order_relaxed), stats.groups.load(std::memory_order_relaxed));
+		const auto count = [](const auto& a_count) { return a_count.load(std::memory_order_relaxed); };
+		ui::DrawTextField({ "grass-drawn", { .label = "Instances drawn" } }, std::format("{} of {}", count(stats.readbackSurviving), count(stats.readbackSubmitted)));
+		ui::DrawTextField({ "grass-far-clumps", { .label = "Instances with a simpler clump" } }, std::to_string(count(stats.readbackFarClumps)));
+		ui::DrawTextField({ "grass-clipped", { .label = "Instances inside objects" } }, std::to_string(count(stats.readbackClipped)));
+		ui::DrawTextField({ "grass-groups", { .label = "Groups in view" } }, std::format("{} of {}", count(stats.visibleGroups), count(stats.groups)));
 	}
 
 	void GrassOptimizations::CollectTelemetry(telemetry::Sink& a_sink) const
@@ -441,6 +448,7 @@ namespace cs::features
 		const auto& clumpStats = _culler.GetFarClumpStats();
 		a_sink
 			.Field("far_clump_meshes", clumpStats.simplified.load(std::memory_order_relaxed))
+			.Field("far_clump_meshes_hand_made", clumpStats.handMade.load(std::memory_order_relaxed))
 			.Field("far_clump_meshes_pending", clumpStats.pending.load(std::memory_order_relaxed))
 			.Field("far_clump_meshes_whole", clumpStats.whole.load(std::memory_order_relaxed));
 		const auto& farStats = _farGrass.GetStats();

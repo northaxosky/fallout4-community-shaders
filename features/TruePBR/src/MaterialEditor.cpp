@@ -1,13 +1,10 @@
 #include "MaterialEditor.h"
 
-#include "Host/HostClient.h"
 #include "Log.h"
 #include "MaterialFile.h"
-#include "Menu/Section.h"
+#include "Menu/MaterialRecords.h"
 #include "Menu/SettingWidgets.h"
 #include "RecordTable.h"
-
-#include <DearModdingUI/Client.h>
 
 #include <algorithm>
 #include <array>
@@ -40,24 +37,24 @@ namespace cs::features::true_pbr
 
 		// Switches that need no other texture; the rest are fixed at load.
 		constexpr std::array kThinSwitches{
-			Control{ "thinSurface", "Lights the material as a thin two-sided sheet, such as leaves, paper or cloth. Each side is shaded from its own face, and subsurface light passes through to the side facing away from a light. Does not apply to landscape, coat or hair materials." },
-			Control{ "foliage", "Thin surface lighting with foliage approximations: shadows and sky occlusion assume nearby occluders are leaves that pass some light. Implies Thin Surface. Trees with subsurface use it automatically." }
+			Control{ "thinSurface", "For leaves, paper and cloth. Light shines through to the other side. Not for landscape, coat or hair materials." },
+			Control{ "foliage", "Like Thin Surface, but shadows let some light through, as leaves do. Trees with subsurface use it on their own." }
 		};
 		constexpr std::array kGlintSwitches{ Control{ "glint" } };
 
 		constexpr std::array kSurfaceParameters{ Control{ "displacementScale" }, Control{ "roughnessScale" }, Control{ "specularLevel" } };
 		constexpr std::array kSubsurfaceParameters{
 			Control{ "subsurfaceColor" },
-			Control{ "subsurfaceOpacity", "Controls subsurface thickness. For thin surfaces, including trees, 0 allows full subsurface scattering and 1 blocks it. Multiplied by subsurface texture alpha; does not control mesh alpha transparency." },
-			Control{ "subsurfaceBalance", "For thin surfaces, including trees, the share of subsurface light sent to the side facing away from the light; the lit side receives the rest. Affects direct and ambient lighting without changing reflected light or the total subsurface strength." }
+			Control{ "subsurfaceOpacity", "How thick the surface is. 0 lets all light through, 1 blocks it. Multiplied by the subsurface texture's alpha." },
+			Control{ "subsurfaceBalance", "How much light comes out on the far side of thin surfaces. The lit side keeps the rest." }
 		};
 		constexpr std::array kThinParameters{
-			Control{ "thinSurfaceSpecularWeight", "Scales the complete surface reflection of the front side, direct and indirect. Front and back follow mesh winding." },
-			Control{ "thinSurfaceBackSpecularWeight", "Scales the complete surface reflection of the back side, direct and indirect." },
-			Control{ "thinSurfaceBackRoughnessScale", "Scales roughness on back faces." }
+			Control{ "thinSurfaceSpecularWeight", "How strongly the front reflects light. The mesh decides which side is the front." },
+			Control{ "thinSurfaceBackSpecularWeight", "How strongly the back reflects light." },
+			Control{ "thinSurfaceBackRoughnessScale", "How rough the back is, compared to the front." }
 		};
 		constexpr std::array kCoatParameters{ Control{ "coatColor" }, Control{ "coatStrength" }, Control{ "coatRoughness" }, Control{ "coatSpecularLevel" } };
-		constexpr std::array kFuzzParameters{ Control{ "fuzzColor" }, Control{ "fuzzWeight" }, Control{ "fuzzRoughness", "Negative values use the base roughness." } };
+		constexpr std::array kFuzzParameters{ Control{ "fuzzColor" }, Control{ "fuzzWeight" }, Control{ "fuzzRoughness", "Below 0 uses the base roughness." } };
 		constexpr std::array kGlintParameters{ Control{ "screenSpaceScale" }, Control{ "logMicrofacetDensity" }, Control{ "microfacetRoughness" }, Control{ "densityRandomization" } };
 
 		constexpr std::array kGroups{
@@ -85,7 +82,7 @@ namespace cs::features::true_pbr
 			const auto& feature = *std::ranges::find(kFeatures, a_control.key, &PbrFeature::name);
 			bool enabled = (a_material.featureFlags & feature.mask) != 0;
 			const auto toggled = a_material.featureFlags ^ feature.mask;
-			const dmui::DisabledScope disabled{ ResolveFeatures(toggled) != toggled };
+			const ui::Disabled disabled{ ResolveFeatures(toggled) != toggled };
 			if (!ui::EditSetting({ a_control.key, { .label = feature.label, .help = a_control.help } }, enabled, (a_saved.featureFlags & feature.mask) != 0).changed)
 				return false;
 			a_material.featureFlags = toggled;
@@ -99,60 +96,39 @@ namespace cs::features::true_pbr
 			const auto values = std::span(a_material.parameters).subspan(offset, parameter.count);
 			const auto saved = std::span(a_saved.parameters).subspan(offset, parameter.count);
 			const settings::Range<float> range{ std::isinf(parameter.min) ? -1.0f : parameter.min, std::isinf(parameter.max) ? parameter.editMax : parameter.max };
-			const ui::FieldSpec spec{ a_control.key, { .label = parameter.label, .help = a_control.help, .format = "%.3f", .flags = dmui::ui::SliderFlags::kAlwaysClamp } };
+			const ui::FieldSpec spec{ a_control.key, { .label = parameter.label, .help = a_control.help, .format = "%.3f", .clamp = true } };
 			return ui::DrawField(
 				spec, !std::ranges::equal(values, saved),
-				[&](const char* a_label) {
-					ui::EditResult result;
-					for (std::size_t i = 0; i < values.size(); ++i) {
-						const auto label = values.size() == 1 ? std::string(a_label) : std::format("{}{}", "RGB"[i], a_label);
-						const auto edit = ui::EditControl(label.c_str(), spec, values[i], range);
-						result.changed |= edit.changed;
-						result.completed |= edit.completed;
-					}
-					return result;
+				[&] {
+					if (values.size() == 1)
+						return ui::EditControl(spec, values[0], range);
+					settings::Float3 color;
+					std::ranges::copy(values, color.begin());
+					const auto edit = ui::EditColor(std::string(spec.id), color);
+					std::ranges::copy(color, values.begin());
+					return edit;
 				},
 				[&] { std::ranges::copy(saved, values.begin()); })
 			    .changed;
 		}
 	}
 
-	void MaterialEditor::DrawMaterialPick()
-	{
-		ui::DrawActionField({ "true-pbr-material", { .label = "Material" } }, [&](const char* a_label) {
-			const auto* selected = Records().Get(_selected);
-			if (!dmui::ui::BeginCombo(a_label, selected ? selected->name.c_str() : "Select a material")) {
-				_search.clear();
-				return ui::EditResult{};
-			}
-			static_cast<void>(host::HostClient::Get().Client().DrawSearchInput("##true-pbr-material-search", "Search", _search));
-			for (std::size_t id = 1; id <= Records().Count(); ++id) {
-				const auto* record = Records().Get(static_cast<RecordId>(id));
-				if (!record || !dmui::ContainsFolded(record->name, _search))
-					continue;
-				if (dmui::ui::Selectable(record->name.c_str(), record->id == _selected))
-					_selected = record->id;
-			}
-			dmui::ui::EndCombo();
-			return ui::EditResult{};
-		});
-	}
-
 	void MaterialEditor::Draw(RecordTable& a_records)
 	{
-		const ui::Section section{ "true-pbr-materials", "Material Settings" };
+		const ui::Section section{ "true-pbr-materials", { .title = "Material Settings" } };
 		if (!section)
 			return;
-		DrawMaterialPick();
+		ui::DrawRecordPick({ "true-pbr-material", { .label = "Material" } }, Records(), _selected);
 		const auto* record = Records().Get(_selected);
 		if (!record)
 			return;
+		_selected = record->id;
 
-		auto material = *a_records.Material(_selected);
+		auto material = *a_records.Shaded(_selected);
 		bool changed = false;
 		for (const auto& group : kGroups) {
-			const ui::Section fields{ group.id, group.title,
-				ui::Collapsible{ .count = group.switches.size() + group.parameters.size(), .expandedByDefault = group.expanded, .framed = false } };
+			const auto count = static_cast<std::uint32_t>(group.switches.size() + group.parameters.size());
+			const ui::Section fields{ group.id, { .title = group.title, .count = count, .collapsible = true, .collapsed = !group.expanded } };
 			if (!fields)
 				continue;
 			for (const auto& control : group.switches)
@@ -164,28 +140,22 @@ namespace cs::features::true_pbr
 		}
 		if (changed)
 			a_records.Edit(_selected, material);
+		if (record->id > TruePBRRecord::IdMask && material.featureFlags != 0)
+			ui::Text("So many PBR materials are loaded that these switches show only after you save and restart.", { .tone = ui::Tone::kWarning, .wrap = true });
 
-		const dmui::DisabledScope disabled{ material == record->material };
-		const auto save = ui::DrawActionField(
-			{ "true-pbr-save", { .label = "Save material", .help = "Writes the changed values to the material file. A material from an archive is saved as a loose file." } },
-			[](const char* a_label) {
-				const bool pressed = dmui::ui::Button(std::format("Save{}", a_label).c_str());
-				return ui::EditResult{ pressed, pressed };
-			});
-		if (save.changed)
+		if (ui::DrawButtonField({ "true-pbr-save", { .label = "Save material", .help = "Writes your changes to the material file. If it came from an archive, a loose copy is made." } }, "Save", material != record->material))
 			Save(*record, material);
 	}
 
 	void MaterialEditor::Save(const MaterialRecord& a_record, const PbrMaterial& a_material)
 	{
-		auto& client = host::HostClient::Get();
-		if (const auto saved = SaveMaterialFile(a_record.name, a_record.material, a_material); !saved) {
+		const auto saved = SaveMaterialFile(a_record.name, a_record.material, a_material);
+		ui::NotifyMaterialSave(a_record.name, saved);
+		if (!saved) {
 			L->error("TruePBR material '{}' was not saved: {}", a_record.name, saved.error());
-			client.PostNotification(DMUI_STATUS_SEVERITY_ERROR, std::format("{}: {}", a_record.name, saved.error()), 5000, "Material not saved");
 			return;
 		}
 		L->info("TruePBR material '{}' saved.", a_record.name);
-		client.PostNotification(DMUI_STATUS_SEVERITY_SUCCESS, a_record.name, 3000, "Material saved");
 		// A reparse then matches the record unless the file had newer values.
 		Records().Replace(a_record.id, a_material);
 	}

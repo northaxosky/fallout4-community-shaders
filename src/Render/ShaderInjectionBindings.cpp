@@ -16,9 +16,11 @@
 #include <atomic>
 #include <cstring>
 #include <d3d11.h>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -414,7 +416,7 @@ namespace cs::engine
 			ID3D11DeviceContext* a_context,
 			util::ShaderResourceUse a_samplers) noexcept
 		{
-			const auto previousMask = std::exchange(t_samplerMask, static_cast<std::uint16_t>(a_samplers.declared));
+			const auto previousMask = std::exchange(t_samplerMask, a_samplers.declared);
 			if (a_samplers.Binds(render::kLinearClampSamplerSlot)) {
 				auto* sampler = render::GetLinearClampSampler();
 				BindInjectionSamplers(a_context, render::kLinearClampSamplerSlot, 1, &sampler);
@@ -714,7 +716,7 @@ namespace cs::engine
 		if (const auto* bound = FindBoundPixelVariant()) {
 			const auto* variant = bound->pixelVariant.get();
 			const util::ScopedValue scope{ t_activeVariant, variant };
-			DispatchTarget(*bound->published, a_context, variant->samplers.load(std::memory_order_relaxed));
+			DispatchTarget(*bound->published, a_context, variant->samplers.load());
 		}
 	}
 
@@ -739,7 +741,7 @@ namespace cs::engine
 		const render::SlotBlock& a_block) noexcept
 	{
 		const auto* variant = t_activeVariant;
-		return variant && variant->target == a_target && variant->samplers.load(std::memory_order_relaxed).Binds(a_block);
+		return variant && variant->target == a_target && variant->samplers.load().Binds(a_block);
 	}
 
 	const ShaderInjectionDefines* GetActiveShaderInjectionVariantDefines(
@@ -749,4 +751,56 @@ namespace cs::engine
 		return variant && variant->target == a_target ? &variant->effectiveDefines : nullptr;
 	}
 
+	namespace
+	{
+		std::string DescribeVariant(const NativeVariantKey& a_key)
+		{
+			const auto& family = a_key.family;
+			auto name = std::format("{} {} {:08X} {} {}", kTargets[ToIndex(family.target)].name, ShaderStageName(a_key.stage), a_key.descriptor,
+				family.nativeClassName, a_key.scoped ? a_key.scoped->name : std::string_view{});
+			for (const auto& [macro, value] : family.nativeMacros)
+				name += std::format(" {}={}", macro, value);
+			return name;
+		}
+
+		// Replaced variants bound since the epoch last moved, and the blocked one.
+		std::map<std::string, NativeVariantKey> ActiveVariants()
+		{
+			std::map<std::string, NativeVariantKey> active;
+			const auto blocked = GetBlockedShader();
+			const auto add = [&](bool a_replaced, NativeVariantKey a_key) {
+				if (auto name = DescribeVariant(a_key); a_replaced || name == blocked)
+					active.emplace(std::move(name), std::move(a_key));
+			};
+			for (const auto& entry : t_bindingCache.entries | std::views::values) {
+				if (!entry.resolved || !ShaderEnabled(entry.target))
+					continue;
+				add(entry.native.vertex != entry.replaced.vertex, MakeVariantKey(entry, { *entry.family, ShaderStage::kVertex, entry.vertexId }));
+				add(entry.native.pixel != entry.replaced.pixel, MakeVariantKey(entry, { *entry.family, ShaderStage::kPixel, entry.pixelId, NativePixelForcesEarlyDepthStencil(entry.native.pixel) }));
+			}
+			return active;
+		}
+	}
+
+	std::vector<std::string> GetActiveShaders()
+	{
+		return { std::from_range, ActiveVariants() | std::views::keys };
+	}
+
+	std::string GetBlockedShader()
+	{
+		auto& service = GetService();
+		std::scoped_lock lock(service.nativeVariantMutex);
+		return service.blockedVariant ? DescribeVariant(*service.blockedVariant) : std::string{};
+	}
+
+	void BlockShader(const std::string& a_name)
+	{
+		auto active = ActiveVariants();
+		const auto found = active.extract(a_name);
+		auto& service = GetService();
+		std::scoped_lock lock(service.nativeVariantMutex);
+		service.blockedVariant = found ? std::optional{ found.mapped() } : std::nullopt;
+		service.bindingEpoch.fetch_add(1, std::memory_order_release);
+	}
 }

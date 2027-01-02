@@ -1,13 +1,8 @@
 #pragma once
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
 #include "Render/Raytracing/ClientSettings.h"
 #include "Render/Raytracing/Runtime.h"
-
-#include <DearModdingUI/Client.h>
-
-#include <string>
 
 namespace cs::render::raytracing
 {
@@ -23,7 +18,7 @@ namespace cs::render::raytracing
 		{
 			const auto& runtime = Runtime::Get();
 			if (!runtime.IsReady())
-				dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", runtime.Status().c_str());
+				ui::Text(runtime.Status(), { .tone = ui::Tone::kError, .wrap = true });
 		}
 
 		// Rows for the feature's own General section.
@@ -36,19 +31,22 @@ namespace cs::render::raytracing
 			const auto& runtime = Runtime::Get();
 			if (_field.Values().Denoiser == cert::Denoiser::kDLSSRR && runtime.IsReady()) {
 				if (const char* blocker = runtime.RayReconstructionBlocker())
-					dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusWarning), "%s", blocker);
+					ui::Text(blocker, { .tone = ui::Tone::kWarning, .wrap = true });
 			}
 			Row(&ClientSettings::Grass);
 		}
 
-		// Only the active NRD denoiser's rows, which includes Reblur standing in for Ray Reconstruction.
-		void DrawNRD() const
+		[[nodiscard]] cert::Denoiser DraftDenoiser() const
 		{
 			const auto& runtime = Runtime::Get();
-			const auto denoiser = _field.Values().Denoiser;
-			const bool fallback = denoiser == cert::Denoiser::kDLSSRR && runtime.IsReady() && runtime.RayReconstructionBlocker();
-			if (denoiser == cert::Denoiser::kNRDReblur || fallback) {
-				if (const ui::Section section{ "raytracing-nrd-reblur", "NRD Reblur", ui::Collapsible{ .count = 17 } }; section) {
+			return EffectiveDenoiser(_field.Values().Denoiser, !runtime.IsReady() || !runtime.RayReconstructionBlocker());
+		}
+
+		void DrawNRD() const
+		{
+			const auto denoiser = DraftDenoiser();
+			if (denoiser == cert::Denoiser::kNRDReblur) {
+				if (const ui::Section section{ "raytracing-nrd-reblur", { .title = "NRD Reblur", .count = 17, .collapsible = true, .collapsed = true } }; section) {
 					Row(&ClientSettings::ReblurMaxFrames);
 					Row(&ClientSettings::ReblurMaxFastFrames);
 					Row(&ClientSettings::ReblurMaxStabilizedFrames);
@@ -60,7 +58,7 @@ namespace cs::render::raytracing
 					DrawNRDShared();
 				}
 			} else if (denoiser == cert::Denoiser::kNRDRelax) {
-				if (const ui::Section section{ "raytracing-nrd-relax", "NRD Relax", ui::Collapsible{ .count = 25 } }; section) {
+				if (const ui::Section section{ "raytracing-nrd-relax", { .title = "NRD Relax", .count = 25, .collapsible = true, .collapsed = true } }; section) {
 					Row(&ClientSettings::RelaxDiffuseSeconds, "%.2f");
 					Row(&ClientSettings::RelaxSpecularSeconds, "%.2f");
 					Row(&ClientSettings::RelaxDiffusePhiLuminance, "%.2f");
@@ -84,7 +82,7 @@ namespace cs::render::raytracing
 
 		void DrawLighting() const
 		{
-			if (const ui::Section section{ "raytracing-lighting", "Lighting" }; section) {
+			if (const ui::Section section{ "raytracing-lighting", { .title = "Lighting" } }; section) {
 				Row(&ClientSettings::Directional, "%.2f");
 				Row(&ClientSettings::Point, "%.2f");
 				Row(&ClientSettings::Emissive, "%.2f");
@@ -105,7 +103,7 @@ namespace cs::render::raytracing
 
 		void DrawSHaRC() const
 		{
-			if (const ui::Section section{ "raytracing-sharc", "SHaRC" }; section) {
+			if (const ui::Section section{ "raytracing-sharc", { .title = "SHaRC" } }; section) {
 				Row(&ClientSettings::SHaRC);
 				if (_field.Values().SHaRC) {
 					Row(&ClientSettings::SHaRCSceneScale, "%.2f");
@@ -116,18 +114,20 @@ namespace cs::render::raytracing
 			}
 		}
 
-		// Rows for the feature's own Advanced section.
-		void DrawWater() const { Row(&ClientSettings::WaterAbsorptionScale, "%.2f"); }
 		void DrawBackend() const
 		{
 			Row(&ClientSettings::ShaderExecutionReordering);
-			Row(&ClientSettings::UseRayQuery);
+			if (Runtime::Get().CanConfigureRenderer(Settings::kMode))
+				Row(&ClientSettings::UseRayQuery);
+			else
+				ui::Text("Path Tracing controls Use Ray Query and Validation Layer for both features.", { .wrap = true });
 		}
 
 		void DrawDiagnostics() const
 		{
 			Choice(&ClientSettings::Timings);
-			Row(&ClientSettings::ValidationLayer);
+			if (Runtime::Get().CanConfigureRenderer(Settings::kMode))
+				Row(&ClientSettings::ValidationLayer);
 		}
 
 	private:

@@ -13,7 +13,6 @@
 #include "Render/RendererContext.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedDataLayout.h"
-#include "Render/TemporalRenderer.h"
 #include "Utils/CSBuffer.h"
 #include "Utils/SphericalHarmonics.h"
 #include "World/Sky.h"
@@ -54,7 +53,10 @@ namespace cs::render
 			FO4SharedDataCB fo4{};
 			// Last full b5 upload, patched in place when the mip bias scope changes.
 			SharedDataCB shared{};
+			FrameDataCB frame{};
 			bool sharedWritten = false;
+			buffer::CachedConstantBuffer<FrameDataCB> nativeDepthFrame;
+			buffer::CachedConstantBuffer<SharedDataCB> nativeDepthShared;
 			float mipBias = 0.0f;
 			// Render thread only.
 			float timer = 0.0f;
@@ -115,7 +117,8 @@ namespace cs::render
 				const auto width = static_cast<float>(graphicsState->screenWidth);
 				const auto height = static_cast<float>(graphicsState->screenHeight);
 				data.BufferDim = { width, height, Reciprocal(width), Reciprocal(height) };
-				data.FrameCount = TemporalRenderer::GetSingleton()->IsTemporalActive() ? graphicsState->frameCount : 0;
+				// Upscaling drives this same engine flag.
+				data.FrameCount = graphicsState->GetTAAState() == RE::BSGraphics::TAA_STATE::kEnabled ? graphicsState->frameCount : 0;
 				data.FrameCountAlwaysActive = graphicsState->frameCount;
 			}
 
@@ -128,18 +131,19 @@ namespace cs::render
 			float sunX = 0.0f;
 			float sunY = 0.0f;
 			float sunZ = 0.0f;
-			if (engine::TryGetSunDirectionWS(sunX, sunY, sunZ))
+			if (engine::TryGetSceneSunDirectionWS(sunX, sunY, sunZ))
 				data.DirLightDirection = { -sunX, -sunY, -sunZ, 0.0f };
 			data.SunDirection = { 0.0f, 0.0f, 1.0f, 0.0f };
 			if (float discX, discY, discZ; engine::TryGetSunDiscDirectionWS(discX, discY, discZ))
 				data.SunDirection = { discX, discY, discZ, 0.0f };
 
 			DirectX::XMFLOAT3 sunColor{};
-			if (engine::TryGetSunLightColor(sunColor))
+			if (engine::TryGetSceneSunLightColor(sunColor))
 				data.DirLightColor = { sunColor.x, sunColor.y, sunColor.z, 1.0f };
 			const auto glare = engine::GetSunGlare();
 			a_fo4.SunGlareColor = { glare.color.x, glare.color.y, glare.color.z, glare.intensity };
-			if (engine::TryGetDirectionalAmbientRows(a_fo4.DirectionalAmbient))
+			a_fo4.SunGlareDirection = { glare.direction.x, glare.direction.y, glare.direction.z, 0.0f };
+			if (engine::TryGetSceneAmbientRows(a_fo4.DirectionalAmbient))
 				PackLinearAmbient(a_fo4.DirectionalAmbient, data);
 			data.HideSky = engine::IsSkyHidden() ? 1u : 0u;
 
@@ -181,7 +185,8 @@ namespace cs::render
 				.DebugMode = state.fo4.DebugMode,
 				.DeltaTime = state.fo4.DeltaTime,
 				.DebugParams = state.fo4.DebugParams,
-				.SunGlareColor = state.fo4.SunGlareColor
+				.SunGlareColor = state.fo4.SunGlareColor,
+				.SunGlareDirection = state.fo4.SunGlareDirection
 			};
 			std::ranges::copy(state.fo4.DirectionalAmbient, a_data.fo4.DirectionalAmbient);
 			FeatureManager::Get().WriteSharedDataAll(a_data.feature, a_data.fo4);
@@ -283,6 +288,7 @@ namespace cs::render
 			state.fo4 = a_data.fo4;
 			if (a_firstBuffer == 0) {
 				state.shared = a_data.shared;
+				state.frame = a_data.frame;
 				state.sharedWritten = true;
 			}
 			return true;
@@ -355,6 +361,8 @@ namespace cs::render
 			DX::ThrowIfFailed(a_device->CreateBuffer(&desc, nullptr, state.buffers[index].put()));
 			annotation::SetName(state.buffers[index].get(), names[index]);
 		}
+		state.nativeDepthFrame.Create("Render/NativeDepth.FrameData");
+		state.nativeDepthShared.Create("Render/NativeDepth.SharedData");
 		InitializeCanonicalDepth(a_device);
 		forward_draw::Initialize(a_device);
 
@@ -543,5 +551,18 @@ namespace cs::render
 		case engine::ShaderStage::kCount:
 			break;
 		}
+	}
+
+	void BindNativeDepthSharedData(ID3D11DeviceContext* a_context)
+	{
+		auto& state = GetSubstrateState();
+		auto frame = state.frame;
+		auto shared = state.shared;
+		MapToNativeDepth(frame, shared);
+		ID3D11Buffer* buffers[kSubstrateBufferCount]{ state.nativeDepthFrame.Update(frame), state.nativeDepthShared.Update(shared) };
+		for (std::size_t index = kFeatureDataSlot - kFrameDataSlot; index < kSubstrateBufferCount; ++index)
+			buffers[index] = state.buffers[index].get();
+		a_context->VSSetConstantBuffers(kFrameDataSlot, kSubstrateBufferCount, buffers);
+		a_context->PSSetConstantBuffers(kFrameDataSlot, kSubstrateBufferCount, buffers);
 	}
 }

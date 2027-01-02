@@ -109,6 +109,8 @@ namespace cs::engine
 			{
 				Settle([&] {
 					++(a_succeeded ? _batch.completedTasks : _batch.failedTasks);
+					if (!a_succeeded)
+						_failures.fetch_add(1, std::memory_order_relaxed);
 					_batch.cacheHits += a_succeeded && a_cacheHit;
 				});
 			}
@@ -123,6 +125,9 @@ namespace cs::engine
 				const std::scoped_lock lock(_mutex);
 				_observers.push_back(std::move(a_observer));
 			}
+
+			std::uint32_t Failures() const noexcept { return _failures.load(std::memory_order_relaxed); }
+			void ForgetFailures() noexcept { _failures.store(0, std::memory_order_relaxed); }
 
 			// Lock-free; lets per-frame pollers skip the snapshot while idle.
 			bool Active() const noexcept { return _active.load(std::memory_order_relaxed); }
@@ -177,6 +182,7 @@ namespace cs::engine
 			std::chrono::steady_clock::time_point _started;
 			std::uint32_t _outstanding = 0;
 			std::atomic<bool> _active{ false };
+			std::atomic<std::uint32_t> _failures{ 0 };
 		};
 
 		BatchTracker& Batches()
@@ -298,6 +304,7 @@ namespace cs::engine
 					_entries.clear();
 					invalidated = TakeQueuedTasks();
 				}
+				Batches().ForgetFailures();
 				for (auto& task : invalidated) {
 					task.handle->Fail("shader compilation invalidated");
 					Batches().Cancelled();
@@ -436,6 +443,11 @@ namespace cs::engine
 	bool IsShaderCompileBatchActive() noexcept
 	{
 		return Batches().Active();
+	}
+
+	std::uint32_t FailedShaderVariants() noexcept
+	{
+		return Batches().Failures();
 	}
 
 	ShaderCompileBatch GetShaderCompileBatch()

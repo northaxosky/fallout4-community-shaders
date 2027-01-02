@@ -30,7 +30,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Culls grass on the GPU, clump by clump, and draws each grass type in one call, which costs less. Grass no longer grows inside rocks, roads and floors, and it reaches far past the loaded cells.";
+			return "Makes grass cheaper to draw, lets it reach much farther, and keeps it out of rocks, roads and floors.";
 		}
 
 		void Load() override;

@@ -1,14 +1,13 @@
 #include "SubsurfaceScattering.h"
 
-#include <DearModdingUI/Client.h>
 #include <algorithm>
 #include <cmath>
 #include <span>
 
 #include "Log.h"
 #include "LogThrottle.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/ComputePasses.h"
@@ -426,24 +425,24 @@ namespace cs::features
 			const std::string key(sss::kSchema.Find(a_member).key);
 			settings::Float3 color{ value[0], value[1], value[2] };
 			const settings::Float3 defaultColor{ defaults[0], defaults[1], defaults[2] };
-			if (edit.Apply(ui::EditSetting({ key + "-color", { .label = "Mean Free Path Color", .help = "How far light travels under the surface in red, green and blue; scaled by the distance." } }, color, defaultColor)))
+			if (edit.Apply(ui::EditSetting({ key + "-color", { .label = "Mean Free Path Color", .help = "How far red, green and blue light travel under the skin." } }, color, defaultColor)))
 				std::ranges::copy(color, value.begin());
-			edit.Apply(ui::EditSetting({ key + "-distance", { .label = "Mean Free Path Distance", .help = "Distance that the mean free path color travels under the surface.", .format = "%.2f" } },
+			edit.Apply(ui::EditSetting({ key + "-distance", { .label = "Mean Free Path Distance", .help = "How far light travels under the skin.", .format = "%.2f" } },
 				value[3], defaults[3], settings::Range{ 0.01f, 10.0f }));
 		};
 		if (_unsupported)
-			dmui::ui::Text("%s", "Unavailable: this GPU lacks typed UAV loads for the main color format.");
-		if (const ui::Section section{ "sss-method", "Method" }; section) {
+			ui::Text("Unavailable: this GPU lacks typed UAV loads for the main color format.", { .wrap = true });
+		if (const ui::Section section{ "sss-method", { .title = "Method" } }; section) {
 			static const std::array modes{
-				dmui::ChoiceOption<int>{ sss::kSeparable, "Separable SSS", "separable" },
-				dmui::ChoiceOption<int>{ sss::kBurley, "Burley", "burley" }
+				ui::Option<int>{ sss::kSeparable, "Separable SSS" },
+				ui::Option<int>{ sss::kBurley, "Burley" }
 			};
 			field.Choice(&Settings::ssMode, modes, { .label = "Mode" });
 			if (_live.Draft().ssMode == sss::kSeparable) {
 				static const std::array scatter{
-					dmui::ChoiceOption<int>{ sss::kPreScatter, "Pre-scatter", "pre" },
-					dmui::ChoiceOption<int>{ sss::kPostScatter, "Post-scatter", "post" },
-					dmui::ChoiceOption<int>{ sss::kPreAndPostScatter, "Pre and Post", "pre-post" }
+					ui::Option<int>{ sss::kPreScatter, "Pre-scatter" },
+					ui::Option<int>{ sss::kPostScatter, "Post-scatter" },
+					ui::Option<int>{ sss::kPreAndPostScatter, "Pre and Post" }
 				};
 				field.Choice(&Settings::scatterMode, scatter, { .label = "Albedo Handling" });
 			} else {
@@ -451,25 +450,25 @@ namespace cs::features
 			}
 		}
 		if (_live.Draft().ssMode == sss::kSeparable) {
-			if (const ui::Section section{ "sss-base-profile", "Base Profile" }; section) {
+			if (const ui::Section section{ "sss-base-profile", { .title = "Base Profile" } }; section) {
 				field(&Settings::baseProfileBlurRadius, { .label = "Blur Radius", .format = "%.2f" });
 				field(&Settings::baseProfileThickness, { .label = "Thickness", .format = "%.2f" });
 				field(&Settings::baseProfileStrength, { .label = "Strength" });
 				field(&Settings::baseProfileFalloff, { .label = "Falloff" });
 			}
-			if (const ui::Section section{ "sss-human-profile", "Human Profile" }; section) {
+			if (const ui::Section section{ "sss-human-profile", { .title = "Human Profile" } }; section) {
 				field(&Settings::humanProfileBlurRadius, { .label = "Blur Radius", .format = "%.2f" });
 				field(&Settings::humanProfileThickness, { .label = "Thickness", .format = "%.2f" });
 				field(&Settings::humanProfileStrength, { .label = "Strength" });
 				field(&Settings::humanProfileFalloff, { .label = "Falloff" });
 			}
 		} else {
-			if (const ui::Section section{ "sss-base-profile", "Base Profile" }; section)
+			if (const ui::Section section{ "sss-base-profile", { .title = "Base Profile" } }; section)
 				meanFreePath(&Settings::meanFreePathBase);
-			if (const ui::Section section{ "sss-human-profile", "Human Profile" }; section)
+			if (const ui::Section section{ "sss-human-profile", { .title = "Human Profile" } }; section)
 				meanFreePath(&Settings::meanFreePathHuman);
 		}
-		if (const ui::Section section{ "sss-character-light", "Character Light" }; section) {
+		if (const ui::Section section{ "sss-character-light", { .title = "Character Light" } }; section) {
 			field(&Settings::enableCharacterLighting, { .label = "Enable Character Lighting" });
 			if (_live.Draft().enableCharacterLighting)
 				field(&Settings::characterLightingStrength, { .label = "Strength", .format = "%.2f" });

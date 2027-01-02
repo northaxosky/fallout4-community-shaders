@@ -1,5 +1,6 @@
 #include "GrassCuller.h"
 
+#include "FarGrass.h"
 #include "RE/B/BSLightingShaderMaterialBase.h"
 #include "RE/B/BSShaderProperty.h"
 #include "RE/N/NiAlphaProperty.h"
@@ -239,7 +240,7 @@ namespace cs::features::grass_optimizations
 		RE::BGSGrassManager& a_manager,
 		const engine::WorldCameraRecord& a_camera,
 		const Settings& a_settings,
-		const std::optional<Fade>& a_fade,
+		const FarGrass& a_farGrass,
 		const std::optional<ObjectMap::View>& a_objects,
 		const std::optional<TerrainMap::View>& a_terrain)
 	{
@@ -247,7 +248,7 @@ namespace cs::features::grass_optimizations
 		if (!context || !_device)
 			return false;
 		PollReadback(context);
-		_farClumps.Update(context);
+		_farClumps.Update(context, a_manager, a_farGrass);
 
 		const auto rows = ClipRows(a_camera.ViewProjection);
 		const auto planes = FrustumPlanes(rows);
@@ -256,7 +257,7 @@ namespace cs::features::grass_optimizations
 		if (_chunks.empty())
 			return true;
 
-		auto constants = BuildConstants(a_manager, a_camera, rows, planes, a_settings, a_fade);
+		auto constants = BuildConstants(a_manager, a_camera, rows, planes, a_settings, a_farGrass.GetFade());
 		// The clipped count follows the last shape's draw arguments.
 		constants.clippedAddress = static_cast<std::uint32_t>(_shapes.size()) * kArgsStride;
 		_argData.push_back(0);
@@ -317,15 +318,24 @@ namespace cs::features::grass_optimizations
 	{
 		_stats.shapes.fetch_add(1, std::memory_order_relaxed);
 		auto* mesh = static_cast<RE::BSGraphics::TriShape*>(a_shape.rendererData);
-		const auto& bound = a_shape.modelBound;
-		const float reach = std::hypot(bound.center.x, bound.center.y, bound.center.z) + bound.fRadius;
-		const float padding = reach * kMaxInstanceScale + kDeformPadding;
-
 		std::optional<Fallback> meshFallback;
 		if (!mesh || !engine::IsUploaded(mesh->vertexBuffer) || !engine::IsUploaded(mesh->indexBuffer))
 			meshFallback = Fallback::kMeshPending;
 		else if (((a_shape.vertexDesc.desc >> 2) & 0x3C) != kRecordStride)
 			meshFallback = Fallback::kLayout;
+
+		const float alphaRef = AlphaTestRef(a_shape);
+		const auto* farClump = _useFarClumps && !meshFallback ? FindFarClump(a_shape, *mesh, alphaRef) : nullptr;
+		const auto& modelBound = a_shape.modelBound;
+		// How far the clump reaches past the grass mesh's bound.
+		float farReach = 0.0f;
+		if (farClump) {
+			const auto& center = farClump->bound.Center;
+			const float radius = farClump->bound.Radius;
+			farReach = std::max(modelBound.center.GetDistance({ center.x, center.y, center.z }) + radius - modelBound.fRadius, 0.0f);
+		}
+		const float reach = modelBound.center.Length() + modelBound.fRadius + farReach;
+		const float padding = reach * kMaxInstanceScale + kDeformPadding;
 
 		const auto shapeIndex = static_cast<std::uint32_t>(_shapes.size());
 		const std::uint32_t outputBase = _submitted;
@@ -381,20 +391,18 @@ namespace cs::features::grass_optimizations
 			return;
 
 		const auto* property = static_cast<const RE::BSShaderProperty*>(a_shape.properties[1].get());
-		const float alphaRef = AlphaTestRef(a_shape);
 		const bool fades = property && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexColors);
-		const auto* farClump = _useFarClumps ? FindFarClump(a_shape, *mesh, alphaRef) : nullptr;
 		const auto& origin = a_shape.world.translate;
 		const bool uniform = property && property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kUniformScale);
 		_shapes.push_back({ .origin = { origin.x - a_camera.PosAdjust.x, origin.y - a_camera.PosAdjust.y, origin.z - a_camera.PosAdjust.z },
 			.uniformScale = uniform ? 1.0f : 0.0f,
-			.boundCenter = { bound.center.x, bound.center.y, bound.center.z },
-			.boundRadius = bound.fRadius,
+			.boundCenter = { modelBound.center.x, modelBound.center.y, modelBound.center.z },
+			.boundRadius = modelBound.fRadius,
 			.outputBase = outputBase,
 			.meshCost = MeshCost(a_shape.numTriangles),
 			// Below this fade the pixel shader discards the whole clump.
 			.alphaTestRef = fades ? alphaRef : 0.0f,
-			.hasFarClump = farClump ? 1u : 0u });
+			.farReach = farClump ? farReach : -1.0f });
 		_meshes.push_back({ mesh, a_shape.vertexDesc.desc, farClump });
 		_argData.insert(_argData.end(), { a_shape.numTriangles * 3, 0u, 0u, 0u, outputBase });
 		// Far survivors fill the shape's records from the end.
@@ -408,12 +416,13 @@ namespace cs::features::grass_optimizations
 		const auto* diffuse = material && material->diffuseTexture ? material->diffuseTexture->rendererTexture : nullptr;
 		if (!diffuse || !diffuse->srView)
 			return nullptr;
-		return _farClumps.Find(engine::GetImmediateContext(), { .mesh = a_mesh,
+		return _farClumps.Find(engine::GetImmediateContext(), { .shape = a_shape,
+																  .mesh = a_mesh,
 																  .vertexDesc = a_shape.vertexDesc,
 																  .vertices = a_shape.numVertices,
 																  .triangles = a_shape.numTriangles,
-																  .diffuse = reinterpret_cast<ID3D11ShaderResourceView*>(diffuse->srView),
-																  .alphaRef = a_alphaRef });
+																  .diffuse = *material->diffuseTexture,
+																  .sampling = { .alphaRef = a_alphaRef, .wrap = material->textureClampMode != RE::BSGraphics::TextureAddressMode::kClamp_S_Clamp_T } });
 	}
 
 	void GrassCuller::Dispatch(ID3D11DeviceContext* a_context, ID3D11ShaderResourceView* a_objectMap, ID3D11ShaderResourceView* a_terrainMap)
@@ -455,33 +464,32 @@ namespace cs::features::grass_optimizations
 		const auto& mesh = _meshes[shape];
 		auto* context = engine::GetImmediateContext();
 		auto& shadow = engine::GetActiveContext()->shadowState;
-		// The state writes DrawInstancedTriShape makes before its flush.
-		if (shadow.vertexDesc != mesh.vertexDesc) {
-			shadow.vertexDesc = mesh.vertexDesc;
-			shadow.stateUpdateFlags |= std::to_underlying(ShaderFlags::DIRTY_INPUT_LAYOUT);
-		}
 		constexpr auto kTriangleList = REX::W32::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 		if (shadow.primitiveTopology != kTriangleList) {
 			shadow.primitiveTopology = kTriangleList;
 			shadow.stateUpdateFlags |= std::to_underlying(ShaderFlags::DIRTY_PRIMITIVE_TOPOLOGY);
 		}
-		RE::BSGraphics::SetDirtyStates(false, false);
-
+		const auto draw = [&](std::uint64_t a_vertexDesc, ID3D11Buffer* a_vertices, UINT a_vertexOffset, ID3D11Buffer* a_indices, UINT a_indexOffset, UINT a_args) {
+			// The state writes DrawInstancedTriShape makes before its flush.
+			if (shadow.vertexDesc != a_vertexDesc) {
+				shadow.vertexDesc = a_vertexDesc;
+				shadow.stateUpdateFlags |= std::to_underlying(ShaderFlags::DIRTY_INPUT_LAYOUT);
+			}
+			RE::BSGraphics::SetDirtyStates(false, false);
+			ID3D11Buffer* buffers[]{ a_vertices, _survivors.buffer.get() };
+			const UINT strides[]{ static_cast<UINT>(a_vertexDesc * 4) & 0x3C, kRecordStride };
+			const UINT offsets[]{ a_vertexOffset, 0 };
+			context->IASetIndexBuffer(a_indices, DXGI_FORMAT_R16_UINT, a_indexOffset);
+			context->IASetVertexBuffers(0, 2, buffers, strides, offsets);
+			context->DrawIndexedInstancedIndirect(_args.buffer.get(), a_args);
+		};
 		const auto& vertices = *mesh.buffers->vertexBuffer;
 		const auto& indices = *mesh.buffers->indexBuffer;
-		context->IASetIndexBuffer(reinterpret_cast<ID3D11Buffer*>(indices.buffer), DXGI_FORMAT_R16_UINT, indices.dataOffset);
-		ID3D11Buffer* buffers[]{ reinterpret_cast<ID3D11Buffer*>(vertices.buffer), _survivors.buffer.get() };
-		const UINT strides[]{ static_cast<UINT>(mesh.vertexDesc * 4) & 0x3C, kRecordStride };
-		const UINT offsets[]{ vertices.dataOffset, 0 };
-		context->IASetVertexBuffers(0, 2, buffers, strides, offsets);
-		context->DrawIndexedInstancedIndirect(_args.buffer.get(), shape * kArgsStride);
-		if (!mesh.farClump)
-			return;
-		context->IASetIndexBuffer(mesh.farClump->indices.get(), DXGI_FORMAT_R16_UINT, 0);
-		buffers[0] = mesh.farClump->vertices.get();
-		constexpr UINT farOffsets[]{ 0, 0 };
-		context->IASetVertexBuffers(0, 2, buffers, strides, farOffsets);
-		context->DrawIndexedInstancedIndirect(_args.buffer.get(), shape * kArgsStride + kDrawWords * sizeof(std::uint32_t));
+		const UINT args = shape * kArgsStride;
+		draw(mesh.vertexDesc, reinterpret_cast<ID3D11Buffer*>(vertices.buffer), vertices.dataOffset,
+			reinterpret_cast<ID3D11Buffer*>(indices.buffer), indices.dataOffset, args);
+		if (const auto* clump = mesh.farClump)
+			draw(clump->vertexDesc, clump->vertices.get(), clump->vertexOffset, clump->indices.get(), clump->indexOffset, args + kDrawWords * sizeof(std::uint32_t));
 	}
 
 	void GrassCuller::QueueReadback(ID3D11DeviceContext* a_context)

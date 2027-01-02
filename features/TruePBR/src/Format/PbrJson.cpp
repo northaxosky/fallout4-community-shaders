@@ -219,7 +219,10 @@ namespace cs::features::true_pbr
 
 			void Textures(const Json& a_object, const std::string& a_path)
 			{
-				for (const auto& [key, value] : Object(a_object, a_path).items()) {
+				// The vanilla palette colors the vanilla base color alone.
+				if (Object(a_object, a_path).contains("baseColor"))
+					_decoded.material.textures[static_cast<std::size_t>(PbrTexture::kPalette)].clear();
+				for (const auto& [key, value] : a_object.items()) {
 					const auto path = std::format("{}.{}", a_path, key);
 					const auto found = std::ranges::find(kTextureSlots, key, &PbrTextureSlot::name);
 					if (found == kTextureSlots.end())

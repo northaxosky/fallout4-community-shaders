@@ -9,13 +9,15 @@ namespace Permutation
 		static const uint InWorld = (1 << 0);
 		static const uint IsSun = (1 << 4);
 		static const uint SourceAlphaBlend = (1 << 8);
+		static const uint Glass = (1 << 9);
 	}
 
 	cbuffer PerShader : register(b8)
 	{
 		uint ExtraShaderDescriptor;
 		float EffectRadius;
-		uint2 PerShaderPad;
+		uint WeatherDrawIndex;
+		uint PerShaderPad;
 	};
 }
 #endif

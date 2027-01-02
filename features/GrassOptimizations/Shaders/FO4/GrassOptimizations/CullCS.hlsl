@@ -69,7 +69,8 @@ struct Shape
 	uint OutputBase;
 	float MeshCost;
 	float AlphaTestRef;
-	uint HasFarClump;
+	// How far the far clump reaches past the bound; negative without one.
+	float FarReach;
 };
 
 Texture2D<float> HiZ : register(t8);
@@ -231,10 +232,10 @@ float DensityFade(float pixels, float pixelScale, float random)
 	return saturate((keep * (1.0 + kDensityFadeBand) - random) / max(keep * kDensityFadeBand, 1e-4));
 }
 
-bool IsVisible(Shape shape, uint4 lo, uint4 hi, float random, out float fade, out float pixels)
+bool IsVisible(Shape shape, uint4 lo, uint4 hi, float2 random, out float fade, out bool isFar)
 {
 	fade = 0.0;
-	pixels = 0.0;
+	isFar = false;
 	// FO4: sixteen halves; 0-2 origin, 4-12 rotation rows, 13 random scale.
 	const float3 origin = f16tof32(uint3(lo.x, lo.x >> 16, lo.y)) + shape.Origin;
 	const float3 row0 = f16tof32(uint3(lo.z, lo.z >> 16, lo.w));
@@ -251,9 +252,18 @@ bool IsVisible(Shape shape, uint4 lo, uint4 hi, float random, out float fade, ou
 	const float3 scale = variance * float3(shape.UniformScale, shape.UniformScale, 1.0) + 1.0;
 	const float3 local = scale * shape.BoundCenter;
 	const float3 center = origin + float3(dot(row0, local), dot(row1, local), dot(row2, local));
-	const float radius = shape.BoundRadius * max(abs(scale.x), abs(scale.z));
+	const float maxScale = max(abs(scale.x), abs(scale.z));
+	const float radius = shape.BoundRadius * maxScale;
+	const float4 clip = float4(
+		dot(CameraViewProj[0], float4(center, 1.0)),
+		dot(CameraViewProj[1], float4(center, 1.0)),
+		dot(CameraViewProj[2], float4(center, 1.0)),
+		dot(CameraViewProj[3], float4(center, 1.0)));
+	const float pixels = radius * PixelScale / max(clip.w, 1e-4);
+	isFar = shape.FarReach >= 0.0 && pixels < FarClumpPixelSize * (1.0 + kFarSwapBand * (random.y - 0.5));
+	const float drawnRadius = isFar ? radius + shape.FarReach * maxScale : radius;
 	// Wind and collision move blades past the mesh bound.
-	const float reach = radius + DeformPadding;
+	const float reach = drawnRadius + DeformPadding;
 
 	[unroll] for (uint plane = 0; plane < 6; ++plane)
 	{
@@ -261,14 +271,7 @@ bool IsVisible(Shape shape, uint4 lo, uint4 hi, float random, out float fade, ou
 			return false;
 	}
 
-	const float4 clip = float4(
-		dot(CameraViewProj[0], float4(center, 1.0)),
-		dot(CameraViewProj[1], float4(center, 1.0)),
-		dot(CameraViewProj[2], float4(center, 1.0)),
-		dot(CameraViewProj[3], float4(center, 1.0)));
-
-	pixels = radius * PixelScale / max(clip.w, 1e-4);
-	fade = DensityFade(pixels, lerp(1.0, shape.MeshCost, costBias), random);
+	fade = DensityFade(pixels, lerp(1.0, shape.MeshCost, costBias), random.x);
 	// The vertex shader multiplies its own fade in, so only the rest is stored.
 	const float edgeFade = saturate((maxDistance - range) / max(maxDistance * EdgeFadeFraction, 1e-4));
 	fade *= saturate(edgeFade / max(1.0 - saturate((range - FadeStart) / FadeRange), 1e-4));
@@ -287,7 +290,7 @@ bool IsVisible(Shape shape, uint4 lo, uint4 hi, float random, out float fade, ou
 
 	[branch] if (HiZEnabled != 0)
 	{
-		if (OccludedSphere(clip, radius * OcclusionTightness))
+		if (OccludedSphere(clip, drawnRadius * OcclusionTightness))
 			return false;
 	}
 	return true;
@@ -313,14 +316,13 @@ bool IsVisible(Shape shape, uint4 lo, uint4 hi, float random, out float fade, ou
 		hi = HeapLoad4(chunk.Heap, address + 16);
 		// Record bits stay put, so camera motion cannot change which clumps survive.
 		const uint2 bits = Random::pcg2d(lo.xy ^ lo.zw);
-		const float random = Random::BitsToFloat(bits.x);
+		const float2 random = float2(Random::BitsToFloat(bits.x), Random::BitsToFloat(bits.y));
 		const float3 origin = Shapes[chunk.Shape].Origin;
 		float height;
 		if (DistantHeight(f16tof32(uint2(lo.x, lo.x >> 16)) + origin.xy, height))
 			lo.y = (lo.y & 0xFFFF0000) | f32tof16(height - origin.z);
-		float fade, pixels;
-		survives = IsVisible(Shapes[chunk.Shape], lo, hi, random, fade, pixels);
-		isFar = Shapes[chunk.Shape].HasFarClump != 0 && pixels < FarClumpPixelSize * (1.0 + kFarSwapBand * (Random::BitsToFloat(bits.y) - 0.5));
+		float fade;
+		survives = IsVisible(Shapes[chunk.Shape], lo, hi, random, fade, isFar);
 		hi.w = f32tof16(1.0 - fade);
 		if (survives && isFar)
 			InterlockedAdd(FarCount, 1, slot);

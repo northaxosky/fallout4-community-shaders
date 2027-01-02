@@ -1,13 +1,15 @@
 #include "Menu/Menu.h"
 
 #include "Feature.h"
-#include "Menu/Section.h"
+#include "Host/HostClient.h"
 #include "Menu/SettingWidgets.h"
 #include "Render/FrameDispatcher.h"
 #include "Settings/PresetManager.h"
+#include "Utils/StringCompare.h"
 #include "World/FormKey.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <ranges>
 
@@ -15,8 +17,6 @@ namespace cs
 {
 	namespace
 	{
-		auto* L = log::Get("cs.presets");
-
 		std::string Join(const std::vector<std::string>& a_items)
 		{
 			std::string text;
@@ -48,15 +48,14 @@ namespace cs
 			return preset ? preset->name : std::string(a_identity.substr(std::min<std::size_t>(2, a_identity.size())));
 		}
 
-		void DrawLabeled(const std::string& a_id, std::string_view a_label, std::string_view a_text, dmui::TextTone a_tone = dmui::TextTone::kInherit)
+		// Nothing for an empty text.
+		void DrawLabeled(const std::string& a_id, std::string_view a_label, std::string_view a_text, ui::Tone a_tone = ui::Tone::kInherit)
 		{
-			if (a_text.empty())
-				return;
-			ui::DrawActionField({ a_id, { .label = a_label } }, [&](const char*) {
-				ui::DrawStatusText(L, a_text, a_tone);
-				return ui::EditResult{};
-			});
+			if (!a_text.empty())
+				ui::DrawTextField({ a_id, { .label = a_label } }, a_text, a_tone);
 		}
+
+		constexpr const char* kCancel = "Cancel";
 
 		struct Compatibility
 		{
@@ -111,9 +110,9 @@ namespace cs
 		render::PostToFrame([done = std::move(a_done), run = std::move(a_run)] {
 			std::string error;
 			if (run(PresetManager::Get(), error))
-				ShowToast(done, 2.5, DMUI_STATUS_SEVERITY_SUCCESS, "Presets");
+				ShowToast(done, 2.5f, dmui::Severity::kSuccess, "Presets");
 			else
-				ShowToast(error, 6.0, DMUI_STATUS_SEVERITY_ERROR, "Presets");
+				ShowToast(error, 6.0f, dmui::Severity::kError, "Presets");
 		});
 	}
 
@@ -128,61 +127,115 @@ namespace cs
 		});
 	}
 
+	void Menu::DrawEnabledPresets()
+	{
+		const auto& enabled = PresetManager::Get().Enabled();
+		if (enabled.empty())
+			return;
+		ui::DrawActionField({ "home-presets", { .label = "Enabled presets" } }, [&] {
+			const ui::Layout row{ "presets", { ui::Fill(), ui::Fit() } };
+			if (!row)
+				return;
+			row.Next();
+			ui::Text(Join(enabled | std::views::reverse | std::views::transform(PresetName) | std::ranges::to<std::vector>()), { .wrap = true });
+			row.Next();
+			if (ui::Button({ .label = "Browse" }))
+				host::HostClient::Get().SelectPage(host::HostPageKind::kPresets);
+		});
+	}
+
 	void Menu::DrawPresetStack()
 	{
-		const ui::Section section{ "section-preset-stack", "Enabled Presets" };
+		const ui::Section section{ "section-preset-stack", { .title = "Enabled Presets" } };
 		if (!section)
 			return;
 		const auto& enabled = PresetManager::Get().Enabled();
-		dmui::ui::TextWrapped("%s", enabled.empty() ?
-										"No preset is enabled. Settings you have not changed use their defaults." :
-										"Highest priority first. Where two presets set the same thing, the higher one wins. Your own changes win over all of them.");
+		ui::Text(enabled.empty() ? "No preset is enabled. Settings you have not changed use their defaults." :
+								   "When two presets set the same thing, the higher one wins. Your own changes always win.",
+			{ .wrap = true });
 		for (const auto& identity : enabled | std::views::reverse) {
 			const auto* preset = PresetManager::Get().Find(identity);
 			const auto label = PresetName(identity) + (preset ? preset->error.empty() ? "" : " (cannot be used)" : " (not installed)");
-			ui::DrawActionField({ "preset-stack-" + identity, { .label = label } }, [&](const char* a_hidden) {
-				const auto button = [&](const char* a_text, bool a_usable) {
-					const dmui::DisabledScope disabled{ !a_usable };
-					return dmui::ui::Button((std::string(a_text) + a_hidden).c_str());
-				};
-				if (button("Raise", identity != enabled.back()))
+			ui::DrawActionField({ "preset-stack-" + identity, { .label = label } }, [&] {
+				const ui::Layout buttons{ "buttons", { ui::Fit(), ui::Fit(), ui::Fit() } };
+				if (!buttons)
+					return;
+				buttons.Next();
+				if (ui::Button({ .label = "Raise", .enabled = identity != enabled.back() }))
 					RunPresetChange(std::format("Raised {}", PresetName(identity)), [identity](PresetManager& a_presets, std::string& a_error) { return a_presets.Move(identity, true, a_error); });
-				dmui::ui::SameLine();
-				if (button("Lower", identity != enabled.front()))
+				buttons.Next();
+				if (ui::Button({ .label = "Lower", .enabled = identity != enabled.front() }))
 					RunPresetChange(std::format("Lowered {}", PresetName(identity)), [identity](PresetManager& a_presets, std::string& a_error) { return a_presets.Move(identity, false, a_error); });
-				dmui::ui::SameLine();
-				if (button("Disable", true))
+				buttons.Next();
+				if (ui::Button({ .label = "Disable" }))
 					RunPresetChange(std::format("Disabled {}", PresetName(identity)), [identity](PresetManager& a_presets, std::string& a_error) { return a_presets.Disable(identity, a_error); });
-				return ui::EditResult{};
 			});
 		}
 	}
 
-	void Menu::DrawPresetDetails(dmui::Client& a_client)
+	void Menu::DrawPresetChoice()
 	{
-		const ui::Section section{ "section-preset-list", "Installed Presets" };
+		using Options = std::vector<ui::Option<std::string>>;
+		const auto& presets = PresetManager::Get();
+		ui::DrawActionField({ "preset-search", { .label = "Search" } }, [&] {
+			ui::TextInput("search", _presetSearch, { .hint = "Name, author, description or tag", .style = ui::TextInputStyle::kSearch });
+		});
+		Options tags;
+		for (const auto& preset : presets.List()) {
+			for (const auto& tag : preset.manifest.tags) {
+				const auto lower = util::ToLowerAscii(tag);
+				if (!lower.empty() && !std::ranges::contains(tags, lower, &ui::Option<std::string>::value))
+					tags.push_back({ lower, tag });
+			}
+		}
+		if (!std::ranges::contains(tags, _presetTag, &ui::Option<std::string>::value))
+			_presetTag.clear();
+		if (!tags.empty()) {
+			std::ranges::sort(tags, {}, &ui::Option<std::string>::value);
+			tags.insert(tags.begin(), { {}, "All" });
+			ui::PickChoice<std::string>({ "preset-tag", { .label = "Tag" } }, _presetTag, tags);
+		}
+
+		const auto matches = [&](const Preset& a_preset) {
+			const auto& manifest = a_preset.manifest;
+			const auto holds = [&](std::string_view a_text) { return util::ContainsIgnoreCase(a_text, _presetSearch.Text()); };
+			return (_presetTag.empty() || std::ranges::contains(manifest.tags, _presetTag, util::ToLowerAscii)) &&
+			       (holds(a_preset.name) || holds(manifest.author) || holds(manifest.description) || std::ranges::any_of(manifest.tags, holds));
+		};
+		Options options;
+		bool found = false;
+		for (const auto& preset : presets.List()) {
+			const bool match = matches(preset);
+			found |= match;
+			if (match || preset.identity == _selectedPreset)
+				options.push_back({ preset.identity, std::format("{}{}{}", preset.name, preset.builtin ? " (built in)" : "", presets.IsEnabled(preset.identity) ? " (enabled)" : "") });
+		}
+		if (!found)
+			ui::Text("No preset matches.", { .tone = ui::Tone::kDisabled });
+		ui::PickChoice<std::string>({ "preset-selection", { .label = "Preset" } }, _selectedPreset, options);
+	}
+
+	void Menu::DrawPresetDetails()
+	{
+		const ui::Section section{ "section-preset-list", { .title = "Installed Presets" } };
 		if (!section)
 			return;
 		auto& presets = PresetManager::Get();
 		const auto& list = presets.List();
-		const auto refresh = [&] {
-			if (dmui::ui::Button("Refresh"))
-				RunPresetChange("Presets reread", [](PresetManager& a_presets, std::string& a_error) { return a_presets.Reload(a_error); });
+		const auto refresh = [] {
+			RunPresetChange("Presets reread", [](PresetManager& a_presets, std::string& a_error) { return a_presets.Reload(a_error); });
 		};
 		if (list.empty()) {
-			dmui::ui::TextWrapped("No presets are installed. Export one below, or add one with your mod manager.");
-			refresh();
+			if (ui::DrawButtonField({ "preset-refresh", { .label = "No presets yet", .help = "Export one below, or add one with your mod manager." } }, "Refresh"))
+				refresh();
 			return;
 		}
 		if (!presets.Find(_selectedPreset))
 			_selectedPreset = list.front().identity;
-		std::vector<dmui::ChoiceOption<std::string>> options;
-		for (const auto& preset : list)
-			options.push_back({ preset.identity, std::format("{}{}{}", preset.name, preset.builtin ? " (built in)" : "", presets.IsEnabled(preset.identity) ? " (enabled)" : ""), preset.identity, true });
-		if (const auto pick = ui::PickChoice<std::string>({ "preset-selection", { .label = "Preset" } }, _selectedPreset, options))
-			_selectedPreset = *pick;
+		DrawPresetChoice();
 
 		const auto& preset = *presets.Find(_selectedPreset);
+		_presetGallery.Draw(preset, presets.Revision());
 		const auto& manifest = preset.manifest;
 		const bool enabled = presets.IsEnabled(preset.identity);
 		DrawLabeled("preset-description", "Description", manifest.description.empty() ? "No description provided." : manifest.description);
@@ -195,11 +248,11 @@ namespace cs
 				features.emplace_back(key.str());
 		}
 		DrawLabeled("preset-features", "Sets", FeatureNames(features));
-		DrawLabeled("preset-error", "Cannot be used", preset.error, dmui::TextTone::kStatusError);
+		DrawLabeled("preset-error", "Cannot be used", preset.error, ui::Tone::kError);
 		const auto compatibility = CheckCompatibility(preset);
-		DrawLabeled("preset-compatibility-version", "Version warning", compatibility.version, dmui::TextTone::kStatusWarning);
-		DrawLabeled("preset-compatibility-features", "Feature warning", compatibility.features, dmui::TextTone::kStatusWarning);
-		DrawLabeled("preset-compatibility-plugins", "Plugin warning", compatibility.plugins, dmui::TextTone::kStatusWarning);
+		DrawLabeled("preset-compatibility-version", "Version warning", compatibility.version, ui::Tone::kWarning);
+		DrawLabeled("preset-compatibility-features", "Feature warning", compatibility.features, ui::Tone::kWarning);
+		DrawLabeled("preset-compatibility-plugins", "Plugin warning", compatibility.plugins, ui::Tone::kWarning);
 
 		bool below = false;
 		for (const auto& other : presets.Enabled()) {
@@ -217,59 +270,52 @@ namespace cs
 		if (edits.settings)
 			DrawLabeled("preset-edits", "Your changes", DescribeEdits(preset, edits));
 		if (manifest.url.starts_with("https://")) {
-			const std::array links{ dmui::Link{ .label = "Open web page", .external = { .targetKind = DMUI_EXTERNAL_TARGET_URI, .target = manifest.url.c_str() }, .action = dmui::LinkAction::kOpenExternal } };
-			(void)CheckHostResult(a_client, a_client.DrawLinkRow("preset-link", links), "draw the preset link");
+			const std::array links{ ui::Link{ .label = "Open web page", .open = { .target = manifest.url } } };
+			ui::LinkRow("preset-link", links);
 		}
+		if (ui::DrawButtonField({ "preset-folder", { .label = "Preset folder" } }, "Open"))
+			OpenPath(preset.path, DMUI_EXTERNAL_TARGET_VIRTUAL_FILE_PARENT);
 
+		const ui::Layout buttons{ "preset-buttons", { ui::Fit(), ui::Fit(), ui::Fit(), ui::Fit(), ui::Fit() } };
+		if (!buttons)
+			return;
+		buttons.Next();
 		if (enabled) {
-			if (dmui::ui::Button("Disable"))
+			if (ui::Button({ .label = "Disable" }))
 				RunPresetChange(std::format("Disabled {}", preset.name), [identity = preset.identity](PresetManager& a_presets, std::string& a_error) { return a_presets.Disable(identity, a_error); });
-		} else {
-			const dmui::DisabledScope disabled{ !preset.error.empty() };
-			if (dmui::ui::Button("Enable") && !_dialog.Active()) {
-				if (compatibility.severe) {
-					const auto body = std::format("{} {}\n\nEnable it anyway?", compatibility.version, compatibility.features);
-					StartDialog(a_client, { DMUI_DIALOG_KIND_CONFIRM, "Enable Preset", body.c_str(), "Enable", "Cancel", nullptr, nullptr, 1u },
-						[identity = preset.identity](std::string_view) -> std::optional<std::string> {
-							EnablePreset(identity);
-							return std::nullopt;
-						});
-				} else {
-					EnablePreset(preset.identity);
-				}
-			}
-		}
-		dmui::ui::SameLine();
-		{
-			const dmui::DisabledScope disabled{ !enabled || !edits.settings };
-			if (dmui::ui::Button("Use Preset Values"))
-				RunPresetChange(std::format("Using the values of {}", preset.name), [identity = preset.identity](PresetManager& a_presets, std::string& a_error) { return a_presets.UseValues(identity, a_error); });
-			ui::Tooltip("Drops your own changes to everything this preset sets.");
-		}
-		dmui::ui::SameLine();
-		{
-			const dmui::DisabledScope disabled{ preset.builtin || !preset.error.empty() };
-			if (dmui::ui::Button("Fill Export Form"))
-				_presetExport = PresetExport{ .name = preset.name, .manifest = manifest, .features = { features.begin(), features.end() } };
-			ui::Tooltip("Copies its details to the form below, so you can export it again with your current settings.");
-		}
-		dmui::ui::SameLine();
-		{
-			const dmui::DisabledScope disabled{ preset.builtin };
-			if (dmui::ui::Button("Delete") && !_dialog.Active()) {
-				const auto body = std::format("Delete preset '{}'? The file is removed from disk. This cannot be undone.", preset.name);
-				StartDialog(a_client, { DMUI_DIALOG_KIND_CONFIRM, "Delete Preset", body.c_str(), "Delete", "Cancel", nullptr, nullptr, 1u },
-					[identity = preset.identity, name = preset.name](std::string_view) -> std::optional<std::string> {
-						RunPresetChange(std::format("Deleted {}", name), [identity](PresetManager& a_presets, std::string& a_error) { return a_presets.Delete(identity, a_error); });
+		} else if (ui::Button({ .label = "Enable", .enabled = preset.error.empty() }) && !_dialog.Active()) {
+			if (compatibility.severe) {
+				StartDialog({ .title = "Enable Preset", .body = std::format("{} {}\n\nEnable it anyway?", compatibility.version, compatibility.features), .acceptLabel = "Enable", .cancelLabel = kCancel },
+					[identity = preset.identity](std::string_view) -> std::optional<std::string> {
+						EnablePreset(identity);
 						return std::nullopt;
 					});
+			} else {
+				EnablePreset(preset.identity);
 			}
 		}
-		dmui::ui::SameLine();
-		refresh();
+		buttons.Next();
+		if (ui::Button({ .label = "Use Preset Values", .tooltip = "Goes back to this preset's values and drops your own.", .enabled = enabled && edits.settings }))
+			RunPresetChange(std::format("Using the values of {}", preset.name), [identity = preset.identity](PresetManager& a_presets, std::string& a_error) { return a_presets.UseValues(identity, a_error); });
+		buttons.Next();
+		if (ui::Button({ .label = "Fill Export Form", .tooltip = "Fills in the form below, so you can export it again with your settings.", .enabled = !preset.builtin && preset.error.empty() })) {
+			_presetExport = PresetExport{ .name = preset.name, .manifest = manifest, .features = { features.begin(), features.end() } };
+			std::ranges::copy(FindPictures(preset.path, manifest), _presetExport->pictures.begin());
+		}
+		buttons.Next();
+		if (ui::Button({ .label = "Delete", .enabled = !preset.builtin }) && !_dialog.Active()) {
+			StartDialog({ .title = "Delete Preset", .body = std::format("Delete preset '{}'? The file and its pictures are removed from disk. This cannot be undone.", preset.name), .acceptLabel = "Delete", .cancelLabel = kCancel },
+				[identity = preset.identity, name = preset.name](std::string_view) -> std::optional<std::string> {
+					RunPresetChange(std::format("Deleted {}", name), [identity](PresetManager& a_presets, std::string& a_error) { return a_presets.Delete(identity, a_error); });
+					return std::nullopt;
+				});
+		}
+		buttons.Next();
+		if (ui::Button({ .label = "Refresh" }))
+			refresh();
 	}
 
-	void Menu::DrawPresetExport(dmui::Client& a_client)
+	void Menu::DrawPresetExport()
 	{
 		const auto features = PresetManager::ExportableFeatures();
 		if (!_presetExport) {
@@ -278,21 +324,22 @@ namespace cs
 				_presetExport->features.insert(feature->GetConfigKey());
 		}
 		auto& form = *_presetExport;
-		const ui::Section section{ "section-preset-export", "Export Preset", ui::Collapsible{ .count = form.features.size() } };
+		const ui::Section section{ "section-preset-export", { .title = "Export Preset", .count = static_cast<std::uint32_t>(form.features.size()), .collapsible = true, .collapsed = true } };
 		if (!section)
 			return;
-		dmui::ui::TextWrapped("Saves the current settings of the features you tick, whether they come from you or from an enabled preset.");
-		ui::EditSetting({ "preset-export-name", { .label = "Name", .help = "Letters, digits, underscore and hyphen. An existing name replaces that preset." } }, form.name, std::string{});
+		ui::Text("Saves the settings of the features you tick, yours and those from presets.", { .wrap = true });
+		ui::EditSetting({ "preset-export-name", { .label = "Name", .help = "Letters, digits, underscore and hyphen. Using an existing name replaces that preset." } }, form.name, std::string{});
 		std::apply([&](const auto&... a_fields) {
 			([&] {
-				// Export fills these in.
-				if (a_fields.key != "cs_version" && a_fields.key != "required_features")
-					ui::EditSetting(a_fields, form.manifest, PresetManifest{}, ui::FieldOptions{});
+				// Export fills in the first two; the pictures have their own rows.
+				if (!std::ranges::contains(std::array<std::string_view, 5>{ "cs_version", "required_features", "logo", "cover", "screenshots" }, a_fields.key))
+					ui::EditSetting(a_fields, form.manifest, PresetManifest{}, ui::FieldPresentation{});
 			}(),
 				...);
 		},
 			kPresetManifest.fields);
-		ui::EditSetting({ "preset-export-scene", { .label = "Scene overrides", .help = "Adds these features' overrides by weather, time of day, interior and location." } }, form.sceneOverrides, true);
+		DrawPresetPictureChoices(form);
+		ui::EditSetting({ "preset-export-entries", { .label = "Scene overrides and record edits", .help = "Adds your weather, time, place and record edits." } }, form.keyedSections, true);
 		for (const auto* feature : features) {
 			const auto key = feature->GetConfigKey();
 			const std::string name(feature->GetDisplayName());
@@ -304,13 +351,31 @@ namespace cs
 					form.features.erase(key);
 			}
 		}
-		if (dmui::ui::Button("Clear Features"))
-			form.features.clear();
-		dmui::ui::SameLine();
-		if (!dmui::ui::Button("Export") || _dialog.Active())
+		bool exporting = false;
+		if (const ui::Layout buttons{ "export-buttons", { ui::Fit(), ui::Fit() } }; buttons) {
+			buttons.Next();
+			if (ui::Button({ .label = "Clear Features" }))
+				form.features.clear();
+			buttons.Next();
+			exporting = ui::Button({ .label = "Export" });
+		}
+		if (!exporting || _dialog.Active())
 			return;
 		const auto start = [form](bool a_replace) {
-			RunPresetChange(std::format("Exported {}", form.name), [form, a_replace](PresetManager& a_presets, std::string& a_error) { return a_presets.Export(form, a_replace, a_error); });
+			RunPresetChange(std::format("Exported {}", form.name), [form, a_replace](PresetManager& a_presets, std::string& a_error) {
+				if (!a_presets.Export(form, a_replace, a_error))
+					return false;
+				// The export renamed the files the form pointed at.
+				const auto* saved = a_presets.Find(MakePresetIdentity(false, form.name));
+				if (auto& current = Menu::Get()._presetExport; current && current->name == form.name && saved) {
+					auto files = FindPictures(saved->path, saved->manifest);
+					for (std::size_t kind = 0; kind < files.size(); ++kind) {
+						if (current->pictures[kind])
+							current->pictures[kind] = std::move(files[kind]);
+					}
+				}
+				return true;
+			});
 		};
 		const auto* replaced = PresetManager::Get().Find(MakePresetIdentity(false, form.name));
 		if (!replaced) {
@@ -324,14 +389,14 @@ namespace cs
 		}
 		const auto body = std::format("Replace preset '{}' with your current settings?{} This cannot be undone.", form.name,
 			removed.empty() ? "" : std::format(" It loses its settings for {}, which you did not tick.", FeatureNames(removed)));
-		StartDialog(a_client, { DMUI_DIALOG_KIND_CONFIRM, "Replace Preset", body.c_str(), "Replace", "Cancel", nullptr, nullptr, 1u },
+		StartDialog({ .title = "Replace Preset", .body = body, .acceptLabel = "Replace", .cancelLabel = kCancel },
 			[start](std::string_view) -> std::optional<std::string> {
 				start(true);
 				return std::nullopt;
 			});
 	}
 
-	void Menu::DrawPresets(dmui::Client& a_client)
+	void Menu::DrawPresets()
 	{
 		if (!_presetToResolve.empty() && !_dialog.Active()) {
 			const auto identity = std::exchange(_presetToResolve, {});
@@ -339,7 +404,7 @@ namespace cs
 			const auto edits = preset ? feature_config::CompareEdits(preset->layer) : feature_config::Overlap{};
 			if (edits.settings) {
 				const auto body = DescribeEdits(*preset, edits) + " Use the preset's values to drop them.";
-				StartDialog(a_client, { DMUI_DIALOG_KIND_CONFIRM, "Preset Under Your Changes", body.c_str(), "Use Preset Values", "Keep My Changes", nullptr, nullptr, 1u },
+				StartDialog({ .title = "Preset Under Your Changes", .body = body, .acceptLabel = "Use Preset Values", .cancelLabel = "Keep My Changes" },
 					[identity](std::string_view) -> std::optional<std::string> {
 						RunPresetChange(std::format("Using the values of {}", PresetName(identity)), [identity](PresetManager& a_presets, std::string& a_error) { return a_presets.UseValues(identity, a_error); });
 						return std::nullopt;
@@ -347,7 +412,7 @@ namespace cs
 			}
 		}
 		DrawPresetStack();
-		DrawPresetDetails(a_client);
-		DrawPresetExport(a_client);
+		DrawPresetDetails();
+		DrawPresetExport();
 	}
 }

@@ -78,7 +78,6 @@ namespace cs::render
 		}
 		// Lens-flare visibility read samples the main depth buffer.
 		stl::detour_thunk<LensFlare_RenderLensFlare>(RE::ID::BSImagespaceShaderLensFlare::RenderLensFlare);
-		stl::detour_thunk<BSImageSpace_Init_FXAA>(RE::ID::ImageSpaceManager::InitEffects);
 		// The create callback runs before WindowSizeChanged repopulates RT0.
 		stl::detour_thunk<Renderer_WindowSizeChanged>(RE::ID::BSGraphics::Renderer::WindowSizeChanged);
 		// ResetWindow can run without the render-target create callback.
@@ -90,13 +89,18 @@ namespace cs::render
 		stl::detour_thunk<CompanionLocalMap_SetRenderFunc>(RE::ID::DrawWorld::SetCompanionLocalMapRenderFunc);
 		stl::write_vfunc<0x8, ImageSpaceEffectTemporalAA_IsActive>(
 			RE::VTABLE::ImageSpaceEffectTemporalAA[0]);
+		stl::write_vfunc<0x8, BSImagespaceShaderFXAA_IsActive>(
+			RE::VTABLE::BSImagespaceShaderFXAA[2]);
 		_hooksInstalled.store(true, std::memory_order_release);
 		L->info("Installed hooks");
 	}
 
-	void TemporalRenderer::InitializeTemporalState()
+	void TemporalRenderer::DisableEngineTAA()
 	{
-		SetTemporalEnabled(false);
+		// With only Frame Generation loaded, the engine owns its TAA flag.
+		if (_superResolutionEligible) {
+			SetTemporalEnabled(false);
+		}
 	}
 
 	void TemporalRenderer::BSShaderRenderTargets_Create::thunk(void* a_this)
@@ -134,6 +138,12 @@ namespace cs::render
 			return false;
 		}
 		return func(a_this);
+	}
+
+	// The engine reapplies sAntiAliasing after creating its effects.
+	bool TemporalRenderer::BSImagespaceShaderFXAA_IsActive::thunk(RE::ImageSpaceEffect* a_this)
+	{
+		return !GetSingleton()->IsDrivingFrameState() && func(a_this);
 	}
 
 	void TemporalRenderer::DrawWorldBegin_SetDynamicViewport::thunk(
@@ -189,6 +199,7 @@ namespace cs::render
 
 		GuardedThunkBody("Upscaling ConfigureUpscaling", [&] {
 			if (!upscaling->IsDrivingFrameState()) {
+				upscaling->AdoptEngineJitter(*a_state);
 				return;
 			}
 			upscaling->ConfigureUpscaling();
@@ -264,8 +275,8 @@ namespace cs::render
 			}
 		});
 
-		GuardedThunkBody("Upscaling Render_UI temporal cleanup", [] {
-			SetTemporalEnabled(false);
+		GuardedThunkBody("Upscaling Render_UI temporal cleanup", [&] {
+			DisableEngineTAA();
 		});
 
 		// Main_UpdateDynamicResolution republishes the scale on the next world frame.
@@ -438,18 +449,6 @@ namespace cs::render
 		// After Forward returns the alpha phase is in kMain; godrays have not run.
 		GuardedThunkBody("Upscaling reactive mask", [&] {
 			upscaling->GenerateReactiveMask();
-		});
-	}
-
-	void TemporalRenderer::BSImageSpace_Init_FXAA::thunk(RE::ImageSpaceManager* a_this)
-	{
-		func(a_this);
-
-		GuardedThunkBody("Upscaling FXAA disable", [] {
-			if (auto* effect = cs::engine::GetImageSpaceEffect(
-					RE::ImageSpaceManager::ImageSpaceEffectEnum::EFFECT_SHADER_FXAA)) {
-				effect->isActive = false;
-			}
 		});
 	}
 

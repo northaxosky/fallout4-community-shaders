@@ -2,6 +2,7 @@
 #include "RemoteControlTools.h"
 
 #include "Render/ShaderCacheClear.h"
+#include "Render/ShaderReload.h"
 #include "Render/ShaderVariantCompilation.h"
 
 namespace cs::features::remote_control
@@ -23,7 +24,17 @@ namespace cs::features::remote_control
 				return OnFrame([action] { return Clear(action, engine::ShaderCacheScope::kMemory); });
 			if (action == "deleteDisk")
 				return OnFrame([action] { return Clear(action, engine::ShaderCacheScope::kMemoryAndDisk); });
-			return Error("unknown action (clear|deleteDisk)", { { "action", action } });
+			if (action == "reloadOnSave") {
+				const auto enabled = a_args.value("enabled", Json());
+				if (!enabled.is_null() && !enabled.is_boolean())
+					return Error("'enabled' must be a boolean");
+				return OnFrame([action, enabled]() -> Json {
+					if (enabled.is_boolean())
+						engine::SetReloadShadersOnSave(enabled.get<bool>());
+					return { { "action", action }, { "enabled", engine::ReloadsShadersOnSave() } };
+				});
+			}
+			return Error("unknown action (clear|deleteDisk|reloadOnSave)", { { "action", action } });
 		}
 	}
 
@@ -40,7 +51,7 @@ namespace cs::features::remote_control
 
 	const Tool kShaderCacheTool{
 		"communityshaders.shadercache",
-		R"({"description":"Manage Community Shaders' compiled shader cache; returns {action,done:true} once applied at the next frame. clear: drop the in-memory compiled variants only; with the disk cache present they reload from it rather than recompile, so this does NOT guarantee a recompile. deleteDisk: delete the on-disk cache records AND drop the in-memory variants, forcing a full cold recompile (use for compile benchmarks). Watch progress with communityshaders.inspect kind=shadercache and the communityshaders.shaderRecompiled event.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["clear","deleteDisk"]}},"required":["action"]}})",
+		R"({"description":"Manage Community Shaders' compiled shader cache; returns {action,done:true} once applied at the next frame. clear: drop the in-memory compiled variants only; with the disk cache present they reload from it rather than recompile, so this does NOT guarantee a recompile. deleteDisk: delete the on-disk cache records AND drop the in-memory variants, forcing a full cold recompile (use for compile benchmarks). reloadOnSave: enabled (boolean, optional; omit to read) switches, for this session, recompiling shader files under Data/Shaders when they are saved; working shaders stay on screen until their replacement compiles, and a failed compile keeps them; returns {action,enabled}. Watch progress with communityshaders.inspect kind=shadercache and the communityshaders.shaderRecompiled event.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["clear","deleteDisk","reloadOnSave"]},"enabled":{"type":"boolean"}},"required":["action"]}})",
 		&Handle
 	};
 }

@@ -9,7 +9,6 @@
 #include "Render/ShaderInjection.h"
 #include "Utils/CSUtil.h"
 
-#include "RE/B/BSGeometry.h"
 #include "RE/B/BSShadowFrustumLight.h"
 #include "RE/B/BSShadowParabolicLight.h"
 
@@ -53,6 +52,7 @@ namespace cs::engine
 		bool EnsureForwardSkyInstalled();
 		bool EnsureSecondCompositeInstalled();
 		bool EnsurePrecipitationOcclusionInstalled();
+		bool EnsureWorldRenderInstalled();
 		bool EnsureImagespaceInstalled();
 		bool EnsurePreInterfaceInstalled();
 		bool EnsureSunShadowRenderInstalled();
@@ -84,6 +84,7 @@ namespace cs::engine
 		HookPoint g_postDeferredComposite{ "PostDeferredComposite", {}, EnsureDeferredCompositeInstalled };
 		HookPoint g_preSecondDeferredComposite{ "PreSecondDeferredComposite", {}, EnsureSecondCompositeInstalled };
 		HookPoint g_postForwardSky{ "PostForwardSky", {}, EnsureForwardSkyInstalled };
+		HookPoint g_postWorldRender{ "PostWorldRender", {}, EnsureWorldRenderInstalled };
 		HookPoint g_preImagespace{ "PreImagespace", {}, EnsureImagespaceInstalled };
 		HookPoint g_preInterface{ "PreInterface", {}, EnsurePreInterfaceInstalled };
 		HookPoint g_sceneFinal{ "SceneFinal", {}, [] { return EnsureImagespaceInstalled() && EnsurePreInterfaceInstalled(); } };
@@ -121,12 +122,6 @@ namespace cs::engine
 		};
 
 		std::vector<PrepassHold> g_prepassHolds;
-		struct ZPrepassShaderSelection
-		{
-			HookPriority priority;
-			ZPrepassVertexShaderSelector selector;
-		};
-		std::vector<ZPrepassShaderSelection> g_zPrepassShaders;
 		struct ZPrepassPixelShaderSelection
 		{
 			HookPriority priority;
@@ -137,7 +132,6 @@ namespace cs::engine
 		bool g_prePassInstalled = false;
 		bool g_decalsInstalled = false;
 		bool g_prepassHoldInstalled = false;
-		bool g_zPrepassDrawInstalled = false;
 		bool g_insideWorldPrepassBatch = false;
 		bool g_interfacePrepassInstalled = false;
 		bool g_lightsImplInstalled = false;
@@ -148,6 +142,7 @@ namespace cs::engine
 		bool g_forwardSkyInstalled = false;
 		bool g_secondCompositeInstalled = false;
 		bool g_precipitationOcclusionInstalled = false;
+		bool g_worldRenderInstalled = false;
 		bool g_imagespaceInstalled = false;
 		bool g_preInterfaceInstalled = false;
 		bool g_sunShadowRenderInstalled = false;
@@ -430,6 +425,17 @@ namespace cs::engine
 				Dispatch(g_sceneFinal, "Scene final");
 		}
 
+		struct WorldRender_Hook
+		{
+			static void thunk()
+			{
+				MarkRegistrationClosed();
+				func();
+				Dispatch(g_postWorldRender, "World render post");
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		struct Imagespace_Hook
 		{
 			static void thunk()
@@ -600,37 +606,6 @@ namespace cs::engine
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// DoZPrePass world-camera opaque loop; first-person entries are left alone.
-		struct WorldZPrepassDraw_Hook
-		{
-			static void thunk(
-				RE::BSGraphics::RendererShadowState& a_state,
-				RE::BSGraphics::ZPrePassDrawData& a_data,
-				std::uint64_t& a_vertexDesc,
-				std::uint16_t& a_cullMode,
-				std::uint16_t& a_depthBiasMode)
-			{
-				// RegisterObject_Standard, the sole producer, queues &geometry->world.
-				const auto* object = reinterpret_cast<const RE::NiAVObject*>(
-					reinterpret_cast<std::uintptr_t>(a_data.world) - offsetof(RE::NiAVObject, world));
-				const auto& geometry = static_cast<const RE::BSGeometry&>(*object);
-				ID3D11VertexShader* shader = nullptr;
-				for (const auto& entry : g_zPrepassShaders) {
-					if ((shader = entry.selector(geometry)))
-						break;
-				}
-				auto* context = shader ? GetImmediateContext() : nullptr;
-				if (!context)
-					return func(a_state, a_data, a_vertexDesc, a_cullMode, a_depthBiasMode);
-				winrt::com_ptr<ID3D11VertexShader> engineShader;
-				context->VSGetShader(engineShader.put(), nullptr, nullptr);
-				context->VSSetShader(shader, nullptr, 0);
-				func(a_state, a_data, a_vertexDesc, a_cullMode, a_depthBiasMode);
-				context->VSSetShader(engineShader.get(), nullptr, 0);
-			}
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
 		bool EnsureWaterUpdateInstalled()
 		{
 			return EnsureDetourInstalled<UpdateWaterFunc_Hook>(
@@ -658,6 +633,14 @@ namespace cs::engine
 					RE::ID::DrawWorld::DeferredComposite, { 0x7E4, 0x812, 0x812 },
 					RE::ID::BSGraphics::RenderTargetManager::SetTextureRenderTarget } },
 				"DrawWorld::DeferredComposite t15 bind (pre-second-composite boundary)");
+		}
+
+		bool EnsureWorldRenderInstalled()
+		{
+			return EnsureCallSitesInstalled<WorldRender_Hook>(g_worldRenderInstalled,
+				std::array{ CallSiteAnchor{ "Main::DrawWorld_And_UI -> Render_PreUI", RE::ID::Main::DrawWorld_And_UI,
+					{ 0xDA, 0xDA, 0xDA }, RE::ID::DrawWorld::Render_PreUI } },
+				"Render_PreUI call site (post-world boundary)");
 		}
 
 		// Call-site wraps keep Render_UI's entry free for other mods' detours.
@@ -915,17 +898,6 @@ namespace cs::engine
 			return true;
 		}
 
-		bool EnsureWorldZPrepassDrawInstalled()
-		{
-			return EnsureCallSitesInstalled<WorldZPrepassDraw_Hook>(g_zPrepassDrawInstalled,
-				std::array{ CallSiteAnchor{
-					.name = "DoZPrePass -> world BSGraphics::RenderZPrePass",
-					.function = RE::ID::BSGraphics::Renderer::DoZPrePass,
-					.offset = { 0x429, 0x42A, 0x42A },
-					.target = RE::ID::BSGraphics::RenderZPrePass } },
-				"DoZPrePass world Z-prepass draw");
-		}
-
 		// FO4: SetDirtyStates is the native draw submission boundary on OG/NG/AE.
 		bool EnsureDrawFlushInstalled()
 		{
@@ -1054,6 +1026,7 @@ namespace cs::engine
 	CS_DEFINE_RENDER_HOOK(RegisterPostShadowLightRender, g_postShadowLightRender[static_cast<std::size_t>(a_kind)], ShadowLightKind a_kind, )
 	CS_DEFINE_RENDER_HOOK(RegisterPostResetState, g_postResetState)
 	CS_DEFINE_RENDER_HOOK(RegisterPostForwardSky, g_postForwardSky)
+	CS_DEFINE_RENDER_HOOK(RegisterPostWorldRender, g_postWorldRender)
 	CS_DEFINE_RENDER_HOOK(RegisterPreImagespace, g_preImagespace)
 	CS_DEFINE_RENDER_HOOK(RegisterPreInterface, g_preInterface)
 	CS_DEFINE_RENDER_HOOK(RegisterSceneFinal, g_sceneFinal)
@@ -1114,13 +1087,4 @@ namespace cs::engine
 		InsertByPriority(g_zPrepassPixelShaders, ZPrepassPixelShaderSelection{ a_priority, a_selector });
 		return true;
 	}
-
-	bool RegisterWorldZPrepassVertexShader(ZPrepassVertexShaderSelector a_selector, HookPriority a_priority)
-	{
-		if (!RegistrationAllowed("WorldZPrepassVertexShader") || !EnsureWorldZPrepassDrawInstalled())
-			return false;
-		InsertByPriority(g_zPrepassShaders, ZPrepassShaderSelection{ a_priority, a_selector });
-		return true;
-	}
-
 }

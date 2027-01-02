@@ -109,7 +109,8 @@ namespace cs::features::performance_overlay
 		void Update(double a_now, const std::vector<DrawCallRow>& a_rows, bool a_capped);
 		void DrawControls();
 		void DrawCostControls();
-		void DrawResults();
+		// Returns whether there was anything to show.
+		bool DrawResults();
 
 	private:
 		using LiveSettings = std::map<Feature*, toml::table>;

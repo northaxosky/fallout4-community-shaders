@@ -29,7 +29,8 @@ namespace cs::render::forward_draw
 	{
 		kInWorld = 1u << 0,
 		kIsSun = 1u << 4,
-		kSourceAlphaBlend = 1u << 8
+		kSourceAlphaBlend = 1u << 8,
+		kGlass = 1u << 9
 	};
 
 	// Mirrors cbuffer PerShader in FO4\Permutation.hlsli.
@@ -37,7 +38,8 @@ namespace cs::render::forward_draw
 	{
 		std::uint32_t ExtraShaderDescriptor = 0;
 		float EffectRadius = 0.0f;
-		std::uint32_t PerShaderPad[2]{};
+		std::uint32_t WeatherDrawIndex = 0;
+		std::uint32_t PerShaderPad = 0;
 	};
 	static_assert(sizeof(ForwardDrawCB) == 16);
 
@@ -58,17 +60,25 @@ namespace cs::render::forward_draw
 		RE::BSRenderPass* pass = nullptr;
 		engine::ShaderInjectionTarget target = engine::ShaderInjectionTarget::kCount;
 		bool inWorld = false;
+		bool firstPerson = false;
 		// Sky sun or sun glare, as upstream's IsSun.
 		bool sun = false;
 		// Alpha 0 leaves the target unchanged.
 		bool sourceAlphaBlend = false;
 		float effectRadius = 0.0f;
+		// Rain and snow draw one mesh several times; which draw this is.
+		std::uint32_t weatherDrawIndex = 0;
 	};
 
 	using Observer = void (*)(const Draw&);
 	// Startup only; runs before the engine SetupGeometry, quarantined.
 	void Subscribe(Feature* a_owner, std::string_view a_label,
 		std::initializer_list<engine::ShaderInjectionTarget> a_targets, Observer a_observer);
+
+	// From an observer: marks the observed draw for its shader.
+	void AddExtraFlag(ExtraFlags a_flag) noexcept;
+	// True while the observed draw carries the flag.
+	[[nodiscard]] bool HasExtraFlag(ExtraFlags a_flag) noexcept;
 
 	void Install();
 	void Initialize(ID3D11Device* a_device);

@@ -6,7 +6,6 @@
 #include "GlobalIllumination.h"
 #include "HDRDisplay.h"
 #include "ImageBasedLighting.h"
-#include "MotionVectorFixes.h"
 #include "PathTracing.h"
 #include "RenderDoc.h"
 #include "Upscaling.h"
@@ -53,7 +52,6 @@ namespace cs::compat
 			return T::GetSingleton();
 		}
 
-		constexpr std::array<FeatureRef, 1> kMotionVectorFixes{ Ref<MotionVectorFixes> };
 		// Image Based Lighting needs Dynamic Cubemaps.
 		constexpr std::array<FeatureRef, 2> kDynamicCubemaps{ Ref<DynamicCubemaps>, Ref<ImageBasedLighting> };
 		constexpr std::array<FeatureRef, 1> kHdrDisplay{ Ref<HDRDisplay> };
@@ -62,8 +60,8 @@ namespace cs::compat
 		constexpr std::array<FeatureRef, 4> kDeviceCreation{ Ref<HDRDisplay>, Ref<Upscaling>, Ref<FrameGeneration>, Ref<RenderDoc> };
 
 		constexpr std::array kRules{
-			Rule{ "Motion Vector Fixes", { Source::kF4SEPlugin, "MotionVectorFixes" }, kMotionVectorFixes,
-				"Turned off Motion Vector Fixes to avoid conflicting with the standalone Motion Vector Fixes mod. Remove that mod to use it." },
+			Rule{ "Motion Vector Fixes", { Source::kF4SEPlugin, "MotionVectorFixes" }, {},
+				"Turned off all features because the standalone Motion Vector Fixes mod is not supported. Remove it to use them." },
 			Rule{ "Dynamic Cubemaps F4", { Source::kF4SEPlugin, "DynamicCubemapF4" }, kDynamicCubemaps,
 				"Turned off Dynamic Cubemaps and Image Based Lighting to avoid conflicting with the standalone Dynamic Cubemaps mod. Remove that mod to use them." },
 			// doodlum's Upscaling and jarari's Upscaling Custom share this plugin name.

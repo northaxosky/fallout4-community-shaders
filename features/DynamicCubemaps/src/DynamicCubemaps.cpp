@@ -1,7 +1,5 @@
 #include "DynamicCubemaps.h"
 
-#include <DDSTextureLoader.h>
-#include <DearModdingUI/Client.h>
 #include <d3d11.h>
 
 #include <algorithm>
@@ -16,8 +14,8 @@
 
 #include "Log.h"
 #include "LogThrottle.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "RE/D/DrawWorld.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
@@ -37,6 +35,7 @@
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSBuffer.h"
 #include "Utils/CSUtil.h"
+#include "Utils/DDSTexture.h"
 #include "World/Sky.h"
 
 namespace cs::features
@@ -514,13 +513,7 @@ namespace cs::features
 		cs::render::annotation::SetName(
 			_filterBuffer.get(), "DynamicCubemaps/Filter.Buffer");
 
-		DX::ThrowIfFailed(DirectX::CreateDDSTextureFromFile(
-			a_device,
-			kDefaultCubemapPath,
-			_defaultCubemapResource.put(),
-			_defaultCubemap.put()));
-		cs::render::annotation::SetName(
-			_defaultCubemap.get(), "DynamicCubemaps/Default.SRV");
+		_defaultCubemap = cs::util::LoadDDSTexture(a_device, kDefaultCubemapPath, "DynamicCubemaps/Default.SRV");
 		return true;
 	}
 
@@ -1052,9 +1045,9 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "dynamic-cubemaps-ssr", "Screen Space Reflections" }; section)
+		if (const ui::Section section{ "dynamic-cubemaps-ssr", { .title = "Screen Space Reflections" } }; section)
 			field(&Settings::enabledSSR, { .label = "Enable Screen Space Reflections" });
-		if (const ui::Section section{ "dynamic-cubemaps-engine-cube", "Engine Reflection Cube" }; section) {
+		if (const ui::Section section{ "dynamic-cubemaps-engine-cube", { .title = "Engine Reflection Cube" } }; section) {
 			field(&Settings::engineCubeLod, { .label = "Engine Cube LOD" });
 			field.Choice(&Settings::engineCubeSize, { .label = "Engine Cube Size" });
 		}

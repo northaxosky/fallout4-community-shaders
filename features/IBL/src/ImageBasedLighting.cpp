@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include <DearModdingUI/Client.h>
 #include <d3d11.h>
 
 #include <span>
@@ -13,8 +12,8 @@
 
 #include "DynamicCubemaps.h"
 #include "Log.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
@@ -50,7 +49,7 @@ namespace cs::features
 
 	void ImageBasedLighting::Load()
 	{
-		// FO4: Effect and DistantTree are not DC targets; require DC at load.
+		// FO4: DistantTree is not a DC target; require DC at load.
 		if (!DynamicCubemaps::GetSingleton()->IsLoaded()) {
 			FailLoad("Image Based Lighting requires Dynamic Cubemaps to be loaded.");
 			return;
@@ -250,29 +249,29 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 
-		if (const ui::Section section{ "ibl-general", "General" }; section)
+		if (const ui::Section section{ "ibl-general", { .title = "General" } }; section)
 			field(&ibl::Settings::DisableInLoadingScreen);
-		if (const ui::Section section{ "ibl-sources", "Sources" }; section) {
+		if (const ui::Section section{ "ibl-sources", { .title = "Sources" } }; section) {
 			field(&ibl::Settings::EnvIBLScale, { .format = "%.2f" });
 			field(&ibl::Settings::SkyIBLScale, { .format = "%.2f" });
 			field(&ibl::Settings::EnvIBLSaturation, { .format = "%.2f" });
 			field(&ibl::Settings::SkyIBLSaturation, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "ibl-ambient", "Ambient Matching" }; section) {
+		if (const ui::Section section{ "ibl-ambient", { .title = "Ambient Matching" } }; section) {
 			field(&ibl::Settings::DALCAmount, { .format = "%.2f" });
 			static const std::array modes{
-				dmui::ChoiceOption<std::uint32_t>{ 0, "Luminance Ratio", "luminance-ratio" },
-				dmui::ChoiceOption<std::uint32_t>{ 1, "Color Ratio", "color-ratio" },
-				dmui::ChoiceOption<std::uint32_t>{ 2, "DALC + Sky", "dalc-sky" },
-				dmui::ChoiceOption<std::uint32_t>{ 3, "DALC + Sky (Directional)", "dalc-sky-directional" }
+				ui::Option<std::uint32_t>{ 0, "Luminance Ratio" },
+				ui::Option<std::uint32_t>{ 1, "Color Ratio" },
+				ui::Option<std::uint32_t>{ 2, "DALC + Sky" },
+				ui::Option<std::uint32_t>{ 3, "DALC + Sky (Directional)" }
 			};
 			field.Choice(&ibl::Settings::DALCMode, modes);
 		}
-		if (const ui::Section section{ "ibl-fallback", "Reflection Fallback" }; section) {
+		if (const ui::Section section{ "ibl-fallback", { .title = "Reflection Fallback" } }; section) {
 			field(&ibl::Settings::EnableReflectionFallback);
 			field(&ibl::Settings::ReflectionFallbackDistance, { .format = "%.0f" });
 		}
-		if (const ui::Section section{ "ibl-fog", "Fog" }; section) {
+		if (const ui::Section section{ "ibl-fog", { .title = "Fog" } }; section) {
 			field(&ibl::Settings::FogAmount, { .format = "%.2f" });
 			field(&ibl::Settings::PreserveFogLuminance);
 		}

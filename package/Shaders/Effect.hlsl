@@ -1,6 +1,11 @@
 #ifdef BSEFFECT_PS_SOURCE
+#	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
+#		define WEATHER
+#	endif
+#	include "FO4/EffectGlass.hlsli"
 #	include "FO4/FogConsumer.hlsli"
 #	include "FO4/EffectLightingConsumer.hlsli"
+#	include "FO4/RealRainConsumer.hlsli"
 #	if defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)
 #		include "FO4/ForwardPosition.hlsli"
 #		include "FO4/LightLimitFixForward.hlsli"
@@ -14,9 +19,6 @@ cbuffer PerFrame : register(b12)
 // FO4: only lit or shadowed variants move the test; stock keeps its clip order.
 #	if !defined(MEMBRANE) && (defined(FO4_EFFECT_LIGHTING) || (defined(LIGHTING) && defined(LIGHT_LIMIT_FIX)) || defined(FO4_EFFECT_FALLOFF_SHADOW))
 #		define FO4_EFFECT_EARLY_ALPHA_TEST
-#	endif
-#	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
-#		define WEATHER
 #	endif
 
 Texture2D<float4> TexBaseSampler : register(t0);
@@ -127,6 +129,9 @@ struct PSInput
 #	if defined(WEATHER)
 	float4 WeatherCoord: TEXCOORD3;
 #	endif
+#	if defined(FO4_REAL_RAIN)
+	float4 RaindropData: TEXCOORD2;
+#	endif
 #	if defined(ENVMAP)
 	float3 Tangent: TEXCOORD7;
 	float3 Bitangent: TEXCOORD8;
@@ -156,6 +161,10 @@ struct PSInput
 struct PSOutput
 {
 	float4 Color: SV_Target0;
+#	if defined(FO4_EFFECT_GLASS)
+	// Dual-source blending reads it as the second source.
+	float4 Blocked: SV_Target1;
+#	endif
 };
 
 #	if defined(LIGHTING)
@@ -202,6 +211,10 @@ float3 GetLightingColor(float3 msPosition
 #		if defined(LIGHT_LIMIT_FIX)
 	// FO4: the cluster loop in main replaces native lanes while LLF is healthy.
 	[branch] if (FO4LightLimitFix::UseClusteredLights()) return color;
+#		endif
+#		if defined(FO4_EFFECT_GLASS)
+	if (FO4EffectGlass::Current.active)
+		lightFadeMul *= FO4EffectGlass::FilmShare;
 #		endif
 	color.x += dot(PLightColorR * lightFadeMul, 1.0.xxxx);
 	color.y += dot(PLightColorG * lightFadeMul, 1.0.xxxx);
@@ -306,7 +319,18 @@ PSOutput main(PSInput input)
 		TexWeatherDepth.Load(int3(weatherPixelInt, 0)).x;
 	clip(weatherDepth - input.WeatherCoord.z);
 #		endif
+#		if defined(FO4_REAL_RAIN)
+	[branch] if (SharedData::realRainSettings.Enable)
+	{
+		output.Color = FO4RealRain::GetDropColor(input.Position.xyz, input.RaindropData);
+		return output;
+	}
+#		endif
 #		if defined(VC)
+#			if defined(SHADER_FIXES)
+	// The pow below turns a negative color into NaN.
+	input.Color = max(input.Color, 0.0);
+#			endif
 #			if defined(MEMBRANE) && defined(GRAYSCALE_TO_COLOR) && defined(IGNORE_TEX_ALPHA) && !defined(GRAYSCALE_TO_ALPHA) && !defined(ALPHA_TEST)
 	float2 membraneVertexColor =
 		pow(input.Color.wx, float2(2.2, 1.0));
@@ -774,6 +798,18 @@ PSOutput main(PSInput input)
 	reflection = -reflection;
 	float3 envmapColor =
 		TexEnvmapSampler.Sample(SampEnvmapSampler, reflection).xyz;
+#			if defined(FO4_EFFECT_GLASS)
+	const float3 authoredReflection = envmapColor;
+	FO4EffectGlass::Current = FO4EffectGlass::GetSurface(worldNormal, input.EyeVector.xyz,
+#				if !defined(IGNORE_TEX_ALPHA)
+		FO4_EFFECT_BASE_TEXTURE_ALPHA *
+#				endif
+			PropertyColor.w,
+		input.Position.xy);
+	output.Blocked = 0.0;
+	if (FO4EffectGlass::Current.active)
+		envmapColor = 0.0;
+#			endif
 	envmapColor *= EnvmapScale_row0.x;
 	envmapColor *= normalColor.z;
 	envmapColor *=
@@ -796,6 +832,9 @@ PSOutput main(PSInput input)
 	float opacity = baseColor.w;
 #				if !defined(GRAYSCALE_TO_ALPHA)
 	opacity *= PropertyColor.w;
+#				endif
+#				if defined(FO4_EFFECT_GLASS)
+	opacity += FO4EffectGlass::Current.reflectance;
 #				endif
 	// Zero opacity contributes nothing; return keeps any depth write.
 	[branch] if (opacity == 0.0 && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::SourceAlphaBlend))
@@ -913,6 +952,16 @@ PSOutput main(PSInput input)
 #		elif defined(PIPBOY_SCREEN)
 	output.Color = finalColor;
 #		endif
+#		if defined(FO4_EFFECT_GLASS)
+	[branch] if (FO4EffectGlass::Current.active)
+	{
+		output.Color.xyz = FO4EffectGlass::Compose(baseColor.xyz, lightColor, saturate(alpha),
+			FO4EffectGlass::GetReflection(authoredReflection, propertyColor),
+			FO4_FOG_FORWARD_COLOR(input.FogParam.xyz, input.Position.xyz), input.FogParam.w, output.Blocked.xyz);
+	}
+	else if (FO4EffectGlass::IsGlassDraw())
+		output.Color.xyz = FO4EffectGlass::ComposeStock(output.Color, output.Blocked.xyz);
+#		endif
 #		if defined(LIGHTING) && defined(LIGHT_LIMIT_FIX) && defined(LLFDEBUG) && !defined(MEMBRANE)
 	if (SharedData::lightLimitFixSettings.EnableLightsVisualisation) {
 		if (SharedData::lightLimitFixSettings.LightsVisualisationMode == 0) {
@@ -930,6 +979,7 @@ PSOutput main(PSInput input)
 #endif
 
 #ifdef BSEFFECT_VS_SOURCE
+#	include "FO4/RealRainConsumer.hlsli"
 #	if defined(ENVCUBE_RAIN) || defined(ENVCUBE_SNOW)
 #		define WEATHER
 #	endif
@@ -1149,6 +1199,9 @@ struct VSOutput
 #	ifdef WEATHER
 	float4 WeatherCoord: TEXCOORD3;
 #	endif
+#	ifdef FO4_REAL_RAIN
+	float4 RaindropData: TEXCOORD2;
+#	endif
 #	ifdef ENVMAP
 	float3 Tangent: TEXCOORD7;
 	float3 Bitangent: TEXCOORD8;
@@ -1287,6 +1340,15 @@ VSOutput main(VSInput input)
 	float4 rainStart = mul(WorldViewProj, rainStartPosition);
 	float4 projected = lerp(rainStart, rainEnd, rainFactor);
 	projected.xy += input.WeatherData.xy;
+#			ifdef FO4_REAL_RAIN
+	output.RaindropData = 0.0;
+	[branch] if (SharedData::realRainSettings.Enable)
+	{
+		output.RaindropData = FO4RealRain::PlaceDrop(input.Position.xyz, input.WeatherData.xy, EnvcubeParticleOffset_RotationOffset.xyz,
+			EnvcubeCameraOffset_Alpha.xyz, EnvcubeCameraOffset_Alpha.w, EnvcubeSize_row0.x, WorldViewProj, EnvcubeVelocity.xyz * abs(input.WeatherData.y), modelPosition, projected);
+		weatherPosition.xyz = modelPosition;
+	}
+#			endif
 #		else
 	float weatherSine;
 	float weatherCosine;
@@ -1491,6 +1553,9 @@ VSOutput main(VSInput input)
 #				ifdef SKINNED
 	outputNormal = TransformAxis(boneTransform, outputNormal);
 #				endif
+#			elif defined(SHADER_FIXES) && !defined(SKINNED)
+	// World rotates the normal below; stock passes it already rotated.
+	float3 outputNormal = localNormal;
 #			else
 	float3 outputNormal = modelViewNormal;
 #			endif

@@ -2,18 +2,17 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include <DearModdingUI/Client.h>
-#include <DirectXTex.h>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <vector>
 
+#include "GlobalIllumination.h"
 #include "Log.h"
 #include "LogThrottle.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "RE/D/DrawWorld.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
@@ -28,6 +27,7 @@
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 #include "Utils/CSUtil.h"
+#include "Utils/DDSTexture.h"
 
 namespace cs::features
 {
@@ -74,12 +74,24 @@ namespace cs::features
 		if (!_vanillaSSAOSnapshot)
 			_vanillaSSAOSnapshot = sao->saoToggleState;
 		// FO4: DrawModel and console commands rewrite both native AO bits.
-		const bool vanilla = !IsEnabled() || _settings.enableVanillaSSAO;
+		const bool vanilla = !IsEnabled() || GlobalIllumination::GetSingleton()->TracedThisFrame() || _settings.enableVanillaSSAO;
 		const bool applied = vanilla && *_vanillaSSAOSnapshot;
 		sao->saoToggleState = applied;
 		// Stays active: with applied clear, SAO_CS still builds the SSLR depth pyramid.
 		sao->isActive = sao->saoEnabled || applied;
 		_vanillaSSAOApplied = applied;
+	}
+
+	namespace
+	{
+		std::vector<std::pair<const char*, const char*>> ResolutionDefines(int a_mode)
+		{
+			if (a_mode == 1)
+				return { { "HALF_RES", "" } };
+			if (a_mode == 2)
+				return { { "QUARTER_RES", "" } };
+			return {};
+		}
 	}
 
 	bool ScreenSpaceGI::CompileShaders()
@@ -88,11 +100,7 @@ namespace cs::features
 			L"prefilterDepths.cs.hlsl", L"radianceDisocc.cs.hlsl", L"prefilterRadiance.cs.hlsl",
 			L"prefilterNormal.cs.hlsl", L"gi.cs.hlsl", L"blur.cs.hlsl", L"upsample.cs.hlsl"
 		};
-		std::vector<std::pair<const char*, const char*>> defines;
-		if (_settings.resolutionMode == 1)
-			defines.emplace_back("HALF_RES", "");
-		if (_settings.resolutionMode == 2)
-			defines.emplace_back("QUARTER_RES", "");
+		auto defines = ResolutionDefines(_settings.resolutionMode);
 		if (_settings.enableTemporalDenoiser)
 			defines.emplace_back("TEMPORAL_DENOISER", "");
 		if (_settings.enableGI)
@@ -110,6 +118,7 @@ namespace cs::features
 			ready &= static_cast<bool>(_shaders[i]);
 		}
 		_recompile = false;
+		_preview.reset();
 		QueueReset("shader_configuration");
 		return ready;
 	}
@@ -130,12 +139,7 @@ namespace cs::features
 			_consumerData.reset();
 			_constants->SetName("SSGI/Constants.Buffer");
 			_consumer->SetName("SSGI/Consumer.Buffer");
-			DirectX::ScratchImage image;
-			DX::ThrowIfFailed(DirectX::LoadFromDDSFile(L"Data\\Shaders\\ScreenSpaceGI\\fast_2uges.dds",
-				DirectX::DDS_FLAGS_NONE, nullptr, image));
-			DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(),
-				image.GetImageCount(), image.GetMetadata(), _noise.put()));
-			cs::render::annotation::SetName(_noise.get(), "SSGI/Noise.SRV");
+			_noise = cs::util::LoadDDSTexture(a_device, L"Data\\Shaders\\ScreenSpaceGI\\fast_2uges.dds", "SSGI/Noise.SRV");
 			_failed = !CompileShaders() || !_prepare;
 		} catch (const std::exception& e) {
 			_failed = true;
@@ -214,6 +218,7 @@ namespace cs::features
 			_textures = std::move(resources);
 			_width = width;
 			_height = height;
+			_preview.reset();
 			++_generation;
 			_lastAO = _lastGI = _lastAccum = _outputAO = _outputGI = 0;
 			QueueReset("resource_recreation");
@@ -289,10 +294,15 @@ namespace cs::features
 		_motionAvailable = false;
 		if (const auto resets = cs::render::GetFrameState().resets)
 			QueueReset(cs::render::ResetLabel(resets));
-		if (!IsEnabled()) {
+		// FO4: only a successful trace replaces this frame's SSGI.
+		const bool traced = GlobalIllumination::GetSingleton()->TracedThisFrame();
+		if (!IsEnabled() || traced) {
+			if (traced)
+				QueueReset("raytraced_gi");
 			if (_resourcesReady && ++_idleFrames > kReleaseIdleFrames) {
 				_resourcesReady = false;
 				_textures = {};
+				_preview.reset();
 			}
 			return;
 		}
@@ -417,6 +427,8 @@ namespace cs::features
 			_outputGI = gi;
 			_produced = true;
 			_failed = false;
+			if (SelectedView() > DebugView::kOcclusion)
+				RenderPreview(context, gi);
 		} catch (const std::exception& e) {
 			QueueReset("generation_failed");
 			_failed = true;
@@ -468,20 +480,86 @@ namespace cs::features
 
 	std::span<const FeatureDebugView> ScreenSpaceGI::GetDebugViews() const noexcept
 	{
-		static constexpr std::array views{ FeatureDebugView{ .id = "occlusion", .label = "Occlusion preview", .kind = FeatureDebugViewKind::kTexturePreview, .textureProvider = [](const Feature& a_feature) {
-																return static_cast<const ScreenSpaceGI&>(a_feature).GetOcclusionDebugTexture();
-															} } };
+		static constexpr auto view = [](std::string_view a_id, std::string_view a_label) {
+			return FeatureDebugView{ .id = a_id, .label = a_label, .textureProvider = [](const Feature& a_feature) {
+										return static_cast<const ScreenSpaceGI&>(a_feature).GetDebugTexture();
+									} };
+		};
+		static constexpr std::array views{
+			view("occlusion", "Occlusion preview"),
+			view("bounce", "Bounce light"),
+			view("radiance", "Radiance (light that can bounce)"),
+			view("depth", "Depth (white at Depth Fade Far)"),
+			view("normals", "View-space normals"),
+			view("history", "Accumulated frames (white at the maximum)")
+		};
 		return views;
 	}
-	FeatureDebugTexture ScreenSpaceGI::GetOcclusionDebugTexture() const
+
+	void ScreenSpaceGI::OnDebugViewSelected(std::uint32_t a_previous) noexcept
 	{
-		FeatureDebugTexture result{ .unavailableText = "Buffer not allocated." };
-		if (GetDebugView() && _resourcesReady) {
-			result.texture = _textures.aoOutput->srv.get();
-			result.width = _width;
-			result.height = _height;
+		if (a_previous == GetDebugView())
+			return;
+		_preview.reset();
+		_previewCS = nullptr;
+	}
+
+	std::string_view ScreenSpaceGI::DebugViewUnavailable() const noexcept
+	{
+		if (!_produced)
+			return "No Screen Space GI output this frame.";
+		const auto view = SelectedView();
+		if ((view == DebugView::kBounce || view == DebugView::kRadiance) && !_settings.enableGI)
+			return "Indirect Lighting is off.";
+		if (view == DebugView::kHistory && !_settings.enableTemporalDenoiser)
+			return "Temporal Denoiser is off.";
+		return {};
+	}
+
+	FeatureDebugTexture ScreenSpaceGI::GetDebugTexture() const
+	{
+		if (const auto reason = DebugViewUnavailable(); !reason.empty())
+			return { .unavailableText = reason };
+		if (SelectedView() == DebugView::kOcclusion)
+			return { .texture = _textures.aoOutput->srv.get(), .width = _width, .height = _height };
+		constexpr std::string_view pending = "Preview not drawn yet.";
+		return _preview ? _preview->GetDebugTexture(pending) : FeatureDebugTexture{ .unavailableText = pending };
+	}
+
+	void ScreenSpaceGI::RenderPreview(ID3D11DeviceContext* a_context, UINT a_gi)
+	{
+		if (!DebugViewUnavailable().empty())
+			return;
+		struct Source
+		{
+			const char* define;
+			std::array<ID3D11ShaderResourceView*, 3> srvs{};
+		};
+		const auto& t = _textures;
+		const auto source = [&]() -> Source {
+			switch (SelectedView()) {
+			case DebugView::kBounce:
+				return { "PREVIEW_BOUNCE", { t.luma[a_gi]->srv.get(), t.chroma[a_gi]->srv.get(), t.normalGloss->srv.get() } };
+			case DebugView::kRadiance:
+				return { "PREVIEW_RADIANCE", { t.radiance.texture->srv.get() } };
+			case DebugView::kDepth:
+				return { "PREVIEW_DEPTH", { t.depth.texture->srv.get() } };
+			case DebugView::kNormals:
+				return { "PREVIEW_NORMALS", { t.normalGloss->srv.get() } };
+			default:
+				return { "PREVIEW_HISTORY", { t.accumulation[_lastAccum]->srv.get() } };
+			}
+		}();
+		// A failed compile leaves the preview empty until the view changes.
+		if (!_preview) {
+			auto defines = ResolutionDefines(_settings.resolutionMode);
+			defines.emplace_back(source.define, "");
+			_previewCS = cs::util::CompileComputeShader("SSGI/Preview.CS", L"Data\\Shaders\\FO4\\ScreenSpaceGI\\PreviewCS.hlsl", defines);
+			_preview.emplace().Create(cs::engine::GetDevice(), _width, _height, "SSGI/Preview");
 		}
-		return result;
+		cs::render::annotation::ScopedEvent timing("ScreenSpaceGI::Preview");
+		a_context->CSSetShaderResources(1, 2, &source.srvs[1]);
+		_preview->Convert(a_context, _previewCS.get(), source.srvs[0]);
 	}
 
 	void ScreenSpaceGI::CollectTelemetry(cs::telemetry::Sink& a_sink) const
@@ -504,49 +582,56 @@ namespace cs::features
 			draft.enableGI = a_gi;
 			edit.Apply({ true, true });
 		};
-		if (const ui::Section section{ "ssgi-toggles", "Toggles" }; section) {
+		if (const ui::Section section{ "ssgi-toggles", { .title = "Toggles" } }; section) {
 			ui::EditSetting({ "ssgi-show-advanced", { .label = "Show Advanced Options" } }, showAdvanced, false);
-			dmui::ui::BeginDisabled(!IsSwitchedOn());
-			field(&Settings::enableGI, { .label = "Indirect Lighting (IL)" });
-			dmui::ui::EndDisabled();
+			{
+				const ui::Disabled off{ !IsSwitchedOn() };
+				field(&Settings::enableGI, { .label = "Indirect Lighting (IL)" });
+			}
 			field(&Settings::enableVanillaSSAO, { .label = "Vanilla SSAO" });
 			if (showAdvanced)
 				field(&Settings::enableExperimentalSpecularGI, { .label = "(Experimental) HQ Specular IL" });
 		}
-		if (const ui::Section section{ "ssgi-quality", "Quality/Performance" }; section) {
-			dmui::ui::BeginDisabled(!IsSwitchedOn());
+		if (const ui::Section section{ "ssgi-quality", { .title = "Quality/Performance" } }; section) {
+			const ui::Disabled off{ !IsSwitchedOn() };
 			struct Preset
 			{
 				const char* label;
-				const char* key;
 				int slices;
 				int steps;
 				int resolution;
 				bool gi;
 			};
 			static constexpr std::array presets{
-				Preset{ "AO only", "ao-only", 1, 6, -1, false },
-				Preset{ "Low", "low", 10, 12, 2, true },
-				Preset{ "Standard", "standard", 4, 8, 1, true },
-				Preset{ "Extreme", "extreme", 4, 8, 0, true },
-				Preset{ "Reference", "reference", 8, 10, 0, true }
+				Preset{ "AO only", 1, 6, -1, false },
+				Preset{ "Low", 10, 12, 2, true },
+				Preset{ "Standard", 4, 8, 1, true },
+				Preset{ "Extreme", 4, 8, 0, true },
+				Preset{ "Reference", 8, 10, 0, true }
+			};
+			static constexpr std::array resolutionNames{ "full", "half", "quarter" };
+			// Both sides of a slice are sampled; each step down quarters the pixels.
+			const auto describe = [&](const Preset& a_preset) {
+				const int resolution = a_preset.resolution < 0 ? _live.Draft().resolutionMode : a_preset.resolution;
+				return std::format("{} slice{}, {} steps, {} resolution, {}. {:g} samples per screen pixel.",
+					a_preset.slices, a_preset.slices == 1 ? "" : "s", a_preset.steps, resolutionNames[resolution],
+					a_preset.gi ? "with indirect lighting" : "no indirect lighting",
+					static_cast<float>(2 * a_preset.slices * a_preset.steps) / static_cast<float>(1 << 2 * resolution));
 			};
 			// Presets are shortcuts; any other combination reads as Custom.
 			std::uint32_t current = 0;
-			std::vector<dmui::ChoiceOption<std::uint32_t>> presetOptions{ { 0, "Custom", "custom", false } };
+			std::vector<ui::Option<std::uint32_t>> presetOptions{ { 0, "Custom", false } };
 			for (std::uint32_t i = 0; i < presets.size(); ++i) {
 				const auto& p = presets[i];
-				presetOptions.push_back({ i + 1, p.label, p.key });
+				presetOptions.push_back({ i + 1, p.label, true, describe(p) });
 				if (!current && _live.Draft().numSlices == p.slices && _live.Draft().numSteps == p.steps &&
 					_live.Draft().enableGI == p.gi && _live.Draft().enableBlur &&
 					(p.resolution < 0 || _live.Draft().resolutionMode == p.resolution))
 					current = i + 1;
 			}
-			const auto chosen = ui::PickChoice<std::uint32_t>(
-				{ "ssgi-preset", { .label = "Preset", .help = "Sets slices, steps, resolution and indirect lighting together." } },
-				current, presetOptions);
-			if (chosen && *chosen > 0) {
-				const auto& p = presets[*chosen - 1];
+			if (ui::PickChoice({ "ssgi-preset", { .label = "Preset", .help = "Sets quality, resolution and Indirect Lighting together." } },
+					current, presetOptions)) {
+				const auto& p = presets[current - 1];
 				preset(p.slices, p.steps, p.resolution, p.gi);
 			}
 			if (showAdvanced) {
@@ -554,60 +639,59 @@ namespace cs::features
 				field(&Settings::numSteps, { .label = "Steps Per Slice" });
 			}
 			static const std::array resolutions{
-				dmui::ChoiceOption<int>{ 0, "Full", "full" },
-				dmui::ChoiceOption<int>{ 1, "Half", "half" },
-				dmui::ChoiceOption<int>{ 2, "Quarter", "quarter" }
+				ui::Option<int>{ 0, "Full" },
+				ui::Option<int>{ 1, "Half" },
+				ui::Option<int>{ 2, "Quarter" }
 			};
-			field.Choice(&Settings::resolutionMode, resolutions, { .label = "Resolution", .help = "Resolution of the indirect lighting pass; lower is faster." });
-			dmui::ui::EndDisabled();
+			field.Choice(&Settings::resolutionMode, resolutions, { .label = "Resolution", .help = "Resolution of the bounced light. Lower is faster." });
 		}
-		if (const ui::Section section{ "ssgi-visual", "Visual" }; section) {
-			dmui::ui::BeginDisabled(!IsSwitchedOn());
+		if (const ui::Section section{ "ssgi-visual", { .title = "Visual" } }; section) {
+			const ui::Disabled off{ !IsSwitchedOn() };
 			field(&Settings::aoPower, { .label = "AO Power", .format = "%.2f" });
-			dmui::ui::BeginDisabled(!_live.Draft().enableGI);
-			field(&Settings::giStrength, { .label = "IL Source Brightness", .format = "%.2f" });
-			dmui::ui::EndDisabled();
+			{
+				const ui::Disabled noGI{ !_live.Draft().enableGI };
+				field(&Settings::giStrength, { .label = "IL Source Brightness", .format = "%.2f" });
+			}
 			field(&Settings::aoRadius, { .label = "AO radius", .format = "%.1f units" });
-			dmui::ui::BeginDisabled(!_live.Draft().enableGI);
-			field(&Settings::giRadius, { .label = "IL radius", .format = "%.1f units" });
-			dmui::ui::EndDisabled();
+			{
+				const ui::Disabled noGI{ !_live.Draft().enableGI };
+				field(&Settings::giRadius, { .label = "IL radius", .format = "%.1f units" });
+			}
 			if (showAdvanced)
 				field(&Settings::minScreenRadius, { .label = "Min Screen Radius", .format = "%.3f" });
 			// One schema array edited as two sliders.
 			const Settings defaults = _live.DefaultSettings();
 			const settings::Range fade{ 10000.0f, 50000.0f };
-			edit.Apply(ui::EditSetting({ "DepthFadeNear", { .label = "Depth Fade Near", .help = "Distance where the effect starts to fade out, in game units.", .format = "%.0f units" } },
+			edit.Apply(ui::EditSetting({ "DepthFadeNear", { .label = "Depth Fade Near", .help = "Where the effect starts to fade, in game units.", .format = "%.0f units" } },
 				field.Values().depthFadeRange[0], defaults.depthFadeRange[0], fade));
-			edit.Apply(ui::EditSetting({ "DepthFadeFar", { .label = "Depth Fade Far", .help = "Distance where the effect has fully faded out, in game units.", .format = "%.0f units" } },
+			edit.Apply(ui::EditSetting({ "DepthFadeFar", { .label = "Depth Fade Far", .help = "Where the effect is gone, in game units.", .format = "%.0f units" } },
 				field.Values().depthFadeRange[1], defaults.depthFadeRange[1], fade));
 			if (showAdvanced)
 				field(&Settings::thickness, { .label = "Thickness", .format = "%.1f units" });
-			dmui::ui::EndDisabled();
 		}
-		if (const ui::Section section{ "ssgi-visual-il", "Visual - IL" }; section) {
-			dmui::ui::BeginDisabled(!IsSwitchedOn() || !_live.Draft().enableGI);
+		if (const ui::Section section{ "ssgi-visual-il", { .title = "Visual - IL" } }; section) {
+			const ui::Disabled off{ !IsSwitchedOn() || !_live.Draft().enableGI };
 			if (showAdvanced)
 				field(&Settings::giDistanceCompensation, { .label = "IL Distance Compensation", .format = "%.1f" });
 			field(&Settings::giSaturation, { .label = "IL Saturation", .format = "%.1f%%", .scale = 100.0f });
-			dmui::ui::EndDisabled();
 		}
-		if (const ui::Section section{ "ssgi-denoising", "Denoising" }; section) {
-			dmui::ui::BeginDisabled(!IsSwitchedOn());
+		if (const ui::Section section{ "ssgi-denoising", { .title = "Denoising" } }; section) {
+			const ui::Disabled off{ !IsSwitchedOn() };
 			field(&Settings::enableTemporalDenoiser, { .label = "Temporal Denoiser" });
 			field(&Settings::enableBlur, { .label = "Blur" });
 			if (showAdvanced) {
-				dmui::ui::BeginDisabled(!_live.Draft().enableTemporalDenoiser);
-				field(&Settings::maxAccumFrames, { .label = "Max Frame Accumulation" });
-				dmui::ui::EndDisabled();
-				dmui::ui::BeginDisabled(!_live.Draft().enableTemporalDenoiser && !_live.Draft().enableGI);
-				field(&Settings::depthDisocclusion, { .label = "Movement Disocclusion", .format = "%.1f%%", .scale = 100.0f });
-				dmui::ui::EndDisabled();
-				dmui::ui::BeginDisabled(!_live.Draft().enableBlur);
+				{
+					const ui::Disabled noTemporal{ !_live.Draft().enableTemporalDenoiser };
+					field(&Settings::maxAccumFrames, { .label = "Max Frame Accumulation" });
+				}
+				{
+					const ui::Disabled unused{ !_live.Draft().enableTemporalDenoiser && !_live.Draft().enableGI };
+					field(&Settings::depthDisocclusion, { .label = "Movement Disocclusion", .format = "%.1f%%", .scale = 100.0f });
+				}
+				const ui::Disabled noBlur{ !_live.Draft().enableBlur };
 				field(&Settings::blurRadius, { .label = "Blur Radius", .format = "%.1f px" });
 				field(&Settings::distanceNormalisation, { .label = "Geometry Weight", .format = "%.2f" });
-				dmui::ui::EndDisabled();
 			}
-			dmui::ui::EndDisabled();
 		}
 	}
 

@@ -40,7 +40,8 @@ namespace cs::features::unified_water
 		InstructionResult GetInstructions(const RE::TESWorldSpace* a_world, std::uint32_t a_level, std::int32_t a_x, std::int32_t a_y) const;
 		Progress GetProgress() const noexcept;
 		bool IsReady() const noexcept { return _ready.load(std::memory_order_acquire); }
-		static void ScheduleRegeneration();
+		// False when the hash file could not be removed.
+		static bool ScheduleRegeneration();
 
 	private:
 		using Header = CacheHeader;

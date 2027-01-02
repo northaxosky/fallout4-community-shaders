@@ -1,22 +1,23 @@
 #include "WetnessEffects.h"
 #include "Render/SharedDataLayout.h"
 
-#include <DearModdingUI/Client.h>
-
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/FrameState.h"
 #include "Render/GBufferViews.h"
 #include "Render/HookRegistry.h"
+#include "Render/PrepassExtraTargets.h"
+#include "Render/RenderHooks.h"
 #include "Render/SharedData.h"
 #include "Telemetry/Telemetry.h"
 #include "World/LoadedCells.h"
+#include "World/Weather.h"
 
 #include "RE/N/NiAVObject.h"
 #include "RE/T/TESWaterObject.h"
@@ -32,21 +33,6 @@ namespace cs::features
 			float raining = 0.0f;
 		};
 
-		// FO4: base-game rain SPGDs use density 7; Skyrim's full rain is 3.
-		constexpr float kFullRainDensity = 7.0f;
-
-		float RainDensity(const RE::TESWeather* a_weather) noexcept
-		{
-			using Particles = RE::BGSShaderParticleGeometryData;
-			const auto* particles = a_weather ? a_weather->precipitationData : nullptr;
-			if (!particles || particles->data.size() <= Particles::kParticleDensity ||
-				particles->data[Particles::kType].u != std::to_underlying(Particles::ParticleType::kRain))
-				return 0.0f;
-			// The engine renders density 0 as 1.
-			const float density = particles->data[Particles::kParticleDensity].f;
-			return density == 0.0f ? 1.0f : density;
-		}
-
 		WeatherWetness SampleWeather() noexcept
 		{
 			const auto* scene = engine::GetWorldShadowSceneNode();
@@ -54,8 +40,8 @@ namespace cs::features
 				return {};
 			const auto* sky = RE::Sky::GetSingleton();
 			// Old rain keeps falling while the engine fades to a clear weather.
-			const float density = sky ? std::max(RainDensity(sky->currentWeather), RainDensity(sky->lastWeather)) : 0.0f;
-			return { scene->wetness, std::clamp(density / kFullRainDensity, 0.0f, 1.0f) * scene->rainTransition };
+			const float density = sky ? std::max(engine::RainDensity(sky->currentWeather), engine::RainDensity(sky->lastWeather)) : 0.0f;
+			return { scene->wetness, std::clamp(density / engine::kFullRainDensity, 0.0f, 1.0f) * scene->rainTransition };
 		}
 
 		// Center xy and half size of the loaded cells; interiors never fade.
@@ -92,11 +78,24 @@ namespace cs::features
 	void WetnessEffects::Load()
 	{
 		if (!cs::engine::RegisterFeatureShaderBindings(*this, [](cs::engine::ShaderReplacementRegistration& a_registration) {
-				// The light passes scale rain transition by the prepass MRT2 alpha.
-				if (a_registration.targetId == cs::engine::ShaderInjectionTarget::kBsdfLight)
+				using Target = cs::engine::ShaderInjectionTarget;
+				// MRT2 alpha holds the rain scale, or the film of hair and skin.
+				if (a_registration.targetId == Target::kBsdfLight || a_registration.targetId == Target::kDfTiledLighting)
 					a_registration.bind = &cs::engine::BindGBufferEnvironmentView;
-			}))
+				else if (a_registration.targetId == Target::kBsdfComposite)
+					a_registration.bind = [](ID3D11DeviceContext* a_context) {
+						cs::engine::BindGBufferViews(a_context);
+						cs::engine::BindGBufferEnvironmentView(a_context);
+					};
+			}) ||
+			!cs::engine::RegisterPrepassHairFilm())
 			FailLoad("Wetness Effects shader contribution registration failed.");
+		// Unowned: the game's values return even if this feature stops running.
+		if (!cs::engine::RegisterPostWorldRender([this] {
+				_nativeWetness.reset();
+				_nativeRain.reset();
+			}))
+			FailLoad("Wetness Effects world render registration failed.");
 		static bool ripplesInstalled = false;
 		if (!cs::engine::EnsureDetourInstalled<TESWaterSystem_UpdateWaterSystem>(ripplesInstalled, RE::ID::TESWaterSystem::UpdateWaterSystem, "TESWaterSystem::UpdateWaterSystem"))
 			FailLoad("Wetness Effects water ripple hook failed to install.");
@@ -127,9 +126,16 @@ namespace cs::features
 		if (!IsEnabled())
 			return;
 		const auto weather = SampleWeather();
-		_wetness.store(weather.wetness, std::memory_order_relaxed);
-		_raining.store(weather.raining, std::memory_order_relaxed);
-		_puddleWetness.store(_puddleCurve.Update(weather.wetness), std::memory_order_relaxed);
+		const auto& [wetness, puddle, rain] = _overrides;
+		_wetness.store(wetness.Get().value_or(weather.wetness), std::memory_order_relaxed);
+		_raining.store(rain.Get().value_or(weather.raining), std::memory_order_relaxed);
+		_puddleWetness.store(puddle.Get().value_or(_puddleCurve.Update(weather.wetness)), std::memory_order_relaxed);
+		// FO4: distant land and native wet draws read these after this callback.
+		auto* scene = engine::GetWorldShadowSceneNode();
+		if (scene && wetness.Get())
+			_nativeWetness.emplace(scene->wetness, std::min(*wetness.Get(), 1.0f));
+		if (scene && rain.Get())
+			_nativeRain.emplace(scene->rainTransition, *rain.Get());
 	}
 
 	void WetnessEffects::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&)
@@ -202,36 +208,49 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "wetness-general", "Wetness Effects" }; section) {
+		const auto& draft = field.Values();
+		if (const ui::Section section{ "wetness-general", { .title = "Wetness Effects" } }; section) {
 			field(&Settings::EnableWetnessEffects);
+			const ui::Disabled dry{ !draft.EnableWetnessEffects };
 			field(&Settings::MaxRainWetness, { .format = "%.2f" });
 			field(&Settings::MaxPuddleWetness, { .format = "%.2f" });
 			field(&Settings::MaxShoreWetness, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "wetness-raindrops", "Raindrop Effects" }; section) {
+		if (const ui::Section section{ "wetness-raindrops", { .title = "Raindrop Effects" } }; section) {
+			const ui::Disabled dry{ !draft.EnableWetnessEffects };
 			field(&Settings::EnableRaindropFx);
-			field(&Settings::EnableSplashes);
-			field(&Settings::EnableRipples);
+			{
+				const ui::Disabled noRaindrops{ !draft.EnableRaindropFx };
+				field(&Settings::EnableSplashes);
+				field(&Settings::EnableRipples);
+				field(&Settings::RaindropFxRange, { .format = ui::DistanceFormat(draft.RaindropFxRange).c_str() });
+				const ui::Disabled noImpacts{ !draft.EnableSplashes && !draft.EnableRipples };
+				field(&Settings::RaindropGridSize, { .format = ui::DistanceFormat(draft.RaindropGridSize, "%.1f").c_str() });
+				field(&Settings::RaindropInterval, { .format = "%.1f sec" });
+				field(&Settings::RaindropChance, { .format = "%.2f" });
+			}
 			field(&Settings::EnableVanillaRipples);
-			field(&Settings::RaindropFxRange, { .format = "%.0f units" });
-			field(&Settings::RaindropGridSize, { .format = "%.1f units" });
-			field(&Settings::RaindropInterval, { .format = "%.1f sec" });
-			field(&Settings::RaindropChance, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "wetness-splashes", "Splashes" }; section) {
+		if (const ui::Section section{ "wetness-splashes", { .title = "Splashes", .collapsible = true, .collapsed = true } }; section) {
+			const ui::Disabled noSplashes{ !draft.EnableWetnessEffects || !draft.EnableRaindropFx || !draft.EnableSplashes };
 			field(&Settings::SplashesStrength, { .format = "%.2f" });
 			field(&Settings::SplashesMinRadius, { .format = "%.2f" });
 			field(&Settings::SplashesMaxRadius, { .format = "%.2f" });
 			field(&Settings::SplashesLifetime, { .format = "%.1f" });
 		}
-		if (const ui::Section section{ "wetness-ripples", "Ripples" }; section) {
+		if (const ui::Section section{ "wetness-ripples", { .title = "Ripples", .collapsible = true, .collapsed = true } }; section) {
+			const ui::Disabled noRipples{ !draft.EnableWetnessEffects || !draft.EnableRaindropFx || !draft.EnableRipples };
 			field(&Settings::RippleStrength, { .format = "%.2f" });
 			field(&Settings::RippleRadius, { .format = "%.2f" });
 			field(&Settings::RippleBreadth, { .format = "%.2f" });
-			field(&Settings::RippleLifetime, { .format = "%.2f sec" });
+			// WriteSharedData caps the lifetime at the interval.
+			edit.Apply(ui::EditSetting(ui::SpecFor(wetness_effects::kSchema.Find(&Settings::RippleLifetime), { .format = "%.2f sec" }),
+				field.Values().RippleLifetime, _live.DefaultSettings().RippleLifetime, settings::Range{ 0.0f, draft.RaindropInterval }));
 		}
-		if (const ui::Section section{ "wetness-rain-flow", "Surface Rain Flow" }; section) {
+		if (const ui::Section section{ "wetness-rain-flow", { .title = "Surface Rain Flow", .collapsible = true, .collapsed = true } }; section) {
+			const ui::Disabled noRaindrops{ !draft.EnableWetnessEffects || !draft.EnableRaindropFx };
 			field(&Settings::EnableWallRain);
+			const ui::Disabled noFlow{ !draft.EnableWallRain };
 			field(&Settings::WallRainDensity, { .format = "%.2f" });
 			field(&Settings::WallRainDropSize, { .format = "%.2f" });
 			field(&Settings::WallRainTrailLength, { .format = "%.2f" });
@@ -241,10 +260,11 @@ namespace cs::features
 			field(&Settings::WallRainWetness, { .format = "%.2f" });
 			field(&Settings::WallRainDarkening, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "wetness-advanced", "Advanced" }; section) {
+		if (const ui::Section section{ "wetness-advanced", { .title = "Advanced", .collapsible = true, .collapsed = true } }; section) {
+			const ui::Disabled dry{ !draft.EnableWetnessEffects };
 			field(&Settings::MinRainWetness, { .format = "%.2f" });
 			field(&Settings::SkinWetness, { .format = "%.2f" });
-			field(&Settings::ShoreRange);
+			field(&Settings::ShoreRange, { .format = ui::DistanceFormat(static_cast<float>(draft.ShoreRange), "%u").c_str() });
 			field(&Settings::PuddleRadius, { .format = "%.2f" });
 			field(&Settings::PuddleMaxAngle, { .format = "%.2f" });
 			field(&Settings::PuddleMinWetness, { .format = "%.2f" });

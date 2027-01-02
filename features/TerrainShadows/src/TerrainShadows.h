@@ -75,7 +75,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Terrain shadows from heightmap data.";
+			return "Hills and mountains cast shadows, even far away.";
 		}
 
 		void Load() override;
@@ -144,7 +144,6 @@ namespace cs::features
 		[[nodiscard]] render::TerraOccSettings BuildActiveFeatureBlock() const noexcept;
 
 		void OnPostDeferredPrePass();
-		bool PollGameHourJump();
 		void EnsureLiveResources(ID3D11DeviceContext* a_context);
 		bool BuildHeightResources(
 			ID3D11Device* a_device,
@@ -207,8 +206,6 @@ namespace cs::features
 		std::uint32_t _shadowUpdateIndex = 0;
 		std::uint32_t _slicesSinceRebuild = 0;
 		bool _pendingFullRefresh = false;
-		bool _gameHourSeeded = false;
-		float _lastGameHour = 0.0f;
 		bool _resourceInitFailed = false;
 		std::array<float, 2> _debugHeightRange{};
 		bool _shadowStatsPending = false;

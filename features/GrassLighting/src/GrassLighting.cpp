@@ -1,9 +1,10 @@
 #include "GrassLighting.h"
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/EngineHeaps.h"
 #include "Render/FeatureShaderBindings.h"
+#include "Render/PrepassExtraTargets.h"
 #include "Render/PrepassLane.h"
 #include "Render/SharedData.h"
 #include "Render/SharedDataLayout.h"
@@ -25,6 +26,9 @@ namespace cs::features
 	{
 		using DirectX::PackedVector::HALF;
 		using DirectX::PackedVector::XMConvertHalfToFloat;
+
+		// Dimming starts a frame late, so a glance away must not restart it.
+		constexpr std::uint32_t kGrassHoldFrames = 600;
 
 		template <class T, class Decode>
 		[[nodiscard]] float Top(const std::byte* a_vertices, std::uint32_t a_stride, std::uint32_t a_count, Decode a_decode) noexcept
@@ -66,11 +70,14 @@ namespace cs::features
 				return shape ? GetSingleton()->GetCanopyHeight(*shape) : 0.0f;
 			}))
 			FailLoad("Grass Lighting prepass draw classifier installation failed.");
+		if (!engine::RegisterPrepassAuxChannel(*this, engine::PrepassAuxChannel::kGrassClump, [this] { return IsEnabled() && _injectionsOperational.load(std::memory_order_acquire) && _settings.ClumpShading > 0.0f && _framesWithoutGrass < kGrassHoldFrames; }))
+			FailLoad("Grass Lighting clump shading needs the prepass target.");
 	}
 
 	void GrassLighting::Prepass()
 	{
 		_meshes.store(static_cast<std::uint32_t>(_heights.size()), std::memory_order_relaxed);
+		_framesWithoutGrass = _heights.empty() ? std::min(_framesWithoutGrass + 1, kGrassHoldFrames) : 0;
 		_heights.clear();
 		_unread.store(0, std::memory_order_relaxed);
 	}
@@ -111,9 +118,10 @@ namespace cs::features
 
 	void GrassLighting::WriteSharedData(render::SharedFeatureDataCB& a_feature, render::FO4SharedDataCB&)
 	{
-		// Zeroed settings leave the shader's result at stock.
+		// The block's defaults leave the shader's result at stock.
 		if (!_injectionsOperational.load(std::memory_order_acquire))
 			return;
+		a_feature.grassLightingSettings.BasicGrassBrightness = _settings.BasicGrassBrightness;
 		a_feature.grassLightingSettings.CanopyOcclusion = _settings.CanopyOcclusion;
 		a_feature.grassLightingSettings.ClumpShading = _settings.ClumpShading;
 	}
@@ -124,6 +132,7 @@ namespace cs::features
 		const auto field = edit.Bind(_live);
 		field(&Settings::CanopyOcclusion, { .format = "%.2f" });
 		field(&Settings::ClumpShading, { .format = "%.2f" });
+		field(&Settings::BasicGrassBrightness, { .format = "%.2f" });
 	}
 
 	namespace

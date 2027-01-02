@@ -2,17 +2,15 @@
 
 #include "Host/HostClient.h"
 #include "Log.h"
-#include "Menu/Section.h"
-#include "Menu/SettingsLayout.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/ShaderCacheClear.h"
-#include "RenderDoc.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/SettingsRegistry.h"
 #include "Utils/CSUtil.h"
 #include "Utils/PathUtf8.h"
 
 #include <format>
+#include <utility>
 
 namespace
 {
@@ -26,7 +24,7 @@ namespace cs
 		if (const auto* features = a_root["features"].as_table()) {
 			for (const auto& [key, node] : *features) {
 				if (const auto* feature = node.as_table())
-					_loads.emplace(std::string(key.str()), feature_config::ParseActivation(key.str(), *feature));
+					_loads.emplace(std::string(key.str()), feature_config::ParseActivation(*feature));
 			}
 		}
 	}
@@ -102,71 +100,36 @@ namespace cs
 		return true;
 	}
 
-	void Menu::ObserveHostFrame(dmui::Client& a_client)
+	void Menu::ObserveHostFrame()
 	{
 		++_hostFrameSerial;
-		const bool active = _dialog.Active();
 		_dialog.Poll();
-		if (active && _dialog.LastResult() != DMUI_RESULT_OK)
-			L->warn("Dialog polling failed: {}", DMUI_ResultToString(_dialog.LastResult()));
-		const auto operation = _clearRequested.exchange(ClearRequest::kNone, std::memory_order_acq_rel);
-		if (operation == ClearRequest::kNone)
+		const auto request = std::exchange(_confirmRequest, std::nullopt);
+		if (!request)
 			return;
-		if (_dialog.Active()) {
-			ShowToast("Finish the current dialog before deleting files.", 4.0);
-			return;
-		}
-		const bool captures = operation == ClearRequest::kClearRenderDocCaptures;
-		const DMUI_DialogDescriptor descriptor{
-			DMUI_DIALOG_KIND_CONFIRM,
-			captures ? "Clear RenderDoc Captures" : "Clear Shader Cache",
-			captures ? "This permanently deletes every .rdc file in the configured capture directory." :
-					   "This deletes every compiled shader record on disk. Shaders are recompiled the next time they are needed.",
-			"Clear",
-			"Cancel",
-			nullptr,
-			nullptr,
-			1u
-		};
-		if (captures) {
-			const auto path = features::RenderDoc::GetSingleton()->CaptureDirectory();
-			StartDialog(a_client, descriptor, [path](std::string_view) -> std::optional<std::string> {
-				auto* renderDoc = features::RenderDoc::GetSingleton();
-				if (path != renderDoc->CaptureDirectory())
-					return "The capture directory changed; cancel and request deletion again.";
-				renderDoc->ClearCaptures();
-				return std::nullopt;
-			});
-		} else {
-			StartDialog(a_client, descriptor, [](std::string_view) -> std::optional<std::string> {
-				render::PostToFrame(&ClearShaderCache);
-				return std::nullopt;
-			});
-		}
+		if (_dialog.Active())
+			ShowToast("Finish the current dialog before deleting files.", 4.0f);
+		else
+			StartDialog({ .title = request->title, .body = request->body, .acceptLabel = request->accept, .cancelLabel = "Cancel" }, request->submit);
 	}
 
 	void Menu::OnHostDeviceReady() noexcept
 	{
 		++_debugImageGeneration;
-		ReleaseDebugImages();
+		ReleaseImages();
 	}
 
-	void Menu::StartDialog(
-		dmui::Client& a_client,
-		const DMUI_DialogDescriptor& a_descriptor,
-		dmui::DialogSession::Submit a_submit)
+	void Menu::StartDialog(const dmui::DialogInfo& a_info, dmui::DialogSession::Submit a_submit)
 	{
-		if (!_dialog.Open(a_client, a_descriptor, [submit = std::move(a_submit)](std::string_view a_text) -> std::optional<std::string> {
-				try {
-					return submit(a_text);
-				} catch (...) {
-					return std::format("Operation failed: {}", util::CurrentExceptionMessage());
-				}
-			})) {
-			L->warn(
-				"Dialog request failed: {}",
-				DMUI_ResultToString(_dialog.LastResult()));
-		}
+		const auto opened = _dialog.Open(host::HostClient::Get().Client(), a_info, [submit = std::move(a_submit)](std::string_view a_text) -> std::optional<std::string> {
+			try {
+				return submit(a_text);
+			} catch (...) {
+				return std::format("Operation failed: {}", util::CurrentExceptionMessage());
+			}
+		});
+		if (!opened)
+			L->warn("Dialog request failed: {}", opened.Name());
 	}
 
 	void Menu::ClearShaderCache()
@@ -176,80 +139,58 @@ namespace cs
 			L->warn("Failed to clear shader cache at '{}': {}", util::PathToUtf8(cleared.root), cleared.error);
 			ShowToast(
 				"Failed to clear the shader cache (see log)",
-				4.0,
-				DMUI_STATUS_SEVERITY_ERROR);
+				4.0f,
+				dmui::Severity::kError);
 			return;
 		}
 		L->info("Cleared {} shader cache entries from '{}'", cleared.removed, util::PathToUtf8(cleared.root));
-		ShowToast("Shader cache cleared", 2.5);
+		ShowToast("Shader cache cleared", 2.5f);
 	}
 
-	void Menu::RequestClearShaderCache() noexcept
+	void Menu::RequestConfirm(std::string a_title, std::string a_body, std::string a_accept, dmui::DialogSession::Submit a_submit)
 	{
-		_clearRequested.store(ClearRequest::kClearCache, std::memory_order_release);
+		_confirmRequest = { std::move(a_title), std::move(a_body), std::move(a_accept), std::move(a_submit) };
 	}
 
-	void Menu::RequestClearRenderDocCaptures() noexcept
+	void Menu::RequestClearShaderCache()
 	{
-		_clearRequested.store(ClearRequest::kClearRenderDocCaptures, std::memory_order_release);
+		RequestConfirm("Clear Shader Cache",
+			"This deletes every compiled shader record on disk. Shaders are recompiled the next time they are needed.",
+			"Clear", [](std::string_view) -> std::optional<std::string> {
+				render::PostToFrame(&ClearShaderCache);
+				return std::nullopt;
+			});
 	}
 
-	bool Menu::DrawRestartRequired(dmui::Client& a_client, std::string_view a_operation)
-	{
-		return CheckHostResult(
-			a_client,
-			dmui::DrawStyledText(
-				a_client,
-				"Restart required",
-				{ .tone = dmui::TextTone::kStatusWarning }),
-			a_operation);
-	}
-
-	bool Menu::DrawSectionTable(
-		dmui::Client& a_client,
-		const ui::SectionTable& a_table,
-		const std::function<bool()>& a_draw)
-	{
-		const ui::Section section{ a_table.id, a_table.title };
-		if (!section)
-			return true;
-		if (a_table.note)
-			dmui::ui::TextWrapped("%s", a_table.note);
-		return CheckHostResult(a_client, ui::DrawTable(a_client, a_table.tableId, a_draw), a_table.operation);
-	}
-
-	bool Menu::CheckHostResult(
-		dmui::Client& a_client,
-		bool a_succeeded,
-		std::string_view a_operation)
-	{
-		std::string operation(a_operation);
-		if (a_succeeded) {
-			_hostCallFailures.erase(operation);
-			return true;
-		}
-
-		const auto result = a_client.LastResult();
-		if (_hostCallFailures[std::move(operation)].Update(result))
-			L->warn("DearModdingUI {} failed: {}", a_operation, DMUI_ResultToString(result));
-		return false;
-	}
-
-	void Menu::ReleaseDebugImages() noexcept
+	void Menu::ReleaseImages() noexcept
 	{
 		_debugImages.clear();
+		_presetGallery.Release();
+	}
+
+	void Menu::OpenPath(const std::filesystem::path& a_path, DMUI_ExternalTargetKind a_kind)
+	{
+		std::error_code error;
+		const auto absolute = std::filesystem::absolute(a_path, error);
+		const auto target = util::PathToUtf8(error ? a_path : absolute);
+		std::uint32_t nativeError{};
+		const auto opened = host::HostClient::Get().Client().OpenExternal({ .kind = a_kind, .target = target }, &nativeError);
+		if (opened)
+			return;
+		L->warn("Cannot open '{}' or its folder: {} (native error {})", target, opened.Name(), nativeError);
+		ShowToast(std::format("Could not open the location: {}. See log.", opened.Name()), 4.0f, dmui::Severity::kError);
 	}
 
 	void Menu::ShowToast(
 		std::string a_text,
-		double a_durationSec,
-		DMUI_StatusSeverity a_severity,
+		float a_seconds,
+		dmui::Severity a_severity,
 		std::string a_title)
 	{
 		host::HostClient::Get().PostNotification(
 			a_severity,
 			std::move(a_text),
-			static_cast<std::uint32_t>(a_durationSec * 1000.0),
+			a_seconds,
 			std::move(a_title));
 	}
 }

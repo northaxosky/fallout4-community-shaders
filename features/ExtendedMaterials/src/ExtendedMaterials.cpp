@@ -1,12 +1,10 @@
 #include "ExtendedMaterials.h"
 #include "Render/SharedDataLayout.h"
 
-#include <DearModdingUI/Client.h>
-
 #include <string>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ObjectLOD.h"
@@ -162,13 +160,13 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "extended-materials-parallax", "Parallax" }; section) {
+		if (const ui::Section section{ "extended-materials-parallax", { .title = "Parallax" } }; section) {
 			field(&Settings::EnableParallax);
 			field(&Settings::EnableTerrain);
 			field(&Settings::EnableHeightBlending);
 			field(&Settings::EnableParallaxWarpingFix);
 		}
-		if (const ui::Section section{ "extended-materials-shadows", "Approximate Soft Shadows" }; section)
+		if (const ui::Section section{ "extended-materials-shadows", { .title = "Approximate Soft Shadows" } }; section)
 			field(&Settings::EnableShadows);
 	}
 

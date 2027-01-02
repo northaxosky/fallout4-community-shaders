@@ -1,10 +1,12 @@
 #include "Settings/SceneOverrides.h"
 
+#include "Settings/RowFields.h"
 #include "World/FormKey.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <ranges>
 #include <utility>
 
 namespace cs::scene
@@ -14,8 +16,8 @@ namespace cs::scene
 		using settings::FieldView;
 		using settings::SchemaView;
 
-		constexpr std::array<std::string_view, 7> kSkyFeatures{
-			"CloudShadows", "ImageBasedLighting", "ScreenSpaceGI", "ScreenSpaceShadows",
+		constexpr std::array<std::string_view, 8> kSkyFeatures{
+			"CloudShadows", "ImageBasedLighting", "RealRain", "ScreenSpaceGI", "ScreenSpaceShadows",
 			"Skylighting", "SubsurfaceScattering", "WetnessEffects"
 		};
 
@@ -37,14 +39,6 @@ namespace cs::scene
 			{ "Skylighting", "BatchValidationInterval" },
 		} };
 
-		template <class T>
-		constexpr bool kIsFloatArray = std::same_as<T, settings::Float2> || std::same_as<T, settings::Float3> || std::same_as<T, settings::Color4>;
-
-		constexpr std::string_view SectionOf(Layer a_layer)
-		{
-			return a_layer == Layer::kWeather ? kSections[0] : kSections[1];
-		}
-
 		// The layer of an entry in the scene section.
 		Layer SceneLayer(std::string_view a_key)
 		{
@@ -55,14 +49,7 @@ namespace cs::scene
 
 		Layer LayerOf(std::string_view a_section, std::string_view a_name)
 		{
-			return a_section == SectionOf(Layer::kWeather) ? Layer::kWeather : SceneLayer(a_name);
-		}
-
-		std::string_view PeriodOf(std::string_view a_key)
-		{
-			const auto separator = a_key.rfind('@');
-			const auto period = separator == std::string_view::npos ? a_key : a_key.substr(separator + 1);
-			return std::ranges::contains(kPeriods, period) ? period : std::string_view{};
+			return a_section == kSections[0] ? Layer::kWeather : SceneLayer(a_name);
 		}
 
 		// The canonical spelling; empty when the layer has no such entry.
@@ -70,11 +57,9 @@ namespace cs::scene
 		{
 			if (a_layer == Layer::kInterior || a_layer == Layer::kTimeOfDay)
 				return SceneLayer(a_key) == a_layer ? std::string(a_key) : std::string{};
-			const auto period = PeriodOf(a_key);
-			if (!period.empty() && period.size() < a_key.size())
-				a_key.remove_suffix(period.size() + 1);
-			const auto target = engine::NormalizeFormKey(a_key);
-			return target.empty() ? target : EntryKey(target, period);
+			const auto parts = SplitKey(a_key);
+			const auto target = engine::NormalizeFormKey(parts.target);
+			return target.empty() ? target : EntryKey(target, parts.period);
 		}
 
 		bool IsInteriorOnly(std::string_view a_feature, std::string_view a_key)
@@ -101,6 +86,28 @@ namespace cs::scene
 				return sky || interior;
 			}
 		}
+
+		SchemaView Variables(Layer a_layer, std::string_view a_feature, const SchemaView& a_schema)
+		{
+			SchemaView result;
+			std::ranges::copy_if(a_schema, std::back_inserter(result),
+				[&](const FieldView& a_field) { return Allows(a_layer, a_feature, a_field); });
+			return result;
+		}
+
+		// The enabled entry's values, or null.
+		const Values* Find(const settings::KeyedSection::Entries& a_entries, std::string_view a_key)
+		{
+			const auto entry = a_entries.find(a_key);
+			return entry != a_entries.end() && settings::KeyedSection::IsEnabled(*entry->second) ? entry->second.get() : nullptr;
+		}
+	}
+
+	const settings::FieldView& TransitionField()
+	{
+		constexpr settings::Range<float> range{ 0.0f, 300.0f };
+		static const auto field = settings::NumberRow({ std::string(kTransitionKey), "Transition Length", "Seconds to blend in this place outdoors." }, range, range);
+		return field;
 	}
 
 	std::string EntryKey(std::string_view a_target, std::string_view a_period)
@@ -111,16 +118,21 @@ namespace cs::scene
 		return key.append(a_period);
 	}
 
-	std::string CanonicalEntry(std::string_view a_section, std::string_view a_name)
+	KeyParts SplitKey(std::string_view a_key)
 	{
-		return NormalizeKey(LayerOf(a_section, a_name), a_name);
+		const auto separator = a_key.rfind('@');
+		const bool whole = separator == std::string_view::npos;
+		const auto period = whole ? a_key : a_key.substr(separator + 1);
+		if (!std::ranges::contains(kPeriods, period))
+			return { a_key, {} };
+		return { whole ? std::string_view{} : a_key.substr(0, separator), period };
 	}
 
 	bool CanBlend(const settings::Value& a_value)
 	{
 		return std::visit([](const auto& a_held) {
 			using T = std::remove_cvref_t<decltype(a_held)>;
-			return std::floating_point<T> || kIsFloatArray<T>;
+			return std::floating_point<T> || settings::FloatArray<T>;
 		},
 			a_value);
 	}
@@ -132,7 +144,7 @@ namespace cs::scene
 			if constexpr (std::floating_point<T>) {
 				if (const auto* last = std::get_if<T>(&a_to))
 					return std::lerp(a_first, *last, static_cast<T>(a_factor));
-			} else if constexpr (kIsFloatArray<T>) {
+			} else if constexpr (settings::FloatArray<T>) {
 				if (const auto* last = std::get_if<T>(&a_to)) {
 					auto result = a_first;
 					for (std::size_t i = 0; i < result.size(); ++i)
@@ -145,211 +157,94 @@ namespace cs::scene
 			a_from);
 	}
 
-	SchemaView Variables(Layer a_layer, std::string_view a_feature, const SchemaView& a_schema)
-	{
-		SchemaView result;
-		std::ranges::copy_if(a_schema, std::back_inserter(result),
-			[&](const FieldView& a_field) { return Allows(a_layer, a_feature, a_field); });
-		return result;
-	}
-
-	SchemaView EntryFields(std::string_view a_section, std::string_view a_feature, const SchemaView& a_schema)
-	{
-		// Location takes every field that the scene section's other layers do.
-		auto fields = Variables(a_section == SectionOf(Layer::kWeather) ? Layer::kWeather : Layer::kLocation, a_feature, a_schema);
-		if (fields.empty())
-			return fields;
-		fields.push_back({
-			.key = std::string(kEnabledKey),
-			.description = "Apply this entry.",
-			.defaultValue = false,
-			.read = [](const toml::node& a_node) -> std::expected<settings::Value, std::string> {
-				if (const auto* value = a_node.as_boolean())
-					return value->get();
-				return std::unexpected(std::string(kEnabledKey) + ": expected boolean");
-			},
-		});
-		return fields;
-	}
-
 	void Overrides::Bind(std::string_view a_feature, const SchemaView& a_schema)
 	{
-		const std::scoped_lock lock(_mutex);
 		_feature = a_feature;
-		for (std::size_t i = 0; i < _layers.size(); ++i)
-			_layers[i].variables = Variables(static_cast<Layer>(i), a_feature, a_schema);
-	}
-
-	toml::table Overrides::Serialize(const Entry& a_entry)
-	{
-		toml::table table{ { kEnabledKey, a_entry.enabled } };
-		for (const auto& [key, value] : a_entry.values)
-			settings::WriteValue(table, key, value);
-		return table;
-	}
-
-	std::optional<Overrides::Entry> Overrides::Parse(Layer a_layer, std::string_view a_key, const toml::table& a_entry, std::string& a_error) const
-	{
-		Entry result{ .enabled = a_entry[kEnabledKey].value_or(false) };
-		for (const auto& [key, node] : a_entry) {
-			if (key.str() == kEnabledKey)
+		for (std::size_t i = 0; i < _variables.size(); ++i)
+			_variables[i] = Variables(static_cast<Layer>(i), a_feature, a_schema);
+		_bound.clear();
+		for (std::size_t i = 0; i < kSections.size(); ++i) {
+			const auto section = kSections[i];
+			// Location takes every field that the scene section's other layers do.
+			auto entry = GetVariables(section == kSections[0] ? Layer::kWeather : Layer::kLocation);
+			if (entry.empty())
 				continue;
-			const auto& variables = GetVariables(a_layer);
-			const auto variable = std::ranges::find(variables, key.str(), &FieldView::key);
-			if (variable == variables.end() ||
-				(a_layer == Layer::kLocation && !PeriodOf(a_key).empty() && !CanBlend(variable->defaultValue))) {
-				a_error = std::string(key.str()) + ": not a setting this can override";
-				return std::nullopt;
-			}
-			auto value = variable->read(node);
-			if (!value) {
-				a_error = value.error();
-				return std::nullopt;
-			}
-			result.values.emplace(variable->key, std::move(*value));
+			if (section != kSections[0])
+				entry.push_back(TransitionField());
+			_sections[i].Bind(
+				{ .path = { "features", _feature, std::string(section) }, .entry = std::move(entry), .entryName = [section](std::string_view a_name) { return NormalizeKey(LayerOf(section, a_name), a_name); } },
+				[section, feature = _feature](std::string_view a_key, const FieldView& a_field) {
+					const auto layer = LayerOf(section, a_key);
+					if (a_field.key == kTransitionKey)
+						return layer == Layer::kLocation;
+					return Allows(layer, feature, a_field) &&
+				           (layer != Layer::kLocation || SplitKey(a_key).period.empty() || CanBlend(a_field.defaultValue));
+				});
+			_bound.push_back(&_sections[i]);
 		}
-		return result;
-	}
-
-	const Overrides::Entry* Overrides::LayerEntries::At(std::string_view a_key) const
-	{
-		if (const auto own = entries.find(a_key); own != entries.end())
-			return &own->second;
-		const auto preset = base.find(a_key);
-		return preset != base.end() ? &preset->second : nullptr;
-	}
-
-	void Overrides::Configure(const toml::table& a_feature, std::vector<std::string>& a_warnings, const toml::table& a_base)
-	{
-		const std::scoped_lock lock(_mutex);
-		const auto read = [&](const toml::table& a_source, auto LayerEntries::* a_target) {
-			for (auto& layer : _layers)
-				(layer.*a_target).clear();
-			for (const auto section : kSections) {
-				const auto* table = a_source[section].as_table();
-				if (!table)
-					continue;
-				for (const auto& [name, node] : *table) {
-					const auto layer = LayerOf(section, name.str());
-					auto& entries = _layers[static_cast<std::size_t>(layer)].*a_target;
-					const auto key = NormalizeKey(layer, name.str());
-					std::string error = "expected a unique '0xLocalFormID~Plugin.ext' and a table";
-					const auto* values = node.as_table();
-					auto entry = !key.empty() && values && !entries.contains(key) ? Parse(layer, key, *values, error) : std::nullopt;
-					if (entry)
-						entries.emplace(key, std::move(*entry));
-					else
-						a_warnings.push_back("features." + _feature + "." + std::string(section) + "." + std::string(name.str()) + ": " + error + "; ignoring");
-				}
-			}
-		};
-		read(a_base, &LayerEntries::base);
-		read(a_feature, &LayerEntries::entries);
-		OnEdited();
-	}
-
-	void Overrides::OnEdited()
-	{
-		_hasEnabled.store(std::ranges::any_of(_layers, [](const LayerEntries& a_layer) {
-			const auto enabled = [](const auto& a_entry) { return a_entry.second.enabled; };
-			return std::ranges::any_of(a_layer.entries, enabled) || std::ranges::any_of(a_layer.base, enabled);
-		}),
-			std::memory_order_release);
-		_revision.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	std::vector<std::string> Overrides::Keys(Layer a_layer) const
 	{
-		const std::scoped_lock lock(_mutex);
-		const auto& layer = _layers[static_cast<std::size_t>(a_layer)];
-		std::set<std::string> keys;
-		for (const auto* entries : { &layer.base, &layer.entries }) {
-			for (const auto& [key, entry] : *entries)
-				keys.insert(key);
-		}
-		return { keys.begin(), keys.end() };
+		auto keys = SectionOf(a_layer).Keys();
+		if (a_layer != Layer::kWeather)
+			std::erase_if(keys, [&](std::string_view a_key) { return SceneLayer(a_key) != a_layer; });
+		return keys;
 	}
 
 	std::optional<toml::table> Overrides::Get(Layer a_layer, std::string_view a_key) const
 	{
-		const std::scoped_lock lock(_mutex);
-		const auto* entry = _layers[static_cast<std::size_t>(a_layer)].At(a_key);
-		return entry ? std::optional{ Serialize(*entry) } : std::nullopt;
+		return SectionOf(a_layer).Get(a_key);
 	}
 
 	bool Overrides::IsOwn(Layer a_layer, std::string_view a_key) const
 	{
-		const std::scoped_lock lock(_mutex);
-		return _layers[static_cast<std::size_t>(a_layer)].entries.contains(a_key);
-	}
-
-	toml::table Overrides::Snapshot() const
-	{
-		toml::table sections;
-		for (std::size_t i = 0; i < _layers.size(); ++i) {
-			const auto layer = static_cast<Layer>(i);
-			for (const auto& key : Keys(layer)) {
-				auto& section = *sections.emplace<toml::table>(SectionOf(layer)).first->second.as_table();
-				section.insert(key, *Get(layer, key));
-			}
-		}
-		return sections;
+		return SectionOf(a_layer).IsOwn(a_key);
 	}
 
 	bool Overrides::IsEnabled(Layer a_layer, std::string_view a_target) const
 	{
-		const std::scoped_lock lock(_mutex);
-		return Find(a_layer, a_target) || std::ranges::any_of(kPeriods, [&](std::string_view a_period) { return Find(a_layer, EntryKey(a_target, a_period)) != nullptr; });
+		const auto entries = SectionOf(a_layer).Read();
+		return Find(*entries, a_target) || std::ranges::any_of(kPeriods, [&](std::string_view a_period) { return Find(*entries, EntryKey(a_target, a_period)) != nullptr; });
 	}
 
 	bool Overrides::Set(Layer a_layer, std::string_view a_key, const toml::table* a_entry, std::string& a_error)
 	{
-		const auto key = NormalizeKey(a_layer, a_key);
-		if (key.empty()) {
-			a_error = std::string(a_key) + ": expected '0xLocalFormID~Plugin.ext'";
-			return false;
+		return SectionOf(a_layer).Set(a_key, a_entry, a_error);
+	}
+
+	std::optional<toml::table> Overrides::Merge(Layer a_from, std::string_view a_source, Layer a_to, std::string_view a_target) const
+	{
+		const auto source = Get(a_from, a_source);
+		if (!source)
+			return std::nullopt;
+		auto fields = GetVariables(a_to);
+		if (!SplitKey(a_target).period.empty())
+			std::erase_if(fields, [](const FieldView& a_field) { return !CanBlend(a_field.defaultValue); });
+		if (a_to == Layer::kLocation)
+			fields.push_back(TransitionField());
+		// A new entry is on or off like the source.
+		auto merged = Get(a_to, a_target).value_or(toml::table{ { kEnabledKey, (*source)[kEnabledKey].value_or(true) } });
+		bool taken = false;
+		for (const auto& field : fields) {
+			if (const auto* value = source->get(field.key)) {
+				merged.insert_or_assign(field.key, *value);
+				taken = true;
+			}
 		}
-		const std::scoped_lock lock(_mutex);
-		auto& entries = _layers[static_cast<std::size_t>(a_layer)].entries;
-		if (a_entry) {
-			auto entry = Parse(a_layer, key, *a_entry, a_error);
-			if (!entry)
-				return false;
-			entries.insert_or_assign(key, std::move(*entry));
-		} else {
-			entries.erase(key);
-		}
-		OnEdited();
-		return true;
+		return taken ? std::optional{ std::move(merged) } : std::nullopt;
 	}
 
 	feature_config::WriteResult Overrides::Save(Layer a_layer) const
 	{
-		toml::table section;
-		{
-			const std::scoped_lock lock(_mutex);
-			for (std::size_t i = 0; i < _layers.size(); ++i) {
-				if (SectionOf(static_cast<Layer>(i)) != SectionOf(a_layer))
-					continue;
-				for (const auto& [key, entry] : _layers[i].entries)
-					section.insert(key, Serialize(entry));
-			}
-		}
-		const std::array path{ std::string_view("features"), std::string_view(_feature), SectionOf(a_layer) };
-		return feature_config::UpdateOwnedSettings(path, section);
+		return SectionOf(a_layer).Save();
 	}
 
-	const Values* Overrides::Find(Layer a_layer, std::string_view a_key) const
-	{
-		const auto* entry = _layers[static_cast<std::size_t>(a_layer)].At(a_key);
-		return entry && entry->enabled ? &entry->values : nullptr;
-	}
-
-	Overrides::Source Overrides::FindSource(Layer a_layer, std::string_view a_target, const State& a_state) const
+	Overrides::Source Overrides::FindSource(const Entries& a_entries, std::string_view a_target, const State& a_state)
 	{
 		Source source;
 		if (!a_target.empty())
-			source.flat = Find(a_layer, a_target);
+			source.flat = Find(a_entries, a_target);
 		std::array<std::size_t, 2> active{};
 		std::size_t count = 0;
 		for (std::size_t i = 0; i < kPeriods.size() && count < active.size(); ++i) {
@@ -357,11 +252,18 @@ namespace cs::scene
 				active[count++] = i;
 		}
 		for (std::size_t i = 0; i < count; ++i)
-			source.periods[i] = Find(a_layer, EntryKey(a_target, kPeriods[active[i]]));
+			source.periods[i] = Find(a_entries, EntryKey(a_target, kPeriods[active[i]]));
 		if (count == 1)
 			source.periods[1] = source.periods[0];
 		else if (count == 2)
 			source.second = a_state.periods[active[1]];
+		// The current period's length wins over the all-day one.
+		for (const auto* entry : { source.flat, source.periods[1], source.periods[0] }) {
+			if (!entry)
+				continue;
+			if (const auto seconds = entry->find(kTransitionKey); seconds != entry->end())
+				source.transition = std::get<float>(seconds->second);
+		}
 		return source;
 	}
 
@@ -387,38 +289,41 @@ namespace cs::scene
 		Resolved result;
 		if (!a_state.active)
 			return result;
-		const std::scoped_lock lock(_mutex);
+		const auto weather = _sections[0].Read(), scene = _sections[1].Read();
 		Source interior, timeOfDay, from, to;
 		if (a_state.interior) {
-			interior.flat = Find(Layer::kInterior, kInteriorKey);
+			interior.flat = Find(*scene, kInteriorKey);
 		} else {
-			timeOfDay = FindSource(Layer::kTimeOfDay, {}, a_state);
-			to = FindSource(Layer::kWeather, a_state.weather, a_state);
+			timeOfDay = FindSource(*scene, {}, a_state);
+			to = FindSource(*weather, a_state.weather, a_state);
 			if (a_state.weatherPct < 1.0f)
-				from = FindSource(Layer::kWeather, a_state.previousWeather, a_state);
+				from = FindSource(*weather, a_state.previousWeather, a_state);
 		}
 		std::vector<Source> locations;
 		for (const auto& target : a_state.locations)
-			locations.push_back(FindSource(Layer::kLocation, target, a_state));
+			locations.push_back(FindSource(*scene, target, a_state));
 
+		const auto period = kPeriods[static_cast<std::size_t>(std::ranges::max_element(a_state.periods) - a_state.periods.begin())];
 		for (const auto& [key, base] : a_base) {
 			std::optional<settings::Value> value;
 			const auto lower = [&]() -> const settings::Value& { return value ? *value : base; };
-			const auto apply = [&](std::optional<settings::Value> a_value) {
-				if (a_value)
-					value = std::move(a_value);
-				return a_value.has_value();
+			const auto apply = [&](std::optional<settings::Value> a_value, Layer a_layer, std::string_view a_entry) {
+				if (!a_value)
+					return false;
+				value = std::move(a_value);
+				result.deciders.insert_or_assign(key, Decider{ a_layer, std::string(a_entry) });
+				return true;
 			};
-			apply(Pick(interior, key, base));
-			apply(Pick(timeOfDay, key, base));
+			apply(Pick(interior, key, base), Layer::kInterior, kInteriorKey);
+			apply(Pick(timeOfDay, key, base), Layer::kTimeOfDay, period);
 			const auto previous = Pick(from, key, lower());
 			const auto current = Pick(to, key, lower());
 			if (previous || current)
-				value = Blend(previous ? *previous : lower(), current ? *current : lower(), a_state.weatherPct);
+				apply(Blend(previous ? *previous : lower(), current ? *current : lower(), a_state.weatherPct), Layer::kWeather, current ? a_state.weather : a_state.previousWeather);
 			if (a_state.interior || !IsInteriorOnly(_feature, key)) {
-				for (const auto& location : locations) {
-					if (apply(Pick(location, key, lower())))
-						result.located.insert(key);
+				for (const auto& [target, location] : std::views::zip(a_state.locations, locations)) {
+					if (apply(Pick(location, key, lower()), Layer::kLocation, target))
+						result.located.insert_or_assign(key, location.transition);
 				}
 			}
 			if (value)

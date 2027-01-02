@@ -2,7 +2,6 @@
 #include "Render/SharedDataLayout.h"
 #include "Render/SubstrateSlots.h"
 
-#include <DearModdingUI/Client.h>
 #include <DirectXMath.h>
 #include <d3d11.h>
 
@@ -24,8 +23,8 @@
 #include "LightLimitFix.h"
 #include "Log.h"
 #include "LogThrottle.h"
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/Annotation.h"
 #include "Render/CanonicalDepth.h"
 #include "Render/Engine.h"
@@ -552,7 +551,7 @@ namespace cs::features
 		float sx = 0.0f;
 		float sy = 0.0f;
 		float sz = 0.0f;
-		if (shader && cs::engine::TryGetSunDirectionWS(sx, sy, sz)) {
+		if (shader && cs::engine::TryGetSceneSunDirectionWS(sx, sy, sz)) {
 			// FO4: canonical depth puts first-person casters in the world projection.
 			auto* depthSRV = cs::render::GetCanonicalSceneDepthSRV();
 			if (depthSRV && _raymarchCB && _pointBorderSampler) {
@@ -645,7 +644,7 @@ namespace cs::features
 
 	void ScreenSpaceShadows::FillContactLights(LocalContactCB& a_data, std::span<const light_limit_fix::ContactLight> a_lights)
 	{
-		constexpr float kRange = 0.5f;  // Fraction of a light's radius its contact shadows reach
+		constexpr float kRange = 0.5f;  // Mirrors RANGE in LocalContactCS.hlsl.
 
 		struct Candidate
 		{
@@ -672,7 +671,7 @@ namespace cs::features
 		for (const auto& [light, distance] : candidates) {
 			const float range = kRange * light->radius;
 			// FO4: the engine's own light cull replaces upstream's frustum test.
-			if (!light->inView || distance - range >= kContactMaxDistance)
+			if (!light->inView || distance - light->radius >= kContactMaxDistance)
 				continue;
 			a_data.Lights[a_data.LightCount++] = { .Position = light->position,
 				.InvRange = 1.0f / range,
@@ -831,14 +830,15 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "sss-general", "General" }; section) {
+		if (const ui::Section section{ "sss-general", { .title = "General" } }; section) {
 			field(&Settings::SurfaceThickness, { .label = "Surface thickness" });
 			field(&Settings::BilinearThreshold, { .label = "Bilinear threshold" });
 			field(&Settings::ShadowContrast, { .label = "Shadow contrast" });
 			field(&Settings::SampleCount, { .label = "Sample count multiplier" });
 		}
-		if (const ui::Section section{ "sss-local-contact", "Local Light Contact Shadows" }; section) {
+		if (const ui::Section section{ "sss-local-contact", { .title = "Local Light Contact Shadows" } }; section) {
 			field(&Settings::LocalContactEnable, { .label = "Enable Local Light Contact Shadows" });
+			const ui::Disabled off{ !field.Values().LocalContactEnable };
 			field(&Settings::LocalContactStrength, { .label = "Strength" });
 		}
 	}

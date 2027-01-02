@@ -1,12 +1,12 @@
 #include "Host/ShaderCompileOverlay.h"
 
+#include "Menu/UI.h"
 #include "Render/Engine.h"
 #include "Render/ShaderVariantCompilation.h"
-
-#include <DearModdingUI/UI.h>
+#include "Utils/CSUtil.h"
 
 #include <algorithm>
-#include <cfloat>
+#include <cmath>
 #include <format>
 
 namespace cs::host
@@ -32,20 +32,32 @@ namespace cs::host
 		return {};
 	}
 
+	std::size_t ShaderCompileOverlay::FailedShaders()
+	{
+		return engine::FailedShaderVariants() + util::FailedShaderCount();
+	}
+
 	bool ShaderCompileOverlay::Observe() noexcept
 	{
+		_failed = hideFailures ? 0 : FailedShaders();
 		// Idle and hidden: no batch can have changed the presentation.
-		if (_presentation.phase == ShaderCompilePhase::kHidden && !engine::IsShaderCompileBatchActive())
-			return false;
-		const auto batch = engine::GetShaderCompileBatch();
-		_presentation = _model.Update(batch, ShaderCompileOverlayModel::Clock::now());
-		return _presentation.phase != ShaderCompilePhase::kHidden;
+		if (_presentation.phase != ShaderCompilePhase::kHidden || engine::IsShaderCompileBatchActive())
+			_presentation = _model.Update(engine::GetShaderCompileBatch(), ShaderCompileOverlayModel::Clock::now());
+		return _failed || _presentation.phase != ShaderCompilePhase::kHidden;
 	}
 
 	void ShaderCompileOverlay::Draw() const
 	{
+		if (_presentation.phase != ShaderCompilePhase::kHidden)
+			DrawProgress();
+		if (_failed)
+			ui::Text(std::format("{} shader{} failed to compile. Reinstall Community Shaders, or see its log. Home can hide this message.", _failed, _failed == 1 ? "" : "s"),
+				{ .tone = ui::Tone::kError, .wrap = true });
+	}
+
+	void ShaderCompileOverlay::DrawProgress() const
+	{
 		const auto& batch = _presentation.batch;
-		const auto theme = dmui::ui::GetThemeColors();
 		const double seconds = std::chrono::duration<double>(batch.duration).count();
 		const bool ready = _presentation.phase == ShaderCompilePhase::kReady;
 		const auto done = batch.FinishedTasks();
@@ -53,28 +65,19 @@ namespace cs::host
 		if (!ready)
 			fraction = batch.totalTasks ? std::min(1.0f, static_cast<float>(done) / static_cast<float>(batch.totalTasks)) : 0.0f;
 
-		if (ready) {
-			dmui::ui::TextColored(theme.success, "Shaders ready:");
-			dmui::ui::TextDisabled("%u compiled, %u cache hits, %.1f s",
-				batch.CompiledTasks(), batch.cacheHits, seconds);
-		} else {
-			dmui::ui::Text("Compiling shaders:");
-			dmui::ui::TextDisabled("%u / %u, %u cache hits, %.1f s",
-				done, batch.totalTasks, batch.cacheHits, seconds);
+		if (const ui::Layout line{ "status", { ui::Fit(), ui::Fill() } }; line) {
+			line.Next();
+			ui::Text(ready ? "Shaders ready:" : "Compiling shaders:", { .tone = ready ? ui::Tone::kSuccess : ui::Tone::kInherit });
+			line.Next();
+			const auto progress = ready ? std::format("{} compiled", batch.CompiledTasks()) : std::format("{} / {}", done, batch.totalTasks);
+			ui::Text(std::format("{}, {} cache hits, {:.1f} s", progress, batch.cacheHits, seconds), { .tone = ui::Tone::kDisabled });
 		}
-		if (batch.failedTasks) {
-			dmui::ui::SameLine();
-			dmui::ui::TextColored(theme.warning, "%u failed", batch.failedTasks);
-		}
-		const auto label = std::format("{:.0f}%", fraction * 100.0f);
-		dmui::ui::PushStyleColor(dmui::ui::Color::kPlotHistogram, theme.success);
-		dmui::ui::ProgressBar(fraction, { -FLT_MIN, 0.0f }, label.c_str());
-		dmui::ui::PopStyleColor();
+		ui::ProgressBar(fraction, { .overlayText = std::format("{:.0f}%", fraction * 100.0f), .tone = ui::Tone::kSuccess });
 		if (engine::ShaderCompileHoldsMainMenu())
-			dmui::ui::TextDisabled("Press Esc to play now. Unfinished shaders show the game's own look until they are ready.");
+			ui::Text("Press Esc to play now. Unfinished effects look like the base game until they are ready.", { .tone = ui::Tone::kDisabled });
 	}
 
-	DMUI_ManagedOverlayOptions ShaderCompileOverlay::ManagedOverlayOptions() noexcept
+	dmui::OverlayOptions ShaderCompileOverlay::Options() noexcept
 	{
 		constexpr float kWidthFraction = 0.4f;
 		constexpr float kMinWidth = 640.0f;
@@ -88,16 +91,11 @@ namespace cs::host
 		                        kMinWidth;
 		const float left = display > 0.0f ? std::floor((display - width) * 0.5f) : kMargin;
 		return {
-			.anchor = DMUI_OVERLAY_ANCHOR_SCREEN_POSITION,
+			.anchor = dmui::Anchor::kScreenPosition,
+			.measure = dmui::Measure::kPixels,
 			.offset = { left, kMargin },
 			.size = { width, 0.0f },
-			.minimumSize = { 0.0f, 0.0f },
-			.maximumSize = { 0.0f, 0.0f },
-			.opacity = 0.85f,
-			.contentScale = 1.0f,
-			.backgroundVisible = 1u,
-			.borderVisible = 1u,
-			.allowArrangement = 0u
+			.opacity = 0.85f
 		};
 	}
 }

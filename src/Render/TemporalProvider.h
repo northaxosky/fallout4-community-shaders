@@ -562,9 +562,19 @@ namespace cs::render::temporal
 		kSupported
 	};
 
+	enum class FrameGenerationUnavailableReason : std::uint8_t
+	{
+		kUnknown,
+		kHardwareSchedulingOff,
+		kWindowsOutOfDate,
+		kDriverOutOfDate,
+		kUnsupportedAdapter
+	};
+
 	struct FrameGenerationCapabilities
 	{
 		CapabilityAvailability availability = CapabilityAvailability::kUnknown;
+		FrameGenerationUnavailableReason unavailableReason = FrameGenerationUnavailableReason::kUnknown;
 		bool configurationKnown = false;
 		bool configurationQueryFailed = false;
 		std::uint32_t maxGeneratedFrames = 0;

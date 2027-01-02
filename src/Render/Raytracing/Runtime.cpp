@@ -13,6 +13,7 @@
 #include "Render/Annotation.h"
 #include "Render/FrameBuffer.h"
 #include "Render/RayReconstruction.h"
+#include "Render/Raytracing/ClientSettings.h"
 #include "Render/Raytracing/EngineTargets.h"
 #include "Render/RenderHooks.h"
 #include "Render/ScopedContextState.h"
@@ -358,8 +359,7 @@ namespace cs::render::raytracing
 		settings.enabled = true;
 		settings.general.mode = _served->mode;
 		settings.debug.markers = features::RenderDoc::GetSingleton()->IsActive();
-		if (settings.general.denoiser == cert::Denoiser::kDLSSRR && !_rayReconstruction)
-			settings.general.denoiser = cert::Denoiser::kNRDReblur;
+		settings.general.denoiser = EffectiveDenoiser(settings.general.denoiser, _rayReconstruction);
 		return settings;
 	}
 
@@ -386,7 +386,7 @@ namespace cs::render::raytracing
 	{
 		return !_sharedDevice                               ? "Ray Reconstruction needs Upscaling's D3D12 device; NRD Reblur is used instead." :
 		       !temporal::ray_reconstruction::IsSupported() ? "DLSS Ray Reconstruction is not available on this GPU or driver; NRD Reblur is used instead." :
-		       !_rayReconstruction                          ? "Set the Upscaling method to DLSS to use Ray Reconstruction; NRD Reblur is used until then." :
+		       !_rayReconstruction                          ? "Ray Reconstruction needs DLSS in Upscaling. NRD Reblur is used until then." :
 		                                                      nullptr;
 	}
 

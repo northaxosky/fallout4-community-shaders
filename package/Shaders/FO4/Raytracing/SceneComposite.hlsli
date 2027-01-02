@@ -7,7 +7,7 @@
 
 Texture2D<float4> Traced : register(t0);
 Texture2D<float4> Scene : register(t1);
-Texture2D<float> WorldDepth : register(t2);  // World projection clip depth; 1 is sky
+Texture2D<float> SceneDepth : register(t2);  // Raw for GI, world clip for PT
 RWTexture2D<float4> Output : register(u0);
 
 cbuffer PassCB : register(b0)

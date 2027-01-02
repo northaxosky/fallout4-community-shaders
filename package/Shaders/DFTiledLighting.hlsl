@@ -18,8 +18,9 @@
 #	endif
 #	include "FO4/ShaderFixes.hlsli"
 #	include "FO4/SphereMapNormal.hlsli"
-#	include "FO4/HairSpecularConsumer.hlsli"
+#	include "FO4/LitSurface.hlsli"
 #	include "FO4/LocalContactConsumer.hlsli"
+#	include "FO4/GrassLightingConsumer.hlsli"
 #	ifdef LIGHT_LIMIT_FIX
 #		include "FO4/LightLimitFixConsumer.hlsli"
 StructuredBuffer<LightLimitFix::Light> LightLimitFixLights : register(t8);
@@ -139,6 +140,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 
 #	if DFTILEDLIGHTING_VARIANT == 2
 	float depth = MainDepth.Load(uint3(pixel, 0)).x;
+	FO4_GI_SET_DEPTH(depth);
 	bool nearDepth = depth <= 0.01;
 	float linearDepth;
 	float4 reprojection0;
@@ -182,14 +184,15 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 	float4 material = ShaderFixes::VanillaMaterial(materialStored);
 	FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material, normalView, positionView);
 	FO4_TRUE_PBR_OVERRIDE(pbr, material.yz, 0.0);
-	FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
+	FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView, positionView);
+	FO4_LIT_NO_AMBIENT_SPECULAR(lit, material.y);
 
 	bool materialOne = abs(material.w * 255.0 - 1.0) < 0.25;
 	float materialSpecular = materialOne ? 0.0 : material.y;
 	FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, float2(pixel), positionView, normalView);
 	diffuseAccum = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
 	FO4_TRUE_PBR_AMBIENT(pbr, diffuseAccum, float2(pixel), normalView, positionView);
-	FO4_HAIR_AMBIENT(hair, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
+	FO4_LIT_AMBIENT(lit, diffuseAccum, float2(pixel), positionView, EvaluateAmbientGradient);
 
 	float normalDotView = dot(normalView, viewDirection);
 	float3 reflectionDirection =
@@ -253,7 +256,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 		float4 materialStored = GBufferMaterial.Load(uint3(pixel, 0));
 		float4 material = ShaderFixes::VanillaMaterial(materialStored);
 		FO4_TRUE_PBR_DECODE(pbr, float2(pixel), material, normalView, positionView);
-		FO4_HAIR_DECODE(hair, float2(pixel), materialStored);
+		FO4_LIT_DECODE(lit, float2(pixel), materialStored, normalView, positionView);
 #	endif
 
 		float roughness = 1.0 - material.x;
@@ -263,7 +266,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 #	endif
 		float albedoAlpha = GBufferAlbedo.Load(uint3(pixel, 0)).w;
 #	if defined(VANILLA_PBR)
-		float3 metalHue = VanillaPBR::MetalHue(pixel);
+		VanillaPBR::Reflection reflection = VanillaPBR::LoadReflection(pixel);
 #	endif
 		float specularExponent = exp2(material.x * 10.0 + 1.0);
 		lightCount = min(lightCount, 127u);
@@ -302,6 +305,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 
 		FO4_TRUE_PBR_PREPARE(pbr, normalView, viewDirection);
 		FO4_LOCAL_CONTACT_DECODE(contact, FO4_LOCAL_CONTACT_ANY_LIGHT, float2(pixel), depth, positionView.z, materialStored.w);
+		FO4_GRASS_CLUMP_DECODE(clump, float2(pixel), materialStored.w);
 		[loop] for (uint i = 0; i < lightCount; ++i)
 		{
 			TiledLight light = Lights[TileLists[tileIndex].Indices[i]];
@@ -335,6 +339,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 				[branch] if (!litFromBehind && normalDotLight <= 0.0) continue;
 #	endif
 				FO4_LOCAL_CONTACT_FACE(contact, lightData.lightFlags, lightDirection);
+				FO4_GRASS_CLUMP_SCALE(clump, lightDirection, light.Color);
 				float normalDotLightPositive = max(normalDotLight, 0.0);
 				float3 normalDotLightSaturated =
 					min(normalDotLightPositive.xxx, 1.0.xxx);
@@ -371,10 +376,9 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 							materialLightSine * sinSecondary;
 						float secondaryPerpendicular =
 							sqrt(1.0 - secondary * secondary);
-						float secondaryVisibility = max(
+						float secondaryVisibility = ShaderFixes::HairLobeBase(
 							secondary * materialNormalDotView +
-								materialViewSine * secondaryPerpendicular,
-							0.0);
+							materialViewSine * secondaryPerpendicular);
 						float secondaryPower =
 							exp2(
 								log2(secondaryVisibility) *
@@ -436,7 +440,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 #	if defined(VANILLA_PBR)
 						[branch] if (VanillaPBR::UseGGX(float2(pixel))) {
 						specular = light.Color * VanillaPBR::Evaluate(normalView, viewDirection, lightDirection,
-													 material.x, material.y, false, 0.0, material.w, metalHue);
+													 material.x, material.y, false, 0.0, material.w, reflection);
 						} else {
 #	endif
 						float3 halfway =
@@ -532,9 +536,10 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 					FO4_LOCAL_CONTACT_FACE_SCALE(rim);
 					diffuse += light.Color * rim;
 				}
-				FO4_HAIR_LIGHT(hair, diffuse, specular, float2(pixel), positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
+				FO4_LIT_LIGHT(lit, diffuse, specular, float2(pixel), positionView, lightDirection, light.Color, (light.Flags & 16u) != 0);
 			} else {
 				specular = 0.0;
+				FO4_GRASS_CLUMP_SCALE(clump, toLight * rsqrt(distanceSquared), diffuse);
 				FO4_TRUE_PBR_OVERRIDE(pbr, diffuse, diffuse * pbr.material.BaseColor);
 			}
 

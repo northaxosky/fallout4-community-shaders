@@ -109,16 +109,21 @@ CI runs `scripts\format.ps1 -Check` on C++ and HLSL. Run
   accepts `feat`, `fix`, `perf`, `refactor`, `build`, `ci`, `docs`, `chore`, `revert` and `test`.
 - CI runs script syntax checks, `scripts\format.ps1 -Check`, the build, and the `unit` and
   `shaders` test groups.
-- A user-visible change adds one `- Feature: effect.` line under `## Unreleased` in `CHANGELOG.md`.
+- A user-visible change adds one line under `## [Unreleased]` in `CHANGELOG.md`.
 
 ## Changelog
 
 `CHANGELOG.md` is the only maintained release history. It feeds the in-game
 **General > Changelog** page and stable release notes. Keep versions newest first.
-The in-game parser reads only `## MAJOR.MINOR.PATCH` headings, single-line `- `
-bullets, and `### Highlights` / `### Changes` (bullets before either belong to
-Changes); everything else is ignored. A release that leads with 3-5 highlight
-bullets puts them under `### Highlights`; Home shows the newest such release.
+Each version is `## [X.Y.Z] - YYYY-MM-DD`, with its changes grouped under `### Added`,
+`### Changed`, `### Fixed` and `### Removed`. `### For Mod Authors` holds changes for shader and
+tool authors; it is in the release notes and stays out of the menu.
+
+- One change per line, in short sentences that say what the player notices.
+- The page shows the first sentence as the change and the rest as muted detail.
+- A new feature leads with its name: `- **Wind**: Gusts sweep across the grass.`
+- Setting names are bold. File, key and tool names are in backticks.
+
 Builds embed the file directly in the DLL.
 
 ## Install or deploy
@@ -139,6 +144,12 @@ To deploy, set one destination before running `xmake install`:
 xmake install
 ```
 
-For development, `pwsh scripts\deploy-dev.ps1 -Mod <folder> [-Toml <file> | -Preset taa-all|dlss-all] [-NoRenderDoc] [-PathTracing] [-GlobalIllumination] [-WhatIf]` builds, mirrors the isolated install into an MO2 mod folder, overwrites its settings TOML with RemoteControl and CSEditor loaded and RenderDoc loaded unless `-NoRenderDoc` and Path Tracing and Global Illumination off unless `-PathTracing` or `-GlobalIllumination`, raises the shader cache cap to 16 GiB unless the TOML sets `max_size_mb`, and verifies the DLL and PDB hashes.
+For development, `pwsh scripts\deploy-dev.ps1 -Mod <folder> [-Toml <file> | -Preset taa-all|dlss-all] [-NoRenderDoc] [-PathTracing] [-GlobalIllumination] [-WhatIf]` builds, mirrors the isolated install into an MO2 mod folder, overwrites its settings TOML with RemoteControl and CSEditor loaded and RenderDoc loaded unless `-NoRenderDoc`, raises the shader cache cap to 16 GiB unless the TOML sets `max_size_mb`, and verifies the DLL and PDB hashes. Path Tracing and Global Illumination each require their own switch. Switch on Advanced > Reload shaders on save first; `-ShadersOnly` then copies only changed shader files while the game runs, and the game reloads them.
 
 Launch through MO2/F4SE. Enable only the features being tested in `Data\F4SE\Plugins\FO4CommunityShaders\FO4CommunityShaders.toml`, created on first launch.
+
+## Nexus nightly
+
+`.github\workflows\nexus-nightly.yml` uploads the newest dev prerelease to the Nexus nightly file
+daily. It needs the `NEXUSMODS_API_KEY` secret and the `NEXUSMODS_FILE_ID` variable (the file's ID,
+not a version's). Upload the first version by hand.

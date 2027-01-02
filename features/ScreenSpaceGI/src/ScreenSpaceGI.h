@@ -3,6 +3,7 @@
 #include "Feature.h"
 #include "FeatureCategories.h"
 #include "Render/Engine.h"
+#include "Render/RgbaPreview.h"
 #include "ScreenSpaceGIConstants.h"
 #include "ScreenSpaceGISettings.h"
 #include "ShaderDefines.h"
@@ -24,7 +25,7 @@ namespace cs::features
 		std::string_view GetName() const override { return "ScreenSpaceGI"; }
 		std::string_view GetDisplayName() const override { return "Screen Space GI"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
-		std::string GetFeatureSummary() const override { return "Screen-space ambient occlusion and indirect lighting."; }
+		std::string GetFeatureSummary() const override { return "Soft shadows in corners, and light that bounces between surfaces."; }
 		void Load() override;
 		void Prepass() override;
 		void OnEnabledChanged(bool) noexcept override { QueueReset("enabled_changed"); }
@@ -34,9 +35,22 @@ namespace cs::features
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;
 		std::span<const FeatureDebugView> GetDebugViews() const noexcept override;
+		void OnDebugViewSelected(std::uint32_t a_previous) noexcept override;
 		using Settings = ssgi_settings::Settings;
 
 	private:
+		// GetDebugViews() order.
+		enum class DebugView : std::uint32_t
+		{
+			kNone,
+			kOcclusion,
+			kBounce,
+			kRadiance,
+			kDepth,
+			kNormals,
+			kHistory
+		};
+
 		using SSGICB = ssgi::Constants;
 
 		struct alignas(16) ConsumerCB
@@ -70,7 +84,11 @@ namespace cs::features
 		void ApplyVanillaSSAO();
 		void BindComposition(ID3D11DeviceContext*);
 		void UpdateConsumer(bool a_enabled, bool a_tiled);
-		FeatureDebugTexture GetOcclusionDebugTexture() const;
+		DebugView SelectedView() const noexcept { return static_cast<DebugView>(GetDebugView()); }
+		// Why the selected view has no data; empty when it has.
+		std::string_view DebugViewUnavailable() const noexcept;
+		FeatureDebugTexture GetDebugTexture() const;
+		void RenderPreview(ID3D11DeviceContext*, UINT a_gi);
 
 		settings::LiveSettings<ssgi_settings::kSchema> _live{ { .finalize = [this](const Settings& a_previous) { OnSettingsChanged(a_previous); } } };
 		const Settings& _settings = _live.Get();
@@ -80,6 +98,9 @@ namespace cs::features
 		winrt::com_ptr<ID3D11ShaderResourceView> _noise;
 		winrt::com_ptr<ID3D11ComputeShader> _prepare;
 		std::array<winrt::com_ptr<ID3D11ComputeShader>, 7> _shaders;
+		// Both exist only while a converted view is selected.
+		std::optional<cs::render::RgbaPreview> _preview;
+		winrt::com_ptr<ID3D11ComputeShader> _previewCS;
 		DirectX::XMFLOAT4X4 _previousViewInverse{};
 		std::optional<bool> _vanillaSSAOSnapshot;
 		std::atomic_bool _resourcesReady{ false }, _produced{ false };

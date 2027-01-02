@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <string_view>
 
 namespace cs::engine
@@ -34,6 +35,11 @@ namespace cs::engine
 				}
 			}
 			return nullptr;
+		}
+
+		bool IsLocationType(const RE::BGSKeyword& a_keyword)
+		{
+			return std::string_view(a_keyword.formEditorID).starts_with(kLocationTypePrefix);
 		}
 	}
 
@@ -66,7 +72,7 @@ namespace cs::engine
 			// Only the innermost location's types describe the place.
 			std::vector<RE::BGSKeyword*> types;
 			a_where.location->ForEachKeyword([&](RE::BGSKeyword* a_keyword) {
-				if (std::string_view(a_keyword->formEditorID).starts_with(kLocationTypePrefix))
+				if (IsLocationType(*a_keyword))
 					types.push_back(a_keyword);
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
@@ -79,6 +85,26 @@ namespace cs::engine
 			locations.push_back(location);
 		std::ranges::for_each(locations.rbegin(), locations.rend(), add);
 		add(a_where.cell);
+		return targets;
+	}
+
+	std::vector<RE::TESForm*> GetAllLocationTargets()
+	{
+		std::vector<RE::TESForm*> targets;
+		const auto accepts = [](const RE::TESForm* a_form) {
+			if (const auto* keyword = a_form->As<RE::BGSKeyword>())
+				return IsLocationType(*keyword);
+			// Without a worldspace it covers no cell.
+			if (const auto* region = a_form->As<RE::TESRegion>())
+				return region->worldSpace != nullptr;
+			if (const auto* cell = a_form->As<RE::TESObjectCELL>()) {
+				const char* name = cell->GetFullName();
+				return (name && *name) || !GetEditorID(cell).empty();
+			}
+			return true;
+		};
+		for (const auto type : { RE::TESWorldSpace::FORM_ID, RE::BGSKeyword::FORM_ID, RE::TESRegion::FORM_ID, RE::BGSLocation::FORM_ID, RE::TESObjectCELL::FORM_ID })
+			std::ranges::copy_if(GetRecords(type), std::back_inserter(targets), accepts);
 		return targets;
 	}
 

@@ -26,4 +26,10 @@ namespace cs::util
 		}
 		return true;
 	}
+
+	// Whether a_text holds a_search, ignoring ASCII case.
+	[[nodiscard]] inline bool ContainsIgnoreCase(std::string_view a_text, std::string_view a_search)
+	{
+		return ToLowerAscii(a_text).contains(ToLowerAscii(a_search));
+	}
 }

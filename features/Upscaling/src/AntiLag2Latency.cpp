@@ -222,7 +222,7 @@ namespace cs::features
 		if (_presentationQuarantined) {
 			diagnostics.unavailableReason = Reason::kPresentationFailed;
 		} else if (_initializationFailed) {
-			diagnostics.unavailableReason = _adapterVendorId != kAmdVendorId ? Reason::kUnsupportedAdapter : Reason::kInitializeFailed;
+			diagnostics.unavailableReason = Reason::kUnsupportedAdapter;
 		} else if (usable && _enabled && lastUpdate < 0) {
 			diagnostics.unavailableReason = Reason::kUpdateFailing;
 		}

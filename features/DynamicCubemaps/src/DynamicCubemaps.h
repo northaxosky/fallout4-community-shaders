@@ -52,7 +52,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kMaterials; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Real-time environment mapping and reflections.";
+			return "Reflections that show the world around you.";
 		}
 
 		void Load() override;
@@ -208,7 +208,6 @@ namespace cs::features
 		winrt::com_ptr<ID3D11UnorderedAccessView> _lightingStateUAV;
 		cs::render::RgbaPreview _preview;
 
-		winrt::com_ptr<ID3D11Resource> _defaultCubemapResource;
 		winrt::com_ptr<ID3D11ShaderResourceView> _defaultCubemap;
 		winrt::com_ptr<ID3D11SamplerState> _computeSampler;
 		winrt::com_ptr<ID3D11Buffer> _updateBuffer;

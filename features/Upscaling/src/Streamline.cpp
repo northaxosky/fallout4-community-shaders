@@ -44,6 +44,25 @@ namespace cs::features
 			return a_available == sl::Boolean::eTrue ? render::temporal::CapabilityAvailability::kSupported : render::temporal::CapabilityAvailability::kUnsupported;
 		}
 
+		[[nodiscard]] render::temporal::FrameGenerationUnavailableReason
+		ClassifyUnavailable(sl::Result a_result) noexcept
+		{
+			using Reason = render::temporal::FrameGenerationUnavailableReason;
+			switch (a_result) {
+			case sl::Result::eErrorOSDisabledHWS:
+				return Reason::kHardwareSchedulingOff;
+			case sl::Result::eErrorOSOutOfDate:
+				return Reason::kWindowsOutOfDate;
+			case sl::Result::eErrorDriverOutOfDate:
+				return Reason::kDriverOutOfDate;
+			case sl::Result::eErrorNoSupportedAdapterFound:
+			case sl::Result::eErrorAdapterNotSupported:
+				return Reason::kUnsupportedAdapter;
+			default:
+				return Reason::kUnknown;
+			}
+		}
+
 		void SelectAlgorithm(
 			sl::FSROptions& a_options,
 			sl::FSRAlgorithmOptions& a_algorithmOptions,
@@ -584,29 +603,21 @@ namespace cs::features
 		adapterInfo.deviceLUIDSizeInBytes = sizeof(LUID);
 
 		auto checkFeatureAvailability = [&](sl::Feature feature, const char* featureName, bool& outAvailable) {
-			outAvailable = false;
 			bool active = false;
-			if (SL_FAILED(result, slIsFeatureLoaded(feature, active))) {
+			const auto loaded = slIsFeatureLoaded(feature, active);
+			// Explains a dropped plugin too, from its stored requirements.
+			const auto supported = slIsFeatureSupported(feature, adapterInfo);
+			outAvailable = loaded == sl::Result::eOk && supported == sl::Result::eOk;
+			if (outAvailable) {
+				L->info("{} feature is resident and {}", featureName, active ? "active" : "inactive");
+			} else {
 				L->info(
-					"{} feature is not resident: {}",
+					"{} feature is unavailable: support {}, residency {}",
 					featureName,
-					magic_enum::enum_name(result));
-				sl::FeatureRequirements featureRequirements;
-				const auto requirementsResult =
-					slGetFeatureRequirements(feature, featureRequirements);
-				if (requirementsResult != sl::Result::eOk) {
-					L->info(
-						"{} feature failed to load due to: {}",
-						featureName,
-						magic_enum::enum_name(requirementsResult));
-				}
-				return;
+					magic_enum::enum_name(supported),
+					magic_enum::enum_name(loaded));
 			}
-			L->info(
-				"{} feature is resident and {}",
-				featureName,
-				active ? "active" : "inactive");
-			outAvailable = slIsFeatureSupported(feature, adapterInfo) == sl::Result::eOk;
+			return supported;
 		};
 
 		checkFeatureAvailability(sl::kFeatureDLSS, "DLSS", featureDLSS);
@@ -617,11 +628,13 @@ namespace cs::features
 			checkFeatureAvailability(sl::kFeatureFSR, "FSR", featureFSR);
 		}
 		if (_reflexFeatureRequested) {
-			checkFeatureAvailability(sl::kFeatureReflex, "Reflex", featureReflex);
+			_reflexSupport = checkFeatureAvailability(sl::kFeatureReflex, "Reflex", featureReflex);
 			checkFeatureAvailability(sl::kFeaturePCL, "PCL", featurePCL);
 		}
 		if (_dlssGFeatureRequested) {
-			checkFeatureAvailability(sl::kFeatureDLSS_G, "DLSS-G", featureDLSSG);
+			_dlssGSupport.store(
+				checkFeatureAvailability(sl::kFeatureDLSS_G, "DLSS-G", featureDLSSG),
+				std::memory_order_relaxed);
 			_dlssGAvailability.store(
 				featureDLSSG ? render::temporal::CapabilityAvailability::kSupported : render::temporal::CapabilityAvailability::kUnsupported,
 				std::memory_order_release);
@@ -1827,6 +1840,8 @@ namespace cs::features
 		render::temporal::FrameGenerationCapabilities result{
 			.availability =
 				_dlssGAvailability.load(std::memory_order_acquire),
+			.unavailableReason =
+				ClassifyUnavailable(_dlssGSupport.load(std::memory_order_relaxed)),
 			.configurationKnown =
 				_dlssGConfigurationKnown.load(
 					std::memory_order_acquire),

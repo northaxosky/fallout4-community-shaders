@@ -1,4 +1,4 @@
-// Needs Material Editor branch feat/truepbr-v100 at 61d3562 or later.
+// Needs Material Editor branch feat/truepbr-v100 at 470a206 or later.
 using System.Text;
 using MaterialLib;
 
@@ -118,9 +118,9 @@ static int Index(string name) => TruePbrSchema.Parameters.First(p => p.Name == n
 static void Param(TruePbrSection s, string name, float value) => s.Parameters[Index(name)] = value;
 
 static void Textures(TruePbrSection s, string baseColor, string normal, string emissive = "", string displacement = "",
-    string rmaos = "", string features0 = "", string features1 = "")
+    string rmaos = "", string features0 = "", string features1 = "", string palette = "")
 {
-    string[] paths = [baseColor, normal, emissive, displacement, rmaos, features0, features1];
+    string[] paths = [baseColor, normal, emissive, displacement, rmaos, features0, features1, palette];
     paths.CopyTo(s.Textures, 0);
 }
 

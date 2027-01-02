@@ -21,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -115,31 +116,23 @@ namespace cs::engine
 
 	namespace
 	{
-		std::shared_ptr<NativeVariant> FindOrPrepareNativeVariant(
+		std::shared_ptr<NativeVariant> MakeNativeVariant(const NativeVariantKey& a_key)
+		{
+			auto variant = std::make_shared<NativeVariant>();
+			variant->target = a_key.family.target;
+			variant->stage = a_key.stage;
+			return variant;
+		}
+
+		// Requests the compile; candidate stays without one when none is possible.
+		void PrepareNativeVariant(
 			const PublishedPlan& a_plan,
 			const PublishedTarget& a_target,
-			const NativeVariantKey& a_key)
+			const NativeVariantKey& a_key,
+			const std::shared_ptr<NativeVariant>& candidate)
 		{
 			auto& service = GetService();
 			const auto descriptor = a_key.View();
-			std::shared_ptr<NativeVariant> candidate;
-			{
-				std::scoped_lock lock(service.nativeVariantMutex);
-				const auto entry = service.nativeVariants.find(a_key);
-				if (entry != service.nativeVariants.end())
-					return entry->second;
-				const std::string sourceName(ResolveShaderSourceName(descriptor));
-				const auto [source, inserted] = service.shaderSourceAvailability.try_emplace(
-					sourceName, false);
-				if (inserted)
-					source->second = IsShaderSourceAvailable(util::kDefaultShaderRoot, sourceName);
-				if (!source->second)
-					return nullptr;
-				candidate = std::make_shared<NativeVariant>();
-				candidate->target = a_key.family.target;
-				candidate->stage = a_key.stage;
-				service.nativeVariants.emplace(a_key, candidate);
-			}
 			const REX::TScopeExit settle{ [variant = candidate.get()]() noexcept {
 				variant->settled.store(true, std::memory_order_release);
 			} };
@@ -165,14 +158,14 @@ namespace cs::engine
 						static_cast<unsigned>(descriptor.stage),
 						descriptor.descriptor);
 				}
-				return candidate;
+				return;
 			}
 
 			std::string error;
 			const auto* metadata =
 				GetShaderInjectionTarget(descriptor.target);
 			if (!metadata) {
-				return candidate;
+				return;
 			}
 			auto effective = BuildEffectiveShaderCompileRequest(
 				*metadata,
@@ -188,7 +181,7 @@ namespace cs::engine
 					ShaderStageName(descriptor.stage),
 					descriptor.descriptor,
 					error);
-				return candidate;
+				return;
 			}
 			if (a_key.scoped)
 				effective->defines.insert_or_assign(std::string(a_key.scoped->name), "1");
@@ -226,7 +219,7 @@ namespace cs::engine
 				service.runtime[ToIndex(descriptor.target)]
 					.passthroughCompileFail.fetch_add(
 						1, std::memory_order_relaxed);
-				return candidate;
+				return;
 			}
 
 			{
@@ -235,6 +228,33 @@ namespace cs::engine
 				candidate->effectiveDefines =
 					std::move(effective->defines);
 			}
+		}
+
+		std::shared_ptr<NativeVariant> FindOrPrepareNativeVariant(
+			const PublishedPlan& a_plan,
+			const PublishedTarget& a_target,
+			const NativeVariantKey& a_key)
+		{
+			auto& service = GetService();
+			std::shared_ptr<NativeVariant> candidate;
+			{
+				std::scoped_lock lock(service.nativeVariantMutex);
+				if (service.blockedVariant == a_key)
+					return nullptr;
+				const auto entry = service.nativeVariants.find(a_key);
+				if (entry != service.nativeVariants.end())
+					return entry->second;
+				const std::string sourceName(ResolveShaderSourceName(a_key.View()));
+				const auto [source, inserted] = service.shaderSourceAvailability.try_emplace(
+					sourceName, false);
+				if (inserted)
+					source->second = IsShaderSourceAvailable(util::kDefaultShaderRoot, sourceName);
+				if (!source->second)
+					return nullptr;
+				candidate = MakeNativeVariant(a_key);
+				service.nativeVariants.emplace(a_key, candidate);
+			}
+			PrepareNativeVariant(a_plan, a_target, a_key, candidate);
 			return candidate;
 		}
 
@@ -304,7 +324,7 @@ namespace cs::engine
 			}
 			a_outcome.pending = {};
 
-			variant->samplers.store(compilation->GetSamplerUse(), std::memory_order_relaxed);
+			variant->samplers.store(compilation->GetSamplerUse());
 			return static_cast<TShader*>(shader.detach());
 		}
 
@@ -636,6 +656,77 @@ namespace cs::engine
 			service.unsupportedNativeVariantReported.fill(false);
 		}
 		PrewarmVariants({}, true);
+	}
+
+	namespace
+	{
+		struct ReloadedVariant
+		{
+			NativeVariantKey key;
+			std::shared_ptr<NativeVariant> live;
+			// Unlocked reads: only the frame thread sees it until it goes live.
+			std::shared_ptr<NativeVariant> fresh;
+		};
+
+		// Frame thread only.
+		std::vector<ReloadedVariant> g_reloading;
+	}
+
+	void BeginShaderVariantReload(const std::function<bool(const std::filesystem::path&)>& a_edited)
+	{
+		auto& service = GetService();
+		const auto plan = service.published.load(std::memory_order_acquire);
+		if (!plan || !plan->compilationCache)
+			return;
+		g_reloading.clear();
+		// A new generation makes the compiler read the sources again.
+		plan->compilationCache->Invalidate();
+		{
+			std::scoped_lock lock(service.nativeVariantMutex);
+			service.shaderSourceAvailability.clear();
+			for (const auto& [key, live] : service.nativeVariants) {
+				std::scoped_lock variantLock(live->mutex);
+				// The new generation also cancelled every compile still queued.
+				if (live->compilation && (live->compilation->GetState() != ShaderVariantCompilationState::kReady || a_edited(GetShaderPath(ResolveShaderSourceName(key.View())))))
+					g_reloading.emplace_back(key, live, MakeNativeVariant(key));
+			}
+		}
+		for (const auto& entry : g_reloading) {
+			if (const auto* target = FindPublishedTarget(*plan, entry.key.family.target))
+				PrepareNativeVariant(*plan, *target, entry.key, entry.fresh);
+		}
+	}
+
+	std::optional<ShaderVariantReload> FinishShaderVariantReload()
+	{
+		if (std::ranges::any_of(g_reloading, [](const auto& a_entry) {
+				return a_entry.fresh->compilation && a_entry.fresh->compilation->GetState() == ShaderVariantCompilationState::kPending;
+			}))
+			return std::nullopt;
+		ShaderVariantReload result;
+		auto& service = GetService();
+		decltype(service.nativeVariants) ready;
+		std::scoped_lock lock(service.nativeVariantMutex);
+		for (auto& [key, live, fresh] : std::exchange(g_reloading, {})) {
+			// A cache clear or define change already replaced this one.
+			const auto current = service.nativeVariants.find(key);
+			if (current == service.nativeVariants.end() || current->second != live)
+				continue;
+			const auto compilation = fresh->compilation;
+			if (compilation && compilation->GetState() == ShaderVariantCompilationState::kReady) {
+				ready.emplace(key, std::move(fresh));
+				continue;
+			}
+			++result.failed;
+			if (result.error.empty() && compilation)
+				result.error = compilation->GetError();
+		}
+		result.replaced = ready.size();
+		if (!ready.empty()) {
+			RetireNativeVariants(service, [&](const NativeVariantKey& a_key) { return ready.contains(a_key); });
+			service.nativeVariants.merge(ready);
+		}
+		return result;
 	}
 
 	void StopNativeShaderVariantCompilations() noexcept

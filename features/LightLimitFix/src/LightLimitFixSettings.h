@@ -62,7 +62,7 @@ namespace cs::features::light_limit_fix
 		std::tuple{
 			settings::Field{ "derive_unauthored_lights", "Derive Unauthored Lights", &Settings::deriveUnauthoredLights, {}, settings::ApplyTiming::kNextLaunch },
 			settings::Field{ "enable_local_shadows", "Enable local light shadows on effects and water.", &Settings::enableLocalShadows },
-			settings::Field{ "local_shadow_slots", "Number of shadow-casting lights kept in the local shadow cache.", &Settings::localShadowSlots, settings::Range{ kMinLocalShadowSlots, kMaxLocalShadowSlots } },
+			settings::Field{ "local_shadow_slots", "Number of shadow-casting lights kept in the local shadow cache.", &Settings::localShadowSlots, settings::Range{ kMinLocalShadowSlots, kMaxLocalShadowSlots } }.Help("How many lights keep a shadow map at once. More slots and a higher resolution use more video memory."),
 			settings::ChoiceField{ "local_shadow_resolution", "Local shadow cache resolution in texels.", &Settings::localShadowResolution, kLocalShadowResolutions },
 			settings::ChoiceField{ "local_shadow_samples", "Filter taps per local shadow lookup.", &Settings::localShadowSamples, kLocalShadowSampleCounts },
 			settings::Field{ "local_shadow_filter_scale", "Scales the local shadow filter radius.", &Settings::localShadowFilterScale, settings::Range{ kMinLocalShadowFilterScale, kMaxLocalShadowFilterScale } } }

@@ -1,27 +1,33 @@
 #pragma once
 
+#include "Host/FeatureWindow.h"
 #include "Host/HostPageCatalog.h"
 #include "Host/ShaderCompileOverlay.h"
+#include "Host/WorldView.h"
 #include "LogThrottle.h"
 
 #include <DearModdingUI/Client.h>
 
-#include <array>
 #include <atomic>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 struct ID3D11Device;
-struct IDXGISwapChain;
 
 namespace cs
 {
 	class Feature;
+}
+
+namespace cs::ui
+{
+	class EditSession;
 }
 
 namespace cs::host
@@ -35,138 +41,132 @@ namespace cs::host
 		HostClient& operator=(const HostClient&) = delete;
 
 		void DiscoverAndRegister() noexcept;
-		void OnD3D11Bootstrap(
-			ID3D11Device* a_device,
-			IDXGISwapChain* a_swapChain,
-			HWND a_window) noexcept;
+		void OnD3D11Bootstrap(ID3D11Device* a_device, HWND a_window) noexcept;
 
 		[[nodiscard]] dmui::Client& Client() noexcept { return _client; }
 
 		void PostNotification(
-			DMUI_StatusSeverity a_severity,
+			dmui::Severity a_severity,
 			std::string a_message,
-			std::uint32_t a_durationMilliseconds,
+			float a_durationSeconds,
 			std::string a_title = {}) noexcept;
-		void ResetOverlay() noexcept;
+		// Opens the menu on the page that holds a_feature's settings.
+		void SelectPage(const Feature& a_feature) noexcept;
 		void SelectPage(HostPageKind a_kind) noexcept;
+		// The player's key, empty when unbound; the suggested one without a host.
+		[[nodiscard]] std::string HotkeyChord(const FeatureHotkey& a_hotkey) const;
+		// Draw or action callback only; closing the window returns to the menu.
+		void OpenWindow(const Feature& a_feature);
+		// Discards the player's placement of a_feature's window.
+		void ResetWindow(const Feature& a_feature) noexcept;
+		// Inside another feature's page; a failure stops a_feature alone.
+		void DrawFeatureEditor(Feature& a_feature, const std::optional<WorldView>& a_view, ui::EditSession& a_edits);
+		// Saves one on/off setting; a_key must outlive the frame.
+		static void PostSwitch(Feature& a_feature, std::string_view a_key, bool a_on);
+		// One undo or redo at the frame boundary; a toast names the change.
+		static void StepHistory(bool a_undo);
 
 	private:
 		HostClient();
 
-		enum class FrameDemandAction : std::uint8_t
-		{
-			kNone,
-			kRequest,
-			kRelease
-		};
-
-		class FrameDemandTracker
-		{
-		public:
-			[[nodiscard]] FrameDemandAction Next(bool a_wanted) const noexcept;
-			void Complete(FrameDemandAction a_action, bool a_succeeded) noexcept;
-			[[nodiscard]] bool Requested() const noexcept { return _requested; }
-
-		private:
-			bool _requested{};
-		};
+		// Named for the menu's search only; the pages draw their own rows.
+		struct SearchState
+		{};
+		using SearchFields = dmui::Fields<SearchState>;
+		static std::unique_ptr<const SearchFields> DescribeSettings(const Feature& a_feature);
 
 		struct Page
 		{
 			HostPageDescriptor descriptor;
 			Feature* feature{};
-			DMUI_PageHandle handle{ DMUI_INVALID_PAGE_HANDLE };
+			dmui::Page handle;
+			std::unique_ptr<const SearchFields> searchFields;
 		};
 
 		struct OverlayChannel
 		{
 			Page* page{};
-			FrameDemandTracker demand;
-			log::ChangeLatch<DMUI_Result> configurationFailure;
-			log::ChangeLatch<DMUI_Result> demandFailure;
+			bool demanded{};
+			log::ChangeLatch<DMUI_Result> failure;
 		};
 
-		struct HotkeyChannel
+		struct WindowChannel
 		{
-			const char* name;
-			std::optional<DMUI_HotkeyActionHandle> handle;
-			log::ChangeLatch<std::string> binding;
-			log::ChangeLatch<DMUI_Result> enableFailure;
+			Feature* feature;
+			const FeatureWindow* window;
+			OverlayChannel overlay{};
+			bool shown{};
+			bool focused{};
+			// The menu page it was opened from.
+			const Page* returnTo{};
+			log::ChangeLatch<DMUI_Result> focusFailure{};
+		};
+
+		struct ActionChannel
+		{
+			std::string id;
+			// For the log.
+			std::string name;
+			dmui::Action action;
+			// Empty for an action that is always enabled.
+			std::function<bool()> enabled{};
+			bool bindable{};
+			log::ChangeLatch<std::string> binding{};
+			log::ChangeLatch<DMUI_Result> enableFailure{};
 			// Last state the host accepted; the host is called only on change.
-			std::optional<bool> appliedEnabled;
-			std::function<bool()> enabled;
+			std::optional<bool> appliedEnabled{};
 		};
-
-		enum Hotkey : std::size_t
-		{
-			kOverlay,
-			kCustomShaders,
-			kMultiCapture,
-			kCapture,
-			kDump,
-			kHotkeyCount
-		};
+		using ActionPress = std::function<void(const dmui::ActionEvent&)>;
 
 		bool RegisterPages();
-		bool RegisterActionsAndObservers();
-		void RegisterHotkeys();
-		void RegisterHotkey(
-			HotkeyChannel& a_channel,
-			const char* a_id,
-			const char* a_displayName,
-			const char* a_suggestedChord,
-			std::function<void(bool)> a_callback,
-			std::function<bool()> a_enabled,
-			DMUI_HotkeyContextPolicy a_contextPolicy = DMUI_HOTKEY_CONTEXT_HOST_INPUT_INACTIVE);
+		bool RegisterObservers();
+		void RegisterActions();
+		void RegisterAction(dmui::ActionInfo a_info, ActionPress a_press, std::function<bool()> a_enabled = {});
 		void PublishInitialStatus() noexcept;
 		void DrawPage(Page& a_page);
 		void DrawProfilingPage(Feature* a_overlay);
 		void DrawFeaturePage(Feature& a_feature);
-		void DrawOverlayPage();
+		void DrawWindow(const WindowChannel& a_channel);
 		void DrawShaderCompileOverlayPage();
 		void DrawFeatureStatusOverlayPage();
-		void DrawFeatureOverlay(Feature& a_feature);
+		static void DrawFeatureOverlay(Feature& a_feature, const std::function<void()>& a_draw);
 		[[nodiscard]] static bool ShowsStatusOverlay(const Feature& a_feature) noexcept;
 		void ObserveFrame() noexcept;
 		void PostStartupNotices() noexcept;
+		static void FlushEdits(Feature& a_feature) noexcept;
+		// a_owner drew the closed page; an editor inside it flushes first.
+		void FlushPage(Feature* a_owner) noexcept;
 		void ObservePageActivity(const dmui::PageActivity& a_activity) noexcept;
-		void SyncPerformanceOverlay() noexcept;
+		void SyncWindows() noexcept;
+		void SyncWindowInput(WindowChannel& a_channel) noexcept;
 		void SyncShaderCompileOverlay() noexcept;
 		void SyncFeatureStatusOverlay() noexcept;
 		void SyncOverlay(
 			OverlayChannel& a_overlay,
 			std::string_view a_name,
 			bool a_wanted,
-			const DMUI_ManagedOverlayOptions& a_options) noexcept;
-		void ObserveHotkeyBindings() noexcept;
-		void ObserveHotkeyBinding(
-			HotkeyChannel& a_channel) noexcept;
-		void SetHotkeyEnabled(HotkeyChannel& a_channel) noexcept;
-		void RetrySwapChain() noexcept;
-		void LogFailure(std::string_view a_operation) const noexcept;
-		void LogFailureOnce(
-			std::string_view a_operation,
-			log::ChangeLatch<DMUI_Result>& a_failure) const noexcept;
+			const dmui::OverlayOptions& a_options) noexcept;
+		void ObserveBinding(ActionChannel& a_channel) noexcept;
+		void SetEnabled(ActionChannel& a_channel) noexcept;
 
 		dmui::Client _client;
 		std::vector<std::unique_ptr<Page>> _pages;
-		OverlayChannel _performanceOverlay;
+		// The last menu page drawn.
+		const Page* _menuPage{};
+		// Drew an editor since the last page change; its edits need a flush.
+		Feature* _editorFeature{};
+		// Callbacks hold references into it.
+		std::deque<WindowChannel> _windows;
+		std::vector<ActionChannel> _actions;
 		OverlayChannel _shaderCompileOverlay;
 		OverlayChannel _featureStatusOverlay;
 		ShaderCompileOverlay _shaderCompile;
-		std::array<HotkeyChannel, kHotkeyCount> _hotkeys{
-			HotkeyChannel{ "Performance Overlay" },
-			HotkeyChannel{ "custom shaders" },
-			HotkeyChannel{ "RenderDoc multi-frame capture" },
-			HotkeyChannel{ "RenderDoc single-frame capture" },
-			HotkeyChannel{ "telemetry dump" }
-		};
-		log::ChangeLatch<DMUI_Result> _videoMemoryFailure;
 		std::uint32_t _bindingPollCountdown{};
+		// A page or window that takes input drew since the last frame observer.
+		bool _pageDrawn{};
+		// The same for the frame before; key actions run between the two.
+		bool _pageShown{};
+		bool _menuOpen{};
 		std::atomic_bool _registrationComplete{};
-		std::atomic_bool _readySeen{};
-		std::atomic_bool _unavailableLogged{};
-		std::mutex _swapChainMutex;
-		IDXGISwapChain* _pendingSwapChain{};
 	};
 }

@@ -12,14 +12,20 @@ namespace cs::features::light_limit_fix
 	class FlickerTracker
 	{
 	public:
-		void Note(const RE::NiLight& a_light, const RE::TESObjectLIGH& a_form);
-		void Remove(const RE::NiLight& a_light) { _amplitudes.erase(&a_light); }
-		void Clear() { _amplitudes.clear(); }
+		void Note(const RE::NiLight& a_light, const RE::TESObjectLIGH& a_form, const RE::NiPoint3& a_offset);
+		void Remove(const RE::NiLight& a_light) { _moving.erase(&a_light); }
+		void Clear() { _moving.clear(); }
 
 		// Empty for a light that flicker does not move.
 		std::optional<RE::NiPoint3> RestPosition(const RE::NiLight& a_light) const;
 
 	private:
-		std::unordered_map<const RE::NiLight*, float> _amplitudes;
+		struct Motion
+		{
+			float amplitude = 0;
+			// Authored, from the parent's origin.
+			RE::NiPoint3 offset;
+		};
+		std::unordered_map<const RE::NiLight*, Motion> _moving;
 	};
 }

@@ -10,6 +10,9 @@
 
 namespace cs::features::grass_optimizations
 {
+	// LoadGrassType's own arguments, so both find the same entry loaded.
+	[[nodiscard]] RE::BSModelDB::DBTraits::ArgsType GrassModelArgs() noexcept;
+
 	struct GrassCell
 	{
 		RE::TESFormID world = 0;

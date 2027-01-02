@@ -1,6 +1,7 @@
 #include "Host/HostPageCatalog.h"
 
 #include "FeatureCategories.h"
+#include "Host/FeatureWindow.h"
 
 #include <algorithm>
 #include <array>
@@ -128,7 +129,7 @@ namespace cs::host
 		}
 	}
 
-	HostPageCatalog BuildPageCatalog(const std::vector<FeaturePageInput>& a_features)
+	HostPageCatalog BuildPageCatalog(const std::vector<FeaturePageInput>& a_features, std::span<const FeatureWindow* const> a_windows)
 	{
 		HostPageCatalog catalog;
 		auto& categories = catalog.categories;
@@ -236,12 +237,15 @@ namespace cs::host
 				.featureIndex = index });
 		}
 
-		pages.push_back(HostPageDescriptor{
-			.id = std::string(kOverlayPageId),
-			.displayName = "Community Shaders Overlay",
-			.categoryId = std::string(kOverlayCategoryId),
-			.sortKey = kOverlaySortKey,
-			.kind = HostPageKind::kOverlay });
+		for (std::size_t index = 0; index < a_windows.size(); ++index) {
+			pages.push_back(HostPageDescriptor{
+				.id = a_windows[index]->pageId,
+				.displayName = a_windows[index]->title,
+				.categoryId = std::string(kOverlayCategoryId),
+				.sortKey = kOverlaySortKey,
+				.kind = HostPageKind::kFeatureWindow,
+				.featureIndex = index });
+		}
 		pages.push_back(HostPageDescriptor{
 			.id = std::string(kShaderCompileOverlayPageId),
 			.displayName = "Shader Compilation Overlay",

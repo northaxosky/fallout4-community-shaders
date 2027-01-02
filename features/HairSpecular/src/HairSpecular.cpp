@@ -1,20 +1,17 @@
 #include "HairSpecular.h"
 #include "Render/SharedDataLayout.h"
 
-#include <DearModdingUI/Client.h>
-#include <DirectXTex.h>
-
 #include <exception>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
-#include "Render/Annotation.h"
+#include "Menu/UI.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/GBufferViews.h"
 #include "Render/ShaderInjection.h"
 #include "Render/SharedData.h"
 #include "Render/SubstrateSlots.h"
 #include "Telemetry/Telemetry.h"
+#include "Utils/DDSTexture.h"
 
 namespace cs::features
 {
@@ -45,11 +42,7 @@ namespace cs::features
 	void HairSpecular::OnD3D11Ready(IDXGIAdapter*, ID3D11Device* a_device)
 	{
 		try {
-			DirectX::ScratchImage image;
-			DX::ThrowIfFailed(DirectX::LoadFromDDSFile(kTangentShiftPath, DirectX::DDS_FLAGS_NONE, nullptr, image));
-			DX::ThrowIfFailed(DirectX::CreateShaderResourceView(a_device, image.GetImages(), image.GetImageCount(),
-				image.GetMetadata(), _tangentShift.put()));
-			cs::render::annotation::SetName(_tangentShift.get(), "HairSpecular/TangentShift.SRV");
+			_tangentShift = cs::util::LoadDDSTexture(a_device, kTangentShiftPath, "HairSpecular/TangentShift.SRV");
 		} catch (const std::exception& e) {
 			_tangentShift = nullptr;
 			Log()->error("Hair tangent shift texture unavailable: {}", e.what());
@@ -58,10 +51,7 @@ namespace cs::features
 
 	void HairSpecular::BindTangentShift(ID3D11DeviceContext* a_context) const
 	{
-		constexpr auto kTarget = cs::engine::ShaderInjectionTarget::kDeferredPrepass;
-		// Only opaque hair stores a strand direction.
-		if (!cs::engine::ActiveShaderInjectionVariantHasDefine(kTarget, "HAIR") ||
-			cs::engine::ActiveShaderInjectionVariantHasDefine(kTarget, "BLEND"))
+		if (!cs::engine::ActiveShaderInjectionVariantBinds(cs::engine::ShaderInjectionTarget::kDeferredPrepass, cs::render::kHairTangentShiftSlot))
 			return;
 		auto* view = _tangentShift.get();
 		cs::engine::BindInjectionShaderResources(a_context, cs::render::kHairTangentShiftSlot.first, 1, &view);
@@ -115,7 +105,7 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "hair-shading", "Shading" }; section) {
+		if (const ui::Section section{ "hair-shading", { .title = "Shading" } }; section) {
 			field(&Settings::HairGlossiness, { .format = "%.0f" });
 			field(&Settings::SpecularMult, { .format = "%.2f" });
 			field(&Settings::DiffuseMult, { .format = "%.2f" });
@@ -125,9 +115,9 @@ namespace cs::features
 			field(&Settings::HairSaturation, { .format = "%.2f" });
 			field(&Settings::Transmission, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "hair-tangent-shift", "Tangent Shift" }; section)
+		if (const ui::Section section{ "hair-tangent-shift", { .title = "Tangent Shift" } }; section)
 			field(&Settings::EnableTangentShift);
-		if (const ui::Section section{ "hair-self-shadow", "Self Shadow" }; section) {
+		if (const ui::Section section{ "hair-self-shadow", { .title = "Self Shadow" } }; section) {
 			field(&Settings::EnableSelfShadow);
 			field(&Settings::SelfShadowStrength, { .format = "%.2f" });
 			field(&Settings::SelfShadowExponent, { .format = "%.2f" });

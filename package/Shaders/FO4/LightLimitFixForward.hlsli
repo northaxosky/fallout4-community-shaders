@@ -1,6 +1,7 @@
 #ifndef FO4_LIGHT_LIMIT_FIX_FORWARD_HLSLI
 #define FO4_LIGHT_LIMIT_FIX_FORWARD_HLSLI
 
+#include "FO4/EffectGlass.hlsli"
 #include "FO4/FO4ShaderData.hlsli"
 #include "FO4/LightLimitFixConsumer.hlsli"
 #include "FO4/LinearSampler.hlsli"
@@ -107,7 +108,11 @@ namespace FO4LightLimitFix
 			LightLimitFix::Light light = LightLimitFix::lights[clusteredLightIndex];
 			if (IsClusterLightSkipped(light))
 				continue;
-			result += GetEffectLightColor(clusteredLightIndex, light, viewPosition, worldPosition, screenPosition);
+			float3 color = GetEffectLightColor(clusteredLightIndex, light, viewPosition, worldPosition, screenPosition);
+#if defined(FO4_EFFECT_GLASS)
+			color = FO4EffectGlass::AddLight(normalize(light.positionWS.xyz - worldPosition), color);
+#endif
+			result += color;
 		}
 		return result;
 	}

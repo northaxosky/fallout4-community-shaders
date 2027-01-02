@@ -1,5 +1,6 @@
 #pragma once
 
+#include <string>
 #include <string_view>
 
 namespace RE
@@ -14,4 +15,7 @@ namespace cs::engine
 
 	// Empty for untracked or unnamed forms.
 	std::string_view GetEditorID(const RE::TESForm* a_form) noexcept;
+
+	// "EditorID (form key)", or the key alone when the editor ID is unknown.
+	std::string DescribeForm(const RE::TESForm* a_form);
 }

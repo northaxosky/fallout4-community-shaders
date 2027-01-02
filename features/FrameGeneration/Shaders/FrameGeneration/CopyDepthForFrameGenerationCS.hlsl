@@ -29,14 +29,14 @@ cbuffer CopyDimensions : register(b0)
 	const float depth = valid ? InputDepth.Load(int3(pixel, 0)) : 1.0;
 	float2 motion = valid ? InputMotion.Load(int3(pixel, 0)) : 0.0;
 
-	float mask = 1.0;
+	// Clear glass keeps the motion behind it; reticles and flashes hold still.
+	bool alphaDominates = false;
 	if (valid && UseAlphaConditioning != 0) {
 		const float3 preAlpha = InputPreAlphaColor.Load(int3(pixel, 0)).rgb;
 		const float3 postAlpha = InputPostAlphaColor.Load(int3(pixel, 0)).rgb;
-		const float3 difference = abs(preAlpha - postAlpha);
-		mask = 1.0 - saturate(max(difference.x, max(difference.y, difference.z)) * 1000.0);
+		alphaDominates = any(abs(postAlpha - preAlpha) > 0.5 * max(preAlpha, postAlpha));
 	}
 
-	OutputDepth[pixel] = valid ? lerp(min(depth, 0.1), depth, mask) : 1.0;
-	OutputMotion[pixel] = valid ? lerp(0.0, motion, mask) : 0.0;
+	OutputDepth[pixel] = valid ? (alphaDominates ? min(depth, 0.1) : depth) : 1.0;
+	OutputMotion[pixel] = valid && !alphaDominates ? motion : 0.0;
 }

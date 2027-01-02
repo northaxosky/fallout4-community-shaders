@@ -2,10 +2,10 @@
 
 #include "ABComparison.h"
 #include "Feature.h"
+#include "OverlayStyles.h"
 #include "PerformanceOverlaySettings.h"
 #include "Utils/GraphSampleGate.h"
-#include <DearModdingUI/API.h>
-#include <DearModdingUI/UI.h>
+#include <DearModdingUI/Client.h>
 #include <Features/PerformanceOverlay/CircularBuffer.h>
 #include <Profiler.h>
 #include <deque>
@@ -19,7 +19,7 @@ namespace cs::features
 		static PerformanceOverlay* GetSingleton();
 		std::string_view GetName() const override { return "PerformanceOverlay"; }
 		std::string_view GetDisplayName() const override { return "Performance Overlay"; }
-		std::string GetFeatureSummary() const override { return "FPS, frame times, draw calls, VRAM usage, and shader performance."; }
+		std::string GetFeatureSummary() const override { return "FPS, frame times, draw calls, video memory and shader cost."; }
 		bool SupportsEnableToggle() const override { return false; }
 		bool IsInFeatureList() const override { return false; }
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
@@ -27,19 +27,15 @@ namespace cs::features
 		void OnDataLoaded() override;
 		void OnRuntimeQuarantined(std::string_view, std::string_view) noexcept override;
 		void DrawSettings() override;
-		void DrawOverlay() override;
-		bool IsOverlayActive() const override { return settings.ShowInOverlay; }
-		void ToggleOverlay();
+		const host::FeatureWindow* GetWindow() override;
 		void RestoreDefaultSettings() override;
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink&) const override;
-		void TickHostFrame(std::uint64_t a_vramUsedBytes, std::uint64_t a_vramBudgetBytes);
+		void TickHostFrame();
 		// An empty variant runs the custom-shaders cost comparison.
 		std::expected<void, std::string> StartComparison(const performance_overlay::ABComparison::Variant&, const performance_overlay::ABComparison::RunOptions&);
 		std::expected<void, std::string> StopComparison();
 		const performance_overlay::ABComparison& Comparison() const noexcept { return _comparison; }
-		DMUI_ManagedOverlayOptions ManagedOverlayOptions() const noexcept;
-		const std::string& SuggestedToggleHotkey() const noexcept { return settings.toggleHotkey; }
 		using Settings = performance_overlay::Settings;
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
@@ -52,10 +48,11 @@ namespace cs::features
 		const Settings& settings = _live.Get();
 
 	private:
+		void DrawWindow();
+		dmui::OverlayOptions WindowOptions() const noexcept;
 		void DrawGroupFilter(cs::settings::SettingsEdit&, Settings& a_draft);
 		void DrawDrawCalls(const std::vector<DrawCallRow>&);
-		void DrawGraph(const char*, const char*, const CircularBuffer<float>&, dmui::ui::Vec4 DMUI_ThemeColors::*);
-		static float OverlayContentWidth() noexcept;
+		performance_overlay::OverlayMetrics CollectMetrics() const;
 		void UpdateGraphValues();
 		void AccumulateFrameGeneration(double a_decay);
 		void ResetFrameStats();
@@ -69,8 +66,8 @@ namespace cs::features
 		CircularBuffer<float> _history{ 600 }, _postHistory{ 600 };
 		LARGE_INTEGER _frequency{}, _lastFrame{}, _overlayFrequency{}, _lastUpdate{};
 		float _frameMs{}, _fps{}, _displayMs{}, _displayFps{};
-		float _postDisplayMs{}, _postDisplayFps{}, _updateTimer{};
-		float _graphMin{}, _graphMax = 50.0f;
+		float _updateTimer{};
+		float _graphMax = 50.0f;
 		float _averageMs{}, _refreshHz{};
 		// Both sums decay with wall time, so smoothing is frame-rate independent.
 		double _smoothTimeSumMs{}, _smoothFrameWeight{};
@@ -78,12 +75,16 @@ namespace cs::features
 		float _smoothPresentMs{};
 		std::deque<float> _windowFrameMs;
 		double _windowSumMs{};
-		float _windowAvgMs{}, _windowP99Ms{};
+		float _windowAvgMs{}, _windowP99Ms{}, _windowFastestMs{}, _windowSlowestMs{};
+		// Measured by the last draw; the host sizes the window from it.
+		ui::Vec2 _overlaySize{};
+		// Whether the last frame showed A/B results, which need more width.
+		bool _comparisonShown{};
 		bool _frameGeneration{}, _postMeasured{}, _postBaseline{};
 		float _postMultiplier = Settings::kFrameGenerationMultiplier;
 		std::uint64_t _presentedFrames{}, _dispatches{};
 		double _smoothPresented{}, _smoothDispatches{};
-		std::uint64_t _vramUsed{}, _vramBudget{};
+		util::VideoMemory _videoMemory;
 		performance_overlay::ABComparison _comparison{ *this };
 		Util::GraphSampleGate _graphGate;
 		std::uint64_t _hostTick{};

@@ -2,9 +2,10 @@
 
 #include "Render/ShaderCompileGate.h"
 
-#include <DearModdingUI/API.h>
+#include <DearModdingUI/Client.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -38,16 +39,24 @@ namespace cs::host
 		engine::ShaderCompileBatch _finished;
 	};
 
-	// Live shader-compile progress window; frame thread only.
+	// Compile progress and failed shaders; frame thread only.
 	class ShaderCompileOverlay
 	{
 	public:
 		[[nodiscard]] bool Observe() noexcept;
 		void Draw() const;
-		[[nodiscard]] static DMUI_ManagedOverlayOptions ManagedOverlayOptions() noexcept;
+		[[nodiscard]] static dmui::OverlayOptions Options() noexcept;
+		// Shaders that failed and are not running.
+		[[nodiscard]] static std::size_t FailedShaders();
+
+		// Lasts until the game closes.
+		static inline bool hideFailures = false;
 
 	private:
+		void DrawProgress() const;
+
 		ShaderCompileOverlayModel _model;
 		ShaderCompilePresentation _presentation;
+		std::size_t _failed = 0;
 	};
 }

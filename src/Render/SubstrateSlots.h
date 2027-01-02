@@ -27,7 +27,7 @@ namespace cs::render
 	// Consecutive slots of one owner; exclusive runs reject unlisted names.
 	struct SlotBlock
 	{
-		static constexpr std::size_t kMaxCount = 4;
+		static constexpr std::size_t kMaxCount = 10;
 
 		SlotKind kind;
 		std::uint8_t stages;
@@ -83,6 +83,7 @@ namespace cs::render
 	inline constexpr SlotBlock kGrassCollisionFieldSlot{ SlotKind::kTexture, kSlotVertex, true, 100, { "Collision" } };
 	// Stock Effect VS binds IndexedTextureData at b11.
 	inline constexpr SlotBlock kGrassCollisionConstantsSlot{ SlotKind::kConstantBuffer, kSlotVertex, false, 11, { "GrassCollisionPerFrame" } };
+	inline constexpr SlotBlock kGrassWindSlot{ SlotKind::kConstantBuffer, kSlotVertex, true, 3, { "GrassWindParams" } };
 
 	// Pixel, host-owned.
 	// Engine owns s0-s15; ShaderInjection binds this per draw, never per frame.
@@ -94,6 +95,10 @@ namespace cs::render
 	inline constexpr SlotBlock kCloudShadowsSlot{ SlotKind::kTexture, kSlotPixel, true, 25, { "CloudShadowsTexture" } };
 	inline constexpr SlotBlock kCloudLayerCubeSlot{ SlotKind::kTexture, kSlotPixel, false, 26, { "CloudLayerTexture" } };
 	inline constexpr SlotBlock kHairTangentShiftSlot{ SlotKind::kTexture, kSlotPixel, true, 73, { "TexTangentShift" } };
+	inline constexpr SlotBlock kSkinDetailNormalSlot{ SlotKind::kTexture, kSlotPixel, true, 74, { "TexSkinDetailNormal" } };
+	inline constexpr SlotBlock kSkinDetailSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 15, { "DetailSampler" } };
+	// Rows of the actor slots in the prepass lane.
+	inline constexpr SlotBlock kSkinActorWetnessSlot{ SlotKind::kTexture, kSlotPixel, true, 75, { "ActorWetness" } };
 	inline constexpr SlotBlock kCloudOverlayConstantsSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8, { "Overlay" } };
 	// Reflections, environment, then the cube water and SSLR name themselves.
 	inline constexpr SlotBlock kDynamicCubemapsSlot{ SlotKind::kTexture, kSlotPixel, true, 30,
@@ -111,15 +116,24 @@ namespace cs::render
 	// FO4: native composite inputs hold the low slots; keep main's t26-t29.
 	inline constexpr SlotBlock kSsgiCompositionSlot{ SlotKind::kTexture, kSlotPixel, true, 26,
 		{ "OcclusionTexture", "BounceLumaTexture", "BounceChromaTexture", "NormalTexture" } };
+	// FO4: upstream's t80 is a landscape displacement layer.
+	inline constexpr SlotBlock kRaindropSlot{ SlotKind::kTexture, kSlotPixel, true, 86, { "TexRaindropNormals", "TexRainSky" } };
 	inline constexpr SlotBlock kSsgiSpecularSlot{ SlotKind::kTexture, kSlotPixel, true, 38, { "SpecularTexture" } };
 	inline constexpr SlotBlock kSssConsumerSlot{ SlotKind::kConstantBuffer, kSlotPixel, true, 9, { "Consumer" } };
 	inline constexpr SlotBlock kTerrainBlendingObjectDepthSlot{ SlotKind::kTexture, kSlotPixel, true, 55,
 		{ "TerrainBlendingMaskTexture" } };
+	inline constexpr SlotBlock kTerrainBlendingLandSlot{ SlotKind::kTexture, kSlotPixel, true, 56, { "LandVertices", "ContactSurface" } };
 	inline constexpr SlotBlock kTerrainBlendingReplaySlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TerrainBlendingDraw" } };
+	// A texture: every vertex buffer slot keeps another owner's data, never zero.
+	inline constexpr SlotBlock kTerrainBlendingReplayVertexSlot{ SlotKind::kTexture, kSlotVertex, true, 101,
+		{ "TerrainBlendingMask" } };
 	// Per landscape draw, one slot per layer.
 	inline constexpr SlotBlock kLandscapeDisplacementSlot{ SlotKind::kTexture, kSlotPixel, true, 78,
 		{ "g_tLandDisplacement[0]", "g_tLandDisplacement[1]", "g_tLandDisplacement[2]", "g_tLandDisplacement[3]" } };
+	// Per landscape draw: the blend, then color, normal, _s, RMAOS per layer.
+	inline constexpr SlotBlock kLandscapeSeamsSlot{ SlotKind::kTexture, kSlotPixel, true, 104,
+		{ "Weights", "Quad", "Extras[0]", "Extras[1]", "Extras[2]", "Extras[3]", "Extras[4]", "Extras[5]", "Extras[6]", "Extras[7]" } };
 	// Per decal group; disjoint from the prepass's b8 replay buffer.
 	inline constexpr SlotBlock kTruePBRDecalDrawSlot{ SlotKind::kConstantBuffer, kSlotPixel, false, 8,
 		{ "TruePBRDecalDraw" } };
@@ -138,8 +152,10 @@ namespace cs::render
 	inline constexpr SlotBlock kWaterCausticsSamplerSlot{ SlotKind::kSampler, kSlotPixel, false, 14, { "SampColorSampler" } };
 
 	// Pixel and compute, host-owned.
-	// Prepass aux: R parallax shadow, G human skin, B material AO.
+	// Aux: R parallax shadow, G skin or contact, B AO, A clump, lean or PBR.
 	inline constexpr SlotBlock kPrepassAuxSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 66, { "Aux" } };
+	// The record target: a PBR pixel's F0 or skin masks, and the record id.
+	inline constexpr SlotBlock kPrepassRecordSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 67, { "F0" } };
 	// MRT0, MRT1, MRT3 (gloss, class), MRT4; contiguous for one bind.
 	inline constexpr SlotBlock kGBufferViewSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 69,
 		{ "Albedo", "Normal", "Material", "Emissive" } };
@@ -162,8 +178,8 @@ namespace cs::render
 		{ "ShadowVisibilityProbeArray" } };
 	inline constexpr SlotBlock kTerrainShadowsHeightSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 60,
 		{ "ShadowHeightTexture" } };
-	inline constexpr SlotBlock kTruePBRF0Slot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 67, { "F0" } };
 	inline constexpr SlotBlock kTruePBRRecordTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 68, { "Records" } };
+	inline constexpr SlotBlock kSkinMaterialsSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 88, { "Materials" } };
 	inline constexpr SlotBlock kTruePBRGlintNoiseSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 20, { "Glint2023NoiseMap" } };
 	inline constexpr SlotBlock kVanillaPbrEnvmapTableSlot{ SlotKind::kTexture, kSlotPixel | kSlotCompute, true, 42, { "EnvmapTableTexture" } };
 
@@ -175,23 +191,36 @@ namespace cs::render
 	inline constexpr SlotBlock kCloudCaptureTargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 2, 2 };
 	// FO4: extra prepass targets follow the engine's six G-buffer targets.
 	inline constexpr SlotBlock kPrepassAuxTargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 6 };
-	inline constexpr SlotBlock kTruePBRF0TargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 7 };
+	inline constexpr SlotBlock kPrepassRecordTargetSlot{ SlotKind::kRenderTarget, kSlotPixel, 7 };
 
 	// Every named run; ValidateSubstrateSlots checks reflected names against it.
 	inline constexpr std::array kSlotTable{
 		&kSubstrateBuffers, &kCanonicalDepthSlot, &kFullscreenDebugTextureSlot, &kForwardDrawSlot,
 		&kLinearClampSamplerSlot, &kSkyDepthSlot, &kCloudShadowsSlot, &kCloudLayerCubeSlot,
-		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
+		&kCloudOverlayConstantsSlot, &kHairTangentShiftSlot, &kSkinDetailNormalSlot, &kSkinDetailSamplerSlot, &kSkinActorWetnessSlot, &kSkinMaterialsSlot,
+		&kDynamicCubemapsSlot, &kDynamicCubemapsCompositionSlot,
 		&kHeightPyramidSlot, &kLlfStrictSlot, &kLlfRasterSlot, &kLlfForwardSlot, &kLlfLocalShadowSlot,
-		&kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,
-		&kLandscapeDisplacementSlot, &kTerrainBlendingObjectDepthSlot, &kTerrainBlendingReplaySlot, &kVanillaPbrEnvmapTableSlot,
+		&kRaindropSlot, &kSsgiCompositionSlot, &kSsgiSpecularSlot, &kSssConsumerSlot, &kScreenSpaceShadowsSlot,
+		&kLandscapeDisplacementSlot, &kLandscapeSeamsSlot,
+		&kTerrainBlendingObjectDepthSlot, &kTerrainBlendingLandSlot, &kTerrainBlendingReplaySlot, &kTerrainBlendingReplayVertexSlot, &kVanillaPbrEnvmapTableSlot,
 		&kVanillaPbrAuthoredCubeSlot, &kVolumetricShadowsMapSlot, &kVolumetricShadowsLightsSlot,
-		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kTruePBRF0Slot,
+		&kWaterCausticsSlot, &kWaterCausticsSamplerSlot, &kPrepassAuxSlot, &kPrepassRecordSlot,
 		&kTruePBRRecordTableSlot, &kTruePBRGlintNoiseSlot, &kTruePBRDecalDrawSlot, &kTruePBRForwardDrawSlot,
 		&kTruePBRForwardTexturesSlot, &kGBufferViewSlot, &kGBufferEnvironmentSlot, &kIblSHSlot, &kSsgiConsumerSlot,
 		&kSkylightingProbeSlot, &kSkylightingShadowVisibilitySlot, &kSkylightingCoverageSlot, &kTerrainShadowsHeightSlot,
-		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot
+		&kLlfTiledSlot, &kGrassCollisionFieldSlot, &kGrassCollisionConstantsSlot, &kGrassWindSlot
 	};
+
+	// Shader reflection sees one shader, never two owners of one binding.
+	static_assert([] {
+		for (const auto* block : kSlotTable)
+			for (const auto* other : kSlotTable)
+				if (block != other && block->exclusive && block->kind == SlotKind::kConstantBuffer && other->kind == block->kind &&
+					(block->stages & other->stages) != 0 && block->first <= other->last() && other->first <= block->last())
+					return false;
+		return true;
+	}(),
+		"An exclusive constant buffer slot has a second owner");
 
 	// Position in kSlotTable; kSlotTable.size() for an unlisted block.
 	[[nodiscard]] constexpr std::size_t SlotTableIndex(const SlotBlock& a_block) noexcept

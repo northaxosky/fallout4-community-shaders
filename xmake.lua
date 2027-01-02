@@ -1,6 +1,8 @@
 set_xmakever("3.0.0")
 
 set_config("commonlib_xbyak", true)
+set_policy("build.ccache", true)
+set_policy("build.ccache.global_storage", true)
 
 -- CommonLibF4 owns the plugin, install, and package rules.
 includes("extern/CommonLibF4")
@@ -344,18 +346,25 @@ target("FeatureConfigTests", function()
     set_group("unit")
     add_files(
         "tests/FeatureConfigTests.cpp",
+        "tests/SkinMaterialTests.cpp",
         "tests/TruePbrTests.cpp",
         "features/LightLimitFix/src/Authoring/LightAuthoring.cpp",
+        "features/Skin/src/SkinMaterial.cpp",
         "features/TruePBR/src/Format/PbrJson.cpp",
         "features/TruePBR/src/Format/PbrValidation.cpp",
         "features/TruePBR/src/MaterialRegistry.cpp",
         "src/Settings/FeatureConfig.cpp",
+        "src/Settings/KeyedSection.cpp",
         "src/Settings/PresetFile.cpp",
+        "src/Settings/PresetPictures.cpp",
+        "src/Settings/RowFields.cpp",
         "src/Settings/SceneOverrides.cpp"
     )
     add_headerfiles(
         "src/Settings/FeatureConfig.h",
         "src/Settings/FeatureKeys.h",
+        "features/Skin/src/SkinMaterial.h",
+        "features/Skin/src/SkinSettings.h",
         "features/TruePBR/src/Format/PbrDecoded.h",
         "features/TruePBR/src/Format/PbrJson.h",
         "features/TruePBR/src/Format/PbrMaterial.h",

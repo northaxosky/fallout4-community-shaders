@@ -6,7 +6,8 @@
 #include "Render/FrameAnnotations.h"
 #include "RenderDocSettings.h"
 
-#include <array>
+#include <DearModdingUI/TextInput.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -56,7 +57,7 @@ namespace cs::features
 
 		std::string_view GetName() const override { return "RenderDoc"; }
 		std::string_view GetDisplayName() const override { return "RenderDoc"; }
-		std::string GetFeatureSummary() const override { return "In-game RenderDoc capture support; adds CPU cost while loaded."; }
+		std::string GetFeatureSummary() const override { return "Take RenderDoc captures in the game. Costs some CPU time while loaded."; }
 		bool SupportsEnableToggle() const override { return false; }
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
 
@@ -90,8 +91,6 @@ namespace cs::features
 		void AddCaptureObserver(CaptureObserver a_observer);
 		void TriggerCapture();
 		void TriggerMultiFrameCapture();
-		void ClearCaptures();
-		[[nodiscard]] const std::filesystem::path& CaptureDirectory() const noexcept { return _resolvedCaptureFolder; }
 
 		using Settings = renderdoc_settings::Settings;
 
@@ -170,8 +169,6 @@ namespace cs::features
 		std::optional<AwaitedFiles> _awaited;
 		Observers _observers;
 
-		std::array<char, 1024> _commentsBuf{};
-		int _fileSort = 2;
-		bool _fileSortDescending = true;
+		dmui::TextInputValue _comments;
 	};
 }

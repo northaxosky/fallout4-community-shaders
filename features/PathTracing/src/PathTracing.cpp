@@ -10,6 +10,7 @@
 #include "Render/Raytracing/ClientSettingsUI.h"
 #include "Render/RenderHooks.h"
 #include "Render/ScopedContextState.h"
+#include "Skin.h"
 #include "Utils/CSUtil.h"
 
 namespace cs::features
@@ -55,7 +56,7 @@ namespace cs::features
 		}
 
 		runtime.AddClient({
-			.mode = cert::Mode::kPathTracing,
+			.mode = Settings::kMode,
 			.executePass = "PathTracing::Execute",
 			.renderer = raytracing::ToCertRenderer(_settings),
 			.wantsTrace = [this] { return WantsTrace(); },
@@ -107,6 +108,7 @@ namespace cs::features
 	{
 		const auto& s = _settings;
 		auto settings = raytracing::ToCert(s);
+		settings.water.absorptionScale = s.WaterAbsorptionScale;
 		settings.advanced.diffuseBRDF = s.DiffuseBRDF;
 		settings.advanced.hairBSDF = s.HairBSDF;
 		settings.advanced.hairAzimuthalRoughness = s.HairAzimuthalRoughness;
@@ -154,6 +156,8 @@ namespace cs::features
 		// CERT: roughness = 1 - saturate(glossiness * 0.01), albedo = saturate(albedo * baseColorMult).
 		if (const auto* hair = HairSpecular::GetSingleton(); hair->IsActive() && hair->IsEnabled())
 			data.hairSpecular = std::bit_cast<cert::FeatureData::HairSpecularSettings>(hair->GetSharedSettings());
+		if (const auto* skin = Skin::GetSingleton(); skin->IsActive() && skin->IsEnabled())
+			data.skin = std::bit_cast<cert::FeatureData::SkinData>(skin->GetSharedSettings());
 		return data;
 	}
 
@@ -230,16 +234,16 @@ namespace cs::features
 		const auto field = edit.Bind(_live);
 		const raytracing::ClientSettingsUI shared{ field };
 		shared.DrawStatus();
-		if (const ui::Section section{ "path-tracing-general", "General" }; section)
+		if (const ui::Section section{ "path-tracing-general", { .title = "General" } }; section)
 			shared.DrawGeneral();
 		shared.DrawNRD();
 		shared.DrawLighting();
-		if (const ui::Section section{ "path-tracing-material", "Material" }; section) {
+		if (const ui::Section section{ "path-tracing-material", { .title = "Material" } }; section) {
 			shared.DrawMaterial();
 			field.Choice(&Settings::DiffuseBRDF);
 		}
 		const auto& draft = _live.Draft();
-		if (const ui::Section section{ "path-tracing-restir-di", "ReSTIR DI" }; section) {
+		if (const ui::Section section{ "path-tracing-restir-di", { .title = "ReSTIR DI" } }; section) {
 			field(&Settings::ReSTIRDI);
 			if (draft.ReSTIRDI) {
 				field(&Settings::ReSTIRDIMaxHistory);
@@ -251,7 +255,7 @@ namespace cs::features
 				field(&Settings::ReSTIRDIDiscardInvisible);
 			}
 		}
-		if (const ui::Section section{ "path-tracing-restir-gi", "ReSTIR GI" }; section) {
+		if (const ui::Section section{ "path-tracing-restir-gi", { .title = "ReSTIR GI" } }; section) {
 			field(&Settings::ReSTIRGI);
 			if (draft.ReSTIRGI) {
 				field.Choice(&Settings::ReSTIRGIResampling);
@@ -278,7 +282,7 @@ namespace cs::features
 			}
 		}
 		shared.DrawSHaRC();
-		if (const ui::Section section{ "path-tracing-sss", "Subsurface Scattering" }; section) {
+		if (const ui::Section section{ "path-tracing-sss", { .title = "Subsurface Scattering" } }; section) {
 			field(&Settings::SubsurfaceScattering);
 			if (draft.SubsurfaceScattering) {
 				field(&Settings::SSSSampleCount);
@@ -293,14 +297,14 @@ namespace cs::features
 				}
 			}
 		}
-		if (const ui::Section section{ "path-tracing-hair", "Hair" }; section) {
+		if (const ui::Section section{ "path-tracing-hair", { .title = "Hair" } }; section) {
 			field.Choice(&Settings::HairBSDF);
 			if (draft.HairBSDF == cert::HairBSDF::kChiangBSDF)
 				field(&Settings::HairAzimuthalRoughness, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "path-tracing-advanced", "Advanced" }; section) {
+		if (const ui::Section section{ "path-tracing-advanced", { .title = "Advanced" } }; section) {
 			field(&Settings::StablePlanes);
-			shared.DrawWater();
+			field(&Settings::WaterAbsorptionScale, { .format = "%.2f" });
 			shared.DrawBackend();
 			field.Choice(&Settings::PathTracingCull);
 			if (draft.PathTracingCull != cert::PTCullMode::kDisabled)

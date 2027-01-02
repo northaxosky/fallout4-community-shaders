@@ -55,6 +55,10 @@ namespace cs::util
 		const char* a_programType,
 		const char* a_program = "main");
 
+	// Lets shaders whose sources changed compile again after a failure.
+	void ForgetFailedShaders();
+	[[nodiscard]] std::size_t FailedShaderCount();
+
 	using ShaderDefines = std::vector<std::pair<const char*, const char*>>;
 
 	namespace detail
@@ -122,6 +126,15 @@ namespace cs::util
 	[[nodiscard]] ID3D11Device* GetD3DDevice();
 
 	[[nodiscard]] std::string AdapterDescription(ID3D11Device* a_device);
+
+	struct VideoMemory
+	{
+		std::uint64_t used{};
+		std::uint64_t budget{};
+	};
+
+	// In bytes; zero when Windows has no answer.
+	[[nodiscard]] VideoMemory QueryVideoMemory(ID3D11Device* a_device);
 
 	// Sets a_slot for this scope and restores its previous value on exit.
 	template <class T>

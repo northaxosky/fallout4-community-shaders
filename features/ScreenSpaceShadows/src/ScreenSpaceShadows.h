@@ -36,7 +36,7 @@ namespace cs::features
 		std::string_view GetName() const override { return "ScreenSpaceShadows"; }
 		std::string_view GetDisplayName() const override { return "Screen Space Shadows"; }
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
-		std::string GetFeatureSummary() const override { return "Detailed screen-space contact shadows."; }
+		std::string GetFeatureSummary() const override { return "Small, sharp shadows where things touch."; }
 
 		void Load() override;
 		void Prepass() override;

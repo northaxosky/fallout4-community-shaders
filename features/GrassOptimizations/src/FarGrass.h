@@ -62,6 +62,8 @@ namespace cs::features::grass_optimizations
 		[[nodiscard]] std::optional<ViewCell> GetViewCell() const noexcept { return _view ? std::optional{ ViewCell{ _view->x, _view->y } } : std::nullopt; }
 		// Empty while the engine's own fade is in place.
 		[[nodiscard]] std::optional<Fade> GetFade() const noexcept { return _fade; }
+		// The grass form behind an engine grass type ID, near or far.
+		[[nodiscard]] RE::TESFormID FindForm(std::uint32_t a_grassID) const noexcept;
 		[[nodiscard]] const FarStats& GetStats() const noexcept { return _stats; }
 
 	private:

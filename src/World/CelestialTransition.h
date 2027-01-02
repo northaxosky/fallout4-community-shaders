@@ -23,6 +23,9 @@ namespace cs::engine
 	// The latest completed celestial-transition generation.
 	[[nodiscard]] std::uint32_t GetCompletedCelestialTransitionGeneration();
 
+	// FO4: covers upstream's console, Papyrus and fast-travel sources.
+	bool RegisterGameHourWatch();
+
 	// Registers the event sources once; every consumer may call it.
 	void RegisterCelestialTransitionSources();
 }

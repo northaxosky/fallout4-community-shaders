@@ -12,21 +12,22 @@
 #	include "FO4/ExtendedMaterialsConsumer.hlsli"
 #endif
 #include "FO4/AmbientConsumer.hlsli"
-#include "FO4/HairSpecularConsumer.hlsli"
+#include "FO4/LitSurface.hlsli"
 #include "FO4/ShaderFixes.hlsli"
 #include "FO4/SoftSunShadow.hlsli"
 #include "FO4/SphereMapNormal.hlsli"
 #include "FO4/TruePBRConsumer.hlsli"
 #include "FO4/WetnessEffectsConsumer.hlsli"
 
+#include "FO4/GrassLightingConsumer.hlsli"
 #include "FO4/LightLimitFixRaster.hlsli"
 #include "FO4/LocalContactConsumer.hlsli"
 #if defined(VANILLA_PBR)
 #	include "FO4/VanillaPBR.hlsli"
 
-float3 VanillaPBRMetalHue(float2 uv)
+VanillaPBR::Reflection VanillaPBRReflection(float2 uv)
 {
-	return VanillaPBR::MetalHue(FO4GBufferViews::Texel(uv));
+	return VanillaPBR::LoadReflection(FO4GBufferViews::Texel(uv));
 }
 #endif
 
@@ -574,7 +575,8 @@ PS_OUTPUT main(PS_INPUT input)
 	FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample, normalView, posView);
 
 	float roughness01 = 1.0 - matSample.x;
-	FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+	FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
+	FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 	FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 	FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
 #	endif
@@ -893,9 +895,9 @@ attenuation = attenuation * shadowFactor;
 			float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 			float rot2Perp = sqrt(1.0 - rot2 * rot2);
 #			ifdef FO4_DEFERRED_SPEC_ORDER
-			float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+			float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #			else
-	float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
+	float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + sinScaleV * rot2Perp);
 #			endif
 			float pow2 =
 				exp2(log2(vis2) * HairSpecularScaleAndPower.y) *
@@ -971,7 +973,7 @@ attenuation = attenuation * shadowFactor;
 #			if defined(VANILLA_PBR)
 			[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 			brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-																		 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRMetalHue(uv));
+																		 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRReflection(uv));
 			} else {
 #			endif
 #			if !defined(FO4_DEFERRED_SPOT_SPEC_BASE) && !defined(FO4_DEFERRED_SPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF1_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_PCF1_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_RAW_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_RAW_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_BASE) && !defined(FO4_DEFERRED_PCF9_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_PCF9_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF1_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_PCF9_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_PCF9_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_OMNI_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_GOBO_BASE) && !defined(FO4_DEFERRED_POISSON_POINTSPOT_SPEC_BASE) && !defined(FO4_DEFERRED_POISSON_OMNI_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_BASE) && !defined(FO4_DEFERRED_HALFOMNI_POISSON_SPEC_GOBO_BASE)
@@ -1088,16 +1090,17 @@ diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz) * ambientTerm + diffuseAc
 #		endif
 		FO4_LOCAL_CONTACT_FACE_SCALE(diffuseAccum);
 		FO4_LOCAL_CONTACT_FACE_SCALE(brdfSpecular);
-		FO4_HAIR_LIGHT(hair, diffuseAccum, brdfSpecular, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_HAIR_SPECULAR);
+		FO4_LIT_LIGHT(lit, diffuseAccum, brdfSpecular, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
 #	else
 
+	FO4_GRASS_CLUMP_RASTER(input.position.xy, FO4_GRASS_CLUMP_CLASS(input.position.xy), lightDir);
 	float3 diffuseAccum = FO4LocalLightColor(LightColor_row0.xyz);
 	FO4_TRUE_PBR_TINT(input.position.xy, diffuseAccum);
 	float3 brdfSpecular = float3(0, 0, 0);
 #	endif
 #	ifndef ATTENUATION_ONLY
 		FO4_TRUE_PBR_PREPARE(pbr, normalView, normalize(-posView));
-		FO4_TRUE_PBR_DIRECT(pbr, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_TRUE_PBR_SPECULAR, diffuseAccum, brdfSpecular);
+		FO4_TRUE_PBR_DIRECT(pbr, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR, diffuseAccum, brdfSpecular);
 #	endif
 
 #	ifdef FO4_DEFERRED_HALFOMNI_GOBO_NATIVE_BRANCH
@@ -1303,6 +1306,7 @@ float2 goboUV = float2(omniUV.x,
 
 		FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, positionView.z, FO4_LOCAL_CONTACT_NO_CLASS);
 		FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
+		FO4_GRASS_CLUMP_RASTER(input.position.xy, FO4_GRASS_CLUMP_CLASS(input.position.xy), delta / distance);
 		output.diffuse = float4(FO4LocalLightColor(LightColor_row0.xyz), 0.0);
 		FO4_TRUE_PBR_TINT(input.position.xy, output.diffuse.xyz);
 		output.diffuse *= attenuation;
@@ -1678,13 +1682,14 @@ float2 goboUV = float2(omniUV.x,
 		float3 viewDirNeg = -posView * posViewLen;
 
 		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
-		FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+		FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
+		FO4_GI_SET_DEPTH(depth);
 		FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
 		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 		FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, posView);
-		FO4_HAIR_AMBIENT(hair, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
+		FO4_LIT_AMBIENT(lit, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
 		float3 ambientSpecular = 0.0;
 		float NdotV_view = saturate(dot(normalView, viewDirNeg));
 		float ambientFresLog = log2(1.0 - NdotV_view);
@@ -1718,6 +1723,8 @@ float2 goboUV = float2(omniUV.x,
 #	endif
 		FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 		FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
+		FO4_LIT_HAIR_SHADOW(hairShadow, shadow);
+		FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 		FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -1729,7 +1736,7 @@ float2 goboUV = float2(omniUV.x,
 		float NdotL_raw = dot(normalView, LightVector.xyz);
 		float NdotL_pos = max(NdotL_raw, 0.0);
 		float NdotL_clamped = min(NdotL_pos, 1.0);
-		float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv));
+		float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv, matSample.w));
 		float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
 		float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
 		float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
@@ -1765,7 +1772,7 @@ float2 goboUV = float2(omniUV.x,
 			sincos(HairSpecularShift.x, sinA2, cosA2);
 			float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 			float rot2Perp = sqrt(1.0 - rot2 * rot2);
-			float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+			float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 			float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
 			brdfSpecular = NdotL_clamped * (pow2 * LightColor_row0.xyz);
@@ -1813,7 +1820,7 @@ float2 goboUV = float2(omniUV.x,
 #	if defined(VANILLA_PBR)
 			[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 			brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-													 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv), matSample.w, VanillaPBRMetalHue(uv));
+													 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv, matSample.w), matSample.w, VanillaPBRReflection(uv));
 			} else {
 #	endif
 			float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -1921,7 +1928,7 @@ float2 goboUV = float2(omniUV.x,
 
 		FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 		FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), true);
-		FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+		FO4_LIT_OUTPUT(lit, output, LightColor_row0.xyz * shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), shadow, hairShadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
 		return output;
 	}
 #endif
@@ -2375,13 +2382,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		float3 viewDirNeg = -posView * posViewLen;
 
 		FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
-		FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+		FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
+		FO4_GI_SET_DEPTH(depth);
 		FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
 		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 		FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, posView);
-		FO4_HAIR_AMBIENT(hair, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
+		FO4_LIT_AMBIENT(lit, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
 		float3 ambientSpecular = 0.0;
 #	endif
 
@@ -2537,6 +2545,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 			FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 			FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
+			FO4_LIT_HAIR_SHADOW(hairShadow, shadow);
+			FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -2547,7 +2557,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float NdotL_raw = dot(normalView, LightVector.xyz);
 			float NdotL_pos = max(NdotL_raw, 0.0);
 			float NdotL_clamped = min(NdotL_pos, 1.0);
-			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv));
+			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv, matSample.w));
 			float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
 			float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
 			float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
@@ -2584,9 +2594,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 				float rot2Perp = sqrt(1.0 - rot2 * rot2);
 #	ifdef FO4_DS2_REASSOC_ORDER
-				float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+				float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #	else
-		float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
+		float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + sinScaleV * rot2Perp);
 #	endif
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
@@ -2676,7 +2686,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv), matSample.w, VanillaPBRMetalHue(uv));
+														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv, matSample.w), matSample.w, VanillaPBRReflection(uv));
 				} else {
 #	endif
 				float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -2864,7 +2874,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	endif
 			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), true);
-			FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+			FO4_LIT_OUTPUT(lit, output, LightColor_row0.xyz * shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), shadow, hairShadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
 			return output;
 		}
 
@@ -3523,13 +3533,14 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float3 viewDirNeg = -posView * posViewLen;
 
 			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
-			FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
+			FO4_GI_SET_DEPTH(depth);
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 			FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, posView);
-			FO4_HAIR_AMBIENT(hair, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
+			FO4_LIT_AMBIENT(lit, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
 			float3 ambientSpecular = 0.0;
 #	endif
 
@@ -3560,6 +3571,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	endif
 			FO4_SOFT_SHADOW_NATIVE(softShadow, FO4_TRUE_PBR_NATIVE_SHADOW(pbr, mapShadow, shadow));
 			FO4_TRUE_PBR_FOLIAGE_SHADOW(pbr, shadow, softShadow);
+			FO4_LIT_HAIR_SHADOW(hairShadow, shadow);
+			FO4_GRASS_CLUMP_SUN(shadow, softShadow, input.position.xy, matStored.w, LightVector.xyz);
 #	if defined(DIRECTIONAL) && defined(FO4_WORLD_SHADOW)
 			FO4_SHADOW_LIGHT_MUL(shadow, softShadow, WorldShadow::GetMultFromViewPosition(posView));
 #	endif
@@ -3575,7 +3588,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float NdotL_raw = dot(normalView, LightVector.xyz);
 			float NdotL_pos = max(NdotL_raw, 0.0);
 			float NdotL_clamped = min(NdotL_pos, 1.0);
-			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv));
+			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv, matSample.w));
 			float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
 			float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
 			float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
@@ -3612,9 +3625,9 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 				float rot2Perp = sqrt(1.0 - rot2 * rot2);
 #	ifdef FO4_DS3_REASSOC_ORDER
-				float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+				float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #	else
-		float vis2 = max(rot2 * skinNdotV + sinScaleV * rot2Perp, 0.0);
+		float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + sinScaleV * rot2Perp);
 #	endif
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
@@ -3710,7 +3723,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = LightColor_row0.xyz * VanillaPBR::Evaluate(normalView, viewDirNeg, LightVector.xyz,
-														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv), matSample.w, VanillaPBRMetalHue(uv));
+														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv, matSample.w), matSample.w, VanillaPBRReflection(uv));
 				} else {
 #	endif
 				float3 halfVec = LightVector.xyz - posView * posViewLen;
@@ -3891,7 +3904,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 	FO4_SOFT_SUN_LOBES(output, shadow, softShadow, LightColor_row0.xyz, ambientTerm, backfaceWrap, albedoPremult, forwardBlend, albedoSample.xyz);
 #	endif
 			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, viewDirNeg, LightVector.xyz, LightColor_row0.xyz, shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), true);
-			FO4_HAIR_OUTPUT(hair, output, shadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
+			FO4_LIT_OUTPUT(lit, output, LightColor_row0.xyz * shadow, FO4_SOFT_SHADOW_OR(softShadow, shadow), shadow, hairShadow, input.position.xy, posView, LightVector.xyz, LightColor_row0.xyz, true);
 			return output;
 		}
 #endif
@@ -4115,7 +4128,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			float2 normalEnc = g_tGbufferNormal.Sample(g_sGbufferNormal, uv).xy;
 			float3 normalView = DecodeOctahedralNormal(normalEnc);
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, matSample, normalView, posView);
-			FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
+			FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 			FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 			FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
 			FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
@@ -4174,7 +4188,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 				sincos(HairSpecularShift.x, sinA2, cosA2);
 				float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 				float rot2Perp = sqrt(1.0 - rot2 * rot2);
-				float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+				float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) *
 				             HairSpecularScaleAndPower.x;
 				brdfSpecular = (pow2 * FO4LocalLightColor(LightColor_row0.xyz)) * NdotL_clamped;
@@ -4224,7 +4238,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #		if defined(VANILLA_PBR)
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 				brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-																			 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRMetalHue(uv));
+																			 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRReflection(uv));
 				} else {
 #		endif
 				float3 halfVec = lightDir - posView * posViewLenInv;
@@ -4328,8 +4342,8 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			output.diffuse = float4(diffuseAccum, 0.0);
 			output.diffuse *= attenuation;
 			output.diffuse /= 3.0;
-			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation, FO4_PASS_FACE_SHADOW, 1.0, FO4_TRUE_PBR_SPECULAR);
-			FO4_HAIR_OUTPUT(hair, output, cookieRGB * attenuation, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_HAIR_SPECULAR);
+			FO4_TRUE_PBR_OUTPUT(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation, FO4_PASS_FACE_SHADOW, 1.0, FO4_PASS_SPECULAR);
+			FO4_LIT_OUTPUT(lit, output, FO4_LIT_FACE_SHADOWED(FO4LocalLightColor(LightColor_row0.xyz) * cookieRGB * attenuation), FO4_PASS_LOCAL_SHADOW, cookieRGB * attenuation, 1.0, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
 			return output;
 		}
 
@@ -4890,20 +4904,22 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 #	ifdef AMBIENT
 
 			float3 material = g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy).xyw;
-			FO4_HAIR_DECODE(hair, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy));
 			float2 normalEnc = FO4GBuffer::UnpackSphereMapXY(g_tGbufferNormal.Sample(g_sGbufferNormal, uv4.xy).xy);
 
 			float encSq = dot(normalEnc, normalEnc);
 			float3 normal;
 			normal.xy = normalEnc * sqrt(1.0 - encSq * 0.25);
 			normal.z = -(1.0 - encSq * 0.5);
+			FO4_LIT_DECODE(lit, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy), normal, posView);
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy), normal, posView);
 			FO4_TRUE_PBR_OVERRIDE(pbr, material.y, 0.0);
 
+			FO4_GI_SET_DEPTH(depth);
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normal);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normal), normal, posView);
+			FO4_LIT_NO_AMBIENT_SPECULAR(lit, material.y);
 			FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normal, posView);
-			FO4_HAIR_AMBIENT(hair, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
+			FO4_LIT_AMBIENT(lit, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
 
 			bool isMaterial1 = abs(material.z * 255.0 - 1.0) < 0.25;
 #	endif
@@ -5277,16 +5293,18 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 			FO4_SOFT_SHADOW_BEGIN(softShadow, posView, normalView, albedoSample, matSample);
-			FO4_HAIR_DECODE(hair, input.position.xy, matStored);
+			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
+			FO4_GRASS_CLUMP_RASTER(input.position.xy, matStored.w, lightDir);
 			FO4_LOCAL_CONTACT_DECODE(contact, LightLimitFixLight.lightFlags, input.position.xy, depth, posView.z, matStored.w);
 			FO4_LOCAL_CONTACT_SHADOW(contact, LightLimitFixLight.lightFlags, attenuation);
 			FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
 
 #	ifdef AMBIENT
+			FO4_GI_SET_DEPTH(depth);
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 			FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, posView);
-			FO4_HAIR_AMBIENT(hair, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
+			FO4_LIT_AMBIENT(lit, ambientDiffuse, input.position.xy, posView, EvaluateAmbientGradient);
 			float3 ambientSpecular = 0.0;
 #	endif
 
@@ -5322,7 +5340,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 #	ifdef FO4_UNSHADOWED_USES_GLOSS_FRESNEL
-			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv));
+			float oneMinusGloss = 1.0 - saturate(FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv, matSample.w));
 			float oneMinusGloss2 = oneMinusGloss * oneMinusGloss;
 			float oneMinusGloss4 = oneMinusGloss2 * oneMinusGloss2;
 			float schlickFres = 1.0 - oneMinusGloss * oneMinusGloss4;
@@ -5386,9 +5404,9 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				float rot2 = -skinNdotL * cosA2 - sinScaleL * sinA2;
 				float rot2Perp = sqrt(1.0 - rot2 * rot2);
 #		if defined(FO4_UNSHADOWED_AMBIENT_IGNORE_ROUGHNESS) || defined(FO4_UNSHADOWED_AMBIENT_ROUGHNESS)
-				float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+				float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #		else
-			float vis2 = max(rot2 * skinNdotV + rot2Perp * sinScaleV, 0.0);
+			float vis2 = ShaderFixes::HairLobeBase(rot2 * skinNdotV + rot2Perp * sinScaleV);
 #		endif
 				float pow2 = exp2(log2(vis2) * HairSpecularScaleAndPower.y) * HairSpecularScaleAndPower.x;
 
@@ -5525,10 +5543,10 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				[branch] if (VanillaPBR::UseGGX(input.position.xy)) {
 #			if defined(DIRECTIONAL)
 				brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv), matSample.w, VanillaPBRMetalHue(uv));
+														 matSample.x, matSample.y, true, FO4Wetness::RainTransition(WorldWetnessAndRainTransition.y, uv, matSample.w), matSample.w, VanillaPBRReflection(uv));
 #			else
 			brdfSpecular = FO4LocalLightColor(LightColor_row0.xyz) * VanillaPBR::Evaluate(normalView, viewDirNeg, lightDir,
-																		 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRMetalHue(uv));
+																		 matSample.x, matSample.y, false, 0.0, matSample.w, VanillaPBRReflection(uv));
 #			endif
 				} else {
 #		endif
@@ -5743,8 +5761,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 #	endif
 
 			FO4_SOFT_LOBES_APPLY(output, softDiffuse, softShadow);
-			FO4_TRUE_PBR_OUTPUT_UNSHADOWED(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_TRUE_PBR_SPECULAR);
-			FO4_HAIR_OUTPUT(hair, output, FO4_UNSHADOWED_SCALE, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_HAIR_SPECULAR);
+			FO4_TRUE_PBR_OUTPUT_UNSHADOWED(pbr, output, normalView, normalize(-posView), lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
+			FO4_LIT_OUTPUT(lit, output, FO4LocalLightColor(LightColor_row0.xyz) * FO4_UNSHADOWED_LIGHT * FO4_UNSHADOWED_DETAILED, FO4_UNSHADOWED_SOFT, FO4_UNSHADOWED_SCALE, FO4_UNSHADOWED_DETAILED, input.position.xy, posView, lightDir, FO4LocalLightColor(LightColor_row0.xyz), FO4_PASS_SPECULAR);
 			return output;
 		}
 
@@ -5856,15 +5874,17 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			float3 normalView = float3(
 				encodedNormal * sqrt(1.0 - encodedLengthSquared * 0.25),
 				-(1.0 - encodedLengthSquared * 0.5));
-			FO4_HAIR_DECODE(hair, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv));
 			float3 viewDirection = normalize(-positionView);
+			FO4_LIT_DECODE(lit, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv), normalView, positionView);
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv), normalView, positionView);
 			FO4_TRUE_PBR_OVERRIDE(pbr, material.y, 0.0);
 
+			FO4_GI_SET_DEPTH(depth);
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, positionView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
+			FO4_LIT_NO_AMBIENT_SPECULAR(lit, material.y);
 			FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, positionView);
-			FO4_HAIR_AMBIENT(hair, ambientDiffuse, input.position.xy, positionView, EvaluateAmbientGradient);
+			FO4_LIT_AMBIENT(lit, ambientDiffuse, input.position.xy, positionView, EvaluateAmbientGradient);
 			float ndotv = dot(normalView, viewDirection);
 			float3 reflectionDirection = 2.0 * ndotv * normalView - viewDirection;
 			float oneMinusNdotV = 1.0 - saturate(ndotv);
@@ -6005,8 +6025,9 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeB, CharacterLightParams.x,
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
+			FO4_GI_SET_DEPTH(depth);
 			float3 color = FO4_VANILLA_INDIRECT(lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear));
-			FO4_HAIR_CHARACTER_LIGHT(input.position.xy, color);
+			FO4_LIT_CHARACTER_LIGHT(input.position.xy, color);
 			FO4_TRUE_PBR_TINT(input.position.xy, color);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
 
@@ -6137,8 +6158,9 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeB, CharacterLightParams.x,
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
+			FO4_GI_SET_DEPTH(depth);
 			float3 color = FO4_VANILLA_INDIRECT(lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear));
-			FO4_HAIR_CHARACTER_LIGHT(input.position.xy, color);
+			FO4_LIT_CHARACTER_LIGHT(input.position.xy, color);
 			FO4_TRUE_PBR_TINT(input.position.xy, color);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
 

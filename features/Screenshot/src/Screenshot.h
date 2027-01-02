@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -63,14 +64,15 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kUtility; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Asynchronous PNG screenshots with HDR10 output, aspect crops and clipboard copy.";
+			return "Screenshots with HDR, cropping and copy to clipboard.";
 		}
 
 		void Load() override;
 		void DrawSettings() override;
+		std::span<const host::FeatureHotkey> GetHotkeys() override;
 
 		// Queues the engine screenshot; the completion carries the id.
-		[[nodiscard]] std::expected<RequestId, CaptureRefusal> RequestCapture(Range a_range = Range::kDisplay);
+		[[nodiscard]] std::expected<RequestId, CaptureRefusal> RequestCapture(Range a_range = Range::kDisplay, bool a_interface = true);
 		// Runs on the main thread, after Main::Swap.
 		void AddCaptureObserver(CaptureObserver a_observer);
 
@@ -100,9 +102,13 @@ namespace cs::features
 
 		settings::LiveSettingsAccess* GetLiveSettings() override { return &_live; }
 
+		// Whether the queued capture shows the HUD and menus.
+		[[nodiscard]] bool WantsInterface() const noexcept;
 		// Before the interface draws: keeps the scene when the capture excludes it.
 		void OnSceneFinal();
 		void OnFrameBoundary();
+		// Whether the queued capture is this feature's to save.
+		[[nodiscard]] bool OwnsQueued();
 		[[nodiscard]] bool Capture();
 		[[nodiscard]] ID3D11Texture2D* SelectSource(bool a_interface, Range a_range, bool& a_hdr);
 		void PollReadbacks();
@@ -116,14 +122,16 @@ namespace cs::features
 		const Settings& _settings = _live.Get();
 		// Render thread only.
 		bool _queuedThisFrame = false;
+		bool _keyPressed = false;
 		std::unique_ptr<buffer::Texture2D> _scene;
 		bool _sceneKept = false;
 		// The capture targets are screen size, so idle ones are freed.
 		static constexpr std::uint32_t kIdleFrames = 600;
 		std::optional<std::uint32_t> _captureFrame;
 		std::vector<Readback> _readbacks;
-		// The range is stored before the id that publishes it.
+		// Both are stored before the id that publishes them.
 		std::atomic<Range> _requestedRange{ Range::kDisplay };
+		std::atomic_bool _requestedInterface{ true };
 		std::atomic<RequestId> _requested{ 0 };
 		std::mutex _completionMutex;
 		std::vector<CaptureCompletion> _completions;

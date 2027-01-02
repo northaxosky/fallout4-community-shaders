@@ -1,9 +1,11 @@
 #pragma once
 
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,6 +25,8 @@ namespace cs::settings
 	using Float2 = std::array<float, 2>;
 	using Float3 = std::array<float, 3>;
 	using Color4 = std::array<float, 4>;
+	template <class T>
+	concept FloatArray = requires { std::tuple_size<T>::value; } && std::same_as<T, std::array<float, std::tuple_size<T>::value>>;
 	using StringList = std::vector<std::string>;
 	using Value = std::variant<bool, std::int64_t, std::uint64_t, float, double, std::string, Float2, Float3, Color4, StringList>;
 
@@ -45,6 +49,7 @@ namespace cs::settings
 	};
 
 	using SchemaView = std::vector<FieldView>;
+	using Values = std::map<std::string, Value, std::less<>>;
 
 	struct Section
 	{
@@ -57,6 +62,8 @@ namespace cs::settings
 		SchemaView entry;
 		// The canonical spelling of an entry's name; empty for a foreign name.
 		std::function<std::string(std::string_view)> entryName;
+		// Layers merge an entry's fields; otherwise the highest entry wins whole.
+		bool mergeRows = false;
 	};
 
 	using Registry = std::vector<Section>;

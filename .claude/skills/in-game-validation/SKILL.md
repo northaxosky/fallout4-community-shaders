@@ -15,7 +15,9 @@ pwsh scripts\deploy-dev.ps1 -Mod <MO2 mod folder> -Toml <settings.toml>
 
 - The script builds `releasedbg`, mirrors the install into the mod folder and overwrites its
   settings TOML. It then verifies the DLL and PDB hashes.
-- The script refuses to run while the game is open.
+- The script refuses to run while the game is open, except with `-ShadersOnly`. Switch
+  on `communityshaders.shadercache` `reloadOnSave` first; `-ShadersOnly` then copies only changed
+  shader files, and the game reloads them.
 - `-Preset taa-all` or `-Preset dlss-all` supplies a base TOML when `-Toml` is absent.
 - `-WhatIf` lists the steps without building or copying.
 - Remote Control and CS Editor always load. RenderDoc loads unless `-NoRenderDoc` is passed.

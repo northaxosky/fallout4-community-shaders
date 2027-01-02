@@ -192,10 +192,7 @@ namespace cs::d3d11
 				Menu::Get().ApplyDebugViewSelections();
 			});
 			InvokeOwner("Dear-Modding UI bootstrap", [&] {
-				host::HostClient::Get().OnD3D11Bootstrap(
-					*a_device,
-					*a_swapChain,
-					a_swapChainDesc->OutputWindow);
+				host::HostClient::Get().OnD3D11Bootstrap(*a_device, a_swapChainDesc->OutputWindow);
 			});
 			InvokeOwner("Shader cache startup summary", [] {
 				LogShaderCacheSummary();

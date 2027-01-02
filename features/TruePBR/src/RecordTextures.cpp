@@ -2,7 +2,9 @@
 
 #include "LoadNotices.h"
 #include "Log.h"
+#include "LogThrottle.h"
 #include "Render/Engine.h"
+#include "TextureSetHooks.h"
 
 #include "RE/B/BSShaderManager.h"
 
@@ -42,13 +44,9 @@ namespace cs::features::true_pbr
 		const auto& path = a_record.material.Texture(a_source);
 		if (path.empty())
 			return nullptr;
-		RE::NiPointer<RE::NiTexture> texture;
-		// The engine passes allowDegrade false on its loader threads.
-		RE::BSShaderManager::GetTexture(path.c_str(), true, texture, false, a_srgb, false);
-		if (!texture || engine::IsEngineDefaultTexture(texture.get())) {
+		auto texture = engine::LoadGameTexture(path, a_srgb);
+		if (!texture)
 			Warn(a_record, a_source, path);
-			return nullptr;
-		}
 		return texture;
 	}
 
@@ -61,5 +59,18 @@ namespace cs::features::true_pbr
 			textures[static_cast<std::size_t>(spec.target)] = RequestRecordTexture(a_record, spec.source, spec.srgb);
 		}
 		return textures;
+	}
+
+	const MaterialRecord* FindLandscapeRecord(const RE::BGSTextureSet& a_set, RE::NiPointer<RE::NiTexture>& a_rmaos)
+	{
+		const auto* record = FindTextureSetRecord(a_set);
+		// The landscape lane holds 15 bits; live draws keep the old id's row.
+		if (record && record->id > PrepassLandscapeLane::IdMask && !(record = Records().MoveToMain(*record))) {
+			CS_LOG_ONCE_BY_KEY_GLOBAL(L, spdlog::level::warn, 0, "Too many PBR materials: ground texture sets such as '{}' keep the game's shading.", a_set.materialData.materialPath.c_str());
+			return nullptr;
+		}
+		if (record)
+			a_rmaos = RequestRecordTexture(*record, PbrTexture::kRmaos, false);
+		return a_rmaos ? record : nullptr;
 	}
 }

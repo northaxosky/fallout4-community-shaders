@@ -123,10 +123,6 @@ VS_OUTPUT main(VS_INPUT input)
 	output.Position.y = dot(WorldToClip[1], worldPosition);
 	output.Position.z = dot(WorldToClip[2], worldPosition);
 	output.Position.w = dot(WorldToClip[3], worldPosition);
-// FO4: terrain blending biases terrain depth; mirrors upstream Utility.hlsl.
-#	ifdef OFFSET_DEPTH
-	output.Position.z += 10.0;
-#	endif
 #	ifdef ALPHA_TEST
 #		ifdef MERGE_INSTANCE
 	uint packedTexCoord = Vertices.Load(vertex + AttributeOffsets.z);

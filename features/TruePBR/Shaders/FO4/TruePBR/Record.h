@@ -5,6 +5,9 @@
 #	include <array>
 #	include <cstddef>
 #	include <cstdint>
+#else
+#	include "FO4/FO4SharedData.hlsli"
+#	include "FO4/PrepassRecordId.h"
 #endif
 
 // One row per 1-based record id; row 0 is never valid.
@@ -48,13 +51,15 @@ namespace TruePBRRecord
 	static const uint GrassClassTag = 130;
 	// A blended draw won the pixel; its roughness and F0 hold its water film.
 	static const uint BlendedClassTag = 131;
-	// F0 target alpha of an opaque pixel: the record id, 0 for none.
+	// F0 target alpha of an opaque pixel: the lobes' record id, 0 for none.
 	static const uint IdMask = 0x7FFF;
 	static const uint BackFaceBit = 0x8000;
 	// The last id: a landscape pixel whose glint layers were blended.
 	static const uint LandscapeGlintId = IdMask;
 	// A pixel without lobes, whose feature bytes hold its water film.
 	static const uint FilmId = IdMask - 1;
+	// The same for Marschner hair, which reads nothing else from its record.
+	static const uint HairFilmId = IdMask - 2;
 
 	struct Row
 	{
@@ -85,25 +90,31 @@ namespace TruePBRRecord
 #else
 	StructuredBuffer<Row> Records : register(t68);
 
+	// Stock hair blends can leave any of these values while TruePBR is off.
 	bool IsClassTag(float a_unorm)
 	{
 		const float tag = a_unorm * 255.0;
-		return tag > ClassTag - 0.25 && tag < BlendedClassTag + 0.25;
+		return FO4SharedData::EnabledTruePBR != 0 && tag > ClassTag - 0.25 && tag < BlendedClassTag + 0.25;
+	}
+
+	bool HoldsTag(float a_unorm, uint a_tag)
+	{
+		return FO4SharedData::EnabledTruePBR != 0 && abs(a_unorm * 255.0 - a_tag) < 0.25;
 	}
 
 	bool IsBlendedClassTag(float a_unorm)
 	{
-		return abs(a_unorm * 255.0 - BlendedClassTag) < 0.25;
+		return HoldsTag(a_unorm, BlendedClassTag);
 	}
 
 	bool IsGrassClassTag(float a_unorm)
 	{
-		return abs(a_unorm * 255.0 - GrassClassTag) < 0.25;
+		return HoldsTag(a_unorm, GrassClassTag);
 	}
 
 	bool IsThinClassTag(float a_unorm)
 	{
-		return abs(a_unorm * 255.0 - ThinClassTag) < 0.25 || IsGrassClassTag(a_unorm);
+		return HoldsTag(a_unorm, ThinClassTag) || IsGrassClassTag(a_unorm);
 	}
 
 	// TruePBR.cpp:1747-1774: grass is thin and takes subsurface and fuzz only.
@@ -124,9 +135,26 @@ namespace TruePBRRecord
 		return (a_id | (a_frontFace ? 0 : BackFaceBit)) / 65535.0;
 	}
 
+	// Of the past ids only grass has lobes; it takes the glint row's back weight.
+	float PackLobes(uint a_id, bool a_frontFace)
+	{
+		return a_id > IdMask ? PackId(LandscapeGlintId, false) : PackId(a_id, a_frontFace);
+	}
+
 	uint UnpackId(float a_unorm)
 	{
-		return uint(round(a_unorm * 65535.0)) & IdMask;
+		uint id = PrepassRecordId::Unpack(a_unorm);
+#	ifdef CS_SKIN
+		// A decal over skin keeps the record of the skin.
+		id = PrepassRecordId::IsSkin(id) ? 0 : id;
+#	endif
+		return id;
+	}
+
+	// Films leave the aux ground mark alone; lobes do not.
+	bool HoldsLobes(uint a_id)
+	{
+		return a_id != 0 && a_id != FilmId && a_id != HairFilmId && !PrepassRecordId::IsSkin(a_id);
 	}
 
 	bool UnpackBackFace(float a_unorm)

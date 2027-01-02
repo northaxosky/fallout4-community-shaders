@@ -1,14 +1,12 @@
 #include "LODBlending.h"
 #include "Render/SharedDataLayout.h"
 
-#include <DearModdingUI/Client.h>
-
 #include <string>
 #include <type_traits>
 #include <utility>
 
-#include "Menu/Section.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/ObjectLOD.h"
 #include "Render/PrepassLane.h"
@@ -73,15 +71,15 @@ namespace cs::features
 	{
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
-		if (const ui::Section section{ "lod-brightness", "Brightness" }; section) {
+		if (const ui::Section section{ "lod-brightness", { .title = "Brightness" } }; section) {
 			field(&Settings::LODTerrainBrightness, { .format = "%.2f" });
 			field(&Settings::LODObjectBrightness, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "lod-gamma", "Gamma" }; section) {
+		if (const ui::Section section{ "lod-gamma", { .title = "Gamma" } }; section) {
 			field(&Settings::LODTerrainGamma, { .format = "%.2f" });
 			field(&Settings::LODObjectGamma, { .format = "%.2f" });
 		}
-		if (const ui::Section section{ "lod-terrain", "Terrain" }; section)
+		if (const ui::Section section{ "lod-terrain", { .title = "Terrain" } }; section)
 			field(&Settings::DisableTerrainVertexColors);
 	}
 

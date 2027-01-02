@@ -1,16 +1,23 @@
 #include "World/Sky.h"
 
 #include "Render/Engine.h"
+#include "Render/FrameDispatcher.h"
+#include "Render/FrameState.h"
 
 #include <algorithm>
 #include <cmath>
 
 #include "RE/B/BSGeometry.h"
+#include "RE/B/BSLight.h"
+#include "RE/B/BSShaderManager.h"
 #include "RE/B/BSSkyShaderProperty.h"
+#include "RE/D/DrawWorld.h"
 #include "RE/I/ImageSpaceManager.h"
+#include "RE/M/Main.h"
 #include "RE/N/NiAVObject.h"
 #include "RE/N/NiLight.h"
 #include "RE/N/NiNode.h"
+#include "RE/S/ShadowSceneNode.h"
 #include "RE/S/Sky.h"
 #include "RE/S/Sun.h"
 #include "RE/T/TES.h"
@@ -19,25 +26,53 @@
 
 namespace cs::engine
 {
+	namespace
+	{
+		// Cast because NiDirectionalLight is incomplete here.
+		[[nodiscard]] const RE::NiLight* GetWeatherSun() noexcept
+		{
+			const auto* sky = RE::Sky::GetSingleton();
+			return sky && sky->sun ? reinterpret_cast<const RE::NiLight*>(sky->sun->light.get()) : nullptr;
+		}
+
+		// DeferredLightsImpl's own test for its clipped local pass.
+		[[nodiscard]] const RE::NiLight* GetRoomSun() noexcept
+		{
+			const auto* state = RE::BSShaderManager::State::GetSingleton();
+			const auto* scene = GetWorldShadowSceneNode();
+			if (!state || !state->GetClipVolumeGeometry() || !scene || !scene->localSunLight || HasSunShadows())
+				return nullptr;
+			return scene->localSunLight->GetSourceLight();
+		}
+
+		[[nodiscard]] const RE::NiLight* GetSceneSun() noexcept
+		{
+			const auto* room = GetRoomSun();
+			return room ? room : GetWeatherSun();
+		}
+
+		bool TryGetDirectionWS(const RE::NiLight* a_light, float& outX, float& outY, float& outZ) noexcept
+		{
+			if (!a_light)
+				return false;
+			// World rotation row zero is the light's propagation direction.
+			const auto& row = a_light->world.rotate.entry[0];
+			const float invLen = 1.0f / std::max(std::sqrt(row.x * row.x + row.y * row.y + row.z * row.z), 1e-6f);
+			outX = row.x * invLen;
+			outY = row.y * invLen;
+			outZ = row.z * invLen;
+			return true;
+		}
+	}
+
 	bool TryGetSunDirectionWS(float& outX, float& outY, float& outZ) noexcept
 	{
-		auto* sky = RE::Sky::GetSingleton();
-		if (!sky || !sky->sun || !sky->sun->light)
-			return false;
+		return TryGetDirectionWS(GetWeatherSun(), outX, outY, outZ);
+	}
 
-		// Cast through NiAVObject because NiDirectionalLight is incomplete.
-		auto* lightObj = reinterpret_cast<RE::NiAVObject*>(sky->sun->light.get());
-		auto& rot = lightObj->world.rotate;
-
-		// World rotation row zero is the light's propagation direction.
-		float x = rot.entry[0].x;
-		float y = rot.entry[0].y;
-		float z = rot.entry[0].z;
-		const float invLen = 1.0f / std::max(std::sqrt(x * x + y * y + z * z), 1e-6f);
-		outX = x * invLen;
-		outY = y * invLen;
-		outZ = z * invLen;
-		return true;
+	bool TryGetSceneSunDirectionWS(float& outX, float& outY, float& outZ) noexcept
+	{
+		return TryGetDirectionWS(GetSceneSun(), outX, outY, outZ);
 	}
 
 	RE::BSSkyShaderProperty* GetSkyShaderProperty(RE::BSGeometry* a_geometry)
@@ -68,12 +103,6 @@ namespace cs::engine
 
 	namespace
 	{
-		[[nodiscard]] const RE::NiLight* GetSunLight() noexcept
-		{
-			const auto* sky = RE::Sky::GetSingleton();
-			return sky && sky->sun ? reinterpret_cast<const RE::NiLight*>(sky->sun->light.get()) : nullptr;
-		}
-
 		[[nodiscard]] bool TryGetLinearSunColor(const RE::NiLight& a_light, const RE::NiColor& a_diffuse, float a_scale, DirectX::XMFLOAT3& a_color) noexcept
 		{
 			const float scale = a_light.dimmer * a_scale;
@@ -94,14 +123,40 @@ namespace cs::engine
 
 	bool TryGetSunLightColor(const RE::NiColor& a_diffuse, DirectX::XMFLOAT3& a_color) noexcept
 	{
-		const auto* light = GetSunLight();
+		const auto* light = GetWeatherSun();
 		return light && TryGetLinearSunColor(*light, a_diffuse, GetSunlightScale(), a_color);
 	}
 
-	bool TryGetSunLightColor(DirectX::XMFLOAT3& a_color) noexcept
+	bool TryGetSceneSunLightColor(DirectX::XMFLOAT3& a_color) noexcept
 	{
-		const auto* light = GetSunLight();
+		const auto* light = GetSceneSun();
 		return light && TryGetLinearSunColor(*light, light->diff, GetSunlightScale(), a_color);
+	}
+
+	bool TryGetSceneAmbientRows(DirectX::XMFLOAT4 (&a_rows)[3]) noexcept
+	{
+		const auto* state = RE::BSShaderManager::State::GetSingleton();
+		if (!state)
+			return false;
+		const auto& transform = GetRoomSun() ? state->GetLocalDirectionalAmbientTransform() : state->GetDirectionalAmbientTransform();
+		// BSDFLightShader::SetupGeometry: (N, 1) * [scale * rotate; translate, 1].
+		const auto& rotate = transform.rotate.entry;
+		const float scale = transform.scale;
+		const float translate[3]{ transform.translate.x, transform.translate.y, transform.translate.z };
+		const auto column = [&](const RE::NiPoint4& a_row, std::size_t a_channel) {
+			return (a_channel == 0 ? a_row.x : a_channel == 1 ? a_row.y :
+																a_row.z) *
+			       scale;
+		};
+		for (std::size_t channel = 0; channel < 3; ++channel) {
+			a_rows[channel] = {
+				column(rotate[0], channel),
+				column(rotate[1], channel),
+				column(rotate[2], channel),
+				translate[channel]
+			};
+		}
+		return std::isfinite(scale);
 	}
 
 	SunGlare GetSunGlare() noexcept
@@ -109,7 +164,7 @@ namespace cs::engine
 		// BSDFCompositeShader::SetupGeometry: sun color without the HDR scale.
 		SunGlare glare{};
 		const auto* sky = RE::Sky::GetSingleton();
-		const auto* light = GetSunLight();
+		const auto* light = GetWeatherSun();
 		if (!light || !IsFullSky() || !TryGetLinearSunColor(*light, light->diff, 1.0f, glare.color))
 			return {};
 		// Sun::Update stores the same fade in the disc property's blend alpha.
@@ -117,7 +172,32 @@ namespace cs::engine
 		if (!property)
 			return {};
 		glare.intensity = property->kBlendColor.a;
+		if (float x, y, z; TryGetSunDirectionWS(x, y, z))
+			glare.direction = { -x, -y, -z };
 		return glare;
+	}
+
+	void RefreshFrozenSky(bool a_parts)
+	{
+		render::PostToFrame([a_parts] {
+			const auto* main = RE::Main::GetSingleton();
+			auto* sky = RE::Sky::GetSingleton();
+			// Main::OnIdle_UpdateSky returns on this test, then runs these steps.
+			const bool skipped = main && ((main->inMenuMode && !main->inDialog) || main->freezeTime);
+			if (!sky || render::GetFrameState().mainOrLoading)
+				return;
+			if (a_parts)
+				sky->flags.set(RE::Sky::Flags::kWeatherForced);
+			if (!skipped)
+				return;
+			sky->Update(0.0f);
+			if (!RE::NVGodrays::IsEnabled())
+				return;
+			RE::NVGodrays::MediumSettings medium{};
+			RE::NVGodrays::PostprocessSettings postprocess{};
+			sky->GetGodraysSettings(&medium, &postprocess);
+			RE::DrawWorld::SetGodraySettings(&medium, &postprocess);
+		});
 	}
 
 	bool IsSkyHidden() noexcept

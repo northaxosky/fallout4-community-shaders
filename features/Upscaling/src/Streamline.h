@@ -31,6 +31,8 @@ namespace cs::features
 	{
 	public:
 		static constexpr const wchar_t* PluginDir = L"Data\\Shaders\\Upscaling\\Streamline";
+		// The SDK rejects larger outputs without reporting this limit.
+		static constexpr std::uint32_t kMaxDLSSOutputExtent = 8192;
 
 		Streamline() = default;
 
@@ -253,6 +255,8 @@ namespace cs::features
 		sl::Result ApplyLatencyOptions() noexcept;
 		bool SetLatencyConstraint(bool& a_flag, bool a_value) noexcept;
 		void PollReflexState() noexcept;
+		[[nodiscard]] render::temporal::LatencyUnavailableReason LatencyUnavailable() const noexcept;
+		sl::Result _reflexSupport = sl::Result::eErrorNotInitialized;
 		bool _dlssGFeatureRequested = false;
 		mutable std::mutex _latencyMutex;
 		render::temporal::LatencyOptions _latencyRequested;
@@ -276,6 +280,7 @@ namespace cs::features
 			_dlssGAvailability{
 				render::temporal::CapabilityAvailability::kUnknown
 			};
+		std::atomic<sl::Result> _dlssGSupport{ sl::Result::eErrorNotInitialized };
 		std::atomic_bool _dlssGConfigurationKnown{ false };
 		std::atomic_bool _dlssGConfigurationQueryFailed{ false };
 		std::atomic_uint32_t _dlssGMaxGeneratedFrames{ 0 };

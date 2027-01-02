@@ -4,7 +4,6 @@
 #include <utility>
 
 #include "Render/Annotation.h"
-#include "Render/CanonicalDepth.h"
 #include "Render/Engine.h"
 #include "Render/FeatureShaderBindings.h"
 #include "Render/Raytracing/ClientSettingsUI.h"
@@ -34,8 +33,7 @@ namespace cs::features
 			kSkyHemisphere
 		};
 
-		// Between the world camera capture (-200) and the shared data refresh (Early), which publishes
-		// whether this frame's ambient is replaced.
+		// Publish the trace result between camera capture and the b7 refresh.
 		constexpr auto kTracePriority = static_cast<engine::HookPriority>(-150);
 	}
 
@@ -66,7 +64,7 @@ namespace cs::features
 		const bool hooked =
 			// The G-buffer is complete, decals included, and the lights have not run.
 			engine::RegisterPostDeferredPrePass(*this, [this] { OnPostDeferredPrePass(); }, kTracePriority) &&
-			// FO4: before water, whose refraction then carries the indirect light of what is under it.
+			// FO4: water refracts the already lit scene.
 			engine::RegisterPostForwardSky(*this, [this] { OnPostForwardSky(); }, engine::HookPriority::InnermostPost);
 		if (!hooked) {
 			FailLoad("Global Illumination needs the deferred prepass and forward sky render hooks.");
@@ -74,7 +72,7 @@ namespace cs::features
 		}
 
 		runtime.AddClient({
-			.mode = cert::Mode::kGlobalIllumination,
+			.mode = Settings::kMode,
 			.executePass = "GlobalIllumination::Execute",
 			.renderer = raytracing::ToCertRenderer(_settings),
 			.wantsTrace = [this] { return WantsTrace(); },
@@ -102,7 +100,7 @@ namespace cs::features
 		const auto& s = _settings;
 		auto settings = raytracing::ToCert(s);
 		settings.raytracing.resolutionScale = s.ResolutionScale;
-		// FO4: composited before water, so the traced surface is the one below it.
+		// FO4: trace the opaque surface below the water.
 		settings.raytracing.waterIndirectLighting = false;
 		settings.advanced.hairBSDF = cert::HairBSDF::kNone;
 		// The raster scene supplies the G-buffer and the direct light.
@@ -128,10 +126,13 @@ namespace cs::features
 	void GlobalIllumination::OnPostDeferredPrePass()
 	{
 		_tracedFrame.reset();
+		_sceneDepth = nullptr;
 		auto& runtime = raytracing::Runtime::Get();
 		if (!runtime.IsServing(cert::Mode::kGlobalIllumination) || !WantsTrace())
 			return;
-		if (runtime.Trace())
+		// FO4: canonical depth loses the first-person partition.
+		_sceneDepth.copy_from(engine::GetSceneDepthSRV());
+		if (_sceneDepth && runtime.Trace())
 			_tracedFrame = engine::GetFrameCount();
 	}
 
@@ -146,7 +147,8 @@ namespace cs::features
 		if (beforeComposite)
 			UpdateDebugTexture(context);
 		_composite.UpdateConstants(context);
-		_composite.Run(context, _compositeCS.get(), runtime.Main(), render::GetCanonicalSceneDepthSRV());
+		_composite.Run(context, _compositeCS.get(), runtime.Main(), _sceneDepth.get());
+		_sceneDepth = nullptr;
 		if (!beforeComposite)
 			UpdateDebugTexture(context);
 	}
@@ -227,23 +229,21 @@ namespace cs::features
 		const raytracing::ClientSettingsUI shared{ field };
 		shared.DrawStatus();
 		if (raytracing::Runtime::Get().IsServing(cert::Mode::kPathTracing))
-			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusWarning), "%s", "Path Tracing is currently active and takes precedence over Global Illumination.");
+			ui::Text("Path Tracing is active and takes precedence over Global Illumination.", { .tone = ui::Tone::kWarning, .wrap = true });
 
-		const auto& draft = _live.Draft();
-		if (const ui::Section section{ "global-illumination-general", "General" }; section) {
+		if (const ui::Section section{ "global-illumination-general", { .title = "General" } }; section) {
 			shared.DrawGeneral();
-			if (draft.Denoiser == cert::Denoiser::kNRDReblur || draft.Denoiser == cert::Denoiser::kNRDRelax)
+			const auto denoiser = shared.DraftDenoiser();
+			if (denoiser == cert::Denoiser::kNRDReblur || denoiser == cert::Denoiser::kNRDRelax)
 				field(&Settings::ResolutionScale, { .format = "%.2f" });
 		}
 		shared.DrawNRD();
 		shared.DrawLighting();
-		if (const ui::Section section{ "global-illumination-material", "Material" }; section)
+		if (const ui::Section section{ "global-illumination-material", { .title = "Material" } }; section)
 			shared.DrawMaterial();
 		shared.DrawSHaRC();
-		if (const ui::Section section{ "global-illumination-advanced", "Advanced" }; section) {
-			shared.DrawWater();
+		if (const ui::Section section{ "global-illumination-advanced", { .title = "Advanced" } }; section)
 			shared.DrawBackend();
-		}
 	}
 
 	void GlobalIllumination::DrawDebug()

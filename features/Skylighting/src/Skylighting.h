@@ -40,7 +40,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Simulates realistic ambient lighting by calculating sky occlusion and directional lighting, providing more accurate and natural illumination in outdoor environments.";
+			return "Darkens places the sky can't reach, such as under roofs and trees.";
 		}
 
 		void Load() override;
@@ -57,6 +57,8 @@ namespace cs::features
 		void DrawSettings() override;
 		bool HasDebugUI() const override { return true; }
 		void DrawDebug() override;
+		// Render thread. b6 ZenithValid tells when it holds a capture.
+		[[nodiscard]] ID3D11ShaderResourceView* GetZenithDepthSRV() const noexcept { return _zenithMap.Target().depthSRV; }
 
 		bool ProducesTelemetry() const override { return true; }
 		void CollectTelemetry(cs::telemetry::Sink& a_sink) const override;

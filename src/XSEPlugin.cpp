@@ -1,9 +1,12 @@
 #include "BuildIdentity.h"
+#include "CSEditorSettings.h"
 #include "Compat/Compat.h"
 #include "Feature.h"
 #include "Host/HostClient.h"
+#include "Integrity.h"
 #include "Log.h"
 #include "Menu/Menu.h"
+#include "Menu/SettingWidgets.h"
 #include "Render/CameraCutWatch.h"
 #include "Render/ForwardDraw.h"
 #include "Render/FrameAnnotations.h"
@@ -17,8 +20,9 @@
 #include "Render/TemporalPipeline.h"
 #include "Settings/FeatureConfig.h"
 #include "Settings/PresetManager.h"
-#include "Settings/SettingsRegistry.h"
 #include "Telemetry/Telemetry.h"
+#include "World/CelestialTransition.h"
+#include "World/Forms/FormEdits.h"
 #include "World/SceneResolver.h"
 
 namespace
@@ -64,6 +68,17 @@ static void OnMessage(F4SE::MessagingInterface::Message* a_msg)
 		cs::FeatureManager::Get().OnDataLoadedAll();
 		cs::render::frame_annotations::OnDataLoaded();
 		cs::render::TemporalPipeline::Get().OnDataLoaded();
+		cs::forms::FormEdits::Get().OnDataLoaded();
+		break;
+	case F4SE::MessagingInterface::kNewGame:
+		cs::FeatureManager::Get().GameResetAll();
+		cs::forms::FormEdits::Get().Reapply();
+		break;
+	case F4SE::MessagingInterface::kPreLoadGame:
+		cs::FeatureManager::Get().GameResetAll();
+		[[fallthrough]];
+	case F4SE::MessagingInterface::kPreSaveGame:
+		cs::FeatureManager::Get().OnBeforeSaveOrLoadAll();
 		break;
 	default:
 		break;
@@ -78,14 +93,10 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	F4SE::Init(a_f4se, initInfo);
 
 	cs::log::AttachToDefaultLogger();
-	auto registry = cs::settings::BuildCoreRegistry();
-	for (auto* feature : cs::FeatureManager::Get().GetRegisteredFeatures()) {
-		const auto* live = feature->GetLiveSettings();
-		cs::settings::AddFeatureSections(
-			registry, feature->GetConfigKey(), feature->GetSettingsSchema(), feature->DefaultLoaded(),
-			live ? live->SceneSchema() : cs::settings::SchemaView{},
-			feature->SupportsEnableToggle() ? std::optional{ feature->DefaultEnabled() } : std::nullopt);
-	}
+	cs::forms::FormEdits::Get().Bind();
+	auto registry = cs::FeatureManager::Get().BuildRegistry();
+	registry.push_back(cs::ui::ColorPaletteSection());
+	registry.push_back(cs::features::cs_editor::PageSection());
 	const auto config = cs::feature_config::Initialize(std::move(registry));
 	if (!config.error.empty())
 		L->error("Settings initialization: {}", config.error);
@@ -98,6 +109,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 		REX::FModule::IsRuntimeNG() ? cs::engine::GameRuntime::kNG :
 									  cs::engine::GameRuntime::kAE);
 	cs::compat::Detect();
+	cs::integrity::Start();
 
 	L->info("FO4CommunityShaders v{}.{}.{} loaded (build {}, commit {})",
 		Plugin::VERSION[0], Plugin::VERSION[1], Plugin::VERSION[2],
@@ -115,6 +127,8 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::engine::InstallFrameBuffer();
 	if (!cs::render::RegisterCameraCutWatch())
 		L->error("Camera cut watch registration failed");
+	if (!cs::engine::RegisterGameHourWatch())
+		L->error("Game hour watch registration failed");
 	cs::telemetry::Install();
 	if (!cs::render::profiling::InstallDeferredCompositePass())
 		L->error("DeferredComposite profiler pass registration failed");
@@ -122,6 +136,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadInterface* a_f
 	cs::render::frame_annotations::Install();
 	// Registration closes once the boundary installs.
 	cs::scene::InstallResolver();
+	cs::forms::FormEdits::Get().Install();
 	cs::render::RegisterPostSwap(&cs::engine::StopShaderCompileOnQuit);
 	cs::render::InstallFrameBoundary();
 	if (!cs::render::InstallSwapChainHook()) {

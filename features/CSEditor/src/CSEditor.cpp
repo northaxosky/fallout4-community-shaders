@@ -1,19 +1,23 @@
 #include "CSEditor.h"
 
-#include "Menu/Section.h"
+#include "Host/HostClient.h"
 #include "Menu/SettingsEdit.h"
+#include "Render/FrameBoundary.h"
+#include "Render/FrameState.h"
 #include "Render/HookRegistry.h"
 #include "WeatherTransition.h"
 #include "World/EditorIDs.h"
 #include "World/GameTime.h"
 #include "World/SceneResolver.h"
-#include "World/Weather.h"
+#include "World/Sky.h"
 #include "World/WeatherControl.h"
 
 #include "RE/S/Sky.h"
 
-#include <DearModdingUI/UI.h>
-#include <DearModdingUI/UI/Colors.h>
+#include <algorithm>
+#include <array>
+#include <utility>
+#include <vector>
 
 namespace cs::features
 {
@@ -30,6 +34,16 @@ namespace cs::features
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
+
+		// Null, with the reason drawn, unless the weather panels can read it.
+		RE::Sky* DrawFullSky()
+		{
+			auto* sky = RE::Sky::GetSingleton();
+			if (engine::IsFullSky())
+				return sky;
+			ui::Text(sky ? "Sky not in full mode" : "Sky not available", { .tone = ui::Tone::kError });
+			return nullptr;
+		}
 	}
 
 	CSEditor* CSEditor::GetSingleton()
@@ -50,9 +64,16 @@ namespace cs::features
 		// Editor IDs are recorded as forms load, so the cache must precede game data.
 		engine::InstallEditorIDCache();
 		engine::InstallWeatherLockHooks();
+		// The page draws inside Main::Swap, on the same thread.
+		render::RegisterPostSwap(*this, [this] {
+			_edits.SaveUndrawn();
+			_timePause.Update(_overrides.TakePeriodEdited());
+		});
 		static bool updateInstalled = false;
 		if (!engine::EnsureDetourInstalled<Sky_UpdateWeather>(updateInstalled, RE::ID::Sky::UpdateWeather, "Sky::UpdateWeather"))
 			FailLoad("CS Editor weather transition hook failed to install.");
+		if (!_window.Install())
+			FailLoad("CS Editor window failed to register its frame callback.");
 	}
 
 	void CSEditor::OnDataLoaded()
@@ -65,40 +86,117 @@ namespace cs::features
 		engine::MaintainWeatherLock();
 	}
 
+	std::string CSEditor::Page::Key() const
+	{
+		return feature ? feature->GetConfigKey() : records ? "Records" :
+		                                                     "";
+	}
+
+	CSEditor::Page CSEditor::PickPage()
+	{
+		using Option = ui::Option<Page>;
+		std::vector<Option> options{ { {}, "Weather and Scenes" }, { { .records = true }, "Records" } };
+		for (auto* feature : FeatureManager::Get().GetAll()) {
+			if (const auto title = feature->GetEditorTitle(); !title.empty())
+				options.push_back({ { feature }, std::string(title) });
+		}
+		if (!std::exchange(_pageRestored, true)) {
+			const auto saved = feature_config::GetRoot().at_path("menu.cs_editor.page").value_or(std::string{});
+			if (const auto option = std::ranges::find(options, saved, [](const Option& a_option) { return a_option.value.Key(); }); option != options.end())
+				_page = option->value;
+		}
+		if (!std::ranges::contains(options, _page, &Option::value))
+			_page = {};
+		if (ui::PickChoice<Page>({ "cs-editor-page", { .label = "Editor" } }, _page, options))
+			ui::EditSession::Report(feature_config::UpdateOwnedSettings(cs_editor::kPagePath, settings::SerializeFull(cs_editor::kPageSchema, { _page.Key() })));
+		return _page;
+	}
+
+	void CSEditor::DrawTimeAndWeather()
+	{
+		if (render::GetFrameState().mainOrLoading)
+			return;
+		const ui::Section section{ "cs-editor-now", { .title = "Time and Weather" } };
+		if (!section)
+			return;
+		_weather.DrawGameTime();
+		if (engine::IsFullSky())
+			_weather.DrawWeather(*RE::Sky::GetSingleton());
+	}
+
 	void CSEditor::DrawSettings()
 	{
-		const auto showError = [](const char* a_message) {
-			dmui::ui::TextColored(dmui::ui::GetThemeColor(&DMUI_ThemeColors::statusError), "%s", a_message);
-		};
+		_window.DrawButtons();
+		// FO4: another thread presents loading screens; edits need the main one.
+		const bool editable = !render::IsAnyMenuOpen({ render::TrackedMenu::kLoading });
+		const auto page = PickPage();
+		DrawTimeAndWeather();
+		if (page.feature || page.records) {
+			if (editable && page.feature)
+				host::HostClient::Get().DrawFeatureEditor(*page.feature, _window.GetWorldView(), _edits);
+			else if (editable)
+				_records.Draw(_edits);
+			return;
+		}
 
-		if (const ui::Section section{ "cs-editor-time", "Time" }; section)
-			_weather.DrawTimeControls();
+		if (const ui::Section section{ "cs-editor-time", { .title = "Time" } }; section) {
+			_weather.DrawTimeSpeed();
+			_weather.DrawDevelopmentConditions();
+		}
 
-		if (const ui::Section section{ "cs-editor-transitions", "Transitions" }; section) {
-			settings::SettingsEdit edit{ *this };
-			const auto field = edit.Bind(_live);
-			field(&cs_editor::Settings::weatherTransitionScale, { .format = "%.2fx", .flags = dmui::ui::SliderFlags::kLogarithmic });
+		settings::SettingsEdit edit{ *this };
+		const auto field = edit.Bind(_live);
+		if (const ui::Section section{ "cs-editor-transitions", { .title = "Transitions" } }; section) {
+			field(&cs_editor::Settings::weatherTransitionScale, { .format = "%.2fx", .logarithmic = true });
 			field(&cs_editor::Settings::periodTransitionHours, { .format = "%.2f h" });
 			field(&cs_editor::Settings::locationTransitionSeconds, { .format = "%.1f s" });
 			field(&cs_editor::Settings::transitionEase, { .format = "%.2f" });
 		}
 
-		auto* sky = RE::Sky::GetSingleton();
-		if (!sky || sky->mode.get() != RE::Sky::Mode::kFull) {
-			showError(sky ? "Sky not in full mode" : "Sky not available");
-			_overrides.Draw(nullptr);
-			return;
+		if (const ui::Section section{ "cs-editor-window", { .title = "Windows" } }; section) {
+			field(&cs_editor::Settings::showWeatherWindow, { .label = "Show Weather Window" });
+			field(&cs_editor::Settings::editorSize, { .format = "%.2fx" });
 		}
-		if (engine::GetAllWeathers().empty())
-			engine::LoadWeatherList();
 
-		if (const ui::Section section{ "cs-editor-status", "Weather Status" }; section)
+		auto* sky = DrawFullSky();
+		if (sky) {
+			if (const ui::Section section{ "cs-editor-status", { .title = "Weather Status" } }; section)
+				_weather.DrawStatus(*sky);
+			if (const ui::Section section{ "cs-editor-controls", { .title = "Weather Controls" } }; section)
+				_weather.DrawControls(*sky);
+			if (const ui::Section section{ "cs-editor-information", { .title = "Weather Information" } }; section)
+				_weather.DrawInformation(*sky);
+		}
+		if (editable)
+			_overrides.Draw(sky ? _weather.GetTargetWeather(*sky) : nullptr, GetSettings().locationTransitionSeconds, _edits);
+	}
+
+	const host::FeatureWindow* CSEditor::GetWindow()
+	{
+		static const auto window = _window.Describe([this] { DrawSettings(); });
+		return &window;
+	}
+
+	std::span<const host::FeatureHotkey> CSEditor::GetHotkeys()
+	{
+		static const std::array hotkeys{
+			host::FeatureHotkey{ "dearmodding.cs.cs-editor.weather-window.toggle", "Toggle Weather Window", "Shift+F10",
+				[this] { host::HostClient::PostSwitch(*this, "showWeatherWindow", !GetSettings().showWeatherWindow); } }
+		};
+		return hotkeys;
+	}
+
+	bool CSEditor::IsOverlayActive() const
+	{
+		return GetSettings().showWeatherWindow && !render::GetFrameState().mainOrLoading;
+	}
+
+	void CSEditor::DrawOverlay()
+	{
+		if (auto* sky = DrawFullSky()) {
 			_weather.DrawStatus(*sky);
-		if (const ui::Section section{ "cs-editor-controls", "Weather Controls" }; section)
-			_weather.DrawControls(*sky);
-		if (const ui::Section section{ "cs-editor-information", "Weather Information" }; section)
-			_weather.DrawInformation(*sky);
-		_overrides.Draw(_weather.GetTargetWeather(*sky));
+			_weather.DrawCurrentInformation(*sky);
+		}
 	}
 
 	namespace

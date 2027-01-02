@@ -21,7 +21,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "LOD terrain and object brightness and gamma matching.";
+			return "Matches the brightness of distant land and objects to what is nearby.";
 		}
 
 		void Load() override;

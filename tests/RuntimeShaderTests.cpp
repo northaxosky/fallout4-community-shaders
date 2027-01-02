@@ -43,6 +43,11 @@ namespace
 		Toggle("GI_SPECULAR")
 	};
 
+	const std::vector<Axis> kScreenSpaceGIPreviewAxes{
+		kScreenSpaceGIAxes[0],
+		{ { { "PREVIEW_BOUNCE", "" } }, { { "PREVIEW_RADIANCE", "" } }, { { "PREVIEW_DEPTH", "" } }, { { "PREVIEW_NORMALS", "" } }, { { "PREVIEW_HISTORY", "" } } }
+	};
+
 	const std::vector<Axis> kSubsurfaceScatteringAxes{ { {}, { { "HORIZONTAL", "" } }, { { "BURLEY", "" } } } };
 
 	// Runtime-compiled shaders with the defines their call sites select.
@@ -87,6 +92,7 @@ namespace
 			{ "FrameGeneration/CopyDepthForFrameGenerationCS.hlsl" },
 
 			{ "FO4/ScreenSpaceGI/Prepare.cs.hlsl", "cs_5_0", {}, kScreenSpaceGIAxes },
+			{ "FO4/ScreenSpaceGI/PreviewCS.hlsl", "cs_5_0", {}, kScreenSpaceGIPreviewAxes },
 			{ "ScreenSpaceGI/prefilterDepths.cs.hlsl", "cs_5_0", { { "LINEAR_FILTER", "" } }, kScreenSpaceGIAxes },
 			{ "ScreenSpaceGI/radianceDisocc.cs.hlsl", "cs_5_0", {}, kScreenSpaceGIAxes },
 			{ "ScreenSpaceGI/prefilterRadiance.cs.hlsl", "cs_5_0", {}, kScreenSpaceGIAxes },
@@ -102,6 +108,11 @@ namespace
 			// The shader's sample count is a scaled runtime value; compile its bounds.
 			{ "ScreenSpaceShadows/RaymarchCS.hlsl", "cs_5_0", { { "TERRAIN_BLENDING", "" } }, { { { { "SAMPLE_COUNT", "8" } }, { { "SAMPLE_COUNT", "480" } } } } },
 			{ "ScreenSpaceShadows/LocalContactCS.hlsl", "cs_5_0", { { "TERRAIN_BLENDING", "" } }, { Toggle("BLUR") } },
+
+			{ "RealRain/Curtains.hlsl", "ps_5_0", {}, { { { { "CURTAINS_TRACE", "" } }, { { "CURTAINS_COMPOSITE", "" } } } } },
+			{ "RealRain/DropSkyLight.hlsl", "ps_5_0", { { "RAIN_SKY_CUBE_REGISTER", "t0" } } },
+			{ "RealRain/Layers.hlsl", "ps_5_0", {}, { Toggle("SHELL_FIELDS") } },
+			{ "RealRain/Layers.hlsl", "vs_5_0" },
 
 			{ "Skylighting/UpdateProbesCS.hlsl", "cs_5_0", { { "SKYLIGHTING_SUN_CASCADES", cs::engine::kSunCascadesDefine } } },
 			{ "FO4/Skylighting/DebugCS.hlsl", "cs_5_0", {}, { Toggle("SKYLIGHTING_UP_VISIBILITY", "1") } },
@@ -123,6 +134,7 @@ namespace
 			{ "FO4/Upscaling/ChainInputsUpscalePS.hlsl", "ps_5_0" },
 			{ "FO4/Upscaling/AboveWaterStencilUpscalePS.hlsl", "ps_5_0" },
 			{ "FO4/TruePBR/EmissiveClampPS.hlsl", "ps_5_0" },
+			{ "FO4/TerrainBlending/ContactMaskPS.hlsl", "ps_5_0" },
 			{ "Common/Glints/noisegen.cs.hlsl" },
 			{ "ZPrePass.hlsl", "ps_5_0", { { "ALPHA_TEST", "" } } },
 			{ "FO4/Upscaling/UpscaleVS.hlsl", "vs_5_0" },
@@ -133,7 +145,6 @@ namespace
 			{ "Upscaling/RCAS/RCAS.hlsl", "cs_5_1" },
 
 			{ "FO4/FullscreenVS.hlsl", "vs_5_0" },
-			{ "ZPrePass.hlsl", "vs_5_0", { { "OFFSET_DEPTH", "" } } },
 			{ "FO4/OccluderBatchVS.hlsl", "vs_5_0", {}, { Toggle("MERGE_INSTANCED"), Toggle("ALPHA_TEST") } },
 			{ "FO4/OccluderBatchAlphaPS.hlsl", "ps_5_0" },
 			{ "FO4/OccluderBatchCompareCS.hlsl" },

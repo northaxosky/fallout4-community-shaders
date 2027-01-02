@@ -35,7 +35,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kDisplay; }
 		std::string GetFeatureSummary() const override
 		{
-			return "DLSS, FSR 3, and FSR 4 super resolution with independently selected frame generation.";
+			return "DLSS and FSR draw the game smaller and scale it up, for more FPS.";
 		}
 
 		void Load() override;

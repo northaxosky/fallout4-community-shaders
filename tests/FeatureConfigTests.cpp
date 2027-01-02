@@ -14,6 +14,7 @@
 #include "LightLimitFixSettings.h"
 #include "PathTracingSettings.h"
 #include "PerformanceOverlaySettings.h"
+#include "RealRainSettings.h"
 #include "Render/TemporalRenderSettings.h"
 #include "RenderDocSettings.h"
 #include "ScreenSpaceGISettings.h"
@@ -22,8 +23,10 @@
 #include "Settings/FeatureConfig.h"
 #include "Settings/FeatureKeys.h"
 #include "Settings/LiveSettings.h"
-#include "Settings/PresetFile.h"
+#include "Settings/PresetPictures.h"
+#include "Settings/RowFields.h"
 #include "Settings/SettingsRegistry.h"
+#include "SkinSettings.h"
 #include "SkySyncSettings.h"
 #include "SkylightingSettings.h"
 #include "SubsurfaceScatteringSettings.h"
@@ -32,15 +35,19 @@
 #include "VanillaPBRSettings.h"
 #include "WaterEffectsSettings.h"
 #include "WetnessEffectsSettings.h"
+#include "WindSettings.h"
+#include "World/FormKey.h"
 
 #include "Check.h"
 #include <filesystem>
 #include <fstream>
 
+#include <algorithm>
 #include <iostream>
 #include <set>
 #include <sstream>
 
+void RunSkinMaterialTests();
 void RunTruePbrTests(const std::filesystem::path& a_directory);
 
 namespace
@@ -48,6 +55,21 @@ namespace
 
 	using namespace cs::settings;
 	using namespace cs::feature_config;
+
+	// Entries whose rows merge, as the CS Editor keeps its records.
+	void BindWeathers(KeyedSection& a_section)
+	{
+		a_section.Bind({ .path = { "features", "CSEditor", "weathers" },
+			.entry = {
+				ColorRow({ "ambient" }, true),
+				NumberRow({ "density" }),
+				IntegerRow({ "wind_speed" }, { 0, 255 }, { 0, 255 }),
+				IntegerRow({ "transition" }, { 0, 255 }, { 0, 255 }),
+				LinkRow({ "precipitation" }),
+				LinkRow({ "visual_effect" }) },
+			.entryName = cs::engine::NormalizeFormKey,
+			.mergeRows = true });
+	}
 
 	Registry BuildFullRegistry()
 	{
@@ -57,6 +79,7 @@ namespace
 			std::pair{ "ScreenSpaceGI", MakeSchemaView(ssgi_settings::kSchema) },
 			std::pair{ "SubsurfaceScattering", MakeSchemaView(subsurface_scattering::kSchema) },
 			std::pair{ "HairSpecular", MakeSchemaView(hair_specular::kSchema) },
+			std::pair{ "Skin", MakeSchemaView(skin::kSchema) },
 			std::pair{ "Skylighting", MakeSchemaView(skylighting::kSchema) },
 			std::pair{ "LightLimitFix", MakeSchemaView(light_limit_fix::kSchema) },
 			std::pair{ "VanillaPBR", MakeSchemaView(vanilla_pbr::kSchema) },
@@ -64,6 +87,7 @@ namespace
 			std::pair{ "ImageBasedLighting", MakeSchemaView(image_based_lighting::kSchema) },
 			std::pair{ "WaterEffects", MakeSchemaView(water_effects::kSchema) },
 			std::pair{ "WetnessEffects", MakeSchemaView(wetness_effects::kSchema) },
+			std::pair{ "RealRain", MakeSchemaView(real_rain::kSchema) },
 			std::pair{ "UnifiedWater", SchemaView{} },
 			std::pair{ "ScreenSpaceShadows", MakeSchemaView(sss_settings::kSchema) },
 			std::pair{ "TerrainShadows", SchemaView{} },
@@ -73,13 +97,13 @@ namespace
 			std::pair{ "LODBlending", MakeSchemaView(lod_blending::kSchema) },
 			std::pair{ "TerrainVariation", MakeSchemaView(terrain_variation::kSchema) },
 			std::pair{ "TerrainBlending", SchemaView{} },
+			std::pair{ "Wind", MakeSchemaView(wind::kSchema) },
 			std::pair{ "GrassCollision", SchemaView{} },
 			std::pair{ "GrassLighting", MakeSchemaView(grass_lighting::kSchema) },
 			std::pair{ "GrassOptimizations", MakeSchemaView(grass_optimizations::kSchema) },
 			std::pair{ "ExtendedMaterials", MakeSchemaView(extended_materials::kSchema) },
 			std::pair{ "TruePBR", MakeSchemaView(true_pbr::kSchema) },
 			std::pair{ "ShaderFixes", SchemaView{} },
-			std::pair{ "MotionVectorFixes", SchemaView{} },
 			std::pair{ "PathTracing", MakeSchemaView(path_tracing::kSchema) },
 			std::pair{ "GlobalIllumination", MakeSchemaView(global_illumination::kSchema) },
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
@@ -92,19 +116,27 @@ namespace
 			std::pair{ "CSEditor", MakeSchemaView(cs_editor::kSchema) }
 		};
 		CHECK(features.size() == kAllFeatureKeys.size());
-		// Mirrors Feature::SupportsEnableToggle, DefaultEnabled and DefaultLoaded.
+		// Mirrors Feature::SupportsEnableToggle and DefaultEnabled.
 		const auto enabledDefault = [](std::string_view a_key) -> std::optional<bool> {
-			for (const auto optOut : { "LightLimitFix", "ShaderFixes", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
+			for (const auto optOut : { "LightLimitFix", "Upscaling", "FrameGeneration", "HDRDisplay", "PerformanceOverlay", "RenderDoc", "Screenshot", "CSEditor" }) {
 				if (a_key == optOut)
 					return std::nullopt;
 			}
 			return a_key != "ImageBasedLighting";
 		};
 		for (const auto& [key, schema] : features) {
-			AddFeatureSections(
-				registry, key, schema, std::string_view(key) == "ShaderFixes",
-				std::string_view(key) == "ImageBasedLighting" ? MakeSchemaView(image_based_lighting::kSceneSchema) : schema,
-				enabledDefault(key));
+			// Mirrors Feature::AlwaysLoaded.
+			if (std::string_view(key) == "ShaderFixes")
+				continue;
+			cs::scene::Overrides overrides;
+			overrides.Bind(key, std::string_view(key) == "ImageBasedLighting" ? MakeSchemaView(image_based_lighting::kSceneSchema) : schema);
+			std::vector<KeyedSection*> sections(overrides.Sections().begin(), overrides.Sections().end());
+			KeyedSection weathers;
+			if (std::string_view(key) == "CSEditor") {
+				BindWeathers(weathers);
+				sections.push_back(&weathers);
+			}
+			AddFeatureSections(registry, key, schema, sections, enabledDefault(key));
 		}
 		return registry;
 	}
@@ -119,6 +151,27 @@ namespace
 	{
 		std::ifstream input(a_path, std::ios::binary);
 		return { std::istreambuf_iterator<char>{ input }, {} };
+	}
+
+	void TestRaytracingSettings()
+	{
+		using namespace cs::features;
+		using cs::render::cert::Denoiser;
+		using cs::render::raytracing::EffectiveDenoiser;
+		global_illumination::Settings gi;
+		path_tracing::Settings pt;
+		std::string error;
+		const toml::table ptOnly{ { "Denoiser", "Accumulation" }, { "WaterAbsorptionScale", 2.0 } };
+		CHECK(!ParseTable(global_illumination::kSchema, ptOnly, gi, error));
+		CHECK(!SerializeFull(global_illumination::kSchema, gi).contains("WaterAbsorptionScale"));
+		CHECK(ParseTable(path_tracing::kSchema, ptOnly, pt, error));
+		CHECK(pt.Denoiser == Denoiser::kAccumulation && pt.WaterAbsorptionScale == 2.0f);
+
+		const toml::table rr{ { "Denoiser", "DLSS Ray Reconstruction" }, { "ResolutionScale", 0.5 } };
+		CHECK(ParseTable(global_illumination::kSchema, rr, gi, error));
+		CHECK(EffectiveDenoiser(gi.Denoiser, false) == Denoiser::kNRDReblur && gi.ResolutionScale == 0.5f);
+		CHECK(EffectiveDenoiser(gi.Denoiser, true) == Denoiser::kDLSSRR);
+		CHECK(EffectiveDenoiser(pt.Denoiser, false) == Denoiser::kAccumulation);
 	}
 
 	void TestRegistry(const Registry& a_registry)
@@ -178,7 +231,7 @@ namespace
 		CHECK(!root["unknown"]);
 		CHECK(!root["features"]["RetiredFeature"]);
 		const auto activeFeature = GetFeature("ScreenSpaceShadows");
-		CHECK(activeFeature && ParseActivation("ScreenSpaceShadows", *activeFeature));
+		CHECK(activeFeature && ParseActivation(*activeFeature));
 
 		CHECK(UpdateOwnedSettings(path, {}));
 		const auto reset = ReadFile(a_path);
@@ -206,9 +259,13 @@ namespace
 		CHECK(!activation["features"]["Upscaling"].as_table()->contains("enabled"));
 
 		// Open-map weather tables are the one unowned section that must survive.
-		WriteFile(a_path, "[features.ImageBasedLighting.weather]\nClear = { SkyIBLScale = 2.0 }\nFoggy = { SkyIBLScale = 5.0 }\n");
-		CHECK(InitializeAt(a_path, a_registry).error.empty());
+		WriteFile(a_path,
+			"[features.ImageBasedLighting.weather]\nClear = { SkyIBLScale = 2.0 }\nFoggy = { SkyIBLScale = 5.0 }\n"
+			"[features.ShaderFixes]\nload = false\n[features.MotionVectorFixes]\nload = false\nenabled = false\n");
+		const auto old = InitializeAt(a_path, a_registry);
+		CHECK(old.error.empty() && old.warnings.empty());
 		const auto rewritten = LoadFile(a_path).table;
+		CHECK(!rewritten["features"]["ShaderFixes"] && !rewritten["features"]["MotionVectorFixes"]);
 		const auto weather = rewritten["features"]["ImageBasedLighting"]["weather"];
 		CHECK(weather["Clear"]["SkyIBLScale"].value<double>() == 2.0 && weather["Foggy"]["SkyIBLScale"].value<double>() == 5.0);
 
@@ -246,7 +303,8 @@ namespace
 			std::string error;
 			CHECK(a_binding.Configure(feature, error));
 			std::vector<std::string> warnings;
-			a_binding.overrides.Configure(feature, warnings);
+			for (auto* section : a_binding.overrides.Sections())
+				section->Configure(feature, warnings);
 			return warnings.size();
 		};
 		// A bad value, key or entry drops alone instead of failing the feature.
@@ -258,7 +316,7 @@ Clear = { __enabled = true, SkyIBLScale = 4.0 }
 [features.ImageBasedLighting.scene]
 night = { __enabled = true, FogAmount = 1.0, DALCAmount = 0.0 }
 interior = { __enabled = true, SkyIBLScale = 5.0 }
-"0x4~Fallout4.esm" = { __enabled = true, FogAmount = 0.5 }
+"0x4~Fallout4.esm" = { __enabled = true, __transition = 3.0, FogAmount = 0.5 }
 "0x4~Fallout4.esm@night" = { __enabled = true, FogAmount = 0.75 }
 "0x5~Fallout4.esm@night" = { __enabled = true, DALCMode = 1 }
 )");
@@ -273,7 +331,19 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 		cs::scene::State state{ .active = true, .weather = "0x1~fallout4.esm", .previousWeather = "0x3~fallout4.esm", .weatherPct = 0.25f, .periods = { 0, 0, 1 } };
 		apply(state);
 		CHECK(binding.Get().SkyIBLScale == 1.25f && !binding.Get().EnableIBL && binding.Get().DALCMode == 1);
+		// Only a place holds its own transition length.
+		const cs::scene::State place{ .active = true, .periods = { 0, 0, 1 }, .locations = { "0x4~fallout4.esm" } };
+		const auto located = binding.overrides.Resolve(place, binding.SceneBase()).located;
+		CHECK(located.size() == 1 && located.at("FogAmount") == 3.0f);
 		std::string error;
+		// A copy keeps what the target holds and skips what it cannot take.
+		const auto dusk = binding.overrides.Merge(Layer::kTimeOfDay, "night", Layer::kTimeOfDay, "dusk");
+		CHECK(dusk && *dusk == toml::parse("__enabled = true\nFogAmount = 1.0\nDALCAmount = 0.0\n"));
+		const auto indoors = binding.overrides.Merge(Layer::kLocation, "0x4~fallout4.esm", Layer::kInterior, "interior");
+		CHECK(indoors && *indoors == toml::parse("__enabled = true\nSkyIBLScale = 5.0\nFogAmount = 0.5\n"));
+		CHECK(!binding.overrides.Merge(Layer::kWeather, "0x3~fallout4.esm", Layer::kTimeOfDay, "dusk"));
+		const auto timed = toml::parse("__transition = 3.0\n");
+		CHECK(!binding.overrides.Set(Layer::kInterior, "interior", &timed, error));
 		auto prepared = binding.Prepare(toml::parse("SkyIBLScale = 3.0"), Scope::kAll, Persist::kNow, error);
 		CHECK(prepared.has_value());
 		CHECK(ApplyPreparedLiveSettings(std::span{ &*prepared, 1 }));
@@ -308,31 +378,10 @@ interior = { __enabled = true, SkyIBLScale = 5.0 }
 		WriteFile(a_path, invalid);
 		const auto loaded = InitializeAt(a_path, a_registry);
 		CHECK(loaded.status == FileLoadStatus::kParseError);
-		CHECK(!ParseActivation("ScreenSpaceShadows", *loaded.root["features"]["ScreenSpaceShadows"].as_table()));
+		CHECK(!ParseActivation(*loaded.root["features"]["ScreenSpaceShadows"].as_table()));
 		constexpr std::array path{ std::string_view("logging") };
 		CHECK(!UpdateOwnedSettings(path, toml::parse("level = 'debug'")));
 		CHECK(ReadFile(a_path) == invalid);
-	}
-
-	// A missing load key takes the registered default; opt-outs persist.
-	void TestLoadDefault(const std::filesystem::path& a_path)
-	{
-		auto registry = BuildCoreRegistry();
-		AddFeatureSections(registry, "OnByDefault", {}, true);
-		AddFeatureSections(registry, "OffByDefault", {}, false);
-		CHECK(InitializeAt(a_path, registry).error.empty());
-		CHECK(LoadsAtStartup("OnByDefault"));
-		CHECK(!LoadsAtStartup("OffByDefault"));
-		CHECK(ReadFile(a_path).find("# load = true\n") != std::string::npos);
-
-		CHECK(UpdateFeatureLoad("OnByDefault", false));
-		CHECK(LoadFile(a_path).table["features"]["OnByDefault"]["load"].value<bool>() == false);
-		CHECK(InitializeAt(a_path, registry).error.empty());
-		CHECK(!LoadsAtStartup("OnByDefault"));
-
-		CHECK(UpdateFeatureLoad("OnByDefault", true));
-		CHECK(!LoadFile(a_path).table["features"]["OnByDefault"].as_table()->contains("load"));
-		CHECK(LoadsAtStartup("OnByDefault"));
 	}
 
 	// Writes merge onto the file and refuse a broken one.
@@ -373,6 +422,8 @@ EnvIBLScale = 'high'
 FogAmount = 0.25
 [features.RetiredFeature]
 enabled = true
+[features.MotionVectorFixes]
+enabled = true
 )");
 		WriteFile(a_directory / "New.toml", R"([meta]
 schema_version = 1
@@ -404,7 +455,8 @@ SkyIBLScale = 5.0
 			std::string error;
 			CHECK(a_binding.Configure(feature, error));
 			std::vector<std::string> warnings;
-			a_binding.overrides.Configure(feature, warnings, base);
+			for (auto* section : a_binding.overrides.Sections())
+				section->Configure(feature, warnings, base);
 			CHECK(warnings.empty());
 		};
 		const auto stored = [&] { return LoadFile(file).table["features"]["ImageBasedLighting"]["settings"]["SkyIBLScale"].value<double>(); };
@@ -438,6 +490,25 @@ SkyIBLScale = 5.0
 			CHECK(!stored() && GetFeature("ImageBasedLighting")->at_path("settings.FogAmount").value<double>() == 0.5);
 		}
 		{
+			// An undone first edit is unset again, and the load flag stays.
+			Binding binding;
+			open(binding, { &oldPreset, &newPreset });
+			const auto before = *GetFeature("ImageBasedLighting");
+			std::string error;
+			auto prepared = binding.Prepare(toml::table{ { "SkyIBLScale", 3.0 } }, Scope::kAll, Persist::kNow, error);
+			CHECK(prepared.has_value() && ApplyPreparedLiveSettings(std::span{ &*prepared, 1 }));
+			const auto entry = toml::parse("__enabled = true\nSkyIBLScale = 4.0\n");
+			CHECK(binding.overrides.Set(Layer::kInterior, cs::scene::kInteriorKey, &entry, error));
+			CHECK(binding.overrides.Save(Layer::kInterior));
+			CHECK(stored() == 3.0 && *GetFeature("ImageBasedLighting") != before);
+			CHECK(UpdateFeatureLoad("ImageBasedLighting", true));
+			CHECK(RestoreFeature("ImageBasedLighting", before));
+			CHECK(LoadsAtStartup("ImageBasedLighting"));
+			auto after = *GetFeature("ImageBasedLighting");
+			after.erase("load");
+			CHECK(!stored() && after == before);
+		}
+		{
 			// Only what the whole stack gives anyway stops being the player's.
 			WriteFile(file, R"([features.ImageBasedLighting.settings]
 SkyIBLScale = 2.0
@@ -459,6 +530,166 @@ FogAmount = 0.25
 		WriteFile(a_directory / "Copy.toml", cs::WritePreset("Copy", newPreset.manifest, stack));
 		const auto copy = cs::ReadPreset(a_directory / "Copy.toml", false);
 		CHECK(copy.error.empty() && copy.warnings.empty() && copy.layer == stack && copy.manifest.version == "2.1.0");
+	}
+
+	// Names that leave the preset's folder load nothing; an export keeps pictures.
+	void TestPresetPictures(const std::filesystem::path& a_directory)
+	{
+		std::filesystem::create_directories(a_directory / "Art" / "old");
+		std::filesystem::create_directories(a_directory / "picked");
+		const auto path = a_directory / "Art.toml";
+		const auto folder = a_directory / "Art";
+		WriteFile(path, R"([meta]
+schema_version = 1
+logo = "../picked/new.png"
+cover = "old/poster.JPG"
+screenshots = ["C:/a.png", "/a.png", "old/../../a.png", "Art.toml", "first.png", "second.png"]
+)");
+		WriteFile(folder / "old/poster.JPG", "poster");
+		WriteFile(folder / "first.png", "first");
+		WriteFile(folder / "second.png", "second");
+		WriteFile(folder / "notes.txt", "mine");
+		WriteFile(a_directory / "picked/new.png", "new");
+		const auto preset = cs::ReadPreset(path, false);
+		CHECK(preset.error.empty() && preset.warnings.size() == 5);
+		CHECK(preset.manifest.logo.empty() && preset.manifest.screenshots.size() == 2);
+
+		const auto save = [&](const cs::PresetManifest& a_old, const cs::PictureFiles& a_files) {
+			auto manifest = a_old;
+			std::string error;
+			CHECK(cs::SavePictures(path, a_files, manifest, error));
+			WriteFile(path, cs::WritePreset("Art", manifest, {}));
+			CHECK(cs::RemovePictures(path, a_old, manifest).empty());
+			return cs::ReadPreset(path, false).manifest;
+		};
+		auto files = cs::FindPictures(path, preset.manifest);
+		files[cs::kLogo] = { a_directory / "picked/new.png" };
+		const auto saved = save(preset.manifest, files);
+		CHECK(saved.logo == "logo.png" && saved.cover == "cover.jpg");
+		CHECK(ReadFile(folder / "logo.png") == "new" && ReadFile(folder / "cover.jpg") == "poster");
+		CHECK(!std::filesystem::exists(folder / "old") && !std::filesystem::exists(folder / "first.png"));
+
+		// Nothing new keeps the files; swapped ones do not overwrite each other.
+		files = cs::FindPictures(path, saved);
+		CHECK(save(saved, files).screenshots == saved.screenshots);
+		std::ranges::reverse(files[cs::kScreenshots]);
+		files[cs::kCover].clear();
+		const auto swapped = save(saved, files);
+		CHECK(ReadFile(folder / "screenshot1.png") == "second" && ReadFile(folder / "screenshot2.png") == "first");
+		CHECK(swapped.cover.empty() && !std::filesystem::exists(folder / "cover.jpg"));
+
+		// A file that cannot be copied leaves the saved ones alone.
+		files[cs::kLogo] = { a_directory / "gone.png" };
+		auto failed = swapped;
+		std::string error;
+		CHECK(!cs::SavePictures(path, files, failed, error) && !error.empty());
+		CHECK(ReadFile(folder / "logo.png") == "new" && ReadFile(folder / "screenshot1.png") == "second");
+
+		CHECK(cs::RemovePictures(path, swapped, {}).empty());
+		CHECK(ReadFile(folder / "notes.txt") == "mine" && std::ranges::distance(std::filesystem::directory_iterator(folder)) == 1);
+	}
+
+	// A record's rows merge: presets under the player, each row on its own.
+	void TestMergedRows(const Registry& a_registry, const std::filesystem::path& a_directory)
+	{
+		constexpr std::string_view kShared = "0x1~fallout4.esm";
+		const auto file = a_directory / "merged.toml";
+		WriteFile(a_directory / "Fog.toml", R"([meta]
+schema_version = 1
+[features.CSEditor.weathers."0x1~Fallout4.esm"]
+transition = 100
+wind_speed = 40
+[features.CSEditor.weathers."0x2~DLCCoast.esm"]
+__enabled = false
+precipitation = "0x9~DLCNukaWorld.esm"
+)");
+		WriteFile(a_directory / "Wind.toml", R"([meta]
+schema_version = 1
+[features.CSEditor.weathers."0x1~Fallout4.esm"]
+wind_speed = 80
+visual_effect = "0x07~OTHER.esp"
+ambient = ["#8DA0B1", "#9fb4c6", "#8A7C6E", "#1A2230", "#5B6472", "#97AABC", "#94938F", "#4A4C55"]
+density = 2.5
+)");
+		WriteFile(file, R"([features.CSEditor.weathers."0x1~FALLOUT4.esm"]
+transition = 250
+wind_speed = 80
+)");
+		CHECK(InitializeAt(file, a_registry).warnings.empty());
+		const auto fog = cs::ReadPreset(a_directory / "Fog.toml", false);
+		const auto wind = cs::ReadPreset(a_directory / "Wind.toml", false);
+		CHECK(fog.error.empty() && fog.warnings.empty() && wind.error.empty() && wind.warnings.empty());
+		CHECK(Compare(fog.layer, wind.layer).settings == 1);
+		CHECK(CompareEdits(wind.layer).settings == 0 && CompareEdits(fog.layer).settings == 2);
+
+		// Rows read back canonical; a malformed one drops alone.
+		const auto text = ParseColor("#9FB4C6");
+		CHECK(text == 0xC6B49Fu && FormatColor(0xFF000000 | *text) == "#9FB4C6");
+		CHECK(wind.layer.at_path("features.CSEditor.weathers")["0x1~fallout4.esm"]["ambient"][1].value<std::string>() == "#9FB4C6");
+		auto invalid = toml::parse("[features.CSEditor.weathers.\"0x3~Fallout4.esm\"]\nwind_speed = 300\nambient = [\"#8DA0B1\"]\nprecipitation = \"Rain\"\ndensity = \"high\"\n");
+		std::vector<std::string> dropped;
+		const auto valid = ReadLayer(std::move(invalid), dropped);
+		const toml::table clamped{ { "wind_speed", 255 } };
+		CHECK(dropped.size() == 3 && valid.at_path("features.CSEditor.weathers")["0x3~fallout4.esm"].ref<toml::table>() == clamped);
+
+		KeyedSection weathers;
+		BindWeathers(weathers);
+		const auto load = [&](const std::vector<const cs::Preset*>& a_stack) {
+			SetBase(cs::StackPresets(a_stack));
+			std::vector<std::string> warnings;
+			weathers.Configure(*GetFeature("CSEditor"), warnings, GetBaseFeature("CSEditor").value_or(toml::table{}));
+			CHECK(warnings.empty());
+		};
+		const auto row = [&](std::string_view a_key, std::string_view a_row) {
+			const auto entry = weathers.Get(a_key);
+			return entry ? (*entry)[a_row].value<double>() : std::nullopt;
+		};
+		const auto enabled = [&](std::string_view a_key) { return KeyedSection::IsEnabled(*weathers.Read()->find(a_key)->second); };
+		const auto edit = [&](std::string_view a_key, const auto& a_change) {
+			auto entry = weathers.Get(a_key).value_or(toml::table{});
+			a_change(entry);
+			std::string error;
+			CHECK(weathers.Set(a_key, &entry, error) && weathers.Save());
+		};
+
+		load({ &wind, &fog });
+		CHECK(row(kShared, "wind_speed") == 80.0);
+		load({ &fog, &wind });
+		CHECK(DropBaseEdits());
+		load({ &fog, &wind });
+		CHECK(row(kShared, "transition") == 250.0 && row(kShared, "wind_speed") == 80.0);
+		CHECK(weathers.IsOwn(kShared, "transition") && !weathers.IsOwn(kShared, "wind_speed"));
+		const auto written = ReadFile(file);
+		CHECK(written.contains("\n[features.CSEditor.weathers.'0x1~fallout4.esm']\ntransition = 250\n") && !written.contains("wind_speed"));
+
+		// Presets off: the player's row stays alone and still applies.
+		load({});
+		CHECK(!row(kShared, "wind_speed") && row(kShared, "transition") == 250.0 && weathers.HasEnabled());
+		load({ &fog, &wind });
+
+		// An own row follows the preset's switch until the player sets it.
+		edit("0x2~dlccoast.esm", [](toml::table& a_entry) { a_entry.insert("wind_speed", 9); });
+		CHECK(!enabled("0x2~dlccoast.esm"));
+		const auto before = *GetFeature("CSEditor");
+		edit(kShared, [](toml::table& a_entry) { a_entry.insert_or_assign("__enabled", false); a_entry.erase("transition"); });
+		CHECK(!enabled(kShared));
+		CHECK(row(kShared, "transition") == 100.0 && !weathers.IsOwn(kShared, "transition"));
+
+		CHECK(RestoreFeature("CSEditor", before));
+		load({ &fog, &wind });
+		CHECK(enabled(kShared) && row(kShared, "transition") == 250.0);
+		CHECK(row("0x2~dlccoast.esm", "wind_speed") == 9.0);
+
+		// An export holds the whole result and names the plugins it needs.
+		const toml::table features{ { "CSEditor", toml::table{ { "weathers", weathers.Snapshot() } } } };
+		cs::PresetManifest manifest{ .requiredPlugins = { "Fallout4.esm" } };
+		cs::AddRequiredPlugins(manifest, features);
+		std::ranges::sort(manifest.requiredPlugins);
+		const StringList plugins{ "Fallout4.esm", "dlccoast.esm", "dlcnukaworld.esm", "other.esp" };
+		CHECK(manifest.requiredPlugins == plugins);
+		WriteFile(a_directory / "Pack.toml", cs::WritePreset("Pack", manifest, toml::table{ { "features", features } }));
+		const auto pack = cs::ReadPreset(a_directory / "Pack.toml", false);
+		CHECK(pack.warnings.empty() && *pack.layer["features"].as_table() == features);
 	}
 
 	// Commits go through the binding onto a real store file.
@@ -548,6 +779,11 @@ size = 2.0
 plugin = "Test.esm"
 form_id = 0x801
 inverse_square = false
+color = "#FF8000"
+fade = 1.5
+radius = 300
+offset = [0, 0.1, -12]
+flags = ["negative", "pulse_slow"]
 )"),
 			definitions, error));
 		CHECK(definitions.size() == 2);
@@ -568,6 +804,21 @@ inverse_square = "true"
 plugin = "Test.esm"
 form_id = 0x800
 size = nan
+)",
+				 R"([[lights]]
+plugin = "Test.esm"
+form_id = 0x800
+offset = [0, 0, 1]
+)",
+				 R"([[lights]]
+plugin = "Test.esm"
+form_id = 0x800
+color = "orange"
+)",
+				 R"([[lights]]
+plugin = "Test.esm"
+form_id = 0x800
+flags = ["blink"]
 )" }) {
 			CHECK(!ParseLightDefinitions(toml::parse(invalid), definitions, error));
 			CHECK(definitions.size() == 2);
@@ -576,13 +827,26 @@ size = nan
 		// A bad document is rejected alone; the rest still load.
 		std::filesystem::create_directories(a_directory);
 		WriteFile(a_directory / "a.toml", "[[lights]]\nplugin = \"Test.esm\"\nform_id = 0x800\n");
-		WriteFile(a_directory / "b.toml", "[[lights]]\nplugin = \"Test.esm\"\nform_id = 0x801\nradius = 300\n");
+		WriteFile(a_directory / "b.toml", "[[lights]]\nplugin = \"Test.esm\"\nform_id = 0x801\nbrightness = 300\n");
 		WriteFile(a_directory / "c.toml", "[[lights]\n");
 		WriteFile(a_directory / "d.toml", "[[references]]\nplugin = \"Test.esm\"\nform_id = 0x802\n");
 		LightDocuments documents;
 		CHECK(LoadLightDefinitions(a_directory, documents, error));
 		CHECK(documents.definitions.size() == 2);
 		CHECK(documents.rejected.size() == 2);
+
+		// The editor's file round-trips and leaves the author files alone.
+		const auto author = LoadFile(a_directory / "a.toml").table;
+		CHECK(SaveEditorLights(a_directory, definitions, error));
+		CHECK(LoadLightDefinitions(a_directory, documents, error));
+		CHECK(documents.editor == definitions);
+		CHECK(documents.definitions.size() == 2 && documents.editorError.empty());
+		CHECK(LoadFile(a_directory / "a.toml").table == author);
+
+		// A broken editor file is reported, so nothing overwrites it.
+		WriteFile(a_directory / "CSEditor.toml", "[[lights]\n");
+		CHECK(LoadLightDefinitions(a_directory, documents, error));
+		CHECK(documents.editor.empty() && !documents.editorError.empty());
 	}
 }
 
@@ -594,15 +858,18 @@ int main()
 	try {
 		const auto registry = BuildFullRegistry();
 		TestRegistry(registry);
+		TestRaytracingSettings();
 		TestDocument(registry, directory / "settings.toml");
 		TestInvalidDocument(registry, directory / "invalid.toml");
 		TestExternalEdits(registry, directory / "external.toml");
 		TestSettingsTransactions(registry, directory / "transactions.toml");
 		TestSceneOverrides(registry, directory / "weather.toml");
 		TestPresetStack(registry, directory / "Presets");
-		TestLoadDefault(directory / "load-default.toml");
+		TestPresetPictures(directory / "Pictures");
+		TestMergedRows(registry, directory / "Presets");
 		TestLightAuthoring(directory / "Lights");
 		RunTruePbrTests(std::filesystem::path(FO4CS_TRUEPBR_TEST_DATA));
+		RunSkinMaterialTests();
 	} catch (const std::exception& error) {
 		std::cerr << "Unexpected exception: " << error.what() << '\n';
 		++cs::tests::failures;

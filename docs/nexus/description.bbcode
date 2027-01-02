@@ -2,7 +2,7 @@
 [b]Modern rendering for Fallout 4.[/b]
 [color=#A8B5A8]Configured through Dear Modding UI[/color][/center]
 
-[b]Fallout 4 Community Shaders[/b] brings modern lighting, shadows, reflections, water, and upscaling to Fallout 4 as a single F4SE plugin. It is a port of [url=https://github.com/community-shaders/skyrim-community-shaders]Skyrim Community Shaders[/url], rebuilt on the game's own renderer. Every feature ships turned off, so you enable only what you want.
+[b]Fallout 4 Community Shaders[/b] brings modern lighting, shadows, reflections, water, and upscaling to Fallout 4 as a single F4SE plugin. It is a port of [url=https://github.com/community-shaders/skyrim-community-shaders]Skyrim Community Shaders[/url], rebuilt on the game's own renderer. Shader Fixes is always on. Every other feature ships turned off, so you enable only what you want.
 
 [color=#FFB84D][b]⚠ Beta:[/b] Features are still being developed and tested. Please report what you find.[/color]
 
@@ -40,7 +40,8 @@
 [*][b]Frame Generation:[/b] FSR 3/4 and DLSS, including Multi Frame Generation.[/*]
 [*][b]HDR Display[/b] [color=#42FA60]NEW[/color][b]:[/b] Native HDR10 output with adjustable paper white and peak brightness, working with upscaling, frame generation and ReShade. Needs borderless windowed mode and Windows HDR on at launch.[/*]
 [*][b]Screenshot[/b] [color=#42FA60]NEW[/color][b]:[/b] Print Screen saves PNG or HDR PNG captures, with aspect-ratio crops and an option to leave out the interface.[/*]
-[*][b]Motion Vector Fixes, Performance Overlay, CS Editor:[/b] Motion-data fixes, frame and GPU timing graphs, and weather and time controls.[/*]
+[*][b]Shader Fixes:[/b] Fixes for the game's own shader and motion-data bugs.[/*]
+[*][b]Performance Overlay, CS Editor:[/b] Frame and GPU timing graphs, and weather and time controls.[/*]
 [/list]
 
 [size=5][color=#42FA60][b]✦ INSTALLATION[/b][/color][/size]
@@ -55,7 +56,7 @@ Install with your mod manager, launch through F4SE, open Community Shaders in De
 [size=5][color=#42FA60][b]✦ COMPATIBILITY[/b][/color][/size]
 When one of these mods is installed, Community Shaders turns off its own features that would conflict. Home > Compatibility in the menu lists what it detected.
 [list]
-[*][b]Motion Vector Fixes[/b] ► Motion Vector Fixes off.[/*]
+[*][b]Motion Vector Fixes[/b] ► Not supported; all features off.[/*]
 [*][b]Dynamic Cubemaps F4[/b] ► Dynamic Cubemaps and Image Based Lighting off.[/*]
 [*][b]Upscaling[/b] and [b]Upscaling Custom[/b] ► HDR Display, Upscaling, Frame Generation and RenderDoc off.[/*]
 [*][b]Frame Generation[/b] ► HDR Display, Upscaling, Frame Generation and RenderDoc off.[/*]
@@ -70,7 +71,7 @@ When one of these mods is installed, Community Shaders turns off its own feature
 I will now have to publicly execute you.
 
 [b]I installed it and nothing changed.[/b]
-Every feature ships turned off. Enable them in Dear Modding UI, then restart.
+Every feature except Shader Fixes ships turned off. Enable them in Dear Modding UI, then restart.
 
 [b]Why is the first launch slow?[/b]
 Shaders compile once and are cached; the main menu holds loading until they finish. Press Esc on the main menu to play now, for that launch only. To never wait, turn on [b]Play while shaders compile[/b] under [b]Advanced > Shader Cache[/b] in the menu.

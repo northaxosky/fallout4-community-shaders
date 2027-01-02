@@ -32,7 +32,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLighting; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Downsampled, blurred variance shadow maps of the sun cascades. They soften the sun's soft, rim and back lighting and shadow the sun on water and effects.";
+			return "Soft sun shadows on water, effects and materials that light shines through.";
 		}
 
 		void Load() override;

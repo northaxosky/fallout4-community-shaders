@@ -31,7 +31,7 @@ namespace cs::features
 		std::string GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 		std::string GetFeatureSummary() const override
 		{
-			return "Darkens grass toward its roots and rounds the light on each clump.";
+			return "Makes grass darker at the roots and gives clumps a rounder look.";
 		}
 
 		void Load() override;
@@ -58,6 +58,7 @@ namespace cs::features
 
 		// Render thread only. Cleared each frame, so no key outlives its mesh.
 		std::unordered_map<const RE::BSGraphics::VertexBuffer*, float> _heights;
+		std::uint32_t _framesWithoutGrass = 0;
 		std::atomic<std::uint32_t> _meshes{ 0 };
 		// Meshes whose height came from their bounds.
 		std::atomic<std::uint32_t> _unread{ 0 };

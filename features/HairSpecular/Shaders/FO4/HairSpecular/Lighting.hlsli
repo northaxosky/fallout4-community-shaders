@@ -22,7 +22,7 @@ namespace FO4Hair
 
 	bool IsPixel(float a_class)
 	{
-		return SharedData::hairSpecularSettings.Enabled != 0 && abs(a_class * 255.0 - 1.0) < 0.25;
+		return SharedData::hairSpecularSettings.Enabled != 0 && FO4GBufferViews::IsHair(a_class);
 	}
 
 	// a_material is MRT3 as stored: xyz the strand, w the class.
@@ -55,14 +55,14 @@ namespace FO4Hair
 		return Hair::HairSelfShadow(FrameBuffer::ViewToWorld(a_viewPosition), FrameBuffer::ViewToWorld(a_lightDirection, false), noise);
 	}
 
-	// FO4: a light without the native specular lobe keeps only diffuse.
+	// FO4: non-specular lights keep diffuse; a_shadow tints, callers apply it.
 	float3 Direct(Surface a_surface, float2 a_pixelPosition, float3 a_viewPosition, float3 a_lightDirection, float3 a_lightColor,
-		bool a_specular, float2 a_disk)
+		float a_shadow, bool a_specular, float2 a_disk)
 	{
 		float3 specular;
 		float3 diffuse;
 		Hair::GetHairMarschnerDirect(a_surface.tangent, a_lightDirection, normalize(-a_viewPosition), SharedData::hairSpecularSettings.HairGlossiness,
-			a_surface.baseColor, a_lightColor, SelfShadow(a_pixelPosition, a_viewPosition, a_lightDirection), a_disk, specular, diffuse);
+			a_surface.baseColor, a_lightColor / max(a_shadow, 1e-4), SelfShadow(a_pixelPosition, a_viewPosition, a_lightDirection) * a_shadow, a_disk, specular, diffuse);
 		return (a_specular ? specular + diffuse : diffuse) * a_surface.strand;
 	}
 

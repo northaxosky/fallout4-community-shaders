@@ -2,8 +2,7 @@
 
 #include "Log.h"
 #include "Menu/Menu.h"
-#include "Menu/Section.h"
-#include "Menu/SettingsEdit.h"
+#include "Menu/SettingWidgets.h"
 #include "OverlayTable.h"
 #include "Render/FrameDispatcher.h"
 #include "Render/ShaderInjection.h"
@@ -196,13 +195,13 @@ namespace cs::features::performance_overlay
 				// The stop path already recorded the failed restoration.
 			}
 		});
-		Menu::ShowToast(_testError, 8.0, DMUI_STATUS_SEVERITY_ERROR, std::string(_owner.GetDisplayName()));
+		Menu::ShowToast(_testError, 8.0f, dmui::Severity::kError, std::string(_owner.GetDisplayName()));
 	}
 
 	void ABComparison::Fail(std::string a_message)
 	{
 		_testError = std::move(a_message);
-		Menu::ShowToast(_testError, 6.0, DMUI_STATUS_SEVERITY_ERROR, std::string(_owner.GetDisplayName()));
+		Menu::ShowToast(_testError, 6.0f, dmui::Severity::kError, std::string(_owner.GetDisplayName()));
 	}
 
 	ABComparison::State ABComparison::Capture()
@@ -436,10 +435,9 @@ namespace cs::features::performance_overlay
 		}
 		const RunOptions options;
 		return std::format(
-			"Alternates custom shaders on and off in {} second windows for {} cycles. Off still includes CS hooks and per-draw lookups{}, "
-			"so it reads lower than removing the plugin.",
+			"Compares our shaders on and off in {} second steps, {} of each. Off still has some of our cost{}, so removing the mod can gain more.",
 			options.windowSeconds, options.cycles,
-			unaffected.empty() ? "" : std::format(", and features that do not follow shader ownership ({})", unaffected));
+			unaffected.empty() ? "" : std::format(", and these features stay on ({})", unaffected));
 	}
 
 	std::expected<void, std::string> ABComparison::Try(const std::function<void()>& a_action)
@@ -462,15 +460,12 @@ namespace cs::features::performance_overlay
 
 	void ABComparison::DrawControls()
 	{
-		dmui::ui::TextWrapped("Capture USER before editing TEST. Set the interval to 0 to restore TEST.");
-		if (const auto retry = std::format("Retry {} Restoration", _labelB); _restorePending && dmui::ui::Button(retry.c_str()))
+		ui::Text("Capture USER before editing TEST. Set the interval to 0 to restore TEST.", { .wrap = true });
+		if (_restorePending && ui::DrawButtonField({ "overlay-ab-restore", { .label = std::format("{} Restoration", _labelB) } }, "Retry"))
 			Attempt([this] { SetInterval(0); });
-		{
-			const dmui::DisabledScope disabled{ _testing || _restorePending };
-			if (dmui::ui::Button("Capture USER Baseline"))
-				CaptureBaseline();
-		}
-		const dmui::DisabledScope disabled{ ScriptedRunning() };
+		if (ui::DrawButtonField({ "overlay-ab-baseline", { .label = "USER Baseline" } }, "Capture", !_testing && !_restorePending))
+			CaptureBaseline();
+		const ui::Disabled disabled{ ScriptedRunning() };
 		int interval = _testInterval;
 		if (ui::EditSetting({ "overlay-ab-test-interval", { .label = "A/B Test Interval" } }, interval, 0, cs::settings::Range{ 0, 10 }).changed)
 			Attempt([this, interval] { SetInterval(interval); });
@@ -478,24 +473,20 @@ namespace cs::features::performance_overlay
 
 	void ABComparison::DrawCostControls()
 	{
-		{
-			const dmui::DisabledScope disabled{ _testing || _restorePending };
-			if (dmui::ui::Button("Measure CS cost"))
-				Attempt([this] { StartCostRun(RunOptions{}); });
-		}
-		if (ScriptedRunning() && dmui::ui::Button("Stop Scripted Comparison"))
+		if (ui::DrawButtonField({ "overlay-ab-cost", { .label = "CS cost" } }, "Measure", !_testing && !_restorePending))
+			Attempt([this] { StartCostRun(RunOptions{}); });
+		if (ScriptedRunning() && ui::DrawButtonField({ "overlay-ab-stop", { .label = "Scripted Comparison" } }, "Stop"))
 			Attempt([this] { SetInterval(0); });
-		dmui::ui::TextWrapped("%s", CostHelp().c_str());
+		ui::Text(CostHelp(), { .wrap = true });
 	}
 
-	void ABComparison::DrawResults()
+	bool ABComparison::DrawResults()
 	{
 		if (_testing) {
 			const auto progress = GetProgress();
-			dmui::ui::Text("Variant %s (%s): %.1f seconds left",
-				_variantB ? "B" : "A", (_variantB ? _labelB : _labelA).c_str(), progress.windowSecondsLeft);
+			ui::Text(std::format("Variant {} ({}): {:.1f} seconds left", _variantB ? "B" : "A", _variantB ? _labelB : _labelA, progress.windowSecondsLeft));
 			if (progress.scripted)
-				dmui::ui::Text("Window %d of %d", progress.window, progress.windows);
+				ui::Text(std::format("Window {} of {}", progress.window, progress.windows));
 		}
 		std::vector<std::string> changes;
 		for (const auto& [feature, values] : _b.live) {
@@ -525,73 +516,76 @@ namespace cs::features::performance_overlay
 		}
 		if (!changes.empty()) {
 			const auto title = std::format("Changes from {}", _labelA);
-			if (const ui::Section section{ "overlay-ab-changes", title.c_str(), ui::Collapsible{ .count = changes.size(), .framed = false } }; section) {
+			if (const ui::Section section{ "overlay-ab-changes", { .title = title, .count = static_cast<std::uint32_t>(changes.size()), .collapsible = true, .collapsed = true } }; section) {
 				for (const auto& change : changes)
-					dmui::ui::TextUnformatted(change.c_str());
+					ui::Text(change);
 			}
 		}
 		if (!_testError.empty())
-			dmui::ui::Text("A/B error: %s", _testError.c_str());
+			ui::Text(std::format("A/B error: {}", _testError));
 		const auto summary = Summarize();
 		if (!summary)
-			return;
+			return _testing || !changes.empty() || !_testError.empty();
 		if (_scripted && summary->comparable) {
-			dmui::ui::Text("%s minus %s per frame: %s (%.2f ms / %.1f FPS %s, %.2f ms / %.1f FPS %s)",
-				_labelB.c_str(), _labelA.c_str(), DescribeDelta(*summary).c_str(),
-				summary->meanB, summary->fpsB, _labelB.c_str(), summary->meanA, summary->fpsA, _labelA.c_str());
+			ui::Text(std::format("{} minus {} per frame: {} ({:.2f} ms / {:.1f} FPS {}, {:.2f} ms / {:.1f} FPS {})",
+						 _labelB, _labelA, DescribeDelta(*summary),
+						 summary->meanB, summary->fpsB, _labelB, summary->meanA, summary->fpsA, _labelA),
+				{ .wrap = true });
 		}
-		dmui::ui::Text("%s: %d frames, %.1f seconds, %d excluded, %.1f%% valid", ValidityName(summary->validity).data(),
-			summary->frames, summary->duration, summary->excluded, summary->validPercent);
+		ui::Text(std::format("{}: {} frames, {:.1f} seconds, {} excluded, {:.1f}% valid", ValidityName(summary->validity),
+			summary->frames, summary->duration, summary->excluded, summary->validPercent));
 		if (_scripted)
-			return;
-		if (!dmui::ui::BeginTable("ABResults", 7, dmui::ui::TableFlags::kSortable))
-			return;
-		const char* labels[]{ "Shader Type", "A Avg", "B Avg", "Delta", "A Median", "B Median", "Median Delta" };
-		const auto sort = SortHeaders(labels, 3);
+			return true;
+		const ui::Table table{ "ABResults", { .sortable = true, .columns = {
+																	{ .label = "Shader Type" },
+																	{ .label = "A Avg", .descending = true },
+																	{ .label = "B Avg", .descending = true },
+																	{ .label = "Delta", .defaultSort = true, .descending = true },
+																	{ .label = "A Median", .descending = true },
+																	{ .label = "B Median", .descending = true },
+																	{ .label = "Median Delta", .descending = true },
+																} } };
+		if (!table)
+			return true;
 		auto rows = _aggregator.GetAggregatedResults();
-		SortRows(rows, sort, [&sort](const auto& row) {
-			switch (sort.column) {
+		SortRows(rows, table, [](const AggregatedDrawCallStats& a_row, std::uint32_t a_column) {
+			switch (a_column) {
 			case 1:
-				return row.meanA;
+				return a_row.meanA;
 			case 2:
-				return row.meanB;
+				return a_row.meanB;
 			case 4:
-				return row.medianA;
+				return a_row.medianA;
 			case 5:
-				return row.medianB;
+				return a_row.medianB;
 			case 6:
-				return row.medianB - row.medianA;
+				return a_row.medianB - a_row.medianA;
 			default:
-				return row.delta;
+				return a_row.delta;
 			}
 		});
 		for (const auto& row : rows) {
-			dmui::ui::TableNextRow();
-			(void)dmui::ui::TableSetColumnIndex(0);
-			dmui::ui::TextUnformatted(row.label.c_str());
-			const float values[]{ row.meanA, row.meanB, row.delta, row.medianA, row.medianB, row.medianB - row.medianA };
-			for (int i = 0; i < 6; ++i) {
-				(void)dmui::ui::TableSetColumnIndex(i + 1);
-				const bool available = (i == 0 || i == 3) ? row.frameCountA > 0 :
-				                       (i == 1 || i == 4) ? row.frameCountB > 0 :
-				                                            row.frameCountA > 0 && row.frameCountB > 0;
-				if (!available) {
-					dmui::ui::TextUnformatted("-");
-				} else if (i == 2 || i == 5) {
-					DrawDelta(i == 2 ? row.meanA : row.medianA, i == 2 ? row.meanB : row.medianB);
-				} else {
-					const float counterpart = i == 0 ? row.meanB : i == 1 ? row.meanA :
-					                                           i == 3     ? row.medianB :
-					                                                        row.medianA;
-					const auto tone = row.frameCountA > 0 && row.frameCountB > 0 ?
-					                      ComparisonTone(values[i], counterpart) :
-					                      dmui::TextTone::kInherit;
-					DrawMilliseconds(values[i], tone);
-				}
-				if (row.shaderType == -1 && row.frameCountA > 0 && row.frameCountB > 0)
-					ui::Tooltip("A (%s): %.2f FPS; B (%s): %.2f FPS", _labelA.c_str(), Util::CalcFPS(row.meanA), _labelB.c_str(), Util::CalcFPS(row.meanB));
-			}
+			table.Next();
+			ui::Text(row.label);
+			const bool hasA = row.frameCountA > 0, hasB = row.frameCountB > 0;
+			const auto value = [&](bool a_available, auto a_draw) {
+				table.Next();
+				if (a_available)
+					a_draw();
+				else
+					ui::Text("-");
+				if (row.shaderType == -1 && hasA && hasB)
+					ui::TooltipText(std::format("A ({}): {:.2f} FPS; B ({}): {:.2f} FPS", _labelA, Util::CalcFPS(row.meanA), _labelB, Util::CalcFPS(row.meanB)));
+			};
+			const auto compare = [&](float a_a, float a_b) {
+				const bool both = hasA && hasB;
+				value(hasA, [&] { DrawMilliseconds(a_a, both ? ComparisonTone(a_a, a_b) : ui::Tone::kInherit); });
+				value(hasB, [&] { DrawMilliseconds(a_b, both ? ComparisonTone(a_b, a_a) : ui::Tone::kInherit); });
+				value(both, [&] { DrawDelta(a_a, a_b); });
+			};
+			compare(row.meanA, row.meanB);
+			compare(row.medianA, row.medianB);
 		}
-		dmui::ui::EndTable();
+		return true;
 	}
 }

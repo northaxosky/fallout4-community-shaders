@@ -1,8 +1,10 @@
 #pragma once
 
+#include <chrono>
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -41,6 +43,7 @@ namespace cs::features::remote_control
 	extern const Tool kCaptureTool;
 	extern const Tool kPerfTool;
 	extern const Tool kNvPerfTool;
+	extern const Tool kFramesTool;
 	extern const Tool kDevFlagsTool;
 
 	void SubscribeShaderCacheEvents();
@@ -50,6 +53,14 @@ namespace cs::features::remote_control
 	void DrawNvPerfPanel();
 
 	std::vector<std::string_view> RegisterTools(DevBenchAPI::IDevBenchInterface001& a_host);
+
+	struct Request
+	{
+		std::string_view tool;
+		std::chrono::steady_clock::time_point time;
+	};
+	// Any thread; empty until a client calls a tool.
+	[[nodiscard]] std::optional<Request> LastRequest();
 
 	[[nodiscard]] Feature* FindFeature(std::string_view a_shortName, bool a_loadedOnly);
 	[[nodiscard]] Json Error(std::string a_message, Json a_details = Json::object());

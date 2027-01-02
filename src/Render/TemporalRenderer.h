@@ -102,7 +102,7 @@ namespace cs::render
 		// Captures the selected view when it is one of a_stage's resources.
 		void CaptureFrameGenerationDebugSnapshot(std::initializer_list<FrameGenerationDebugResource> a_stage);
 		void InstallTemporalHooks();
-		void InitializeTemporalState();
+		void DisableEngineTAA();
 		void ClearFrameGenerationCaptureState() noexcept;
 		void QuarantineAfterException(const char* a_where) noexcept;
 		// One record per world frame decides frame generation.
@@ -112,7 +112,6 @@ namespace cs::render
 		[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> GetRenderSize() const noexcept;
 		[[nodiscard]] float2 GetAppliedJitter() const noexcept { return jitter; }
 		[[nodiscard]] float GetMipBias() const;
-		[[nodiscard]] bool IsTemporalActive() const;
 		// Passes writing an engine target that a render-resolution proxy may cache.
 		void InvalidateProxy(RE::BSGraphics::RenderTargetID a_target) noexcept { dynamicResolution.InvalidateProxy(a_target); }
 		std::pair<float, bool> GetReadiness() const noexcept
@@ -195,6 +194,7 @@ namespace cs::render
 
 		void ConfigureTAA();
 		void ConfigureUpscaling();
+		void AdoptEngineJitter(const RE::BSGraphics::State& a_state);
 
 		cs::buffer::Texture2D* reactiveMaskTexture = nullptr;
 		cs::buffer::Texture2D* transparencyCompositionMaskTexture = nullptr;
@@ -315,6 +315,12 @@ namespace cs::render
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
+		struct BSImagespaceShaderFXAA_IsActive
+		{
+			static bool thunk(RE::ImageSpaceEffect* a_this);
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		struct DrawWorldBegin_SetDynamicViewport
 		{
 			static void thunk(RE::BSGraphics::RenderTargetManager* a_this, bool a_enabled);
@@ -410,12 +416,6 @@ namespace cs::render
 		struct RenderPreUI_Forward
 		{
 			static void thunk(void* a_this);
-			static inline REL::Relocation<decltype(thunk)> func;
-		};
-
-		struct BSImageSpace_Init_FXAA
-		{
-			static void thunk(RE::ImageSpaceManager* a_this);
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 

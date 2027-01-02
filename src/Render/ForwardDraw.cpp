@@ -36,6 +36,7 @@ namespace cs::render::forward_draw
 
 		std::vector<Subscription> g_subscriptions;
 		thread_local Draw t_draw;
+		thread_local std::uint32_t t_addedFlags = 0;
 		thread_local bool t_active = false;
 
 		buffer::CachedConstantBuffer<ForwardDrawCB> g_buffer;
@@ -69,10 +70,13 @@ namespace cs::render::forward_draw
 				.pass = a_pass,
 				.target = Target,
 				.inWorld = engine::IsWorldAccumulator(accumulator),
+				.firstPerson = accumulator && accumulator->firstPerson,
 				.sun = Target == engine::ShaderInjectionTarget::kBsSky && IsSunDraw(geometry),
 				.sourceAlphaBlend = Target == engine::ShaderInjectionTarget::kEffect && BlendsBySourceAlpha(a_pass),
-				.effectRadius = geometry ? geometry->worldBound.fRadius : 0.0f
+				.effectRadius = geometry ? geometry->worldBound.fRadius : 0.0f,
+				.weatherDrawIndex = Target == engine::ShaderInjectionTarget::kEffect && a_pass ? a_pass->weatherDrawIndex : 0u
 			};
+			t_addedFlags = 0;
 			t_active = true;
 			for (const auto& subscription : g_subscriptions) {
 				if (!std::ranges::contains(subscription.targets, Target))
@@ -85,6 +89,7 @@ namespace cs::render::forward_draw
 		{
 			t_active = false;
 			t_draw = {};
+			t_addedFlags = 0;
 		}
 	}
 
@@ -93,6 +98,10 @@ namespace cs::render::forward_draw
 	{
 		g_subscriptions.push_back({ a_owner, a_label, a_targets, a_observer });
 	}
+
+	void AddExtraFlag(ExtraFlags a_flag) noexcept { t_addedFlags |= a_flag; }
+
+	bool HasExtraFlag(ExtraFlags a_flag) noexcept { return (t_addedFlags & a_flag) != 0; }
 
 	void Install()
 	{
@@ -114,6 +123,7 @@ namespace cs::render::forward_draw
 		RunRenderCallback(nullptr, "forward draw descriptor", [&] {
 			ForwardDrawCB next;
 			if (t_active) {
+				next.ExtraShaderDescriptor = t_addedFlags;
 				if (t_draw.inWorld)
 					next.ExtraShaderDescriptor |= kInWorld;
 				if (t_draw.sun)
@@ -121,6 +131,7 @@ namespace cs::render::forward_draw
 				if (t_draw.sourceAlphaBlend)
 					next.ExtraShaderDescriptor |= kSourceAlphaBlend;
 				next.EffectRadius = t_draw.effectRadius;
+				next.WeatherDrawIndex = t_draw.weatherDrawIndex;
 			}
 			bound = g_buffer.Update(next);
 		});

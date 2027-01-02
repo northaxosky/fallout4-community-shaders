@@ -150,7 +150,8 @@ namespace cs::features::true_pbr
 		kDisplacement,
 		kRmaos,
 		kFeatures0,
-		kFeatures1
+		kFeatures1,
+		kPalette
 	};
 
 	struct PbrTextureSlot
@@ -169,6 +170,7 @@ namespace cs::features::true_pbr
 		PbrTextureSlot{ "displacement", "Displacement", false, feature::kInterlayerParallax, true },
 		PbrTextureSlot{ "rmaos", "RMAOS", true, 0, true },
 		PbrTextureSlot{ "features0", "Features 0", false, 0, true },
-		PbrTextureSlot{ "features1", "Features 1", false, feature::kCoatNormal, true }
+		PbrTextureSlot{ "features1", "Features 1", false, feature::kCoatNormal, true },
+		PbrTextureSlot{ "palette", "Palette", false, 0, false }
 	};
 }

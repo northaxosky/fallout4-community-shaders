@@ -1,15 +1,11 @@
 #include "World/Weather.h"
 
-#include "World/EditorIDs.h"
-#include "World/FormKey.h"
-
+#include "RE/B/BGSShaderParticleGeometryData.h"
 #include "RE/S/Sky.h"
-#include "RE/T/TESDataHandler.h"
 #include "RE/T/TESWeather.h"
 
 #include <algorithm>
-#include <format>
-#include <vector>
+#include <utility>
 
 namespace cs::engine
 {
@@ -25,45 +21,15 @@ namespace cs::engine
 		return s;
 	}
 
-	std::string DescribeWeather(const RE::TESWeather* a_weather)
+	float RainDensity(const RE::TESWeather* a_weather) noexcept
 	{
-		if (!a_weather)
-			return {};
-		auto key = FormKey(a_weather);
-		if (key.empty())
-			key = std::format("{:08X}", a_weather->GetFormID());
-		const auto editorID = GetEditorID(a_weather);
-		return editorID.empty() ? key : std::format("{} ({})", editorID, key);
-	}
-
-	namespace
-	{
-		std::vector<RE::TESWeather*>& WeatherList()
-		{
-			static std::vector<RE::TESWeather*> weathers;
-			return weathers;
-		}
-	}
-
-	void LoadWeatherList()
-	{
-		auto* dataHandler = RE::TESDataHandler::GetSingleton();
-		if (!dataHandler)
-			return;
-		std::vector<std::pair<std::string, RE::TESWeather*>> sorted;
-		for (auto* weather : dataHandler->GetFormArray<RE::TESWeather>()) {
-			if (weather)
-				sorted.emplace_back(DescribeWeather(weather), weather);
-		}
-		std::ranges::sort(sorted, {}, &std::pair<std::string, RE::TESWeather*>::first);
-		auto& weathers = WeatherList();
-		weathers.clear();
-		for (const auto& entry : sorted)
-			weathers.push_back(entry.second);
-	}
-
-	std::span<RE::TESWeather* const> GetAllWeathers()
-	{
-		return WeatherList();
+		using Particles = RE::BGSShaderParticleGeometryData;
+		const auto* particles = a_weather ? a_weather->precipitationData : nullptr;
+		if (!particles || particles->data.size() <= Particles::kParticleDensity ||
+			particles->data[Particles::kType].u != std::to_underlying(Particles::ParticleType::kRain))
+			return 0.0f;
+		// The engine renders density 0 as 1.
+		const float density = particles->data[Particles::kParticleDensity].f;
+		return density == 0.0f ? 1.0f : density;
 	}
 }

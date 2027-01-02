@@ -1,12 +1,11 @@
 #include "Screenshot.h"
 
-#include <DearModdingUI/Client.h>
-
 #include "HDRDisplay.h"
 #include "Host/HostClient.h"
 #include "Log.h"
-#include "Menu/Section.h"
+#include "Menu/Menu.h"
 #include "Menu/SettingsEdit.h"
+#include "Menu/UI.h"
 #include "RE/M/Main.h"
 #include "RE/M/MenuControls.h"
 #include "Render/Engine.h"
@@ -25,6 +24,9 @@ namespace cs::features
 	namespace
 	{
 		auto* L = cs::log::Get("cs.feature.screenshot");
+
+		// The game's own screenshot key, by the menu library's name.
+		constexpr const char* kGameKey = "PrintScreen";
 
 		// Non-blocking read; DXGI_ERROR_WAS_STILL_DRAWING while the copy is in flight.
 		HRESULT ReadStaging(ID3D11DeviceContext& a_context, ID3D11Texture2D& a_staging,
@@ -107,7 +109,7 @@ namespace cs::features
 			FailLoad("Screenshot could not hook the engine screenshot step.");
 	}
 
-	std::expected<Screenshot::RequestId, Screenshot::CaptureRefusal> Screenshot::RequestCapture(Range a_range)
+	std::expected<Screenshot::RequestId, Screenshot::CaptureRefusal> Screenshot::RequestCapture(Range a_range, bool a_interface)
 	{
 		if (!IsHealthy())
 			return std::unexpected(CaptureRefusal{ "Screenshot feature is not loaded", "communityshaders.feature(action='list') shows Screenshot.loaded" });
@@ -116,6 +118,7 @@ namespace cs::features
 			return std::unexpected(CaptureRefusal{ "A screenshot is already queued", "Retry on the next frame" });
 		const auto id = capture::NextRequestId();
 		_requestedRange.store(a_range, std::memory_order_relaxed);
+		_requestedInterface.store(a_interface, std::memory_order_relaxed);
 		_requested.store(id, std::memory_order_release);
 		return id;
 	}
@@ -123,6 +126,13 @@ namespace cs::features
 	void Screenshot::AddCaptureObserver(CaptureObserver a_observer)
 	{
 		_observers.Add(std::move(a_observer));
+	}
+
+	bool Screenshot::WantsInterface() const noexcept
+	{
+		if (_settings.captureWithoutInterface)
+			return false;
+		return _requested.load(std::memory_order_acquire) == 0 || _requestedInterface.load(std::memory_order_relaxed);
 	}
 
 	void Screenshot::OnSceneFinal()
@@ -136,7 +146,7 @@ namespace cs::features
 			return;
 		}
 		_captureFrame = engine::GetFrameCount();
-		if (!_settings.captureWithoutInterface)
+		if (WantsInterface())
 			return;
 		auto* frame = engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kFrameBuffer);
 		auto* context = engine::GetImmediateContext();
@@ -175,9 +185,29 @@ namespace cs::features
 		return scene ? _scene->resource.get() : engine::GetRenderTargetTexture(RE::BSGraphics::RenderTargetID::kScreenshot);
 	}
 
+	std::span<const host::FeatureHotkey> Screenshot::GetHotkeys()
+	{
+		static const std::array hotkeys{
+			host::FeatureHotkey{ "dearmodding.cs.screenshot.take", "Take Screenshot", kGameKey, [this] {
+									if (const auto* controls = RE::MenuControls::GetSingleton(); controls && controls->QueueScreenshot())
+										_keyPressed = true;
+								} }
+		};
+		return hotkeys;
+	}
+
+	bool Screenshot::OwnsQueued()
+	{
+		// The menu misses Print Screen with a modifier held; the game does not.
+		return std::exchange(_keyPressed, false) || _requested.load(std::memory_order_acquire) != 0 ||
+		       host::HostClient::Get().HotkeyChord(GetHotkeys().front()) == kGameKey;
+	}
+
 	bool Screenshot::OnTakeScreenShot()
 	{
 		_queuedThisFrame = false;
+		if (!OwnsQueued())
+			return _settings.disableVanillaScreenshot;
 		const bool captured = Capture();
 		// A failed capture leaves the engine's file as the fallback.
 		return captured && _settings.disableVanillaScreenshot;
@@ -185,6 +215,7 @@ namespace cs::features
 
 	bool Screenshot::Capture()
 	{
+		const bool interfaceShown = WantsInterface();
 		const auto id = _requested.exchange(0, std::memory_order_acq_rel);
 		// The hotkey carries no request and follows the display.
 		const auto range = id != 0 ? _requestedRange.load(std::memory_order_relaxed) : Range::kDisplay;
@@ -199,7 +230,7 @@ namespace cs::features
 
 		const auto settings = _settings;
 		bool hdr = false;
-		auto* source = SelectSource(!settings.captureWithoutInterface, range, hdr);
+		auto* source = SelectSource(interfaceShown, range, hdr);
 		if (!source)
 			return fail("No frame was available to capture");
 
@@ -337,12 +368,12 @@ namespace cs::features
 		for (const auto& completion : done) {
 			if (completion.error.empty()) {
 				L->info("Saved screenshot to {}", util::PathToUtf8(completion.path));
-				host::HostClient::Get().PostNotification(DMUI_STATUS_SEVERITY_SUCCESS,
-					util::PathToUtf8(completion.path.filename()), 3000, "Screenshot saved");
+				host::HostClient::Get().PostNotification(dmui::Severity::kSuccess,
+					util::PathToUtf8(completion.path.filename()), 3.0f, "Screenshot saved");
 			} else {
 				L->error("Screenshot failed: {}", completion.error);
-				host::HostClient::Get().PostNotification(DMUI_STATUS_SEVERITY_ERROR,
-					completion.error + "; see the log.", 5000, "Screenshot failed");
+				host::HostClient::Get().PostNotification(dmui::Severity::kError,
+					completion.error + "; see the log.", 5.0f, "Screenshot failed");
 			}
 			_observers.Notify(completion);
 		}
@@ -353,46 +384,43 @@ namespace cs::features
 		settings::SettingsEdit edit{ *this };
 		const auto field = edit.Bind(_live);
 
-		if (const ui::Section section{ "screenshot-capture", "Capture" }; section) {
-			dmui::ui::TextWrapped("Print Screen captures with this feature; saving runs in the background.");
-			if (dmui::ui::Button("Take Screenshot Now"))
-				static_cast<void>(RequestCapture());
+		if (const ui::Section section{ "screenshot-capture", { .title = "Capture" } }; section) {
+			const auto key = host::HostClient::Get().HotkeyChord(GetHotkeys().front());
+			ui::DrawTextField({ "screenshot-key", { .label = "Screenshot key", .help = "To change it, open Settings in this menu and find Take Screenshot under Client hotkeys." } }, key.empty() ? "Not set" : key);
+			if (ui::DrawButtonField({ "screenshot-take", { .label = "Take Screenshot Now", .help = "Saves the scene without this menu and the HUD." } }, "Take"))
+				static_cast<void>(RequestCapture(Range::kDisplay, false));
 			field(&Settings::captureWithoutInterface);
 			field(&Settings::disableVanillaScreenshot);
 		}
 
-		if (const ui::Section section{ "screenshot-crop", "Crop" }; section) {
+		if (const ui::Section section{ "screenshot-crop", { .title = "Crop" } }; section) {
 			field(&Settings::applyCropToScreenshot);
 			using screenshot_settings::CropAspect;
 			const std::array aspects{
-				dmui::ChoiceOption<CropAspect>{ CropAspect::kFullFrame, "Full frame", "full-frame", true },
-				dmui::ChoiceOption<CropAspect>{ CropAspect::k16x9, "16:9", "16-9", true },
-				dmui::ChoiceOption<CropAspect>{ CropAspect::k21x9, "21:9", "21-9", true },
-				dmui::ChoiceOption<CropAspect>{ CropAspect::k32x9, "32:9", "32-9", true },
-				dmui::ChoiceOption<CropAspect>{ CropAspect::k4x3, "4:3", "4-3", true },
-				dmui::ChoiceOption<CropAspect>{ CropAspect::k1x1, "1:1", "1-1", true }
+				ui::Option<CropAspect>{ CropAspect::kFullFrame, "Full frame" },
+				ui::Option<CropAspect>{ CropAspect::k16x9, "16:9" },
+				ui::Option<CropAspect>{ CropAspect::k21x9, "21:9" },
+				ui::Option<CropAspect>{ CropAspect::k32x9, "32:9" },
+				ui::Option<CropAspect>{ CropAspect::k4x3, "4:3" },
+				ui::Option<CropAspect>{ CropAspect::k1x1, "1:1" }
 			};
 			field.Choice(&Settings::cropAspect, aspects);
 		}
 
-		if (const ui::Section section{ "screenshot-output", "Output" }; section) {
+		if (const ui::Section section{ "screenshot-output", { .title = "Output" } }; section) {
 			field(&Settings::screenshotPath);
-			if (dmui::ui::Button("Open Folder")) {
+			if (ui::DrawButtonField({ "screenshot-folder", { .label = "Screenshot Folder" } }, "Open")) {
 				const auto folder = screenshot_file::ResolveFolder(_live.Draft().screenshotPath);
 				std::error_code ec;
 				std::filesystem::create_directories(folder, ec);
-				const auto utf8 = util::PathToUtf8(folder);
-				auto& client = host::HostClient::Get().Client();
-				std::uint32_t nativeError{};
-				if (!client.OpenExternal({ .targetKind = DMUI_EXTERNAL_TARGET_DIRECTORY, .target = utf8.c_str() }, &nativeError))
-					L->warn("Failed to open '{}' (native error {})", utf8, nativeError);
+				Menu::OpenPath(folder, DMUI_EXTERNAL_TARGET_DIRECTORY);
 			}
 			field(&Settings::copyToClipboard);
 			if (HDRDisplay::GetSingleton()->IsHdrActive()) {
-				field(&Settings::hdrPngBitDepth, { .format = "%d-bit", .flags = dmui::ui::SliderFlags::kAlwaysClamp });
+				field(&Settings::hdrPngBitDepth, { .format = "%d-bit", .clamp = true });
 				field(&Settings::fixDiscordHdr);
 			} else {
-				dmui::ui::TextDisabled("HDR PNG options appear while HDR output is on.");
+				ui::Text("HDR PNG options appear while HDR output is on.", { .tone = ui::Tone::kDisabled });
 			}
 		}
 	}

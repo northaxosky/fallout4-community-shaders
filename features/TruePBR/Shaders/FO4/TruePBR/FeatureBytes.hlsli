@@ -53,6 +53,17 @@ namespace TruePBRFeatureBytes
 		a_environment.z = features1.w;
 	}
 
+	// Lobes fill the byte of the ground mark; blue hides one step best.
+	void StoreGroundContact(inout float4 a_aux, bool a_contact)
+	{
+		a_aux.w = ((uint(round(a_aux.w * 255.0)) & ~1u) | uint(a_contact)) / 255.0;
+	}
+
+	bool ReadGroundContact(float4 a_aux)
+	{
+		return (uint(round(a_aux.w * 255.0)) & 1) != 0;
+	}
+
 	// Decals leave these 3 bytes alone; world space keeps still water steady.
 	Samples EncodeFilm(float3 a_normalWS, float a_gloss)
 	{

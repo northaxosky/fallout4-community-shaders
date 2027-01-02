@@ -5,7 +5,7 @@
 #	include <cstdint>
 #endif
 
-// cb2 pad lane: .x flags, .y record id, .z emissive or canopy, .w textures.
+// cb2 pad lane: .x flags, .y record, .z emissive or canopy, .w textures, actor.
 namespace PrepassLaneTexture
 {
 #ifdef __cplusplus
@@ -15,10 +15,23 @@ namespace PrepassLaneTexture
 #endif
 		// Record texture i: bit 1 << i of .w, pixel slot FirstSlot + i.
 		FirstSlot = 4,
+		// Gradient remap samples its palette at t5; PBR draws have no face detail.
+		GradientFeatures0Slot = 8,
 		Displacement = 1,
 		Features0 = 2,
 		Features1 = 4,
 		Emissive = 8;
+}
+
+namespace PrepassLaneActor
+{
+#ifdef __cplusplus
+	inline constexpr std::uint32_t
+#else
+	static const uint
+#endif
+		// The upper half of .w: the owning actor's slot, 0 for none.
+		SlotShift = 16;
 }
 
 namespace PrepassLaneFlag
@@ -33,7 +46,10 @@ namespace PrepassLaneFlag
 		ExtendedMaterials = 4,
 		HumanSkin = 8,
 		// Set by the lane: the draw's blend writes its class into MRT3 alpha.
-		BlendedClass = 16;
+		BlendedClass = 16,
+		// A face whose race has a body the game does not mark as skin.
+		FaceOnlySkin = 32,
+		GroundContact = 64;
 }
 
 // Landscape lane, SpecularParam2.zw: 16 bits per layer, layer 2i low in .z.
