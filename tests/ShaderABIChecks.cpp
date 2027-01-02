@@ -321,7 +321,7 @@ namespace
 			ABI(FO4SharedDataCB, DirectionalAmbient), ABI(FO4SharedDataCB, EnabledLODBlending),
 			ABI(FO4SharedDataCB, EnabledLightLimitFix), ABI(FO4SharedDataCB, pad0),
 			ABI(FO4SharedDataCB, WaterNormalMipBias), ABI(FO4SharedDataCB, SunGlareColor),
-			ABI(FO4SharedDataCB, SunGlareDirection)
+			ABI(FO4SharedDataCB, EnabledGlobalIllumination), ABI(FO4SharedDataCB, SunGlareDirection)
 		};
 		const ConstantBufferABI buffers[]{
 			{ "PerFrame", 4, sizeof(FrameDataCB), frame }, { "SharedData", 5, sizeof(SharedDataCB), shared },

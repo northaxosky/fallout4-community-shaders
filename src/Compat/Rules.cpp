@@ -3,6 +3,7 @@
 #include "DynamicCubemaps.h"
 #include "Feature.h"
 #include "FrameGeneration.h"
+#include "GlobalIllumination.h"
 #include "HDRDisplay.h"
 #include "ImageBasedLighting.h"
 #include "PathTracing.h"
@@ -54,7 +55,7 @@ namespace cs::compat
 		// Image Based Lighting needs Dynamic Cubemaps.
 		constexpr std::array<FeatureRef, 2> kDynamicCubemaps{ Ref<DynamicCubemaps>, Ref<ImageBasedLighting> };
 		constexpr std::array<FeatureRef, 1> kHdrDisplay{ Ref<HDRDisplay> };
-		constexpr std::array<FeatureRef, 1> kPathTracing{ Ref<PathTracing> };
+		constexpr std::array<FeatureRef, 2> kRaytracing{ Ref<PathTracing>, Ref<GlobalIllumination> };
 		// These replace the game's device creation.
 		constexpr std::array<FeatureRef, 4> kDeviceCreation{ Ref<HDRDisplay>, Ref<Upscaling>, Ref<FrameGeneration>, Ref<RenderDoc> };
 
@@ -76,8 +77,8 @@ namespace cs::compat
 				&IsotopeHostedPresentation },
 			Rule{ "RenoDX", { Source::kGameFile, "renodx-fallout4.addon64" }, kHdrDisplay,
 				"Turned off HDR Display to avoid conflicting with RenoDX's HDR. Remove RenoDX to use it." },
-			Rule{ "Creation Engine Raytracing", { Source::kF4SEPlugin, "CreationEngineRaytracing" }, kPathTracing,
-				"Turned off Path Tracing because this Creation Engine Raytracing version is not supported. Install version 0.1 to use it.",
+			Rule{ "Creation Engine Raytracing", { Source::kF4SEPlugin, "CreationEngineRaytracing" }, kRaytracing,
+				"Turned off Path Tracing and Global Illumination because this Creation Engine Raytracing version is not supported. Install version 0.1 to use them.",
 				&SupportedRaytracing },
 			Rule{ "ENB", { Source::kENB }, {},
 				"ENB detected. All features are off and your execution has been scheduled. Remove ENB to use them." },

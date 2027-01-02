@@ -140,6 +140,7 @@ void ShadeTiledPixel(uint tileIndex, uint2 pixel)
 
 #	if DFTILEDLIGHTING_VARIANT == 2
 	float depth = MainDepth.Load(uint3(pixel, 0)).x;
+	FO4_GI_SET_DEPTH(depth);
 	bool nearDepth = depth <= 0.01;
 	float linearDepth;
 	float4 reprojection0;

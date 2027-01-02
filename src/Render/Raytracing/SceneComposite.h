@@ -17,8 +17,7 @@ namespace cs::render::raytracing
 		// Trace extent and the deferred composite's fog; fog stays off without this frame's camera.
 		void UpdateConstants(ID3D11DeviceContext* a_context);
 		[[nodiscard]] ID3D11Buffer* Constants() const noexcept { return _constants.get(); }
-		// Runs after UpdateConstants and replaces the scene color with the shader's output.
-		// a_depth is world projection clip depth. Throws once the scene color changed size.
+		// GI needs raw scene depth; PT supplies world projection clip depth.
 		void Run(ID3D11DeviceContext* a_context, ID3D11ComputeShader* a_shader, ID3D11ShaderResourceView* a_traced, ID3D11ShaderResourceView* a_depth);
 
 	private:

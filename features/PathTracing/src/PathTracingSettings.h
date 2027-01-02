@@ -8,6 +8,11 @@ namespace cs::features::path_tracing
 {
 	namespace cert = render::cert;
 
+	inline constexpr auto kDenoisers = std::apply([](auto... a_shared) {
+		return std::array{ a_shared..., settings::Choice{ "Accumulation", cert::Denoiser::kAccumulation } };
+	},
+		render::raytracing::kDenoisers);
+
 	inline constexpr std::array kDiffuseBRDFs{
 		settings::Choice{ "Lambert", cert::DiffuseBRDF::kLambert },
 		settings::Choice{ "Burley", cert::DiffuseBRDF::kBurley },
@@ -58,6 +63,8 @@ namespace cs::features::path_tracing
 
 	struct Settings : render::raytracing::ClientSettings
 	{
+		static constexpr auto kMode = cert::Mode::kPathTracing;
+		float WaterAbsorptionScale = 1.0f;
 		cert::DiffuseBRDF DiffuseBRDF = cert::DiffuseBRDF::kBurley;
 		bool StablePlanes = false;
 
@@ -100,8 +107,9 @@ namespace cs::features::path_tracing
 
 	inline constexpr settings::Schema kSchema{
 		std::tuple_cat(
-			render::raytracing::ClientFields<Settings>(),
+			render::raytracing::ClientFields<Settings>(kDenoisers),
 			std::tuple{
+				settings::Field{ "WaterAbsorptionScale", "Water Absorption Scale", &Settings::WaterAbsorptionScale, settings::Range{ 0.01f, 10.0f } },
 				settings::ChoiceField{ "DiffuseBRDF", "Diffuse BRDF", &Settings::DiffuseBRDF, kDiffuseBRDFs },
 				settings::Field{ "StablePlanes", "Stable Planes", &Settings::StablePlanes }.Help("Handles mirror reflections and glass separately, so they stay sharper."),
 				settings::Field{ "ReSTIRDI", "ReSTIR DI", &Settings::ReSTIRDI }.Help("Less noise from lamps, by reusing light samples from nearby pixels and past frames."),

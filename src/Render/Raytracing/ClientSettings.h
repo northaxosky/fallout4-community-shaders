@@ -14,9 +14,13 @@ namespace cs::render::raytracing
 		settings::Choice{ "None", cert::Denoiser::kNone },
 		settings::Choice{ "NRD Reblur", cert::Denoiser::kNRDReblur },
 		settings::Choice{ "NRD Relax", cert::Denoiser::kNRDRelax },
-		settings::Choice{ "DLSS Ray Reconstruction", cert::Denoiser::kDLSSRR },
-		settings::Choice{ "Accumulation", cert::Denoiser::kAccumulation }
+		settings::Choice{ "DLSS Ray Reconstruction", cert::Denoiser::kDLSSRR }
 	};
+
+	[[nodiscard]] constexpr cert::Denoiser EffectiveDenoiser(cert::Denoiser a_selected, bool a_rayReconstruction)
+	{
+		return a_selected == cert::Denoiser::kDLSSRR && !a_rayReconstruction ? cert::Denoiser::kNRDReblur : a_selected;
+	}
 
 	inline constexpr std::array kRussianRoulette{
 		settings::Choice{ "Disabled", cert::RussianRoulette::kDisabled },
@@ -93,7 +97,6 @@ namespace cs::render::raytracing
 		int SHaRCAccumFrames = 10;
 		int SHaRCStaleFrames = 64;
 		float SHaRCRadianceScale = 1000.0f;
-		float WaterAbsorptionScale = 1.0f;
 		bool ShaderExecutionReordering = true;
 		bool UseRayQuery = true;
 
@@ -103,7 +106,7 @@ namespace cs::render::raytracing
 
 	// The shared part of a client's schema; S is the client's own settings type.
 	template <class S>
-	constexpr auto ClientFields()
+	constexpr auto ClientFields(const auto& a_denoisers)
 	{
 		using settings::ChoiceField;
 		using settings::Field;
@@ -113,7 +116,7 @@ namespace cs::render::raytracing
 			Field<S, int>{ "SamplesPerPixel", "Samples Per Pixel", &S::SamplesPerPixel, Range{ 1, 16 } }.Help("Paths traced per pixel each frame."),
 			Field<S, bool>{ "Grass", "Grass", &S::Grass }.Help("Includes grass in path tracing."),
 			ChoiceField<S, cert::RussianRoulette>{ "RussianRoulette", "Russian Roulette", &S::RussianRoulette, kRussianRoulette }.Help("Stops dim light paths early. Faster, with a little more noise."),
-			ChoiceField<S, cert::Denoiser>{ "Denoiser", "Denoiser", &S::Denoiser, kDenoisers }.Help("Cleans up the noise. DLSS Ray Reconstruction needs DLSS in Upscaling, or NRD Reblur is used."),
+			ChoiceField<S, cert::Denoiser>{ "Denoiser", "Denoiser", &S::Denoiser, a_denoisers }.Help("Cleans up the noise. DLSS Ray Reconstruction needs DLSS in Upscaling, or NRD Reblur is used."),
 			Field<S, std::uint32_t>{ "NRDHistoryFixFrames", "History Fix Frames", &S::NRDHistoryFixFrames, Range{ 0u, 8u } }.Help("Frames filled in from nearby pixels after a sudden change. NRD Relax uses 3 at most."),
 			Field<S, std::uint32_t>{ "NRDHistoryFixStride", "History Fix Stride", &S::NRDHistoryFixStride, Range{ 1u, 32u } }.Help("How far apart those nearby pixels are."),
 			Field<S, float>{ "NRDFastHistoryClamping", "Fast History Clamping", &S::NRDFastHistoryClamping, Range{ 1.0f, 3.0f } }.Help("Lower reacts faster to light changes but is noisier."),
@@ -162,7 +165,6 @@ namespace cs::render::raytracing
 			Field<S, int>{ "SHaRCAccumFrames", "Accumulated Frames", &S::SHaRCAccumFrames, Range{ 1, 128 } }.Help("Higher is smoother but slower to react to light changes."),
 			Field<S, int>{ "SHaRCStaleFrames", "Stale Frames", &S::SHaRCStaleFrames, Range{ 8, 1024 } }.Help("Frames before unused light is forgotten."),
 			Field<S, float>{ "SHaRCRadianceScale", "Radiance Scale", &S::SHaRCRadianceScale, Range{ 1.0f, 10000.0f } }.Help("Lower allows brighter light but loses detail in dim light."),
-			Field<S, float>{ "WaterAbsorptionScale", "Water Absorption Scale", &S::WaterAbsorptionScale, Range{ 0.01f, 10.0f } },
 			Field<S, bool>{ "ShaderExecutionReordering", "Shader Execution Reordering", &S::ShaderExecutionReordering }.Help("Sorts rays so the GPU runs faster. Only on GPUs that support it."),
 			Field<S, bool>{ "UseRayQuery", "Use Ray Query", &S::UseRayQuery, {}, settings::ApplyTiming::kNextLaunch }.Help("Another way to trace rays. Ignored while Shader Execution Reordering is on. Needs a restart."),
 			ChoiceField<S, cert::TimingMode>{ "Timings", "Timings", &S::Timings, kTimingModes }.Help("Writes pass timings to the ray tracing log."),
@@ -233,7 +235,6 @@ namespace cs::render::raytracing
 		settings.sharc.accumFrameNum = s.SHaRCAccumFrames;
 		settings.sharc.staleFrameNum = s.SHaRCStaleFrames;
 		settings.sharc.radianceScale = s.SHaRCRadianceScale;
-		settings.water.absorptionScale = s.WaterAbsorptionScale;
 		settings.advanced.shaderExecutionReordering = s.ShaderExecutionReordering;
 		settings.debug.timings = s.Timings;
 		return settings;

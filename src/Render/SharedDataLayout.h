@@ -124,7 +124,7 @@ namespace cs::render
 		float GrassSwayScale = 1.0f;
 		// The storm wave clock over the engine's grass clock, now and last frame.
 		float GrassStormTime = 1.0f, GrassStormTimePrevious = 1.0f;
-		std::uint32_t pad1 = 0;
+		std::uint32_t EnabledGlobalIllumination = 0;
 		// Towards the weather sun; DirLightDirection is the room's own indoors.
 		DirectX::XMFLOAT4 SunGlareDirection{};
 	};
@@ -163,6 +163,7 @@ namespace cs::render
 	static_assert(offsetof(FO4SharedDataCB, VanillaPBRMetalTint) == 196);
 	static_assert(offsetof(FO4SharedDataCB, EnabledTruePBR) == 200);
 	static_assert(offsetof(FO4SharedDataCB, EnabledGrassWind) == 204);
+	static_assert(offsetof(FO4SharedDataCB, EnabledGlobalIllumination) == 220);
 	static_assert(offsetof(FO4SharedDataCB, SunGlareDirection) == 224);
 
 	[[nodiscard]] inline FrameDataCB PackFrameData(

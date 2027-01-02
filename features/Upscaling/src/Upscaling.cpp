@@ -287,7 +287,7 @@ namespace cs::features
 							ui::Option<std::uint32_t>{ 3, "F" }
 						};
 						field.Choice(&Settings::presetDLSSRR, rrPresets,
-							{ .label = "Ray Reconstruction preset", .help = "Only used when Path Tracing's denoiser is DLSS Ray Reconstruction." });
+							{ .label = "Ray Reconstruction preset", .help = "Used when Path Tracing or Global Illumination uses DLSS Ray Reconstruction." });
 					}
 				}
 			}

@@ -7,7 +7,7 @@
 	installs into build/isolated-install, mirrors that into the mod folder (keeping its ShaderCache,
 	Presets and plugin TOML), then overwrites the plugin TOML and verifies the DLL and PDB hashes.
 	Every feature the TOML leaves without a load key is loaded, RenderDoc included unless -NoRenderDoc.
-	Path Tracing stays off unless -PathTracing.
+	Path Tracing and Global Illumination stay off unless -PathTracing or -GlobalIllumination.
 	The shader cache may grow to 16 GiB unless the TOML sets max_size_mb.
 	Use -WhatIf to list the steps without building or copying.
 
@@ -29,6 +29,9 @@
 .PARAMETER PathTracing
 	Load Path Tracing. Without it the feature stays off, whatever the TOML says.
 
+.PARAMETER GlobalIllumination
+	Load Global Illumination. Without it the feature stays off, whatever the TOML says.
+
 .PARAMETER ShadersOnly
 	Copy only changed shader files, also while the game runs. The DLL, TOML and shader cache stay.
 	Switch on Advanced > Reload shaders on save in the game first.
@@ -41,6 +44,7 @@ param(
 	[string]$ModsRoot = $env:XSE_FO4_MODS_PATH,
 	[switch]$NoRenderDoc,
 	[switch]$PathTracing,
+	[switch]$GlobalIllumination,
 	[switch]$ShadersOnly
 )
 
@@ -100,8 +104,8 @@ if ($PSCmdlet.ShouldProcess($modPath, "build, install and deploy with $Toml")) {
 		Select-String -Pattern 'GetName\(\) const override \{ return "(\w+)"; \}' |
 		ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique
 	if (-not $features) { throw 'No feature names found under features\.' }
-	# Pins override the TOML. Path tracing replaces the lighting under test.
-	$pins = @{ RemoteControl = $true; CSEditor = $true; RenderDoc = -not $NoRenderDoc.IsPresent; PathTracing = $PathTracing.IsPresent }
+	# Raytracing replaces the lighting under test.
+	$pins = @{ RemoteControl = $true; CSEditor = $true; RenderDoc = -not $NoRenderDoc.IsPresent; PathTracing = $PathTracing.IsPresent; GlobalIllumination = $GlobalIllumination.IsPresent }
 	foreach ($feature in $features) {
 		$pinned = $pins.ContainsKey($feature)
 		$load = "load = $(($pinned ? $pins[$feature] : $true).ToString().ToLower())"

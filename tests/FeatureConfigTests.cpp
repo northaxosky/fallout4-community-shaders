@@ -4,6 +4,7 @@
 #include "DynamicCubemapsSettings.h"
 #include "ExtendedMaterialsSettings.h"
 #include "FrameGenerationSettings.h"
+#include "GlobalIlluminationSettings.h"
 #include "GrassLightingSettings.h"
 #include "GrassOptimizationsSettings.h"
 #include "HDRDisplaySettings.h"
@@ -104,6 +105,7 @@ namespace
 			std::pair{ "TruePBR", MakeSchemaView(true_pbr::kSchema) },
 			std::pair{ "ShaderFixes", SchemaView{} },
 			std::pair{ "PathTracing", MakeSchemaView(path_tracing::kSchema) },
+			std::pair{ "GlobalIllumination", MakeSchemaView(global_illumination::kSchema) },
 			std::pair{ "Upscaling", MakeSchemaView(cs::render::temporal::kSchema) },
 			std::pair{ "FrameGeneration", MakeSchemaView(frame_generation::kSchema) },
 			std::pair{ "HDRDisplay", MakeSchemaView(hdr_display::kSchema) },
@@ -149,6 +151,27 @@ namespace
 	{
 		std::ifstream input(a_path, std::ios::binary);
 		return { std::istreambuf_iterator<char>{ input }, {} };
+	}
+
+	void TestRaytracingSettings()
+	{
+		using namespace cs::features;
+		using cs::render::cert::Denoiser;
+		using cs::render::raytracing::EffectiveDenoiser;
+		global_illumination::Settings gi;
+		path_tracing::Settings pt;
+		std::string error;
+		const toml::table ptOnly{ { "Denoiser", "Accumulation" }, { "WaterAbsorptionScale", 2.0 } };
+		CHECK(!ParseTable(global_illumination::kSchema, ptOnly, gi, error));
+		CHECK(!SerializeFull(global_illumination::kSchema, gi).contains("WaterAbsorptionScale"));
+		CHECK(ParseTable(path_tracing::kSchema, ptOnly, pt, error));
+		CHECK(pt.Denoiser == Denoiser::kAccumulation && pt.WaterAbsorptionScale == 2.0f);
+
+		const toml::table rr{ { "Denoiser", "DLSS Ray Reconstruction" }, { "ResolutionScale", 0.5 } };
+		CHECK(ParseTable(global_illumination::kSchema, rr, gi, error));
+		CHECK(EffectiveDenoiser(gi.Denoiser, false) == Denoiser::kNRDReblur && gi.ResolutionScale == 0.5f);
+		CHECK(EffectiveDenoiser(gi.Denoiser, true) == Denoiser::kDLSSRR);
+		CHECK(EffectiveDenoiser(pt.Denoiser, false) == Denoiser::kAccumulation);
 	}
 
 	void TestRegistry(const Registry& a_registry)
@@ -835,6 +858,7 @@ int main()
 	try {
 		const auto registry = BuildFullRegistry();
 		TestRegistry(registry);
+		TestRaytracingSettings();
 		TestDocument(registry, directory / "settings.toml");
 		TestInvalidDocument(registry, directory / "invalid.toml");
 		TestExternalEdits(registry, directory / "external.toml");

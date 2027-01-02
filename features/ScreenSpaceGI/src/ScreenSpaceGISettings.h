@@ -37,7 +37,7 @@ namespace cs::features::ssgi_settings
 		std::tuple{
 			settings::Field{ "EnableGI", "Enable indirect lighting.", &Settings::enableGI },
 			settings::Field{ "EnableExperimentalSpecularGI", "Enable experimental unblurred specular indirect lighting.", &Settings::enableExperimentalSpecularGI }.Help("Experimental. Adds bounced light to reflections. Noisy without more samples."),
-			settings::Field{ "EnableVanillaSSAO", "Enable Fallout 4's built-in SSAO.", &Settings::enableVanillaSSAO }.Help("The game's own corner shadows. Leave it off, or corners get darkened twice."),
+			settings::Field{ "EnableVanillaSSAO", "Enable Fallout 4's built-in SSAO.", &Settings::enableVanillaSSAO }.Help("Leave this off to avoid darkening corners twice. When raytraced GI pauses Screen Space GI, the game's own SSAO setting applies instead."),
 			settings::Field{ "NumSlices", "How many directions the samples take.", &Settings::numSlices, settings::Range{ 1, 10 } }.Help("How many directions each pixel samples. More has less noise, but costs more GPU time."),
 			settings::Field{ "NumSteps", "How many samples are taken in one direction.", &Settings::numSteps, settings::Range{ 1, 20 } }.Help("How many samples each direction takes. More is more accurate and less noisy at a large radius, but costs more GPU time."),
 			settings::Field{ "ResolutionMode", "Indirect lighting resolution: 0 full, 1 half, 2 quarter.", &Settings::resolutionMode, settings::Range{ 0, 2 } },

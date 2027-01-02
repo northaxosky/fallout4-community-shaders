@@ -36,13 +36,16 @@ namespace cs::render::raytracing
 			Row(&ClientSettings::Grass);
 		}
 
-		// Only the active NRD denoiser's rows, which includes Reblur standing in for Ray Reconstruction.
-		void DrawNRD() const
+		[[nodiscard]] cert::Denoiser DraftDenoiser() const
 		{
 			const auto& runtime = Runtime::Get();
-			const auto denoiser = _field.Values().Denoiser;
-			const bool fallback = denoiser == cert::Denoiser::kDLSSRR && runtime.IsReady() && runtime.RayReconstructionBlocker();
-			if (denoiser == cert::Denoiser::kNRDReblur || fallback) {
+			return EffectiveDenoiser(_field.Values().Denoiser, !runtime.IsReady() || !runtime.RayReconstructionBlocker());
+		}
+
+		void DrawNRD() const
+		{
+			const auto denoiser = DraftDenoiser();
+			if (denoiser == cert::Denoiser::kNRDReblur) {
 				if (const ui::Section section{ "raytracing-nrd-reblur", { .title = "NRD Reblur", .count = 17, .collapsible = true, .collapsed = true } }; section) {
 					Row(&ClientSettings::ReblurMaxFrames);
 					Row(&ClientSettings::ReblurMaxFastFrames);
@@ -111,18 +114,20 @@ namespace cs::render::raytracing
 			}
 		}
 
-		// Rows for the feature's own Advanced section.
-		void DrawWater() const { Row(&ClientSettings::WaterAbsorptionScale, "%.2f"); }
 		void DrawBackend() const
 		{
 			Row(&ClientSettings::ShaderExecutionReordering);
-			Row(&ClientSettings::UseRayQuery);
+			if (Runtime::Get().CanConfigureRenderer(Settings::kMode))
+				Row(&ClientSettings::UseRayQuery);
+			else
+				ui::Text("Path Tracing controls Use Ray Query and Validation Layer for both features.", { .wrap = true });
 		}
 
 		void DrawDiagnostics() const
 		{
 			Choice(&ClientSettings::Timings);
-			Row(&ClientSettings::ValidationLayer);
+			if (Runtime::Get().CanConfigureRenderer(Settings::kMode))
+				Row(&ClientSettings::ValidationLayer);
 		}
 
 	private:

@@ -6,6 +6,7 @@
 #	include "FO4/EnvironmentReflection.hlsli"
 #	include "FO4/ForwardPosition.hlsli"
 #	include "FO4/GBuffer.hlsli"
+#	include "FO4/GlobalIlluminationConsumer.hlsli"
 
 namespace FO4Lit
 {
@@ -46,7 +47,7 @@ namespace FO4Lit
 #	endif
 			radiance = weight * FO4Reflection::Radiance(a_pixelPosition, surface, gloss, a_sampler);
 		}
-		return radiance;
+		return FO4_VANILLA_INDIRECT(radiance);
 	}
 }
 #endif

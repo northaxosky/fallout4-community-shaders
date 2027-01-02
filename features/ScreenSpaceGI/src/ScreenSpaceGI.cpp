@@ -8,6 +8,7 @@
 #include <format>
 #include <vector>
 
+#include "GlobalIllumination.h"
 #include "Log.h"
 #include "LogThrottle.h"
 #include "Menu/SettingsEdit.h"
@@ -73,7 +74,7 @@ namespace cs::features
 		if (!_vanillaSSAOSnapshot)
 			_vanillaSSAOSnapshot = sao->saoToggleState;
 		// FO4: DrawModel and console commands rewrite both native AO bits.
-		const bool vanilla = !IsEnabled() || _settings.enableVanillaSSAO;
+		const bool vanilla = !IsEnabled() || GlobalIllumination::GetSingleton()->TracedThisFrame() || _settings.enableVanillaSSAO;
 		const bool applied = vanilla && *_vanillaSSAOSnapshot;
 		sao->saoToggleState = applied;
 		// Stays active: with applied clear, SAO_CS still builds the SSLR depth pyramid.
@@ -293,7 +294,11 @@ namespace cs::features
 		_motionAvailable = false;
 		if (const auto resets = cs::render::GetFrameState().resets)
 			QueueReset(cs::render::ResetLabel(resets));
-		if (!IsEnabled()) {
+		// FO4: only a successful trace replaces this frame's SSGI.
+		const bool traced = GlobalIllumination::GetSingleton()->TracedThisFrame();
+		if (!IsEnabled() || traced) {
+			if (traced)
+				QueueReset("raytraced_gi");
 			if (_resourcesReady && ++_idleFrames > kReleaseIdleFrames) {
 				_resourcesReady = false;
 				_textures = {};
@@ -501,8 +506,8 @@ namespace cs::features
 
 	std::string_view ScreenSpaceGI::DebugViewUnavailable() const noexcept
 	{
-		if (!_resourcesReady)
-			return "Buffer not allocated.";
+		if (!_produced)
+			return "No Screen Space GI output this frame.";
 		const auto view = SelectedView();
 		if ((view == DebugView::kBounce || view == DebugView::kRadiance) && !_settings.enableGI)
 			return "Indirect Lighting is off.";

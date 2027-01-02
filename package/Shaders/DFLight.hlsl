@@ -1685,6 +1685,7 @@ float2 goboUV = float2(omniUV.x,
 		FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
+		FO4_GI_SET_DEPTH(depth);
 		FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
 		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 		FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, posView);
@@ -2384,6 +2385,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 		FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
+		FO4_GI_SET_DEPTH(depth);
 		FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
 		float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 		FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, posView);
@@ -3534,6 +3536,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_LIT_DECODE(lit, input.position.xy, matStored, normalView, posView);
 
 #	ifdef AMBIENT
+			FO4_GI_SET_DEPTH(depth);
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 			FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, posView);
@@ -4911,6 +4914,7 @@ static const float FO4_DIRECTIONAL_SPECULAR_SCALE = 3.141593;
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv4.xy), normal, posView);
 			FO4_TRUE_PBR_OVERRIDE(pbr, material.y, 0.0);
 
+			FO4_GI_SET_DEPTH(depth);
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normal);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normal), normal, posView);
 			FO4_LIT_NO_AMBIENT_SPECULAR(lit, material.y);
@@ -5296,6 +5300,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			FO4_LOCAL_CONTACT_FACE(contact, LightLimitFixLight.lightFlags, lightDir);
 
 #	ifdef AMBIENT
+			FO4_GI_SET_DEPTH(depth);
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, posView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, posView);
 			FO4_TRUE_PBR_AMBIENT(pbr, ambientDiffuse, input.position.xy, normalView, posView);
@@ -5874,6 +5879,7 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 			FO4_TRUE_PBR_DECODE(pbr, input.position.xy, g_tGbufferMaterial.Sample(g_sGbufferMaterial, uv), normalView, positionView);
 			FO4_TRUE_PBR_OVERRIDE(pbr, material.y, 0.0);
 
+			FO4_GI_SET_DEPTH(depth);
 			FO4_TRUE_PBR_SKYLIGHTING_SET(pbr, input.position.xy, positionView, normalView);
 			float3 ambientDiffuse = FO4Ambient::Diffuse(EvaluateAmbientGradient(normalView), normalView, positionView);
 			FO4_LIT_NO_AMBIENT_SPECULAR(lit, material.y);
@@ -6019,7 +6025,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeB, CharacterLightParams.x,
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
-			float3 color = lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear);
+			FO4_GI_SET_DEPTH(depth);
+			float3 color = FO4_VANILLA_INDIRECT(lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear));
 			FO4_LIT_CHARACTER_LIGHT(input.position.xy, color);
 			FO4_TRUE_PBR_TINT(input.position.xy, color);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;
@@ -6151,7 +6158,8 @@ static const float FO4_SPECULAR_SCALE = 3.1415927;
 				lobeB, CharacterLightParams.x,
 				lobeA * CharacterLightParams.x);
 			lightAmount = mad(lobeC, CharacterLightParams.y, lightAmount);
-			float3 color = lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear);
+			FO4_GI_SET_DEPTH(depth);
+			float3 color = FO4_VANILLA_INDIRECT(lightAmount * ShaderFixes::NormalizeOrZero(ambientLinear));
 			FO4_LIT_CHARACTER_LIGHT(input.position.xy, color);
 			FO4_TRUE_PBR_TINT(input.position.xy, color);
 			float scale = g_tCharacterLightScale.Load(int3(0, 0, 0)).x * 96.0 + 1.5;

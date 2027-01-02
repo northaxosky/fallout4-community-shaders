@@ -56,7 +56,7 @@ namespace cs::features
 		}
 
 		runtime.AddClient({
-			.mode = cert::Mode::kPathTracing,
+			.mode = Settings::kMode,
 			.executePass = "PathTracing::Execute",
 			.renderer = raytracing::ToCertRenderer(_settings),
 			.wantsTrace = [this] { return WantsTrace(); },
@@ -108,6 +108,7 @@ namespace cs::features
 	{
 		const auto& s = _settings;
 		auto settings = raytracing::ToCert(s);
+		settings.water.absorptionScale = s.WaterAbsorptionScale;
 		settings.advanced.diffuseBRDF = s.DiffuseBRDF;
 		settings.advanced.hairBSDF = s.HairBSDF;
 		settings.advanced.hairAzimuthalRoughness = s.HairAzimuthalRoughness;
@@ -303,7 +304,7 @@ namespace cs::features
 		}
 		if (const ui::Section section{ "path-tracing-advanced", { .title = "Advanced" } }; section) {
 			field(&Settings::StablePlanes);
-			shared.DrawWater();
+			field(&Settings::WaterAbsorptionScale, { .format = "%.2f" });
 			shared.DrawBackend();
 			field.Choice(&Settings::PathTracingCull);
 			if (draft.PathTracingCull != cert::PTCullMode::kDisabled)

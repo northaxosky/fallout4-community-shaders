@@ -51,6 +51,11 @@ namespace cs::render::raytracing
 		[[nodiscard]] bool Load(std::string& a_error);
 		// Call once the feature's own hooks are in place.
 		void AddClient(Client a_client);
+		[[nodiscard]] bool CanConfigureRenderer(cert::Mode a_mode) const noexcept
+		{
+			// Inactive features can set launch options; Path Tracing loads first.
+			return a_mode == cert::Mode::kPathTracing || _clients.empty() || _clients.front().mode == a_mode;
+		}
 		void OnD3D11Ready(IDXGIAdapter* a_adapter, ID3D11Device* a_device);
 
 		// Any thread. The serving client's settings reach CERT at the next frame.
