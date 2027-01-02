@@ -5,7 +5,6 @@
 #include "Render/Annotation.h"
 #include "Render/Engine.h"
 #include "Render/EngineCallSite.h"
-#include "Render/FrameBuffer.h"
 #include "Render/FrameState.h"
 #include "Render/RenderHooks.h"
 #include "Render/RendererContext.h"
@@ -142,7 +141,6 @@ namespace cs::engine
 			std::atomic<std::uint64_t> skippedNoDemand{ 0 };
 			std::atomic<std::uint64_t> skippedInterior{ 0 };
 			std::atomic<std::uint64_t> skippedSkyHidden{ 0 };
-			std::atomic<std::uint64_t> skippedNoCamera{ 0 };
 			std::atomic<std::uint64_t> skippedNoTargets{ 0 };
 			std::atomic<std::uint64_t> skippedNoWorld{ 0 };
 		};
@@ -677,18 +675,8 @@ namespace cs::engine
 				return;
 			}
 
-			// This frame's camera is published later; use the previous render's.
-			const auto record = GetCapturedWorldCameraRecord();
-			if (!record) {
-				g_counters.skippedNoCamera.fetch_add(1, std::memory_order_relaxed);
-				return;
-			}
-			const auto origin = CameraWorldOrigin(*record);
-			const RE::NiPoint3 eye{ origin.x, origin.y, origin.z };
-			if (!std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z)) {
-				g_counters.skippedNoCamera.fetch_add(1, std::memory_order_relaxed);
-				return;
-			}
+			// FO4 moves the sky before publishing this frame's camera.
+			const auto eye = sky->root->world.translate;
 			if (!EnsureCamera())
 				return;
 
@@ -815,7 +803,6 @@ namespace cs::engine
 		status.skippedNoDemand = g_counters.skippedNoDemand.load(std::memory_order_relaxed);
 		status.skippedInterior = g_counters.skippedInterior.load(std::memory_order_relaxed);
 		status.skippedSkyHidden = g_counters.skippedSkyHidden.load(std::memory_order_relaxed);
-		status.skippedNoCamera = g_counters.skippedNoCamera.load(std::memory_order_relaxed);
 		status.skippedNoTargets = g_counters.skippedNoTargets.load(std::memory_order_relaxed);
 		status.skippedNoWorld = g_counters.skippedNoWorld.load(std::memory_order_relaxed);
 		return status;

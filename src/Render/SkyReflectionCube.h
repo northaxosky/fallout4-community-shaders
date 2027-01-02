@@ -70,7 +70,6 @@ namespace cs::engine
 		std::uint64_t skippedNoDemand = 0;
 		std::uint64_t skippedInterior = 0;
 		std::uint64_t skippedSkyHidden = 0;
-		std::uint64_t skippedNoCamera = 0;
 		std::uint64_t skippedNoTargets = 0;
 		std::uint64_t skippedNoWorld = 0;
 	};

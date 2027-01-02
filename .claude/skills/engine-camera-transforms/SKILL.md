@@ -23,8 +23,8 @@ plugin trusts its world entry only at the deferred prepass.
   returns empty.
 - The call without a frame returns the newest capture, which is empty when that capture failed.
   Telemetry and diagnostics use it.
-- `SkyReflectionCube.cpp` also uses it. That pass runs before this frame's capture, so it takes
-  the previous frame's camera on purpose.
+- `SkyReflectionCube.cpp` runs before this frame's capture. Center the cube on the drawn sky
+  (`sky->root->world.translate`). The previous camera shifts cloud shadows as the player moves.
 - Source comments in `FrameBuffer.cpp` mark the engine cache valid from `MainRenderSetup` to
   `DeferredPrePass`. The plugin captures at the prepass hooks, and a later pass reads the snapshot.
 - A field seen in one pass can hold other data in another pass. Confirm each pass in a capture.

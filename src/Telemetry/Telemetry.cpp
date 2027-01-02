@@ -213,7 +213,6 @@ namespace cs::telemetry
 				.Field("skipped_no_demand", status.skippedNoDemand)
 				.Field("skipped_interior", status.skippedInterior)
 				.Field("skipped_sky_hidden", status.skippedSkyHidden)
-				.Field("skipped_no_camera", status.skippedNoCamera)
 				.Field("skipped_no_targets", status.skippedNoTargets)
 				.Field("skipped_no_world", status.skippedNoWorld);
 		}
