@@ -2,8 +2,9 @@ name: Nexus nightly
 
 on:
   schedule:
-    # Off the hour, when the scheduler queue is shorter.
-    - cron: '17 7 * * *'
+    # After the night's last push has published; off the hour for the queue.
+    - cron: '17 5 * * *'
+      timezone: America/Los_Angeles
   workflow_dispatch:
 
 permissions: {}
